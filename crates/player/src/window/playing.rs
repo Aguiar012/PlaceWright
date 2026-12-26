@@ -11,6 +11,7 @@ use winit::event_loop::ActiveEventLoop;
 
 use super::app::{App, Phase};
 use super::view::capture;
+use crate::dev::timings::{DEVICE, DRAW_AND_DISPLAY, SCREENSHOT};
 use crate::screens::menu::{self, Choice, Menu};
 use crate::session::game::Game;
 use crate::session::saves;
@@ -39,7 +40,12 @@ impl App {
             }
         }
         let (mut shots, mut close) = if game.shown {
-            game.replay_due(&mut self.menu, &mut view.ui, view.display, &self.timings)
+            game.replay_due(
+                &mut self.menu,
+                &mut view.ui,
+                view.display,
+                &mut self.timings,
+            )
         } else {
             (Vec::new(), false)
         };
@@ -159,9 +165,14 @@ impl App {
         // Drawing waits for the display, so what the frame did before it is what counts.
         let worked = began.elapsed();
         let measured = self.timings.on();
-        let presented = (self.timings).part("draw", || view.renderer.render(&frame));
+        let draw = if self.setup.hidden {
+            "draw"
+        } else {
+            DRAW_AND_DISPLAY
+        };
+        let presented = (self.timings).part(draw, || view.renderer.render(&frame));
         if measured {
-            self.timings.part("device", || view.renderer.finish());
+            self.timings.part(DEVICE, || view.renderer.finish());
             self.timings.device(view.renderer.pass_times());
         }
         if let Some(left) = self.frames_left.as_mut() {
@@ -172,12 +183,15 @@ impl App {
             shots.extend(self.setup.screenshot.clone());
         }
         for path in &shots {
-            if let Err(error) = capture(view.renderer.as_mut(), &frame, path) {
+            let renderer = view.renderer.as_mut();
+            let taken = (self.timings).part(SCREENSHOT, || capture(renderer, &frame, path));
+            if let Err(error) = taken {
                 self.failure = Some((error, false));
                 close = true;
             }
         }
         if presented == Presented::Yes {
+            self.timings.shown();
             self.pick_detail(&mut game, worked);
         }
         if close {

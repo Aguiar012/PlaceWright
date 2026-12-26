@@ -1,6 +1,7 @@
 //! A load's timeline on standard error, with `--timings`: when each step of the
 //! startup ends, and every frame that takes longer than [`LONG_FRAME`], with what it
-//! spent its time on; and at the end of the run what the frames of play cost.
+//! spent its time on; and what the frames of play cost, summed up at the end of the run
+//! and wherever the recorded input asks for it.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -9,6 +10,26 @@ use placewright_view::Meter;
 
 /// A frame longer than this is told of.
 pub const LONG_FRAME: Duration = Duration::from_millis(50);
+
+/// The frames of play that go over each of these are counted: what a frame may take to
+/// keep 60 a second, and 30.
+const OVER: [Duration; 2] = [Duration::from_millis(16), Duration::from_millis(33)];
+
+/// The frame during which the world is shown, whose costs are summed up.
+pub const PLAYING: &str = "playing";
+
+/// The part of a frame that waits for the graphics device to finish it.
+pub const DEVICE: &str = "device";
+
+/// The part that draws where a picture shown waits for the display: it is handing the
+/// frame over and that wait, which cannot be told apart.
+pub const DRAW_AND_DISPLAY: &str = "draw and display";
+
+/// The part that takes pictures for a check, which is no cost of the game's.
+pub const SCREENSHOT: &str = "screenshot";
+
+/// The parts that wait for something and so are not the frame's work.
+const WAITS: [&str; 2] = [DEVICE, DRAW_AND_DISPLAY];
 
 /// Tells, if asked to, when each step happens, in seconds from the program's start.
 pub struct Timings {
@@ -20,20 +41,45 @@ pub struct Timings {
     frames: u64,
     /// What the frame going on has spent its time on so far.
     parts: Vec<(&'static str, Duration)>,
-    /// What each frame of play took in all, and each of its parts, a frame without
-    /// a part counting none of it.
-    played: Vec<Duration>,
-    played_parts: BTreeMap<&'static str, Vec<Duration>>,
-    /// What each part of each frame of play cost the graphics device, in the order
-    /// drawn, where it was measured: in milliseconds, a frame without a part counting
-    /// none of it.
-    device_parts: Vec<(&'static str, Vec<f64>)>,
     /// What the frame going on cost the device, part by part.
     device: Vec<(&'static str, f64)>,
+    /// Whether the frame going on was handed to the display.
+    shown: bool,
+    /// How long the run has slept since the last frame ended, to keep its pace.
+    paced: Duration,
+    /// When the last frame ended, if it was one of play.
+    last: Option<Instant>,
+    /// The frames of play not yet summed up.
+    played: Played,
+    /// The labels the recorded input has asked for a summary under in the frame going on.
+    asked: Vec<String>,
+    /// Whether a summary has been told.
+    told: bool,
 }
 
-/// The frame during which the world is shown, whose costs are summed up.
-pub const PLAYING: &str = "playing";
+/// What frames of play took. Each list has one item a frame, a frame without a part
+/// counting none of it.
+#[derive(Default)]
+struct Played {
+    /// The whole frame, but for what a check's pictures took.
+    frame: Vec<Duration>,
+    /// The same without its [`WAITS`].
+    work: Vec<Duration>,
+    /// What of its work is in none of its parts.
+    rest: Vec<Duration>,
+    parts: BTreeMap<&'static str, Vec<Duration>>,
+    /// What each part cost the graphics device, in the order drawn, where it was
+    /// measured, in milliseconds.
+    device_parts: Vec<(&'static str, Vec<f64>)>,
+    /// Of each frame that came after another: how long from the end of that one to its
+    /// own, how much of that the run slept to keep its pace, and how much was neither
+    /// that nor the frame.
+    apart: Vec<Duration>,
+    paced: Vec<Duration>,
+    between: Vec<Duration>,
+    /// How many of those were handed to the display.
+    shown: usize,
+}
 
 impl Timings {
     pub fn new(on: bool) -> Timings {
@@ -43,10 +89,13 @@ impl Timings {
             said: String::new(),
             frames: 0,
             parts: Vec::new(),
-            played: Vec::new(),
-            played_parts: BTreeMap::new(),
-            device_parts: Vec::new(),
             device: Vec::new(),
+            shown: false,
+            paced: Duration::ZERO,
+            last: None,
+            played: Played::default(),
+            asked: Vec::new(),
+            told: false,
         }
     }
 
@@ -93,10 +142,31 @@ impl Timings {
     pub fn part<T>(&mut self, name: &'static str, work: impl FnOnce() -> T) -> T {
         let started = Instant::now();
         let done = work();
-        if self.on {
-            self.parts.push((name, started.elapsed()));
-        }
+        self.took(name, started.elapsed());
         done
+    }
+
+    /// Notes that a part of the frame going on took `took`.
+    pub fn took(&mut self, name: &'static str, took: Duration) {
+        if self.on {
+            self.parts.push((name, took));
+        }
+    }
+
+    /// Notes that the frame going on was handed to the display.
+    pub fn shown(&mut self) {
+        self.shown = true;
+    }
+
+    /// Notes that the run slept for `slept` between two frames, to keep its pace.
+    pub fn paced(&mut self, slept: Duration) {
+        self.paced += slept;
+    }
+
+    /// Asks that the frames of play since the last summary, up to and with the one going
+    /// on, are summed up under `label` as it ends, and the next ones apart from them.
+    pub fn sum_up(&mut self, label: String) {
+        self.asked.push(label);
     }
 
     /// Notes what each part of the frame going on cost the graphics device, in
@@ -105,45 +175,29 @@ impl Timings {
         self.device.extend(parts);
     }
 
-    /// Counts a frame that took `took`, done while `during`, and tells of it if it
-    /// was long, with the parts it spent the most on.
-    pub fn frame(&mut self, took: Duration, during: &str) {
+    /// Counts a frame that went from `started` to `ended`, done while `during`, and tells
+    /// of it if it was long, with the parts it spent the most on.
+    pub fn frame(&mut self, started: Instant, ended: Instant, during: &str) {
         self.frames += 1;
         let parts = std::mem::take(&mut self.parts);
         let device = std::mem::take(&mut self.device);
-        if self.on && during == PLAYING {
-            let before = self.played.len();
-            for (name, _) in &device {
-                if !self.device_parts.iter().any(|(known, _)| known == name) {
-                    self.device_parts.push((name, vec![0.0; before]));
-                }
-            }
-            for (name, times) in &mut self.device_parts {
-                times.push(
-                    device
-                        .iter()
-                        .filter(|(part, _)| part == name)
-                        .map(|(_, ms)| ms)
-                        .sum(),
-                );
-            }
-            let before = self.played.len();
-            self.played.push(took);
-            for (name, _) in &parts {
-                self.played_parts
-                    .entry(name)
-                    .or_insert_with(|| vec![Duration::ZERO; before]);
-            }
-            for (name, times) in &mut self.played_parts {
-                let spent = parts
-                    .iter()
-                    .filter(|(part, _)| part == name)
-                    .map(|(_, took)| *took)
-                    .sum();
-                times.push(spent);
-            }
+        let shown = std::mem::take(&mut self.shown);
+        let paced = std::mem::take(&mut self.paced);
+        let asked = std::mem::take(&mut self.asked);
+        if !self.on {
+            return;
         }
-        if self.on && took > LONG_FRAME {
+        let took = ended.saturating_duration_since(started);
+        let last = self.last.take();
+        if during == PLAYING {
+            let took = self.played.count(took, &parts, &device);
+            if let Some(last) = last {
+                let between = started.saturating_duration_since(last);
+                self.played.follow(took, between, paced, shown);
+            }
+            self.last = Some(ended);
+        }
+        if took > LONG_FRAME {
             let ms = |took: Duration| took.as_secs_f64() * 1000.0;
             let parts: Vec<String> = parts
                 .iter()
@@ -158,28 +212,129 @@ impl Timings {
                 parts.join(", ")
             );
         }
+        for label in asked {
+            let lines = self.take_summary(&label);
+            if lines.is_empty() {
+                eprintln!("placewright-player: timings {label}: no frames of play");
+            }
+            tell(&lines);
+            // Telling it is none of the next frame's time.
+            self.last = self.last.map(|_| Instant::now());
+        }
     }
 
-    /// What the frames of play cost, in lines to tell: for the whole frame's work,
-    /// the wait that paces frames left out, and each part, the mean, median, 95th
-    /// percentile and worst in milliseconds. Nothing without frames of play.
-    pub fn summary(&self) -> Vec<String> {
-        if self.played.is_empty() {
+    /// What the frames of play since the last summary cost, in lines to tell, and starts
+    /// afresh. Nothing without frames of play.
+    pub fn take_summary(&mut self, label: &str) -> Vec<String> {
+        self.told = true;
+        std::mem::take(&mut self.played).summary(label)
+    }
+
+    /// Tells what the frames of play not yet summed up cost, as the run ends, if the
+    /// timeline is told.
+    pub fn tell_summary(&mut self) {
+        if self.on {
+            let label = if self.told { "the rest" } else { "the run" };
+            tell(&self.take_summary(label));
+        }
+    }
+}
+
+impl Played {
+    /// Counts a frame that took `took` in all. Returns that without what its pictures
+    /// for a check took.
+    fn count(
+        &mut self,
+        took: Duration,
+        parts: &[(&'static str, Duration)],
+        device: &[(&'static str, f64)],
+    ) -> Duration {
+        let before = self.frame.len();
+        for (name, _) in device {
+            if !self.device_parts.iter().any(|(known, _)| known == name) {
+                self.device_parts.push((name, vec![0.0; before]));
+            }
+        }
+        for (name, times) in &mut self.device_parts {
+            let of_it = device.iter().filter(|(part, _)| part == name);
+            times.push(of_it.map(|(_, ms)| ms).sum());
+        }
+        for (name, _) in parts {
+            if *name != SCREENSHOT {
+                self.parts
+                    .entry(name)
+                    .or_insert_with(|| vec![Duration::ZERO; before]);
+            }
+        }
+        for (name, times) in &mut self.parts {
+            times.push(sum(parts, |part| part == *name));
+        }
+        let took = took.saturating_sub(sum(parts, |part| part == SCREENSHOT));
+        let work = took.saturating_sub(sum(parts, |part| WAITS.contains(&part)));
+        let known = sum(parts, |part| part != SCREENSHOT && !WAITS.contains(&part));
+        self.frame.push(took);
+        self.work.push(work);
+        self.rest.push(work.saturating_sub(known));
+        took
+    }
+
+    /// Counts how the frame just counted, which took `took`, came after the one before:
+    /// `between` later, of which the run slept `paced`.
+    fn follow(&mut self, took: Duration, between: Duration, paced: Duration, shown: bool) {
+        self.apart.push(between + took);
+        self.paced.push(paced);
+        self.between.push(between.saturating_sub(paced));
+        self.shown += usize::from(shown);
+    }
+
+    /// The frames in lines to tell, under `label`: how many there were and how many a
+    /// second were shown, how many were long, and for each part the mean, median, 95th
+    /// percentile and worst in milliseconds.
+    fn summary(&self, label: &str) -> Vec<String> {
+        if self.frame.is_empty() {
             return Vec::new();
         }
         let line = |name: &str, times: &[Duration]| {
             let [mean, median, high, worst] = spread(times);
-            format!("{name:<26}{mean:8.2}{median:8.2}{high:8.2}{worst:8.2}")
+            format!("{name:<30}{mean:8.2}{median:8.2}{high:8.2}{worst:8.2}")
         };
+        let seconds = self.apart.iter().sum::<Duration>().as_secs_f64();
+        let rate = if seconds > 0.0 {
+            self.shown as f64 / seconds
+        } else {
+            0.0
+        };
+        let over =
+            |times: &[Duration]| OVER.map(|most| times.iter().filter(|took| **took > most).count());
+        let (frame, work) = (over(&self.frame), over(&self.work));
         let mut lines = vec![
             format!(
-                "over {} frames of play, ms:    mean  median    95th   worst",
-                self.played.len()
+                "{label}: {} frames of play in {seconds:.1} s, {rate:.1} shown a second",
+                self.frame.len()
             ),
-            line("frame", &self.played),
+            format!(
+                "over 16 ms: {} frames, {} by work alone; over 33 ms: {}, {} by work alone",
+                frame[0], work[0], frame[1], work[1]
+            ),
+            format!(
+                "{:<30}{:>8}{:>8}{:>8}{:>8}",
+                "ms a frame", "mean", "median", "95th", "worst"
+            ),
+            line("frame", &self.frame),
+            line("  work", &self.work),
         ];
-        for (name, times) in &self.played_parts {
-            lines.push(line(&format!("  {name}"), times));
+        let is_wait = |name: &str| WAITS.contains(&name);
+        for (name, times) in self.parts.iter().filter(|(name, _)| !is_wait(name)) {
+            lines.push(line(&format!("    {name}"), times));
+        }
+        lines.push(line("    in no part", &self.rest));
+        for (name, times) in self.parts.iter().filter(|(name, _)| is_wait(name)) {
+            lines.push(line(&format!("  wait: {name}"), times));
+        }
+        if !self.apart.is_empty() {
+            lines.push(line("from frame to frame", &self.apart));
+            lines.push(line("  wait: pace", &self.paced));
+            lines.push(line("  between frames", &self.between));
         }
         if !self.device_parts.is_empty() {
             let as_times = |ms: &[f64]| -> Vec<Duration> {
@@ -187,7 +342,7 @@ impl Timings {
                     .map(|ms| Duration::from_secs_f64(ms / 1000.0))
                     .collect()
             };
-            let totals: Vec<f64> = (0..self.played.len())
+            let totals: Vec<f64> = (0..self.frame.len())
                 .map(|frame| self.device_parts.iter().map(|(_, ms)| ms[frame]).sum())
                 .collect();
             lines.push(line("on the device", &as_times(&totals)));
@@ -197,15 +352,18 @@ impl Timings {
         }
         lines
     }
+}
 
-    /// Tells [`summary`](Self::summary), if the timeline is told.
-    pub fn tell_summary(&self) {
-        if self.on {
-            for line in self.summary() {
-                eprintln!("placewright-player: timings {line}");
-            }
-        }
+fn tell(lines: &[String]) {
+    for line in lines {
+        eprintln!("placewright-player: timings {line}");
     }
+}
+
+/// How long the parts that `wanted` names took together.
+fn sum(parts: &[(&'static str, Duration)], wanted: impl Fn(&str) -> bool) -> Duration {
+    let of_them = parts.iter().filter(|(name, _)| wanted(name));
+    of_them.map(|(_, took)| *took).sum()
 }
 
 impl Meter for Timings {

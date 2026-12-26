@@ -72,7 +72,7 @@ impl Game {
         menu: &mut Option<Menu>,
         ui: &mut Ui,
         display: Display,
-        timings: &Timings,
+        timings: &mut Timings,
     ) -> (Vec<String>, bool) {
         let mut shots = Vec::new();
         let mut close = false;
@@ -108,6 +108,7 @@ impl Game {
                 }
                 Action::Screenshot(path) => shots.push(path),
                 Action::Print(words) => timings.say(&words),
+                Action::Timings(label) => timings.sum_up(label),
                 Action::Close => close = true,
             }
         }

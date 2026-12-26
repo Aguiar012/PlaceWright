@@ -176,6 +176,7 @@ impl App {
                 Action::Text(text) => view.ui.text(&text),
                 Action::Screenshot(path) => shots.push(path),
                 Action::Print(words) => self.timings.say(&words),
+                Action::Timings(label) => self.timings.sum_up(label),
                 Action::Close => close = true,
             }
         }

@@ -26,6 +26,7 @@
 //! 2.7 pad button ButtonR2 0.5
 //! 2.5 screenshot target/walk.png
 //! 2.5 print walked
+//! 2.5 timings the walk
 //! 3.0 close
 //! ```
 //!
@@ -51,8 +52,9 @@
 //! `Xbox` or `PlayStation`, or `disconnected`; a stick and a button are named as their
 //! `KeyCode` items, a stick with how far it is to the right and up, and a button with how
 //! far it is down, from 0 to 1. `screenshot` writes the frame drawn at that moment to a PNG file,
-//! `print` writes the rest of its line and the frame's number to standard error, and `close`
-//! ends the run.
+//! `print` writes the rest of its line and the frame's number to standard error, `timings`
+//! sums up the frames of play since the last such line under the label the rest of its line
+//! gives, in a run with `--timings`, and `close` ends the run.
 
 use placewright_core::input::{Devices, PadButton, PadKind, Stick, TouchPhase};
 use placewright_script::{InputEvent, Key, MouseButton};
@@ -77,6 +79,8 @@ pub enum Action {
     Screenshot(String),
     /// Write these words and the frame's number to standard error.
     Print(String),
+    /// Sum up under this label what the frames of play cost since the last were.
+    Timings(String),
     /// End the run.
     Close,
 }
@@ -504,6 +508,15 @@ fn parse_line(line: &str) -> Result<(f64, Line), String> {
             let text = line.split_once("print").map_or("", |(_, text)| text.trim());
             return Ok((at, Line::Now(Action::Print(text.to_owned()))));
         }
+        "timings" => {
+            let label = line
+                .split_once("timings")
+                .map_or("", |(_, text)| text.trim());
+            if label.is_empty() {
+                return Err("a label is missing".to_owned());
+            }
+            return Ok((at, Line::Now(Action::Timings(label.to_owned()))));
+        }
         "close" => Action::Close,
         other => return Err(format!("`{other}` is not an event")),
     };
@@ -700,6 +713,7 @@ mod tests {
             ("1 jump", "line 1: `jump` is not an event"),
             ("1 close now", "line 1: unexpected `now`"),
             ("1 screenshot", "line 1: a file is missing"),
+            ("1 timings", "line 1: a label is missing"),
             ("1 click 5", "line 1: the place down is missing"),
             ("1 pointer 5 6 7", "line 1: unexpected `7`"),
             ("1 drag 1 2 3 4", "line 1: how long it takes is missing"),

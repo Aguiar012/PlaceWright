@@ -27,6 +27,7 @@ use crate::session::login::Ways;
 use crate::session::roles::{self, Roles, ServerSetup, Target};
 use crate::session::{pack, saves};
 use crate::window::app::{App, Coming, Phase, Setup};
+use crate::window::events::Pace;
 
 /// Why a run failed: words for the player, and whether the window has shown them.
 pub struct Failure {
@@ -315,6 +316,7 @@ pub fn run(options: &Options) -> Result<(), Failure> {
         timings,
         detail: Automatic::of(options.quality).level().detail(),
         automatic: Automatic::of(options.quality),
+        pace: Pace::default(),
         last_shown: None,
         graphics,
         opening: None,
