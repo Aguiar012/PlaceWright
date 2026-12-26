@@ -319,8 +319,12 @@ const LATE: f64 = 1.05;
 /// Late frames are the device's doing when it is at work for more than this share of
 /// the budget, and for longer than the host.
 const SLOW: f64 = 0.9;
-/// The level is lowered by two at once when the middle frame took more than this share,
-/// unless the level was found too slow before.
+/// The level is lowered by one for each of this share of the budget the device is over
+/// [`SLOW`], or part of one, since a level less seldom saves more. So a slow device is not
+/// slow for longer than it takes to find out.
+const A_LEVEL: f64 = 0.25;
+/// Where the device does not tell, a frame just late seems to take twice as long, and the
+/// level is lowered by no more than two at once, when a frame took more than this share.
 const VERY_SLOW: f64 = 1.5;
 /// There is clear room for a level more when the middle frame took less than this share,
 /// in so many windows in turn.
@@ -377,6 +381,8 @@ pub struct Automatic {
     fast: u32,
     in_time: u32,
     too_slow: Option<TooSlow>,
+    /// Whether the level was come to from the one below, which was not too slow.
+    raised: bool,
 }
 
 impl Default for Automatic {
@@ -408,6 +414,7 @@ impl Automatic {
             fast: 0,
             in_time: 0,
             too_slow: None,
+            raised: false,
         }
     }
 
@@ -477,7 +484,8 @@ impl Automatic {
         let apart = std::mem::take(&mut self.lasted) / window.len() as f64;
         // Middle ones, which a stall or two does not move.
         let work = rank(&window, 0.5, |frame| frame.work);
-        let (took, slow) = if window.iter().all(|frame| frame.device.is_some()) {
+        let told = window.iter().all(|frame| frame.device.is_some());
+        let (took, slow) = if told {
             // Less detail helps only where it is the device that is behind, not where
             // scripts or physics hold frames up.
             let device = rank(&window, 0.5, |frame| frame.device.unwrap_or_default());
@@ -504,10 +512,16 @@ impl Automatic {
             // A level found too slow before was tried from the one below, which was not.
             let (by, hold) = match self.too_slow {
                 Some(slow) if slow.level == from => (1, (slow.hold * 2.0).min(HOLD_MOST)),
+                _ if self.raised => (1, HOLD),
+                _ if told => {
+                    let over = (took / self.budget - SLOW) / A_LEVEL;
+                    (over.ceil().clamp(1.0, 9.0) as u8, HOLD)
+                }
                 _ if took > VERY_SLOW * self.budget => (2, HOLD),
                 _ => (1, HOLD),
             };
             self.level = from.lower(by);
+            self.raised = false;
             if self.level != from {
                 self.too_slow = Some(TooSlow {
                     level: from,
@@ -519,6 +533,7 @@ impl Automatic {
             let to = from.higher();
             if !matches!(self.too_slow, Some(slow) if to >= slow.level && slow.left > 0.0) {
                 self.level = to;
+                self.raised = true;
             }
         }
         if self.level == from {
@@ -619,10 +634,13 @@ mod tests {
         let mut auto = Automatic::new();
         let steps = run(&mut auto, 60.0, |_| paced(18.0 * MS));
         assert_eq!(steps, [9, 8, 7, 6, 5, 4, 3, 2, 1]);
-        // Very slow ones two at a time.
+        // Slower ones by more at a time.
+        let mut auto = Automatic::new();
+        let steps = run(&mut auto, 60.0, |_| paced(22.0 * MS));
+        assert_eq!(steps, [8, 6, 4, 2, 1]);
         let mut auto = Automatic::new();
         let steps = run(&mut auto, 60.0, |_| paced(40.0 * MS));
-        assert_eq!(steps, [8, 6, 4, 2, 1]);
+        assert_eq!(steps, [4, 1]);
     }
 
     #[test]

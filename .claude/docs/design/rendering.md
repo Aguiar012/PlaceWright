@@ -103,12 +103,12 @@ What a level gives particles, lights and post effects is in [effects](effects.md
 
 `Automatic` picks the level. The host tells it of each frame shown: the time since the last, what the host's own work took before drawing, and `Renderer::device_time`, how long the graphics device took over the last frame it has told of. That comes from the device's counter as a frame's first pass begins and its last ends (`frame_timer.rs`), read some frames later without waiting. It starts at level 10 and decides once a second, on the middle frame, so a stall changes nothing:
 
-- **Lower** when frames come more than 1.05 sixtieths of a second apart and the device was at work for more than 0.9 of a sixtieth, and longer than the host: by one level, or by two when it took more than 1.5. Frames held up by scripts or physics do not lower it, as less detail would not make them faster.
+- **Lower** when frames come more than 1.05 sixtieths of a second apart and the device was at work for more than 0.9 of a sixtieth, and longer than the host: by one level for each quarter of a sixtieth, or part of one, that it took over that. A level just come up to goes down by one. Frames held up by scripts or physics do not lower it, as less detail would not make them faster.
 - **Higher**, by one, when the device took less than 0.55 of a sixtieth for 3 seconds in turn, or when frames have come in time for 30 seconds, whatever it took. The second is for integrated adapters, which slow their clock when they have time to spare and then take most of a sixtieth whatever they draw.
 - A level found too slow is not tried again for 30 seconds, and twice as long each time it is found so again, up to 8 minutes.
 - After a change nothing is measured for a second, while terrain is meshed and grass grown for it.
 - A display that shows fewer than 60 pictures a second gives each frame as long as it takes to show one (`set_display`).
-- Where the device cannot tell its time, a quarter of the frames late while the host was done in time counts as slow.
+- Where the device cannot tell its time, a quarter of the frames late while the host was done in time counts as slow, and the level goes down by one, or by two when they took more than 1.5.
 
 ## GUI
 
