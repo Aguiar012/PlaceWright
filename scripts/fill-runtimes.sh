@@ -61,9 +61,12 @@ if [[ "$linux" == 1 && "$here" == windows ]]; then
     wsl_dir="${PLACEWRIGHT_WSL_DIR:-~/placewright-linux}"
     if wsl.exe -e bash -c "test -d $wsl_dir/src && test -d $wsl_dir/vendor"; then
         echo "fill-runtimes: building the Linux runtimes in WSL, in $wsl_dir" >&2
+        # The programs of an earlier build must not stay if these do not build, nor a
+        # source file that the working tree no longer has.
+        rm -f "$out/linux-x86_64/placewright-server" "$out/linux-x86_64/placewright-player"
         git ls-files -z --cached --others --exclude-standard \
             | tar --null -T - -cf - \
-            | wsl.exe -e bash -c "cd $wsl_dir/src && tar -xf -"
+            | wsl.exe -e bash -c "rm -rf $wsl_dir/src && mkdir $wsl_dir/src && cd $wsl_dir/src && tar -xf -"
         wsl.exe -e bash -lc "cd $wsl_dir/src && PATH=$wsl_dir/rust/bin:\$PATH \
             cargo build --release --offline -p placewright-server --target-dir $wsl_dir/target"
         mkdir -p "$out/linux-x86_64"
