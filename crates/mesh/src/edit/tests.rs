@@ -331,6 +331,7 @@ fn a_face_is_posed_and_goes_with_its_mesh() {
             bones,
             scale: [1.0; 3],
             face: face.to_vec(),
+            ..Pose::default()
         };
         back.posed(&pose).vertices[0].position[1] - back.vertices[0].position[1]
     };

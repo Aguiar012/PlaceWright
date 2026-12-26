@@ -91,7 +91,7 @@ fn pose_key(model: &Model, stretch: [f32; 3]) -> u64 {
     for (control, share) in &model.face {
         (control, share.to_bits()).hash(&mut hasher);
     }
-    for (name, bone) in &model.pose {
+    for (name, bone) in model.pose.iter().chain(&model.limbs) {
         name.hash(&mut hasher);
         bone.position.map(f32::to_bits).hash(&mut hasher);
         for row in bone.rotation {
@@ -144,7 +144,7 @@ impl ModelPainter {
         held: u32,
         model: &Model,
         pose: u64,
-        stretch: [f32; 3],
+        (stretch, middle): ([f32; 3], [f32; 3]),
     ) -> Option<(u32, [[f32; 3]; 2])> {
         let mesh = self.meshes.get(&model.mesh)?.as_ref()?.bends.as_ref()?;
         match self.bent.entry((held, pose)) {
@@ -154,7 +154,7 @@ impl ModelPainter {
                 Some((held.id, [held.low, held.high]))
             }
             Entry::Vacant(room) => {
-                let mut bent = mesh.posed(&pose_of(model, stretch));
+                let mut bent = mesh.posed(&pose_of(model, stretch, middle));
                 // Bent once and drawn so, it is not bent again.
                 bent.bones.clear();
                 self.next_mesh += 1;
@@ -307,19 +307,22 @@ impl ModelPainter {
         let (mut box_low, mut box_high) = (low, high);
         let bends = held.bends.as_ref();
         let is_posed = |mesh: &Mesh| {
-            !model.pose.is_empty() || !(model.face.is_empty() || mesh.face.is_empty())
+            let moved = !(model.pose.is_empty() && model.limbs.is_empty());
+            moved || !(model.face.is_empty() || mesh.face.is_empty())
         };
         if bends.is_some_and(|mesh| is_posed(mesh)) {
             pose = pose_key(model, stretch);
             let on_device = held.bend.as_ref().zip(held.bends.as_ref());
             if let Some((bend, bones_of)) = on_device {
-                let moved = bones_of.moved(&pose_of(model, stretch));
+                let moved = bones_of.moved(&pose_of(model, stretch, middle));
                 start = bones.len() / BONE_FLOATS + 1;
                 tell(bones, &moved);
                 if let Some(round) = bend.bend.bounds(&moved) {
                     (box_low, box_high) = round;
                 }
-            } else if let Some((bent, round)) = self.bend(device, id, model, pose, stretch) {
+            } else if let Some((bent, round)) =
+                self.bend(device, id, model, pose, (stretch, middle))
+            {
                 // Only the full level is bent.
                 (mesh, levels) = (bent, 1);
                 [box_low, box_high] = round;

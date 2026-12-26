@@ -63,11 +63,35 @@ impl Frame {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Pose {
     pub bones: Vec<(std::rc::Rc<str>, Frame)>,
+    /// How the bones that are parts of a body have moved from where they rest, by name, in
+    /// the part's own space. `bones` counts before these.
+    pub limbs: Vec<(std::rc::Rc<str>, Frame)>,
+    /// What of the mesh is at the middle of the part.
+    pub middle: [f32; 3],
     /// How much larger the part is than its mesh, along each axis.
     pub scale: [f32; 3],
     /// How far each of a face's [controls](crate::FACE_CONTROLS) is, by its number, 0
     /// to 1. One not named is 0.
     pub face: Vec<(u8, f32)>,
+}
+
+impl Pose {
+    /// A step given in the part's space as one of the points of the mesh.
+    fn on_mesh(&self, step: &Frame) -> Frame {
+        let scale = self.scale.map(|n| if n.is_normal() { n } else { 1.0 });
+        let rotation = [0, 1, 2]
+            .map(|row| [0, 1, 2].map(|axis| step.rotation[row][axis] * scale[axis] / scale[row]));
+        let turn = Frame {
+            position: [0.0; 3],
+            rotation,
+        };
+        let middle = turn.turn(self.middle);
+        Frame {
+            position: [0, 1, 2]
+                .map(|axis| step.position[axis] / scale[axis] + self.middle[axis] - middle[axis]),
+            rotation,
+        }
+    }
 }
 
 impl Mesh {
@@ -79,6 +103,11 @@ impl Mesh {
         for (name, frame) in &pose.bones {
             named.entry(name).or_insert(frame);
         }
+        let limbs: HashMap<&str, Frame> = pose
+            .limbs
+            .iter()
+            .map(|(name, step)| (&**name, pose.on_mesh(step)))
+            .collect();
         let face = if self.face.is_empty() || pose.face.is_empty() {
             Vec::new()
         } else {
@@ -106,7 +135,8 @@ impl Mesh {
                     None => on_parent,
                 }
             };
-            moved.push(found.unwrap_or_else(on_parent));
+            let limb = || limbs.get(bone.name.as_str()).copied();
+            moved.push(found.or_else(limb).unwrap_or_else(on_parent));
         }
         moved
     }

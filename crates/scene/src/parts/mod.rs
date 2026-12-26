@@ -5,6 +5,9 @@ pub(crate) mod clothing;
 pub(crate) mod constraints;
 pub(crate) mod fitting;
 pub(crate) mod highlights;
+pub(crate) mod jointed;
+#[cfg(test)]
+mod jointed_tests;
 pub(crate) mod look;
 pub(crate) mod made;
 pub(crate) mod models;

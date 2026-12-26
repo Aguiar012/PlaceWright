@@ -32,7 +32,10 @@ fn frame(model: &DataModel, id: InstanceId, name: &str) -> CFrame {
 /// What an instance holds together, and where the second is seen from the first with no
 /// animation. A joint that is off, as those of a body that has gone limp are, still says
 /// how the body is made.
-fn joined(model: &DataModel, id: InstanceId) -> Option<(InstanceId, InstanceId, CFrame)> {
+pub(super) fn joined(
+    model: &DataModel,
+    id: InstanceId,
+) -> Option<(InstanceId, InstanceId, CFrame)> {
     let read = model.read(id);
     if read.is("JointInstance") || read.is("WeldConstraint") {
         let part = |name: &str| read.instance_of(name, "BasePart");

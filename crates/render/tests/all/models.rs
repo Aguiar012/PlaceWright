@@ -38,6 +38,7 @@ fn block(mesh: &str, size: [f32; 3]) -> Block {
             mesh: mesh.into(),
             fit: Fit::Fill,
             pose: Vec::new(),
+            limbs: Vec::new(),
             face: Vec::new(),
             double_sided: false,
             skin: None,
@@ -141,6 +142,7 @@ fn models_are_drawn_as_they_are_asked_for() {
     a_parallel_camera_draws_what_is_far_as_large_as_what_is_near(&mut device);
     a_pixelated_image_keeps_its_pixels_and_a_glowing_one_gives_light(&mut device);
     what_is_hidden_from_this_player_alone_still_casts_its_shadow(&mut device);
+    what_stands_in_the_open_is_lit_as_the_open_down_to_its_foot(&mut device);
     what_is_kept_from_the_last_frame_is_drawn_as_if_laid_out_anew(&mut device);
 }
 
@@ -526,6 +528,43 @@ fn what_is_hidden_from_this_player_alone_still_casts_its_shadow(renderer: &mut W
         }
         let middle = |image: &Image| rgb(image, SIZE / 2, SIZE / 2);
         assert_ne!(middle(&hidden), middle(&solid));
+    }
+}
+
+/// A ball on a floor, with light in the open alone: the ground under a face that leans over
+/// it is no roof to it, and a roof is.
+fn what_stands_in_the_open_is_lit_as_the_open_down_to_its_foot(renderer: &mut WgpuRenderer) {
+    let slab = |up: f32| {
+        let mut slab = block("", [60.0, 1.0, 60.0]);
+        slab.model = None;
+        slab.transform.position[1] = up;
+        slab
+    };
+    let mut ball = block("", [2.0; 3]);
+    ball.model = None;
+    ball.shape = Shape::Ball;
+    let mut shown = |up: Option<f32>| {
+        let mut blocks = vec![slab(-1.5), ball.clone()];
+        blocks.extend(up.map(slab));
+        let mut frame = frame(blocks, Vec::new());
+        frame.lighting = Lighting {
+            global_shadows: true,
+            brightness: 0.0,
+            ambient: Color::new(0.0, 0.0, 0.0),
+            outdoor_ambient: Color::new(1.0, 1.0, 1.0),
+            environment_diffuse_scale: 0.0,
+            environment_specular_scale: 0.0,
+            ..Lighting::default()
+        };
+        draw(renderer, &frame)
+    };
+    let (open, roofed) = (shown(None), shown(Some(4.0)));
+    let above = rgb(&open, 200, 190);
+    assert!(above[0] > 60, "{above:?}");
+    for y in [205, 210, 215, 220, 225] {
+        let below = rgb(&open, 200, y);
+        assert!(near(below, above, 6), "at {y}: {below:?}, above {above:?}");
+        assert!(rgb(&roofed, 200, y)[0] < 20, "at {y} under a roof");
     }
 }
 

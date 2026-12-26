@@ -43,6 +43,7 @@ fn frame() -> Frame {
                 mesh: mesh.into(),
                 fit: Fit::Fill,
                 pose: Vec::new(),
+                limbs: Vec::new(),
                 face: Vec::new(),
                 double_sided: false,
                 skin: None,

@@ -80,7 +80,7 @@ On any face of any shape, on a `MeshPart`, a `SpecialMesh` and a union.
 | `ApplyMesh` | Built | Mesh, image and fidelities. `Size` stays |
 | `FluidFidelity` | Built | In [physics](physics.md#part-properties) |
 | `CollisionFidelity` | Built | In [physics](physics.md). Where a file does not state it, it is [told by the shape saved](../design/place-loading.md#place-loading) |
-| `Bone`s in it | Built | They bend the mesh on the graphics device, by `CFrame` and `Transform` |
+| `Bone`s in it | Built | They bend the mesh on the graphics device, by `CFrame` and `Transform`. A mesh bone named as a part joined to this one goes with that part (**Proposed**: up to two joints away) |
 
 ## `SurfaceAppearance`
 

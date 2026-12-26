@@ -545,6 +545,9 @@ pub struct Model {
     /// Where the bones that bend the mesh are, by name, each in the block's own space.
     /// Empty for a mesh that is drawn as it was made.
     pub pose: Vec<(Rc<str>, Transform)>,
+    /// How the bones that are other parts of a body have moved from where they rest, by name,
+    /// each in the block's own space. One that `pose` names too is where that has it.
+    pub limbs: Vec<(Rc<str>, Transform)>,
     /// How far each of a face's controls is, by its number in
     /// [`FACE_CONTROLS`](placewright_mesh::FACE_CONTROLS), 0 to 1: those that are not 0.
     /// Only a mesh with a face to move heeds them.

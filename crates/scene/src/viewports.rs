@@ -7,6 +7,7 @@ use std::rc::Rc;
 use placewright_core::{DataModel, InstanceId};
 use placewright_render::{Camera, Color, Frame, Lighting, PlainLight, Post, Sky, Viewport};
 
+use crate::parts::jointed::Jointed;
 use crate::parts::look::Variants;
 use crate::parts::worn::Worn;
 use crate::{block, color, lighting, placed, transform};
@@ -33,9 +34,11 @@ pub fn viewports(model: &DataModel, shown: &[Shown]) -> Vec<Viewport> {
     let variants = Variants::default();
     let worn = Worn::of(model);
     worn.refresh(model);
+    let jointed = Jointed::of(model);
+    jointed.refresh(model);
     let picture = |shown: &Shown| {
         let inside = model.descendants(shown.id).unwrap_or_default().into_iter();
-        let blocks = inside.filter_map(|id| block(model, id, &variants, &worn));
+        let blocks = inside.filter_map(|id| block(model, id, &variants, &worn, &jointed));
         let of = model.read(shown.id);
         let ambient = color(of, "Ambient", Color::WHITE);
         Viewport {

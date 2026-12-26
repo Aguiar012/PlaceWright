@@ -39,6 +39,7 @@ use placewright_render::{
     Block, Camera, Color, Finish, Highlight, Material, Shape, Surface, Transform, Vignette,
 };
 
+use parts::jointed::Jointed;
 use parts::look::{self, Variants};
 pub use parts::look::{face_of, finish_named};
 use parts::{clothing, made, models, worn};
@@ -179,6 +180,7 @@ fn block(
     id: InstanceId,
     variants: &Variants,
     worn: &worn::Worn,
+    jointed: &Jointed,
 ) -> Option<Block> {
     let is = |class: &str| model.is_a(id, class).unwrap_or(false);
     if !is("BasePart") || is("Terrain") {
@@ -207,6 +209,9 @@ fn block(
     let mut own_color = true;
     if is("MeshPart") {
         custom = models::of_mesh_part(model, id);
+        if let Some(custom) = &mut custom {
+            custom.limbs = jointed.moved(model, id);
+        }
         let content = model.read(id).content("MeshContent");
         let edited = content.as_deref().and_then(placewright_core::made::edited);
         if let (Some(edited), Some(custom)) = (edited, &mut custom) {
@@ -224,6 +229,7 @@ fn block(
             custom.fit = placewright_render::Fit::Times;
             custom.mesh = look.mesh;
             custom.pose.extend(look.limbs);
+            custom.limbs.clear();
             (size, offset) = ([1.0; 3], [0.0; 3]);
         }
     } else if let Some((mesh, one_color)) = models::of_union(model, id) {

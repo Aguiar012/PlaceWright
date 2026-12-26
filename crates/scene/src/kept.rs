@@ -12,6 +12,7 @@ use placewright_core::{material, DataModel, Follower, InstanceId, TreeChange};
 use placewright_render::{Block, Blocks, Highlight};
 
 use crate::parts::highlights::Highlights;
+use crate::parts::jointed::Jointed;
 use crate::parts::look::{self, Variants};
 use crate::parts::worn::Worn;
 use crate::parts::{clothing, constraints};
@@ -37,6 +38,9 @@ pub(crate) struct Kept {
     /// revision of what is worn that they are of.
     fitted: BTreeSet<InstanceId>,
     fits: Option<u64>,
+    /// The parts that others bend, and the revision of the joints they are of.
+    jointed: BTreeSet<InstanceId>,
+    joints: Option<u64>,
 }
 
 /// What is to be read again.
@@ -92,6 +96,8 @@ impl Kept {
         let workspace = model.service("Workspace");
         let worn = Worn::of(model);
         worn.refresh(model);
+        let jointed = Jointed::of(model);
+        jointed.refresh(model);
         let changes = changes.filter(|_| workspace == self.workspace);
         let known = changes.is_some();
         self.workspace = workspace;
@@ -101,6 +107,12 @@ impl Kept {
 
         let mut dirty = Dirty::default();
         for change in changes.into_iter().flatten() {
+            if let TreeChange::Property { id, property } = &change {
+                // It bends those beside it.
+                if &**property == "CFrame" {
+                    dirty.parts.extend(jointed.beside(*id));
+                }
+            }
             self.sort(model, change, &mut dirty, all);
         }
         let mut parts: Vec<InstanceId> = Vec::new();
@@ -134,13 +146,19 @@ impl Kept {
             self.fitted = worn.fitted(model);
         }
         dirty.parts.extend(&self.fitted);
+        if self.joints != Some(jointed.revision()) {
+            self.joints = Some(jointed.revision());
+            dirty.parts.append(&mut self.jointed);
+            self.jointed = jointed.parts().into_iter().collect();
+            dirty.parts.extend(&self.jointed);
+        }
         parts.extend(dirty.parts);
 
         let variants = Variants::default();
         for id in parts {
             let inside = workspace.is_some_and(|top| model.is_descendant_of(id, top) == Ok(true));
             let made = if inside {
-                block(model, id, &variants, &worn)
+                block(model, id, &variants, &worn, &jointed)
             } else {
                 None
             };
