@@ -185,7 +185,7 @@ fn a_wireframe_shows_its_marks_as_they_were_added() {
     let text = WireShape::Text {
         at: [0.0; 3],
         text: "ab b".into(),
-        size: 20.0,
+        size: 24.0,
     };
     let wires = Wires::from([(id, vec![mark(line, 1.0), mark(text, 0.5)])]);
     let mut adornments = Adornments::default();

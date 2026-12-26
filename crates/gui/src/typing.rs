@@ -340,6 +340,7 @@ impl Gui {
             tree: &mut self.tree,
             fonts: &mut self.fonts,
             pages: &mut self.pages,
+            pixels: self.laid_at,
             focus: Some(index),
             composed: None,
             placed: Vec::new(),

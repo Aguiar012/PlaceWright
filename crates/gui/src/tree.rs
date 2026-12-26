@@ -11,6 +11,7 @@ use placewright_text::TextLayout;
 
 use crate::ease::Moves;
 use crate::sheets::Dress;
+use crate::solve::{Measured, Offer};
 use crate::style::{kind_of, Kind, Layout, Object, Parts};
 use crate::wardrobe::Wardrobe;
 
@@ -236,7 +237,9 @@ pub(crate) struct Node {
     /// Whether it must be placed again, and whether something in it must.
     pub stale: bool,
     pub below: bool,
-    pub measured: Option<([f32; 2], f32, [f32; 2])>,
+    /// How large it is in what it was offered, at a scale, and the last answer given.
+    pub measured: Vec<(Offer, f32, Measured)>,
+    pub settled: Measured,
     /// Where it was last put: its box in its parent's space, turned and clipped as its
     /// parent said.
     pub inputs: Option<crate::solve::Inputs>,
@@ -517,12 +520,12 @@ impl Tree {
         self.repaint(index);
         let node = self.get_mut(index);
         node.stale = true;
-        node.measured = None;
+        node.measured.clear();
         let mut at = node.parent;
         while let Some(up) = at {
             let node = self.get_mut(up);
             node.below = true;
-            node.measured = None;
+            node.measured.clear();
             at = node.parent;
         }
     }
@@ -566,7 +569,8 @@ impl Tree {
             dressed: false,
             stale: true,
             below: true,
-            measured: None,
+            measured: Vec::new(),
+            settled: Measured::default(),
             inputs: None,
             place: Placed::default(),
             canvas: Canvas::default(),

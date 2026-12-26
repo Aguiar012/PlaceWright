@@ -15,11 +15,113 @@ use crate::tree::{Canvas, Placed, Tree, Words};
 pub(crate) struct Inputs {
     pub position: [f32; 2],
     pub size: [f32; 2],
+    /// What its insides are laid out in, as [`Measured`] has them.
+    pub room: [f32; 2],
+    pub avail: [f32; 2],
     /// The point the parent turns about, and by how much.
     pub pivot: [f32; 2],
     pub rotation: f32,
     pub scale: f32,
     pub clip: [f32; 4],
+}
+
+/// How many answers a node keeps of how large it is.
+const KEPT: usize = 6;
+
+/// What a parent offers an object that is to say how large it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Offer {
+    /// What the scale of its `Size` is of.
+    pub room: [f32; 2],
+    /// How far it may grow before its words wrap and its lists break: more than `room`
+    /// in a parent that is to grow with it.
+    pub avail: [f32; 2],
+    /// The sides of the parent that wait for how large this is.
+    pub loose: [bool; 2],
+    /// Whether how far what is in it reaches is asked too.
+    pub reach: bool,
+    /// What a flexible list made of its sides.
+    pub fixed: [Option<f32>; 2],
+}
+
+impl Offer {
+    /// Without what makes no difference to an object, so that an answer it gave holds
+    /// for as many offers as it can.
+    fn for_object(mut self, object: &Object, parts: &Parts) -> Offer {
+        let shares = [object.size.x.scale, object.size.y.scale];
+        for axis in [0, 1] {
+            let used = match object.size_constraint {
+                0 => shares[axis] != 0.0,
+                constraint => constraint as usize == axis + 1 && shares != [0.0; 2],
+            };
+            if !used && parts.aspect.is_none() {
+                self.room[axis] = 0.0;
+            }
+            self.loose[axis] &= shares[axis] != 0.0;
+            if !object.automatic[axis] && !self.loose[axis] {
+                self.avail[axis] = 0.0;
+            }
+        }
+        self
+    }
+}
+
+/// How large an object is, and what its insides are laid out in.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Measured {
+    pub size: [f32; 2],
+    /// How far right and down it and what is in it reach, from its corner.
+    pub reach: [f32; 2],
+    /// The box what is in it is placed in: less than its size where that had to grow past
+    /// its limit, or grew in the second round.
+    pub room: [f32; 2],
+    pub avail: [f32; 2],
+}
+
+/// The room objects are arranged in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Space {
+    pub room: [f32; 2],
+    pub avail: [f32; 2],
+    /// The sides that grow with what is in them, so that nothing is spread along them.
+    pub open: [bool; 2],
+    pub loose: [bool; 2],
+    /// Whether what is in the objects counts as well as their own boxes.
+    pub reach: bool,
+}
+
+impl Space {
+    /// Room whose size is known.
+    pub fn closed(room: [f32; 2]) -> Space {
+        Space {
+            room,
+            avail: room,
+            open: [false; 2],
+            loose: [false; 2],
+            reach: false,
+        }
+    }
+
+    pub fn offer(&self) -> Offer {
+        Offer {
+            room: self.room,
+            avail: self.avail,
+            loose: self.loose,
+            reach: self.reach,
+            fixed: [None; 2],
+        }
+    }
+}
+
+/// An object's `UISizeConstraint` in pixels.
+pub(crate) fn limits(parts: &Parts, scale: f32) -> ([f32; 2], [f32; 2]) {
+    match parts.limits {
+        Some((least, most)) => (
+            least.map(|n| n.max(0.0) * scale),
+            most.map(|n| n.max(0.0) * scale),
+        ),
+        None => ([0.0; 2], [f32::INFINITY; 2]),
+    }
 }
 
 /// Farther than anything of a layer.
@@ -107,6 +209,8 @@ pub(crate) struct Solver<'a> {
     pub tree: &'a mut Tree,
     pub fonts: &'a mut Fonts,
     pub pages: &'a mut Pages,
+    /// How many of the window's pixels one of the interface's is.
+    pub pixels: f32,
     /// The text box being typed in.
     pub focus: Option<usize>,
     /// Its text with what an input method is composing in it, while one is.
@@ -158,7 +262,9 @@ impl Solver<'_> {
         };
         let request = Request {
             rich: style.rich && !typing && !placeholder,
-            size: (size * scale).max(1.0),
+            // The larger or smaller text of a `UIScale` is of a whole size again.
+            size: (size * scale + 0.001).floor().max(1.0),
+            pixels: self.pixels,
             line_height: style.line_height,
             bounds: Some(bounds),
             wrapped: style.wrapped,
@@ -194,78 +300,160 @@ impl Solver<'_> {
         object.is_some_and(|object| object.kind == Kind::Path)
     }
 
-    /// How large an object is in a parent with this much room.
-    pub fn measure(&mut self, index: usize, room: [f32; 2], scale: f32) -> [f32; 2] {
-        if let Some((for_room, for_scale, size)) = self.tree.get(index).measured {
-            if for_room == room && for_scale == scale {
-                return size;
-            }
-        }
+    /// How large an object is in what its parent offers. The answer is kept in the node
+    /// as `settled` too.
+    pub fn measure(&mut self, index: usize, offer: Offer, scale: f32) -> Measured {
         let Some(object) = self.tree.object(index) else {
-            return [0.0; 2];
+            return Measured::default();
+        };
+        let offer = offer.for_object(object, &self.tree.get(index).parts);
+        let known = self.tree.get(index).measured.iter().find(|(of, by, _)| {
+            let same = Offer {
+                reach: offer.reach,
+                ..*of
+            };
+            *by == scale && same == offer && (of.reach || !offer.reach)
+        });
+        let measured = match known {
+            Some((_, _, measured)) => *measured,
+            None => {
+                let measured = self.measure_new(index, offer, scale);
+                let kept = &mut self.tree.get_mut(index).measured;
+                if kept.len() >= KEPT {
+                    kept.remove(0);
+                }
+                kept.push((offer, scale, measured));
+                measured
+            }
+        };
+        self.tree.get_mut(index).settled = measured;
+        measured
+    }
+
+    /// An automatic side is found in two rounds, as Roblox was seen to: what is in the
+    /// object is first laid out in all the room there is if a layout places it, or else
+    /// in the object's own `Size`, and then once more in what that came to.
+    fn measure_new(&mut self, index: usize, offer: Offer, scale: f32) -> Measured {
+        let Some(object) = self.tree.object(index) else {
+            return Measured::default();
         };
         let parts = &self.tree.get(index).parts;
         let own = parts.scale;
         let inner = scale * own;
+        let aspect = parts.aspect;
+        let has_layout = parts.layout.is_some();
         let basis = match object.size_constraint {
-            1 => [room[0]; 2],
-            2 => [room[1]; 2],
-            _ => room,
+            1 => [offer.room[0]; 2],
+            2 => [offer.room[1]; 2],
+            _ => offer.room,
         };
-        let mut size = lengths(object.size, basis, scale).map(|n| (n * own).max(0.0));
-        let limits = parts.limits.map(|(least, most)| {
-            (
-                least.map(|n| n.max(0.0) * inner),
-                most.map(|n| n.max(0.0) * inner),
-            )
+        let size = lengths(object.size, basis, scale).map(|n| (n * own).max(0.0));
+        let size = [0, 1].map(|axis| offer.fixed[axis].unwrap_or(size[axis]));
+        let (least, most) = limits(parts, inner);
+        let limit = |axis: usize, n: f32| {
+            if offer.fixed[axis].is_some() {
+                n
+            } else {
+                n.min(most[axis]).max(least[axis])
+            }
+        };
+        let automatic = [0, 1].map(|axis| object.automatic[axis] && offer.fixed[axis].is_none());
+        let scrolls = object.scroll.is_some();
+        let has_words = object.text.is_some() && object.automatic != [false; 2];
+        // What the parent's own size waits for: its share of that says nothing yet, and
+        // it is as large as what is in it.
+        let loose = [0, 1].map(|axis| {
+            let share = [object.size.x.scale, object.size.y.scale][axis];
+            offer.loose[axis] && !automatic[axis] && share != 0.0 && !scrolls
         });
-        let automatic = object.automatic;
-        if automatic != [false; 2] {
-            let most = [0, 1].map(|axis| {
-                let limit = limits.map_or(f32::INFINITY, |(_, most)| most[axis]);
-                if automatic[axis] {
-                    limit
+        let open = [0, 1].map(|axis| automatic[axis] || loose[axis]);
+
+        let mut size = [0, 1].map(|axis| limit(axis, size[axis]));
+        let avail = [0, 1].map(|axis| {
+            if open[axis] {
+                (offer.avail[axis] * own).min(most[axis])
+            } else {
+                size[axis]
+            }
+        });
+        let mut room = size;
+        let mut reach = size;
+        if open != [false; 2] || (offer.reach && !scrolls) {
+            if has_words {
+                let edges = padding(&self.tree.get(index).parts, size, inner);
+                let bounds = within(avail, edges);
+                if let Some(words) = self.words(index, bounds, inner, false) {
+                    for axis in [0, 1] {
+                        let need = words.size[axis] + edges[axis] + edges[axis + 2];
+                        if automatic[axis] {
+                            size[axis] = limit(axis, size[axis].max(need));
+                        }
+                        if loose[axis] {
+                            reach[axis] = reach[axis].max(need);
+                        }
+                    }
+                }
+            }
+            let first = [0, 1].map(|axis| {
+                if open[axis] && has_layout {
+                    avail[axis]
                 } else {
-                    size[axis].min(limit)
+                    room[axis]
                 }
             });
-            let need = self.need(index, size, most, automatic, inner);
+            let mut space = Space {
+                room: first,
+                avail,
+                open,
+                loose: if has_layout { [false; 2] } else { open },
+                reach: !has_layout,
+            };
+            let need = self.need(index, space, inner);
             for axis in [0, 1] {
                 if automatic[axis] {
                     size[axis] = size[axis].max(need[axis]);
+                    room[axis] = size[axis].min(most[axis]);
+                }
+                reach[axis] = reach[axis].max(need[axis]).max(size[axis]);
+            }
+            if automatic != [false; 2] && room != first {
+                space.room = [0, 1].map(|axis| if loose[axis] { first[axis] } else { room[axis] });
+                space.loose = if has_layout { [false; 2] } else { loose };
+                let need = self.need(index, space, inner);
+                for axis in [0, 1] {
+                    if automatic[axis] {
+                        size[axis] = size[axis].max(need[axis]);
+                    }
+                    reach[axis] = reach[axis].max(need[axis]).max(size[axis]);
                 }
             }
         }
-        if let Some((least, most)) = limits {
-            for axis in [0, 1] {
-                size[axis] = size[axis].min(most[axis]).max(least[axis]);
+        if automatic != [true; 2] && offer.fixed == [None; 2] {
+            let fitted = with_aspect(aspect, size, offer.room);
+            if fitted != size {
+                size = fitted;
+                room = fitted;
+                reach = [0, 1].map(|axis| reach[axis].max(size[axis]));
             }
         }
-        size = with_aspect(self.tree.get(index).parts.aspect, size, room);
-        self.tree.get_mut(index).measured = Some((room, scale, size));
-        size
+        Measured {
+            size,
+            reach,
+            room,
+            avail,
+        }
     }
 
-    /// The room what is in an object needs, for `AutomaticSize`.
-    fn need(
-        &mut self,
-        index: usize,
-        size: [f32; 2],
-        most: [f32; 2],
-        open: [bool; 2],
-        scale: f32,
-    ) -> [f32; 2] {
-        let edges = padding(&self.tree.get(index).parts, size, scale);
-        let sides = [edges[0] + edges[2], edges[1] + edges[3]];
-        let mut need = [0.0_f32; 2];
-        let room = [0, 1].map(|axis| (most[axis] - sides[axis]).max(0.0));
-        if let Some(words) = self.words(index, room, scale, false) {
-            // A line that just fits must still fit once the box is as wide as it.
-            need = words.size.map(f32::ceil);
-        }
-        let inside = within(size, edges);
-        let arranged = self.arrange(index, inside, open, scale);
-        [0, 1].map(|axis| need[axis].max(arranged.extent[axis]) + sides[axis])
+    /// The size an object needs for what is in it, laid out in a box of `space`.
+    fn need(&mut self, index: usize, space: Space, scale: f32) -> [f32; 2] {
+        let edges = padding(&self.tree.get(index).parts, space.room, scale);
+        let inside = Space {
+            room: within(space.room, edges),
+            avail: within(space.avail, edges),
+            ..space
+        };
+        let arranged = self.arrange(index, inside, scale);
+        [0, 1].map(|axis| arranged.extent[axis] + edges[axis] + edges[axis + 2])
     }
 
     /// Puts an object, and what is in it, where its parent says.
@@ -289,9 +477,12 @@ impl Solver<'_> {
         let mut inner_clip = inputs.clip;
         // A turned frame clips nothing, as Roblox documents.
         let clips = object.clips && rotation % 360.0 == 0.0;
-        let edges = padding(&node.parts, size, scale);
+        let edges = padding(&node.parts, inputs.room, scale);
         let mut origin = [position[0] + edges[0], position[1] + edges[1]];
-        let mut room = within(size, edges);
+        let mut space = Space {
+            avail: within(inputs.avail, edges),
+            ..Space::closed(within(inputs.room, edges))
+        };
         let mut canvas = Canvas::default();
         if object.scroll.is_some() {
             canvas = self.canvas(index, size, scale);
@@ -311,7 +502,7 @@ impl Solver<'_> {
                 left + edges[0] - canvas.position[0] - canvas.stretch[0],
                 position[1] + edges[1] - canvas.position[1] - canvas.stretch[1],
             ];
-            room = within(whole, edges);
+            space = Space::closed(within(whole, edges));
         } else if clips {
             let own = [
                 position[0],
@@ -337,12 +528,18 @@ impl Solver<'_> {
         node.place = place;
         node.canvas = canvas;
         self.placed.push(index);
-        self.fill(index, origin, room, place);
+        self.fill(index, origin, space, place);
     }
 
     /// Places everything in a node, whose room starts at `origin`.
-    pub fn fill(&mut self, index: usize, origin: [f32; 2], room: [f32; 2], place: Placed) {
-        let arranged = self.arrange(index, room, [false; 2], place.scale);
+    pub fn fill(&mut self, index: usize, origin: [f32; 2], space: Space, place: Placed) {
+        let arranged = self.arrange(index, space, place.scale);
+        if let Some((id, _)) = &self.tree.get(index).parts.layout {
+            self.pages.contents.insert(*id, arranged.extent);
+            if let Some(grid) = arranged.grid {
+                self.pages.cells.insert(*id, grid);
+            }
+        }
         let mut rows = Vec::new();
         for (row, cells) in arranged.cells {
             rows.push(row);
@@ -359,9 +556,20 @@ impl Solver<'_> {
                 node.cells = None;
                 node.stale = true;
             }
+            // A side its parent made another than it asked for is as any of a known size.
+            let settled = node.settled;
+            let or_size = |axis: usize, of: [f32; 2]| {
+                if settled.size[axis] == size[axis] {
+                    of[axis]
+                } else {
+                    size[axis]
+                }
+            };
             let inputs = Inputs {
                 position: [origin[0] + offset[0], origin[1] + offset[1]],
                 size,
+                room: [0, 1].map(|axis| or_size(axis, settled.room)),
+                avail: [0, 1].map(|axis| or_size(axis, settled.avail)),
                 pivot: place.centre(),
                 rotation: place.rotation,
                 scale: place.scale,
@@ -391,7 +599,12 @@ impl Solver<'_> {
             if style.automatic != [false; 2] {
                 let edges = padding(&self.tree.get(index).parts, window, scale);
                 let room = within([0, 1].map(|axis| canvas[axis].max(window[axis])), edges);
-                let arranged = self.arrange(index, room, style.automatic, scale);
+                let space = Space {
+                    open: style.automatic,
+                    reach: true,
+                    ..Space::closed(room)
+                };
+                let arranged = self.arrange(index, space, scale);
                 for axis in [0, 1] {
                     if style.automatic[axis] {
                         let need = arranged.extent[axis] + edges[axis] + edges[axis + 2];
@@ -425,19 +638,30 @@ impl Solver<'_> {
         lies
     }
 
-    /// The box an object with no layout to place it has in its parent's room.
-    pub fn own_box(&mut self, index: usize, room: [f32; 2], scale: f32) -> ([f32; 2], [f32; 2]) {
-        let size = self.measure(index, room, scale);
+    /// The corner of the box an object with no layout to place it has in its parent's
+    /// room, and what it measures.
+    pub fn own_box(&mut self, index: usize, space: Space, scale: f32) -> ([f32; 2], Measured) {
         let Some(Object {
             position, anchor, ..
         }) = self.tree.object(index)
         else {
-            return ([0.0; 2], size);
+            return ([0.0; 2], Measured::default());
         };
-        let at = lengths(*position, room, scale);
-        (
-            [at[0] - anchor[0] * size[0], at[1] - anchor[1] * size[1]],
-            size,
-        )
+        let (position, anchor) = (*position, *anchor);
+        // What it may take grows from its anchor: to the far side, to the near one, or
+        // so much of each.
+        let at = lengths(position, space.avail, scale);
+        let avail = [0, 1].map(|axis| {
+            let after = space.avail[axis] - at[axis];
+            (after + (at[axis] - after) * anchor[axis]).max(0.0)
+        });
+        let offer = Offer {
+            avail,
+            ..space.offer()
+        };
+        let measured = self.measure(index, offer, scale);
+        let at = lengths(position, space.room, scale);
+        let corner = [0, 1].map(|axis| at[axis] - anchor[axis] * measured.size[axis]);
+        (corner, measured)
     }
 }

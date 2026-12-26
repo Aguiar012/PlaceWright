@@ -17,7 +17,8 @@ const KEPT: usize = 4096;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Measures {
     pub ascent: f32,
-    /// Below the baseline, as a positive number.
+    /// Below the baseline, as a positive number, with the gap the font asks for between
+    /// lines.
     pub descent: f32,
     /// The top of the line drawn under text, and its thickness.
     pub underline: (f32, f32),
@@ -89,7 +90,7 @@ impl Cut {
         let style = font.style_metrics().scaled_f32(1.0);
         let guess = Measures::ESTIMATE;
         let (ascent, descent) = line
-            .map(|line| (line.ascender, -line.descender))
+            .map(|line| (line.ascender, line.line_gap.max(0.0) - line.descender))
             .filter(|(ascent, descent)| ascent + descent > 0.1)
             .unwrap_or((guess.ascent, guess.descent));
         let measures = Measures {

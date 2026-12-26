@@ -228,6 +228,7 @@ fn automatic_height_follows_wrapped_words() {
             ("AutomaticSize", down),
             ("TextWrapped", Value::Bool(true)),
             ("TextSize", Value::Number(20.0)),
+            ("Font", Value::enum_item("Font", 1)),
             ("Text", Value::string("short")),
         ],
     );
