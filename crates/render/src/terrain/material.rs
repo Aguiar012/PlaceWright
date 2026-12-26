@@ -299,7 +299,10 @@ pub(crate) fn material_floats(
         let faces = material.map_or([None; 3], TerrainMaterial::faces);
         // A variant's image shows as it is under white, not under its base's default.
         let is_own = |at: usize| faces[at].is_some_and(|i| i.tiling != TerrainTiling::Varied);
-        let own_faces = (0..3).filter(|at| is_own(*at)).map(|at| 1 << at).sum::<u8>();
+        let own_faces = (0..3)
+            .filter(|at| is_own(*at))
+            .map(|at| 1 << at)
+            .sum::<u8>();
         arrays[0].extend([
             own[0] / default[0].max(1e-4),
             own[1] / default[1].max(1e-4),
@@ -419,7 +422,10 @@ mod tests {
         assert_eq!(vector(3, 21), [10.0, 4.0, 10.0, 2.0]);
         // Which faces have a variant's image, that white shows as it is.
         assert_eq!((vector(0, 0)[3], vector(0, 21)[3]), (0.0, 0.0));
-        assert_eq!((vector(0, 23)[3], vector(1, 23)), (7.0, [1.0, 1.0, 1.0, 0.0]));
+        assert_eq!(
+            (vector(0, 23)[3], vector(1, 23)),
+            (7.0, [1.0, 1.0, 1.0, 0.0])
+        );
         // No image: its own colour, and no layers.
         assert_eq!(vector(1, 22), [1.0, 0.0, 1.0, 0.0]);
         assert_eq!(&vector(2, 22)[..3], &[-1.0; 3]);
