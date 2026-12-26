@@ -91,9 +91,10 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
     }
     teleports(ui, wizard);
     if style::primary_button(ui, "Add place files...", true).clicked() {
-        for path in dialogs.pick_places() {
+        let paths = dialogs.pick_places();
+        if !paths.is_empty() {
             // A refusal is shown by the notice it sets.
-            let _ = wizard.add_place(&path);
+            let _ = wizard.start_adding(&paths);
         }
     }
 }

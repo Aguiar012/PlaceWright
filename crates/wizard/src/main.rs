@@ -107,7 +107,7 @@ fn main() -> eframe::Result {
     wizard.set_services(Services::of_user());
     if let Some(path) = std::env::args_os().nth(1) {
         // A refusal is shown in the window by the notice it sets.
-        let _ = wizard.open(&PathBuf::from(path));
+        let _ = wizard.start_open(&PathBuf::from(path));
     }
     let mut viewport = egui::ViewportBuilder::default();
     if let Some(icon) = icon() {

@@ -33,6 +33,11 @@ const MOST_STEPS: usize = 20_000;
 /// is one.
 const NEAR_STEPS: usize = 200;
 
+/// A near answer that had at least this many steps left to it is kept for the near
+/// questions after it, though it was cut short: very many of them come to the same few
+/// values, and following each again is most of the time a large place takes.
+const NEAR_KEPT: usize = NEAR_STEPS / 2;
+
 /// How many steps are followed one inside another: more would run out of stack.
 const DEEPEST: usize = 60;
 
@@ -113,6 +118,8 @@ pub struct Follower<'t> {
     /// Each attribute, by its name.
     pub attributes: BTreeMap<String, Vec<(InstanceId, Value)>>,
     known: HashMap<At, Rc<Seen>>,
+    /// What a near question found of an expression, cut short by its few steps alone.
+    known_near: HashMap<At, Rc<Seen>>,
     known_fields: HashMap<At, Rc<Fields>>,
     known_sites: HashMap<(usize, FnId), Rc<Sites>>,
     doing: HashSet<(At, usize)>,
@@ -124,6 +131,9 @@ pub struct Follower<'t> {
     /// How many times something was left out because it was being worked out already or
     /// went on too long: what is found meanwhile is not kept as the whole answer.
     cuts: usize,
+    /// How many of those were for being worked out already or too deep: what is found
+    /// meanwhile hangs on where the question started, and is not kept at all.
+    turns: usize,
 }
 
 impl<'t> Follower<'t> {
@@ -194,6 +204,7 @@ impl<'t> Follower<'t> {
             named: OnceCell::new(),
             attributes,
             known: HashMap::new(),
+            known_near: HashMap::new(),
             known_fields: HashMap::new(),
             known_sites: HashMap::new(),
             doing: HashSet::new(),
@@ -202,6 +213,7 @@ impl<'t> Follower<'t> {
             steps: 0,
             most_steps: MOST_STEPS,
             cuts: 0,
+            turns: 0,
         }
     }
 
@@ -241,14 +253,26 @@ impl<'t> Follower<'t> {
     }
 
     fn eval(&mut self, at: At, env: &Env) -> Rc<Seen> {
+        let near = env.is_none() && self.most_steps == NEAR_STEPS;
         if env.is_none() {
             if let Some(known) = self.known.get(&at) {
                 return known.clone();
             }
         }
+        if near {
+            if let Some(known) = self.known_near.get(&at) {
+                return known.clone();
+            }
+        }
+        let left = self.most_steps.saturating_sub(self.steps);
         self.steps += 1;
-        if self.steps > self.most_steps || self.depth >= DEEPEST {
+        if self.steps > self.most_steps {
             self.cuts += 1;
+            return Rc::new(Seen::why(Why::TooLong));
+        }
+        if self.depth >= DEEPEST {
+            self.cuts += 1;
+            self.turns += 1;
             return Rc::new(Seen::why(Why::TooLong));
         }
         let doing = (
@@ -257,15 +281,18 @@ impl<'t> Follower<'t> {
         );
         if !self.doing.insert(doing) {
             self.cuts += 1;
+            self.turns += 1;
             return Rc::default();
         }
-        let cuts = self.cuts;
+        let (cuts, turns) = (self.cuts, self.turns);
         self.depth += 1;
         let seen = Rc::new(self.eval_node(at, env));
         self.depth -= 1;
         self.doing.remove(&doing);
         if env.is_none() && self.cuts == cuts {
             self.known.insert(at, seen.clone());
+        } else if near && self.turns == turns && left >= NEAR_KEPT {
+            self.known_near.insert(at, seen.clone());
         }
         seen
     }

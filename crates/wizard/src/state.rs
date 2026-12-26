@@ -17,10 +17,11 @@ use placewright_packager::project::{
     self, GameOptions, Hosting, PlaceEntry, Project, Saves, AGENTS_NEED_COORDINATOR,
     CLIENT_NEEDS_COORDINATOR, FILE_NAME, MOST_PLAYERS,
 };
-use placewright_packager::{icon, ids, inspect, PlaceReport, Resolution};
+use placewright_packager::{icon, ids, PlaceReport, Resolution};
 
 use crate::assets::{Assets, Services, Typed};
 use crate::build::{Report, Running};
+use crate::scan::{Progress, Read, Scanning};
 
 pub use place_ids::PlaceId;
 use place_ids::PlaceIds;
@@ -119,6 +120,16 @@ pub enum Notice {
     Refused(String),
 }
 
+/// Places being read, and what is done with them once they are.
+struct Reading {
+    /// Reads the places of the project being opened, then those being added.
+    scanning: Scanning,
+    /// The project file being opened and what it says, if one is.
+    opening: Option<(PathBuf, Project)>,
+    /// The place files being added.
+    adding: Vec<PathBuf>,
+}
+
 /// The wizard: a project in memory and the step shown.
 pub struct Wizard {
     project: Project,
@@ -129,6 +140,8 @@ pub struct Wizard {
     /// The packager's report of each place, in the project's order.
     reports: Vec<PlaceReport>,
     ids: PlaceIds,
+    /// The places being read now, if any are.
+    reading: Option<Reading>,
     assets: Assets,
     step: Step,
     changed: bool,
@@ -164,6 +177,7 @@ impl Wizard {
             summaries: Vec::new(),
             reports: Vec::new(),
             ids: PlaceIds::default(),
+            reading: None,
             assets: Assets::default(),
             step: Step::Start,
             changed: false,
@@ -229,24 +243,148 @@ impl Wizard {
     }
 
     /// Opens a project file, made by hand or by the wizard, with the packager's own
-    /// reading and checks, and what it finds in each place.
+    /// reading and checks, and what it finds in each place. It waits for the places to
+    /// be read: a window calls [`Wizard::start_open`] instead.
     pub fn open(&mut self, path: &Path) -> Result<(), String> {
-        let path = &absolute(path);
-        let project = match project::read_unfinished(path) {
-            Ok(project) => project,
-            Err(error) => return self.refuse(error.to_string()),
+        self.start_open(path)?;
+        self.wait_for_places()
+    }
+
+    /// Starts opening a project file: its places are read on a thread of their own, and
+    /// [`Wizard::poll_places`] opens it once they are.
+    pub fn start_open(&mut self, path: &Path) -> Result<(), String> {
+        self.start_reading(Some(path), Vec::new())
+    }
+
+    /// Adds a place file to the game, if the packager reads it as a place. The
+    /// first place is the start place, and names the game if it has no name yet. It
+    /// waits for the place to be read: a window calls [`Wizard::start_adding`] instead.
+    pub fn add_place(&mut self, path: &Path) -> Result<(), String> {
+        self.start_adding(&[path.to_owned()])?;
+        self.wait_for_places()
+    }
+
+    /// Starts adding place files: they are read on a thread of their own, and
+    /// [`Wizard::poll_places`] adds them once they are.
+    pub fn start_adding(&mut self, paths: &[PathBuf]) -> Result<(), String> {
+        self.start_reading(None, paths.to_vec())
+    }
+
+    fn is_place_already(&self, path: &Path) -> bool {
+        let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => a == b,
         };
-        let mut summaries = Vec::new();
-        let mut reports = Vec::new();
-        for place in &project.places {
-            match inspect(&project.place_path(place)) {
-                Ok((_, report)) => {
-                    summaries.push(PlaceSummary::of(&report));
-                    reports.push(report);
+        let places = self.project.places.iter();
+        places
+            .map(|place| self.project.place_path(place))
+            .any(|place| same(&place, path))
+    }
+
+    /// Starts reading the places of a project file to open, if one is given, and then
+    /// those to add.
+    fn start_reading(&mut self, open: Option<&Path>, adding: Vec<PathBuf>) -> Result<(), String> {
+        if self.reading.is_some() {
+            return self.refuse("wait for the places being read".to_owned());
+        }
+        let mut files = Vec::new();
+        let opening = match open {
+            Some(path) => {
+                let path = absolute(path);
+                let project = match project::read_unfinished(&path) {
+                    Ok(project) => project,
+                    Err(error) => return self.refuse(error.to_string()),
+                };
+                let places = project.places.iter();
+                files.extend(places.map(|place| project.place_path(place)));
+                Some((path, project))
+            }
+            None => {
+                if let Some(path) = adding.iter().find(|path| self.is_place_already(path)) {
+                    return self.refuse(format!(
+                        "{} is already one of the game's places",
+                        path.display()
+                    ));
                 }
+                None
+            }
+        };
+        files.extend(adding.iter().cloned());
+        self.notice = None;
+        self.reading = Some(Reading {
+            scanning: Scanning::start(files),
+            opening,
+            adding,
+        });
+        Ok(())
+    }
+
+    /// How far the places being read are, if any are.
+    pub fn reading_places(&self) -> Option<Progress> {
+        self.reading
+            .as_ref()
+            .map(|reading| reading.scanning.progress())
+    }
+
+    /// Takes what the thread reading places has said, and opens the project or adds the
+    /// places once they are read; called each frame. Whether places are still being
+    /// read.
+    pub fn poll_places(&mut self) -> bool {
+        let Some(reading) = &mut self.reading else {
+            return false;
+        };
+        let Some(reads) = reading.scanning.poll() else {
+            return true;
+        };
+        // What is refused is shown by the notice it sets.
+        let _ = self.places_read(reads);
+        false
+    }
+
+    /// Waits for the places being read, and does what [`Wizard::poll_places`] does at
+    /// the end.
+    fn wait_for_places(&mut self) -> Result<(), String> {
+        let Some(reading) = &mut self.reading else {
+            return Ok(());
+        };
+        let reads = loop {
+            if let Some(reads) = reading.scanning.poll() {
+                break reads;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        self.places_read(reads)
+    }
+
+    fn places_read(&mut self, reads: Vec<Read>) -> Result<(), String> {
+        let Some(Reading {
+            opening, adding, ..
+        }) = self.reading.take()
+        else {
+            return Ok(());
+        };
+        let mut reads = reads.into_iter();
+        let mut result = Ok(());
+        if let Some((path, project)) = opening {
+            let places = project.places.len();
+            match reads.by_ref().take(places).collect() {
+                Ok(reports) => result = self.opened(&path, project, reports),
                 Err(message) => return self.refuse(message),
             }
         }
+        for (path, read) in adding.iter().zip(reads) {
+            result = self.added(path, read);
+        }
+        result
+    }
+
+    /// Takes a project file and the reports of its places as the project.
+    fn opened(
+        &mut self,
+        path: &Path,
+        project: Project,
+        reports: Vec<PlaceReport>,
+    ) -> Result<(), String> {
         let notes: Vec<String> = project
             .notes
             .iter()
@@ -258,7 +396,7 @@ impl Wizard {
             .map(|why| capitalise(&why));
         self.project = project;
         self.saved = Some(path.to_owned());
-        self.summaries = summaries;
+        self.summaries = reports.iter().map(PlaceSummary::of).collect();
         self.reports = reports;
         // An id the file lacks and the scripts tell is a change to save.
         self.changed = self.take_ids_given();
@@ -278,26 +416,16 @@ impl Wizard {
         self.look_at_assets()
     }
 
-    /// Adds a place file to the game, if the packager reads it as a place. The
-    /// first place is the start place, and names the game if it has no name yet.
-    pub fn add_place(&mut self, path: &Path) -> Result<(), String> {
-        let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
-            (Ok(a), Ok(b)) => a == b,
-            _ => a == b,
-        };
-        if self
-            .project
-            .places
-            .iter()
-            .any(|place| same(&self.project.place_path(place), path))
-        {
+    /// Takes a place file that was read as one of the game's places.
+    fn added(&mut self, path: &Path, read: Read) -> Result<(), String> {
+        if self.is_place_already(path) {
             return self.refuse(format!(
                 "{} is already one of the game's places",
                 path.display()
             ));
         }
-        let report = match inspect(path) {
-            Ok((_, report)) => report,
+        let report = match read {
+            Ok(report) => report,
             Err(message) => return self.refuse(message),
         };
         let first = self.project.places.is_empty();
@@ -978,25 +1106,36 @@ impl Wizard {
     }
 
     /// Files dropped on the window: a project file is opened, and anything else is
-    /// added as a place; on the Assets step, a file named for an asset's id is attached
-    /// to it.
+    /// added as a place, both once the places are read; on the Assets step, a file
+    /// named for an asset's id is attached to it.
     pub fn dropped(&mut self, paths: &[PathBuf]) {
+        let mut project = None;
+        let mut places = Vec::new();
         for path in paths {
             let is_project = path
                 .extension()
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("toml"));
             let id = id_of_file(path).filter(|_| self.step == Step::Assets);
-            // Each one sets the notice, which is how a refusal is shown.
-            let _ = if is_project {
-                self.open(path)
+            if is_project {
+                project = Some(path);
             } else if let Some(id) = id {
-                self.attach_asset(id, path)
+                // It sets the notice, which is how a refusal is shown.
+                let _ = self.attach_asset(id, path);
             } else {
-                if self.step == Step::Start {
-                    self.step = Step::Places;
-                }
-                self.add_place(path)
-            };
+                places.push(path.clone());
+            }
+        }
+        if project.is_none() && places.is_empty() {
+            return;
+        }
+        // It sets the notice too.
+        if self
+            .start_reading(project.map(PathBuf::as_path), places)
+            .is_ok()
+            && project.is_none()
+            && self.step == Step::Start
+        {
+            self.step = Step::Places;
         }
     }
 

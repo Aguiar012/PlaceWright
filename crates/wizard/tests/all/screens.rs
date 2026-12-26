@@ -87,6 +87,23 @@ fn harness(state: State, theme: eframe::egui::Theme) -> Harness<'static, State> 
 
 /// Draws the window as it is now to `target/tmp/wizard-steps/<name>.png`. A machine
 /// with no graphics adapter draws nothing, and says so.
+/// Draws until the places being read are read, which is on a thread of its own, and
+/// checks that the window says so meanwhile.
+fn read_places(harness: &mut Harness<'_, State>) {
+    harness.run();
+    let started = std::time::Instant::now();
+    while harness.state().0.reading_places().is_some() {
+        assert!(harness.query_by_label("Reading the places").is_some());
+        assert!(
+            started.elapsed().as_secs() < 300,
+            "the places were not read"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        harness.run();
+    }
+    harness.run();
+}
+
 fn picture(harness: &mut Harness<'_, State>, name: &str) {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wizard-steps");
     std::fs::create_dir_all(&folder).unwrap();
@@ -189,7 +206,7 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
     picture(&mut harness, "2-places-empty");
 
     button(&harness, "Add place files...").click();
-    harness.run();
+    read_places(&mut harness);
     assert_eq!(harness.state().0.project().places.len(), 1);
 
     // A second place, dropped on the window, then made the start place and back.
@@ -197,7 +214,7 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
         .input_mut()
         .dropped_files
         .push(Arc::new(Dropped(arena.clone())));
-    harness.run();
+    read_places(&mut harness);
     assert_eq!(harness.state().0.project().places.len(), 2);
     // What is said of the place added may stand over it, as the path is long.
     let second = harness.get_all_by_label("Start place").nth(1).unwrap();
@@ -224,7 +241,7 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
         .input_mut()
         .dropped_files
         .push(Arc::new(Dropped(junk.clone())));
-    harness.run();
+    read_places(&mut harness);
     let expected = placewright_packager::inspect(&junk).unwrap_err();
     assert_eq!(
         harness.state().0.notice,

@@ -139,10 +139,49 @@ impl PlaceReport {
     }
 }
 
+/// What reading a place is doing, in the order it does it. A large place takes long
+/// enough to read that whoever waits is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Reading the file from disk.
+    File,
+    /// Making the tree of instances from it.
+    Tree,
+    /// Reading the scripts for the assets and the places they name.
+    Scripts,
+    /// Listing the assets the properties and the scripts name.
+    Assets,
+}
+
+impl Stage {
+    /// Every stage, in order.
+    pub const ALL: [Stage; 4] = [Stage::File, Stage::Tree, Stage::Scripts, Stage::Assets];
+
+    /// What is being done, to follow the name of the file: `Reading the scripts of`.
+    pub fn words(self) -> &'static str {
+        match self {
+            Stage::File => "Opening",
+            Stage::Tree => "Reading the instances of",
+            Stage::Scripts => "Reading the scripts of",
+            Stage::Assets => "Listing the assets of",
+        }
+    }
+}
+
 /// Reads a place file into a tree and says what it holds.
 pub fn inspect(path: &Path) -> Result<(DataModel, PlaceReport), String> {
+    inspect_with(path, &mut |_| {})
+}
+
+/// [`inspect`], saying each stage as it starts.
+pub fn inspect_with(
+    path: &Path,
+    said: &mut dyn FnMut(Stage),
+) -> Result<(DataModel, PlaceReport), String> {
+    said(Stage::File);
     let bytes = std::fs::read(path)
         .map_err(|error| format!("cannot read the place file {}: {error}", path.display()))?;
+    said(Stage::Tree);
     let classes = Rc::new(placewright_classdata::class_db());
     let (model, loaded) =
         placewright_place::load_with_report(&bytes, &classes).map_err(|error| {
@@ -152,7 +191,7 @@ pub fn inspect(path: &Path) -> Result<(DataModel, PlaceReport), String> {
                 path.display()
             )
         })?;
-    let report = describe(path, loaded.format, &model, &loaded.skipped);
+    let report = describe(path, loaded.format, &model, &loaded.skipped, said);
     Ok((model, report))
 }
 
@@ -161,6 +200,7 @@ fn describe(
     format: Format,
     model: &DataModel,
     skipped: &[placewright_place::Skipped],
+    said: &mut dyn FnMut(Stage),
 ) -> PlaceReport {
     let root = model.root();
     let all = model.descendants(root).unwrap_or_default();
@@ -191,7 +231,9 @@ fn describe(
         .filter(|&&id| scripts::is_script(model, id))
         .map(|&id| (model.full_name(id).unwrap_or_default(), class_of(id)))
         .collect();
+    said(Stage::Scripts);
     let (scan, place_ids) = scripts::scan(model);
+    said(Stage::Assets);
     let (uses, made, refused) =
         find_uses(model, scan, &|id| model.full_name(id).unwrap_or_default());
     PlaceReport {

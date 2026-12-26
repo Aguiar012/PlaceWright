@@ -1,0 +1,108 @@
+//! Reading place files, off the window's thread: a large place takes seconds to read,
+//! most of them in its scripts, and the window goes on drawing and says how far it is.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::thread::JoinHandle;
+
+use placewright_packager::report::{inspect_with, Stage};
+use placewright_packager::PlaceReport;
+
+/// What reading one place came to: its report, or why it cannot be read.
+pub type Read = Result<PlaceReport, String>;
+
+/// What the thread sends.
+enum Message {
+    /// The file now being read, by its place in the list, and the stage it is at.
+    At(usize, Stage),
+    Done(Vec<Read>),
+}
+
+/// How far the reading is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Progress {
+    /// The name of the file being read.
+    pub file: String,
+    /// What is being done to it.
+    pub stage: Stage,
+    /// The steps done and all there are: a step is one stage of one file.
+    pub steps: (usize, usize),
+    /// Which file it is, counted from one, and how many there are.
+    pub files: (usize, usize),
+}
+
+/// Place files being read on a thread of their own.
+pub struct Scanning {
+    files: Vec<PathBuf>,
+    at: (usize, Stage),
+    messages: Receiver<Message>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Scanning {
+    /// Starts reading the files, in order, on a new thread.
+    pub fn start(files: Vec<PathBuf>) -> Scanning {
+        let (send, messages) = channel();
+        let paths = files.clone();
+        let thread = std::thread::Builder::new()
+            .name("places".to_owned())
+            .spawn(move || {
+                let mut reads = Vec::new();
+                for (n, path) in paths.iter().enumerate() {
+                    let read = inspect_with(path, &mut |stage| {
+                        let _ = send.send(Message::At(n, stage));
+                    });
+                    // The tree is not kept: only the report leaves the thread.
+                    reads.push(read.map(|(_, report)| report));
+                }
+                let _ = send.send(Message::Done(reads));
+            })
+            .expect("a thread can be started");
+        Scanning {
+            files,
+            at: (0, Stage::File),
+            messages,
+            thread: Some(thread),
+        }
+    }
+
+    pub fn progress(&self) -> Progress {
+        let (n, stage) = self.at;
+        let stages = Stage::ALL.len();
+        let done = Stage::ALL.iter().position(|&s| s == stage).unwrap_or(0);
+        let name = self.files.get(n).and_then(|file| file.file_name());
+        Progress {
+            file: name.unwrap_or_default().to_string_lossy().into_owned(),
+            stage,
+            steps: (n * stages + done, self.files.len() * stages),
+            files: (n + 1, self.files.len()),
+        }
+    }
+
+    /// Takes what the thread has said. What each file came to, in order, once all are
+    /// read.
+    pub fn poll(&mut self) -> Option<Vec<Read>> {
+        loop {
+            match self.messages.try_recv() {
+                Ok(Message::At(n, stage)) => self.at = (n, stage),
+                Ok(Message::Done(reads)) => {
+                    self.join();
+                    return Some(reads);
+                }
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => {
+                    // The thread ended with no result: it panicked.
+                    self.join();
+                    let stopped = |_: &PathBuf| Err("reading the place stopped".to_owned());
+                    return Some(self.files.iter().map(stopped).collect());
+                }
+            }
+        }
+    }
+
+    fn join(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}

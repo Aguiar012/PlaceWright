@@ -9,6 +9,7 @@
 pub mod assets;
 pub mod build;
 pub mod keys;
+pub mod scan;
 pub mod screens;
 pub mod state;
 pub mod style;

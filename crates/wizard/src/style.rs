@@ -51,6 +51,15 @@ pub fn muted(ui: &mut Ui, text: &str) -> Response {
     ui.muted_label(text)
 }
 
+/// A bar that fills as work is done, with what it says beside it: text drawn on the bar
+/// is cut off where the filled part ends.
+pub fn progress(ui: &mut Ui, done: usize, of: usize, text: &str) {
+    ui.horizontal(|ui| {
+        ui.add(egui::ProgressBar::new(done as f32 / of.max(1) as f32).desired_width(280.0));
+        ui.label(text);
+    });
+}
+
 /// Text that says something went wrong.
 pub fn error_text(ui: &mut Ui, text: &str) -> Response {
     let colour = Palette::of(ui.ctx()).danger;

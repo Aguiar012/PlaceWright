@@ -14,6 +14,7 @@ use placewright_packager::outputs::Runtimes;
 use placewright_packager::project::{Hosting, Saves};
 
 use crate::assets::Fetch;
+use crate::scan::Progress;
 use crate::state::{plural, Notice, Standalone, Step, Wizard};
 use crate::style;
 
@@ -51,11 +52,15 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         wizard.dropped(&dropped);
     }
     let fetching = wizard.poll_assets();
-    if wizard.poll_build() || fetching {
+    let reading = wizard.poll_places();
+    if wizard.poll_build() || fetching || reading {
         ui.ctx().request_repaint_after(Duration::from_millis(50));
     }
 
     egui::Panel::top("steps").exact_size(56.0).show(ui, |ui| {
+        if reading {
+            ui.disable();
+        }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             style::app_title(ui, "PlaceWright");
@@ -80,6 +85,9 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     egui::Panel::bottom("actions")
         .resizable(false)
         .show(ui, |ui| {
+            if reading {
+                ui.disable();
+            }
             ui.add_space(8.0);
             match &wizard.notice {
                 Some(Notice::Done(text)) => {
@@ -118,6 +126,10 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         });
 
     egui::CentralPanel::default().show(ui, |ui| {
+        if let Some(progress) = wizard.reading_places() {
+            reading_places(ui, &progress);
+            return;
+        }
         egui::ScrollArea::vertical().show(ui, |ui| match wizard.step() {
             Step::Start => start(ui, wizard, dialogs),
             Step::Places => places::show(ui, wizard, dialogs),
@@ -126,6 +138,25 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
             Step::Game => game(ui, wizard, dialogs),
             Step::Build => build(ui, wizard, dialogs),
         });
+    });
+}
+
+/// What is shown in place of the step while places are read: which file, what is being
+/// done to it, and how far that is.
+fn reading_places(ui: &mut Ui, progress: &Progress) {
+    style::page_title(ui, "Reading the places");
+    style::muted(
+        ui,
+        "Each place's scripts are read for the assets and the places they name. A large \
+         place takes a while.",
+    );
+    style::space_section(ui);
+    style::card(ui, |ui| {
+        style::card_title(ui, &format!("{} {}", progress.stage.words(), progress.file));
+        style::space_group(ui);
+        let (done, of) = progress.steps;
+        let (file, files) = progress.files;
+        style::progress(ui, done, of, &format!("Place {file} of {files}"));
     });
 }
 
@@ -167,7 +198,7 @@ fn start(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         if style::secondary_button(ui, "Open...", true).clicked() {
             if let Some(path) = dialogs.pick_project() {
                 // A refusal is shown by the notice it sets.
-                let _ = wizard.open(&path);
+                let _ = wizard.start_open(&path);
             }
         }
     });
@@ -264,11 +295,7 @@ fn download(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
                 if style::secondary_button(ui, "Stop", true).clicked() {
                     wizard.stop_downloading();
                 }
-                ui.add(
-                    egui::ProgressBar::new(done as f32 / of.max(1) as f32)
-                        .text(format!("{done} of {of}"))
-                        .desired_width(360.0),
-                );
+                style::progress(ui, done, of, &format!("{done} of {of}"));
             });
         } else if all == 0 && wizard.assets().counts().all > 0 {
             style::done_text(ui, "Every asset has a file.");
