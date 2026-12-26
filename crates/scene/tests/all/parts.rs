@@ -300,6 +300,13 @@ fn a_part_of_a_mesh_a_script_edits_keeps_the_scale_it_was_made_at() {
     assert_eq!(edited(&name).unwrap().live, &*live);
     assert_eq!(block.size, [2.0, 1.0, 4.0]);
     assert_eq!(block.transform.position, [-2.0, 0.0, 0.0]);
+
+    // One whose name says the mesh lies off its middle is drawn from the mesh's origin.
+    let name = placewright_core::made::off_centre(&name, [0.5, 0.0, 0.0]);
+    tree.content(part, "MeshContent", &name);
+    let block = &tree.blocks()[0];
+    assert_eq!(block.size, [2.0, 1.0, 4.0]);
+    assert_eq!(block.transform.position, [0.0; 3]);
 }
 
 #[test]
