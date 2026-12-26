@@ -43,7 +43,11 @@ zstd.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Runs scripts as the processor's own code, which a browser has no way to.
-mlua = { workspace = true, features = ["luau-jit"] }
+mlua-sys.workspace = true
+
+[build-dependencies]
+# Compiles `native/codegen.cpp`.
+cc.workspace = true
 
 [lints]
 workspace = true

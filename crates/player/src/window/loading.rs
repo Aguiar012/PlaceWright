@@ -54,6 +54,8 @@ impl App {
                 if let Some(pulse) = client.runtime.pulse() {
                     placewright_native::work::pulse("client scripts", move || pulse.beat());
                 }
+                let maker = placewright_native::work::runner("script code");
+                client.runtime.make_code_with(maker);
                 client.set_options(&setup.options);
                 client.set_locale(locale);
                 client.set_look(saves::look(&setup.save));

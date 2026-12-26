@@ -20,8 +20,8 @@ pub const DEFAULT_SCRIPT_TIMEOUT: f64 = 10.0;
 /// What a thread that ran past the limit is stopped with.
 pub(super) const TIMEOUT_MESSAGE: &str = "Script timeout: exhausted allowed execution time";
 
-/// How many interrupts pass between two at which the host's clock is read and the function
-/// that is running is counted, where the host does not pace them.
+/// How many interrupts pass between two at which the host's clock is read, where the host
+/// does not pace them.
 const LOOK_INTERVAL: u32 = 64;
 
 /// Holds one level of native nesting; see [`Shared::enter`].
@@ -88,9 +88,8 @@ impl Watchdog {
         self.expired.set(false);
     }
 
-    /// What an interrupt finds: whether to look at what is running, and whether the run is
-    /// over the limit.
-    pub(super) fn interrupt(&self) -> (bool, bool) {
+    /// What an interrupt finds: whether the run is over the limit.
+    pub(super) fn interrupt(&self) -> bool {
         let looks = self.paced.get() || {
             let turns = self.turns.get().wrapping_add(1);
             self.turns.set(turns);
@@ -108,7 +107,7 @@ impl Watchdog {
         if over || !self.paced.get() {
             self.again();
         }
-        (looks, over)
+        over
     }
 
     /// Has Luau interrupt at the next turn of a loop or call.
@@ -163,8 +162,7 @@ impl Runtime {
     }
 
     /// What the host beats every few milliseconds, from any thread, to have it seen whether a
-    /// script has run too long and which functions run most. Once this is taken, scripts are
-    /// looked at only then. Until it is, Luau stops at every turn of a loop and every call to ask, which
+    /// script has run too long. Once this is taken, scripts are looked at only then. Until it is, Luau stops at every turn of a loop and every call to ask, which
     /// costs a tight loop most of its time.
     pub fn pulse(&self) -> Option<Pulse> {
         let watchdog = &self.shared.watchdog;

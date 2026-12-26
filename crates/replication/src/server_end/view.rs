@@ -45,6 +45,9 @@ pub struct ClientView {
     /// For an instance the client does not have: the properties it was told as a
     /// reference to none because they refer to it.
     pub(super) unresolved: HashMap<InstanceId, Holders>,
+    /// The tree's `moves` when those destroyed were last let go of there: with nothing
+    /// moved since, none more is.
+    pub(super) unresolved_as_of: Option<u64>,
     /// The same of those it has, in a place that streams.
     pub(super) referring: HashMap<InstanceId, Holders>,
     /// What it had and has streamed out, which it may still keep aside.

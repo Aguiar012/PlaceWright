@@ -20,6 +20,10 @@ pub const LET_IN_LIMIT: Duration = Duration::from_secs(20);
 /// server is being started for it.
 pub const SLOW_ANSWER: Duration = Duration::from_secs(3);
 
+/// How many seconds of a frame a client may spend reading animations that have come: one
+/// is read whatever it takes, and another only within this.
+pub const ANIMATIONS_A_FRAME: f64 = 0.002;
+
 /// The coordinator could not be reached: `why` is what failed.
 pub fn cannot_reach(why: &str) -> String {
     format!(

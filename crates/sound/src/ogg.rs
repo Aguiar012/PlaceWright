@@ -56,8 +56,11 @@ impl Ogg {
     pub(crate) fn step(&mut self) -> Result<Option<Clip>, String> {
         for _ in 0..PACKETS {
             let Some(packet) = self.stream.read_dec_packet_itl().map_err(failed)? else {
+                // It is kept for as long as the game runs: with no room to spare.
+                let mut samples = std::mem::take(&mut self.clip.samples);
+                samples.shrink_to_fit();
                 let done = Clip {
-                    samples: std::mem::take(&mut self.clip.samples),
+                    samples,
                     ..self.clip
                 };
                 return Ok(Some(done));

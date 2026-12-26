@@ -89,6 +89,36 @@ fn many_moves_do_not_let_the_parts_drift() {
 }
 
 #[test]
+fn a_model_put_by_a_point_on_it_time_after_time_keeps_its_shape() {
+    let world = World::real();
+    let lines = printed(
+        &world,
+        r#"
+        a.PivotOffset = CFrame.Angles(0.3, 0.2, 0.1)
+        local apart = (a.Position - b.Position).Magnitude
+        local mount = Instance.new("Attachment")
+        mount.CFrame = CFrame.new(0, 1, 0) * CFrame.Angles(0.5, 0.6, 0.7)
+        mount.Parent = a
+        -- Where the pivot goes is worked out from where it is, so what is wrong with one
+        -- comes back twofold in the next.
+        for i = 1, 2000 do
+            local goal = CFrame.new(i, 0, 0) * CFrame.Angles(i, 0.4, 0)
+            model:PivotTo(goal * mount.WorldCFrame:Inverse() * model:GetPivot())
+            for _, part in { a, b } do
+                for _, side in { "RightVector", "UpVector", "LookVector" } do
+                    local long = part.CFrame[side].Magnitude
+                    assert(math.abs(long - 1) < 1e-4, `{i}: {part.Name} {side} {long}`)
+                end
+            end
+            assert((mount.WorldPosition - goal.Position).Magnitude < 0.01, i)
+        end
+        print(math.abs((a.Position - b.Position).Magnitude - apart) < 0.01)
+        "#,
+    );
+    assert_eq!(lines, ["true"]);
+}
+
+#[test]
 fn a_box_holds_every_part() {
     let world = World::real();
     let lines = printed(

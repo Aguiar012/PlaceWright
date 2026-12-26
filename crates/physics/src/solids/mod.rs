@@ -7,6 +7,7 @@
 //! what touches what. Both ask here. What changes in the tree is followed by its
 //! journal, so keeping up costs by what changed and not by how many parts there are.
 
+mod boxes;
 pub(crate) mod describe;
 mod faces;
 pub(crate) mod joints;
@@ -22,7 +23,6 @@ use placewright_core::value::CFrame;
 use placewright_core::{material, DataModel, Follower, InstanceId, TreeChange};
 use rapier3d::math::{Pose, Vector};
 use rapier3d::parry::bounding_volume::Aabb;
-use rapier3d::parry::partitioning::Bvh;
 use rapier3d::parry::shape::SharedShape;
 use rapier3d::prelude::MassProperties;
 
@@ -31,6 +31,7 @@ use crate::rapier::pose;
 use crate::shape::{self, CutMesh, Fit, HullId, Hulls};
 use crate::sync::{ANGULAR_VELOCITY, LINEAR_VELOCITY};
 use crate::world::{Form, Motion};
+use boxes::Boxes;
 pub(crate) use describe::{of_variant, surface_of};
 use joints::Joints;
 pub(crate) use query::Sieve;
@@ -118,7 +119,7 @@ pub(crate) struct Solids {
     slots: Vec<Option<Solid>>,
     free: Vec<u32>,
     by_id: BTreeMap<InstanceId, u32>,
-    tree: Bvh,
+    boxes: Boxes,
     hulls: Rc<Hulls>,
     meshes: BTreeMap<(Rc<str>, shape::Fit), Mesh>,
     /// The parts that were read while the mesh of a content name was wanted.
@@ -330,7 +331,7 @@ impl Solids {
         }
         self.free.clear();
         self.by_id.clear();
-        self.tree = Bvh::new();
+        self.boxes = Boxes::default();
         self.joints_unread = true;
         self.groups = self.groups_of(model);
         let Some(workspace) = self.workspace else {
@@ -422,9 +423,9 @@ impl Solids {
 
     fn bound(&mut self, slot: u32, bounds: Option<Aabb>) {
         match bounds {
-            Some(bounds) => self.tree.insert(bounds, slot),
+            Some(bounds) => self.boxes.put(slot, bounds),
             // Nowhere that can be found.
-            None => self.tree.remove(slot),
+            None => self.boxes.remove(slot),
         }
     }
 
@@ -447,7 +448,7 @@ impl Solids {
         let Some(slot) = self.by_id.remove(&id) else {
             return false;
         };
-        self.tree.remove(slot);
+        self.boxes.remove(slot);
         self.slots[slot as usize] = None;
         self.free.push(slot);
         self.note(id);

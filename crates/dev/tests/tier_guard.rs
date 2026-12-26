@@ -318,6 +318,12 @@ const RULES: &[Rule] = &[
                 why: "finds the developer's own `ffmpeg` on the PATH, for the packager, which no \
                       running game holds",
             },
+            Allow {
+                path: "crates/script/build.rs",
+                item: None,
+                why: "asks Cargo what it builds for and with which flags, on the machine that \
+                      builds, which no running game is",
+            },
         ],
     },
 ];

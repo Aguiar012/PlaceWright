@@ -12,7 +12,6 @@ use placewright_core::value::CFrame;
 use placewright_core::{humanoid, touch, DataModel, InstanceId, Signal, Value};
 use rapier3d::math::{Pose, Vector};
 use rapier3d::parry::bounding_volume::BoundingVolume;
-use rapier3d::parry::partitioning::BvhNode;
 
 use super::query::{shares_space, sweep_onto, Swept};
 use super::{Solid, Solids};
@@ -200,9 +199,7 @@ impl Solids {
                 bounds.merge(&solid.shape.compute_aabb(from));
             }
             let bounds = bounds.loosened(NEAR_LIMB);
-            let others = self
-                .tree
-                .leaves(|node: &BvhNode| node.aabb().intersects(&bounds));
+            let others = self.boxes.near(&bounds);
             for slot in others {
                 let Some(Some(other)) = self.slots.get(slot as usize) else {
                     continue;

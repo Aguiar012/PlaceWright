@@ -345,7 +345,9 @@ impl Client {
         self.show_between();
         self.load_fonts();
         self.load_content();
-        self.animations.run(&self.runtime, (self.clock)());
+        let began = (self.clock)();
+        let more = || (self.clock)() - began < limits::ANIMATIONS_A_FRAME;
+        self.animations.run(&self.runtime, began, &more);
         self.details.run(&self.runtime, (self.clock)());
         self.runtime.render_step(passed);
         self.tell_of_pause();

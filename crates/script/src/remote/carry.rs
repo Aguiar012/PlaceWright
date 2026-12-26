@@ -18,6 +18,7 @@ use placewright_core::{DataModel, EnumKey, InstanceId, Value};
 use crate::runtime::call::{fail, instance_of};
 use crate::runtime::Shared;
 use crate::values::{from_lua, EnumRef};
+use crate::world::params::ResultRef;
 
 /// The arguments of one event, as the runtime queues them for its listeners: each
 /// listener is given tables of its own.
@@ -162,6 +163,7 @@ fn leaf_of(value: &LuaValue) -> Option<RemoteLeaf> {
         }
         value => match from_lua(value) {
             Ok(Value::Nil | Value::TweenInfo(_)) | Err(_) => None,
+            Ok(value) if ResultRef::of(&value).is_some() => None,
             Ok(value) => Some(RemoteLeaf::Value(value)),
         },
     }

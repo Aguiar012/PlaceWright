@@ -253,6 +253,7 @@ The coordinator speaks HTTPS, through `axum` with `rustls`: it serves HTTPS itse
 |---|---|---|
 | Language | Rust | One language for engine and network services; memory safety on the network boundary; the open Roblox tooling is already Rust |
 | Scripting | Luau through `mlua` | Runs existing scripts unchanged |
+| Luau's code generator | `mlua-sys` 0.14 (MIT) with its `luau-codegen` feature, and `cc` 1 (MIT or Apache-2.0) to build the C++ file that calls it; natively alone | Both are in the build through `mlua`, whose own feature for the generator gives each state a store of its own and makes code on the state's thread |
 | Place and asset loading | `rbx-dom` | Already reads the formats |
 | Rendering | Own renderer on `wgpu`, behind our own interface | Roblox's scene model does not fit ready-made renderers; `wgpu` also targets WebGPU for the browser client; the interface leaves room for console backends |
 | Physics | Rapier, behind our own interface | Pure Rust, so it compiles to WebAssembly for the browser client; Jolt would need a C++ toolchain there. Revisit at the obstacle-course rung, where character and moving-platform feel start to matter |

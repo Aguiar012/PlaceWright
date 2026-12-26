@@ -25,6 +25,7 @@ mod instance_methods;
 mod instances;
 mod lighting;
 mod localization;
+mod native;
 mod parallel;
 mod pivots;
 mod properties;

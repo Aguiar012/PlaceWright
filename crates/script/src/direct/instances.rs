@@ -10,7 +10,8 @@ use rustc_hash::FxHashMap;
 
 use super::stack::{try_out, Call, Text, LEFT, METHODS};
 use super::{Host, Quick};
-use crate::instance::{attributes, read_kind, refresh, value_read, Reads};
+use crate::instance::{attributes, is_plain_write, read_kind, refresh, value_read, Reads};
+use crate::runtime::signal::is_immediate;
 use crate::runtime::Shared;
 
 /// What was found of each class and name, which stays so for as long as the runtime runs.
@@ -18,6 +19,8 @@ use crate::runtime::Shared;
 pub(crate) struct Routes {
     /// What a name reads of an instance.
     reads: RefCell<FxHashMap<(usize, i16), Reads>>,
+    /// Whether a write of a name does no more than set the property.
+    writes: RefCell<FxHashMap<(usize, i16), bool>>,
     /// Whether the class is the named one or inherits from it.
     is: RefCell<FxHashMap<(usize, i16), bool>>,
 }
@@ -102,6 +105,36 @@ unsafe extern "C-unwind" fn index(state: *mut lua_State) -> c_int {
         Some(Found::Value(value)) => call.give(Some(value)),
         Some(Found::Method) if call.push_kept(METHODS, 2) => call.done(),
         _ => LEFT,
+    }
+}
+
+/// Sets a property, if that is all there is to do. `None` if it is not, or cannot be
+/// done, and nothing was.
+fn write(call: &Call) -> Option<()> {
+    let (id, key) = (call.instance(1)?, call.text(2)?);
+    let shared = call.shared();
+    if shared.parallel.is_now() || is_immediate(shared) {
+        return None;
+    }
+    let mut model = shared.model.try_borrow_mut().ok()?;
+    let plain = kept(
+        &shared.routes.writes,
+        Some(model.class_key(id)?),
+        key.atom,
+        || is_plain_write(&model, id, key.text),
+    );
+    if !plain {
+        return None;
+    }
+    model.set(id, key.text, call.settable(3)?).ok()
+}
+
+unsafe extern "C-unwind" fn newindex(state: *mut lua_State) -> c_int {
+    // SAFETY: Luau calls this as `Host::function` made it.
+    let call = unsafe { Call::new(state) };
+    match try_out(|| write(&call)) {
+        Some(()) => call.done(),
+        None => LEFT,
     }
 }
 
@@ -199,10 +232,14 @@ unsafe extern "C-unwind" fn clock(state: *mut lua_State) -> c_int {
     call.answer(Value::Number(now.unwrap_or(0.0)))
 }
 
-/// Adds `index`, `clock` and the methods by name.
+/// Adds `index`, `newindex`, `clock` and the methods by name.
 pub(super) fn add(host: &Host, made: &Table) -> mlua::Result<()> {
     super::stack::number_texts(host.lua)?;
     made.raw_set("index", host.function(c"index", index as Quick, 0)?)?;
+    made.raw_set(
+        "newindex",
+        host.function(c"newindex", newindex as Quick, 0)?,
+    )?;
     made.raw_set("clock", host.function(c"clock", clock as Quick, 0)?)?;
     let methods = host.lua.create_table()?;
     for (at, (name, _)) in ASKS.iter().enumerate() {
