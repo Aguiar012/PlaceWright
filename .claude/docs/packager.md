@@ -175,6 +175,7 @@ Every reference in a place's properties (text, `Content` and a font's family) th
 |---|---|
 | One of the seven defaults the Baseplate names (`placewright_assets::content::REPLACEMENTS`) | Mapped by an `alias` line to our original image |
 | Another file Studio ships that we have an original for (`content::SHIPPED`): the older sky, its sun and moon, the default face, the death sound | Mapped to that original |
+| Any other image or sound Studio ships that [the defaults library](#the-defaults-library) covers | Mapped to its original, which goes in the pack |
 | A thumbnail of a person | Mapped to our figure |
 | What the engine makes itself: the bars of a `ScrollingFrame`, a particle's detail | Not needed |
 | Asset 0, as `rbxassetid://0`, which stands for no asset | Not needed |
@@ -182,7 +183,23 @@ Every reference in a place's properties (text, `Content` and a font's family) th
 | Anything else with an asset id | One of [the game's own assets](#the-games-own-assets): the project's file for it, or missing |
 | Anything else | [A file named for the reference](#references-with-no-id), or missing |
 
+An `rbxasset://` reference is matched in any case, with any extension or none, with its slashes either way, and with or without the `@2x` or `@3x` of a sharper copy.
+
 A default our originals stand for is never fetched, `check` and `build` fetch nothing, and every asset in a pack is under `placewright://`, which `build::check` holds. For the Baseplate the report's unresolved list is empty, and a test checks that each of its seven defaults resolves in the client pack to our image.
+
+### The defaults library
+
+Our own originals for the files Roblox ships with its programs that games name: sounds, particles, pointers, arrows and other icons, controller buttons and keys, panels and plain shapes. `crates/packager/src/asset_refs/defaults.rs` is the whole table, a row for each original with every default it stands for, and so the list of what is covered. Some rows are assets every pack has, as the character's sounds and the smoke.
+
+- **In a pack only when named.** An original of the library goes in under `placewright://defaults/<group>/<name>`, with an alias for each way the game writes the reference, when a place, a script or a model of the game names a default it stands for. A game that names none has none of it.
+- **The developer's own file goes first,** as for [every reference with no id](#references-with-no-id).
+- **The list of assets** says `our own placewright://defaults/icons/arrow-up stands for it`.
+- **Adding one:** its file in `assets/defaults/<group>`, made as [the asset brief](asset-brief.md#the-defaults-library) says, and a row in the table. A test holds that every row has a file that can be read, every file a row, and no default two rows.
+- **Where the files are kept** is known to one function, `defaults::bytes`, which gives an original's file by its content id. They are compiled into the packager.
+
+An image stands in at its own size. What a game draws whole, stretched to its label, comes out right; a panel cut into nine or a part cut out by `ImageRectOffset` is placed by the pixels of the file it was written for. So the panels are all 32 pixels a side with corners of 8, and no sheet of several pictures (`TouchControlsSheet`, `DPadSheet`, `ClassImages`) is covered. Nor is anything that is Roblox's own mark, or the studs and other surfaces, which the engine draws on parts itself.
+
+**Proposed:** the folder, the look and sound of the stand-ins, and which defaults are covered.
 
 ## The game's own assets
 
@@ -191,6 +208,7 @@ A default our originals stand for is never fetched, `check` and `build` fetch no
 | In a script | Taken as |
 |---|---|
 | A string holding a reference with an id, in any of the forms above | An asset; its kind is told from the property it comes to |
+| A string holding an `rbxasset://` reference, with slashes or, as older scripts have it, a backslash: `"rbxasset://sounds\\hit.wav"`. One with spaces in it is taken whole when it is all the string and names a default we have an original for | A default |
 | A reference joined to its id, as `"rbxassetid://" .. id` | [What the id can be](#ids-joined-to-a-prefix), where that is told; else the line, with why not |
 | A number, straight or [followed](#ids-joined-to-a-prefix) from a variable, given to `LoadAsset`, `LoadAssetAsync`, `require`, `Content.fromAssetId`, `Font.fromId`, `AddEmote`, `SetEmotes` or `GetKeyframeSequenceById`, or set to a property that takes an asset | A **possible** asset, marked so |
 | A number in an attribute or an `IntValue`, `NumberValue` or `StringValue` whose name ends in `Id` and says it is an asset, as `SoundId` | A possible asset |
@@ -481,6 +499,7 @@ A script that several places have, of the same name and source, says nothing of 
 
 ## Not built yet
 
+- **The defaults library for a place played with no pack:** only a build puts its originals in.
 - **Places by id for joining:** clients ask for place 0 of game 0, so a game is served at place 0; the start place's own id names it within the packs.
 - **The Linux runtimes' file mode in a folder** copied from Windows, which the zip carries.
 - **The server executable reading more of its pack:** the rig and clips; player limits beyond the start place's.

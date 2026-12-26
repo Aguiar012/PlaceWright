@@ -11,9 +11,10 @@ This is the brief for making the version 1 assets on the [asset list](baseplate-
 3. [The default rig](#the-default-rig)
 4. [Animations](#animations)
 5. [Character sounds](#character-sounds)
-6. [Delivery formats](#delivery-formats)
-7. [Checklist](#checklist)
-8. [Open questions](#open-questions)
+6. [The defaults library](#the-defaults-library)
+7. [Delivery formats](#delivery-formats)
+8. [Checklist](#checklist)
+9. [Open questions](#open-questions)
 
 ## Clean-room rules for making assets
 
@@ -263,6 +264,25 @@ All are in `assets/sounds/`, mono, 16-bit WAV. `sounds.luau` plays them; [when](
 | `death.wav` | No | 0.32 seconds | Made with a sound-effect model and trimmed |
 
 **Proposed:** every clip but the death sound is made from noise and tones by `assets/source/make_sounds.py`, as a stand-in until the owner makes or picks others. A file of the same name takes its place.
+
+## The defaults library
+
+The originals that stand for the images and sounds Roblox ships with its programs, in `assets/defaults`; [the packager](packager.md#the-defaults-library) says which stands for what. `assets/source/make_default_images.py` draws every image and `assets/source/make_default_sounds.py` makes every sound.
+
+- **From the name alone.** Each is made from what the default is called and what it is documented to be for. The files in a Studio install are never opened, viewed, measured or played; only their names are read.
+- **The sounds are quick stand-ins.** The table at the top of their script gives each clip's file name, length, whether it loops and a line on what it is, for making a better one.
+- **One original serves many defaults.** A cross is a cross, whichever of twenty close buttons a game names.
+
+| Group | Size | Look |
+|---|---|---|
+| `icons` | 64 x 64 | White on clear, lines 5 to 7 pixels wide with round ends. A colour only where the name gives one |
+| `buttons` | 64 x 64; 128 for a finger's controls | White with the mark cut out, so a colour given to the image is the button's. Letters are set in Titillium Web, one of our bundled fonts |
+| `cursors` | 64 x 64 | White edged in dark, the point at the image's middle, where [`Mouse.Icon`](https://create.roblox.com/docs/reference/engine/classes/Mouse#Icon) puts it |
+| `particles` | 256 x 256 | White with the shape in the alpha, clear at the edge. The colour ramps are 64 x 8 |
+| `shapes` | 8 to 128 a side | Panels are 32 with corners of 8 |
+| `sounds` | 0.08 to 1.5 seconds | Mono, 16-bit WAV at 22,050 samples a second, from noise and tones |
+
+**Proposed:** all of it, as stand-ins until the owner makes or picks others. A file of the same name takes its place.
 
 ## Delivery formats
 
