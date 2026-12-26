@@ -22,6 +22,9 @@ const ROUND_LIMIT: u32 = 80;
 /// under what a 1 MB stack holds.
 const NESTING_LIMIT: u32 = 16;
 
+/// The number of `Enum.SignalBehavior.Immediate`.
+const IMMEDIATE: u32 = 1;
+
 /// Why a script outside every actor cannot connect in parallel.
 const NEEDS_ACTOR: &str = "The script must be a descendant of an Actor to connect in parallel";
 
@@ -94,8 +97,7 @@ pub(crate) fn is_immediate(shared: &Shared) -> bool {
     let model = shared.model.borrow();
     model
         .service("Workspace")
-        .and_then(|workspace| model.read(workspace).item_name("SignalBehavior"))
-        .is_some_and(|name| &*name == "Immediate")
+        .is_some_and(|workspace| model.read(workspace).item("SignalBehavior", 0) == IMMEDIATE)
 }
 
 /// Delivers everything queued when it is called. Returns whether a listener ran.

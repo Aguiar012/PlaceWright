@@ -137,7 +137,7 @@ methods.WaitForChild = function(self, name, timeout)
 end
 
 local index, newindex = raw.index, raw.newindex
-local quick_index = direct.index
+local quick_index, quick_newindex = direct.index, direct.newindex
 local instance_meta = {
 	__index = function(self, key)
 		local found, done = quick_index(self, key)
@@ -147,6 +147,9 @@ local instance_meta = {
 		return check(index(self, key))
 	end,
 	__newindex = function(self, key, value)
+		if quick_newindex(self, key, value) then
+			return
+		end
 		check(newindex(self, key, value))
 	end,
 }
@@ -305,13 +308,26 @@ local vector_meta = {
 
 local enum_index = raw.enum_index
 local enum_methods = wrap_all(raw.enum_methods)
+-- What each enum was asked for by name and has: that stays so.
+local enum_items = {}
 local enum_meta = {
 	__index = function(self, key)
+		local items = enum_items[self]
+		local item = items and items[key]
+		if item then
+			return item
+		end
 		local method = enum_methods[key]
 		if method then
 			return method
 		end
-		return check(enum_index(self, key))
+		item = check(enum_index(self, key))
+		if not items then
+			items = {}
+			enum_items[self] = items
+		end
+		items[key] = item
+		return item
 	end,
 }
 
