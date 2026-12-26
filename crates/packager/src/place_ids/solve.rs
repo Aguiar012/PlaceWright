@@ -31,7 +31,7 @@ pub struct Facts<'a> {
 }
 
 /// The names of the place players start in, when no file is named so.
-const START_WORDS: [&str; 6] = ["lobby", "hub", "main", "menu", "start", "spawn"];
+pub(super) const START_WORDS: [&str; 6] = ["lobby", "hub", "main", "menu", "start", "spawn"];
 
 /// Works out the id of each place. No two are given the same one.
 pub fn solve(places: &[Facts<'_>]) -> Solution {

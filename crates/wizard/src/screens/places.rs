@@ -70,6 +70,12 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
                     wizard.set_max_players(index, players);
                 }
             });
+            if let (true, Some(why)) = (place.start, wizard.start_why()) {
+                style::muted(
+                    ui,
+                    &format!("Guessed as the start place: {why}. Choose another if it is not."),
+                );
+            }
             if wizard.needs_place_ids() {
                 style::space_group(ui);
                 id(ui, wizard, index);

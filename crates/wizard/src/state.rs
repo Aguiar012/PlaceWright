@@ -142,6 +142,11 @@ pub struct Wizard {
     ids: PlaceIds,
     /// The places being read now, if any are.
     reading: Option<Reading>,
+    /// Whether the start place is the developer's choice, or a project file's: it is
+    /// guessed until then.
+    start_chosen: bool,
+    /// Why the start place was guessed to be the one it is, if it was.
+    start_why: Option<String>,
     assets: Assets,
     step: Step,
     changed: bool,
@@ -178,6 +183,8 @@ impl Wizard {
             reports: Vec::new(),
             ids: PlaceIds::default(),
             reading: None,
+            start_chosen: false,
+            start_why: None,
             assets: Assets::default(),
             step: Step::Start,
             changed: false,
@@ -396,6 +403,8 @@ impl Wizard {
             .map(|why| capitalise(&why));
         self.project = project;
         self.saved = Some(path.to_owned());
+        self.start_chosen = true;
+        self.start_why = None;
         self.summaries = reports.iter().map(PlaceSummary::of).collect();
         self.reports = reports;
         // An id the file lacks and the scripts tell is a change to save.
@@ -438,6 +447,7 @@ impl Wizard {
         });
         self.summaries.push(PlaceSummary::of(&report));
         self.reports.push(report);
+        self.guess_start();
         self.place_id_added();
         if self.project.name.trim().is_empty() {
             if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
@@ -465,6 +475,7 @@ impl Wizard {
                 first.start = true;
             }
         }
+        self.guess_start();
         self.place_id_removed(index);
         self.changed = true;
         // A folder that cannot be read is told of by the notice it sets.
@@ -479,8 +490,32 @@ impl Wizard {
         for (i, place) in self.project.places.iter_mut().enumerate() {
             place.start = i == index;
         }
+        self.start_chosen = true;
+        self.start_why = None;
         self.changed = true;
         self.place_ids_changed();
+    }
+
+    /// Why the start place was guessed to be the one it is, until the developer chooses
+    /// one; none where it is only the first place added.
+    pub fn start_why(&self) -> Option<&str> {
+        self.start_why.as_deref()
+    }
+
+    /// Makes the place players most likely start in the start place, by its file's name
+    /// and its size, unless the developer or a project file has said which it is.
+    fn guess_start(&mut self) {
+        if self.start_chosen {
+            return;
+        }
+        self.start_why = None;
+        let guess = placewright_packager::place_ids::likely_start(&self.project, &self.reports);
+        if let Some((index, why)) = guess {
+            for (i, place) in self.project.places.iter_mut().enumerate() {
+                place.start = i == index;
+            }
+            self.start_why = Some(why);
+        }
     }
 
     /// How many players one server of a place takes, from 1 to the most allowed.

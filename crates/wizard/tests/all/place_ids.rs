@@ -155,3 +155,30 @@ fn a_project_whose_places_have_no_ids_is_opened_with_them_filled_in() {
     let back = project::read(&path).unwrap();
     assert_eq!((back.places[0].id, back.places[1].id), (ONE, TWO));
 }
+
+#[test]
+fn the_start_place_is_guessed_from_the_names_until_it_is_chosen() {
+    let folder = common::folder("start-guessed");
+    let mut wizard = Wizard::new();
+    wizard.start_new();
+    let starts = |wizard: &Wizard| -> Vec<bool> {
+        let places = &wizard.project().places;
+        places.iter().map(|place| place.start).collect()
+    };
+    // The first place is the start place for want of another, and nothing is guessed.
+    let game = common::place_with_script(&folder, "Game.rbxlx", &teleport(ONE));
+    wizard.add_place(&game).unwrap();
+    assert_eq!(starts(&wizard), [true]);
+    assert_eq!(wizard.start_why(), None);
+    // A place named as a lobby is where players start.
+    let lobby = common::place_with_script(&folder, "MainLobby.rbxlx", &teleport(TWO));
+    wizard.add_place(&lobby).unwrap();
+    assert_eq!(starts(&wizard), [false, true]);
+    assert_eq!(wizard.start_why(), Some("its file is named `main`"));
+    // What the developer chooses is not guessed again.
+    wizard.set_start(0);
+    assert_eq!(wizard.start_why(), None);
+    let arena = common::place_with_script(&folder, "Arena.rbxlx", "print(1)");
+    wizard.add_place(&arena).unwrap();
+    assert_eq!(starts(&wizard), [true, false, false]);
+}

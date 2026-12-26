@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 
+use super::solve::START_WORDS;
 use super::{solve, Confidence, Facts, PlaceGuess, Solution};
 use crate::project::{PlaceEntry, Project, NO_ID};
 use crate::report::PlaceReport;
@@ -38,6 +39,45 @@ pub fn of_project(project: &Project, reports: &[PlaceReport], settled: &[Option<
 fn stem(entry: &PlaceEntry) -> String {
     let stem = entry.file.file_stem().unwrap_or_default();
     stem.to_string_lossy().into_owned()
+}
+
+/// Which of a project's places players most likely start in, by its place in the
+/// project, with why in words: the one whose file is named as such a place is, `Lobby`
+/// or `MainMenu`, and the one far smaller than the rest. None for a game of one place,
+/// and where the clues tell nothing or tell of several.
+pub fn likely_start(project: &Project, reports: &[PlaceReport]) -> Option<(usize, String)> {
+    if project.places.len() < 2 || project.places.len() != reports.len() {
+        return None;
+    }
+    let named: Vec<Option<String>> = project
+        .places
+        .iter()
+        .map(|entry| {
+            let words = crate::scripts::words_of(&stem(entry));
+            words
+                .into_iter()
+                .find(|word| START_WORDS.contains(&word.as_str()))
+        })
+        .collect();
+    let mut sizes: Vec<(usize, usize)> = reports.iter().map(|r| r.instances).enumerate().collect();
+    sizes.sort_by_key(|&(_, size)| size);
+    // Half the next one's size or less is far smaller, and no chance.
+    let smallest = (sizes[0].1 * 2 <= sizes[1].1).then_some(sizes[0].0);
+    let score = |n: usize| 2 * usize::from(named[n].is_some()) + usize::from(smallest == Some(n));
+    let best = (0..reports.len())
+        .map(score)
+        .max()
+        .filter(|&best| best > 0)?;
+    let mut with_best = (0..reports.len()).filter(|&n| score(n) == best);
+    let (n, None) = (with_best.next()?, with_best.next()) else {
+        return None;
+    };
+    let why = match (&named[n], smallest == Some(n)) {
+        (Some(word), true) => format!("its file is named `{word}`, and it is far the smallest"),
+        (Some(word), false) => format!("its file is named `{word}`"),
+        (None, _) => "it is far smaller than the others".to_owned(),
+    };
+    Some((n, why))
 }
 
 /// Whether the scripts say another id than the one a place is given.
