@@ -5,7 +5,7 @@
 //! when the mesh says the chunk changed, and only the chunks a view can see are drawn.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::device::faults::Faults;
 use crate::device::images::Held;
@@ -280,10 +280,10 @@ impl TerrainPainter {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         at: [i32; 3],
-        chunk: Option<&Rc<TerrainChunk>>,
+        chunk: Option<&Arc<TerrainChunk>>,
     ) {
         if let (Some(slot), Some(chunk)) = (self.chunks.get(&at), chunk) {
-            if Rc::ptr_eq(&slot.from, chunk) {
+            if Arc::ptr_eq(&slot.from, chunk) {
                 return;
             }
         }
@@ -302,7 +302,7 @@ impl TerrainPainter {
             return;
         };
         let slot = Slot {
-            from: Rc::clone(chunk),
+            from: Arc::clone(chunk),
             ground: self
                 .buffers
                 .upload(device, queue, &chunk.solid, at, chunk.level, ground),
@@ -413,22 +413,22 @@ impl TerrainPainter {
         encoder: &mut wgpu::CommandEncoder,
         terrain: &Terrain,
         images: &HashMap<String, Held>,
-    ) -> (HashMap<Rc<str>, u32>, HashMap<Rc<str>, u32>) {
+    ) -> (HashMap<Arc<str>, u32>, HashMap<Arc<str>, u32>) {
         let used = terrain.mesh.used_materials();
-        let mut colours: Vec<Rc<str>> = Vec::new();
-        let mut maps: Vec<Rc<str>> = Vec::new();
+        let mut colours: Vec<Arc<str>> = Vec::new();
+        let mut maps: Vec<Arc<str>> = Vec::new();
         for (material, used) in terrain.materials.iter().zip(used) {
             if !used {
                 continue;
             }
             for name in material.colour_images() {
                 if !colours.contains(name) {
-                    colours.push(Rc::clone(name));
+                    colours.push(Arc::clone(name));
                 }
             }
             for name in material.maps() {
                 if !maps.contains(name) {
-                    maps.push(Rc::clone(name));
+                    maps.push(Arc::clone(name));
                 }
             }
         }

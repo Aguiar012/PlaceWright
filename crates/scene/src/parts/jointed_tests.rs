@@ -1,6 +1,7 @@
 //! Limbs whose skin goes with the parts beside them.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::value::CFrame;
 use placewright_core::{DataModel, InstanceId, Value};
@@ -67,7 +68,7 @@ impl Arm {
         blocks[part].clone()
     }
 
-    fn limbs(&self, part: usize) -> Vec<(Rc<str>, Transform)> {
+    fn limbs(&self, part: usize) -> Vec<(Arc<str>, Transform)> {
         self.drawn(part).model.unwrap().limbs
     }
 

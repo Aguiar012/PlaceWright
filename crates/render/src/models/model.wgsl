@@ -375,6 +375,17 @@ fn left_of(alpha: f32) -> f32 {
     return clamp((alpha - 0.5) / max(fwidth(alpha), 0.0001) + 0.5, 0.0, 1.0);
 }
 
+@fragment
+fn fragment_cut(in: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let at = laid(in);
+    let texel = image_at(color_map, at);
+    let left = left_of(texel.a);
+    if left <= 0.0 {
+        discard;
+    }
+    return drawn(in, front, at, texel, true, left);
+}
+
 // The depth alone of what is cut out: the samples its edge covers are chosen here, and
 // `fragment_left` lights those of them that nothing nearer took.
 @fragment

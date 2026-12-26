@@ -7,7 +7,7 @@ pub(crate) mod plan;
 pub mod quality;
 pub(crate) mod stamps;
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub use crate::frame::blocks::{Blocks, Tail};
 use crate::frame::plan::srgb_to_linear;
@@ -248,7 +248,7 @@ pub enum Tiling {
 pub struct Surface {
     pub face: Face,
     /// The name the image was given to the renderer under.
-    pub image: Rc<str>,
+    pub image: Arc<str>,
     pub tiling: Tiling,
     /// Multiplies the image's colour.
     pub tint: Color,
@@ -289,18 +289,18 @@ impl Default for Placing {
 /// the renderer under.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Maps {
-    pub normal: Option<Rc<str>>,
-    pub roughness: Option<Rc<str>>,
-    pub metalness: Option<Rc<str>>,
+    pub normal: Option<Arc<str>>,
+    pub roughness: Option<Arc<str>>,
+    pub metalness: Option<Arc<str>>,
     /// How much of `light` each place gives off by itself.
-    pub glow: Option<Rc<str>>,
+    pub glow: Option<Arc<str>>,
     /// The light, against the light of day: linear red, green and blue.
     pub light: [f32; 3],
 }
 
 impl Maps {
     /// The images it names, each with what it is held as.
-    fn named(&self) -> [Option<(&Rc<str>, MapKind)>; 4] {
+    fn named(&self) -> [Option<(&Arc<str>, MapKind)>; 4] {
         [
             (&self.normal, MapKind::Normal),
             (&self.roughness, MapKind::Grey),
@@ -313,7 +313,7 @@ impl Maps {
 
 impl Surface {
     /// The images it names, each with what it is held as where it lies on a [`Model`].
-    pub fn maps(&self) -> [Option<(&Rc<str>, MapKind)>; 5] {
+    pub fn maps(&self) -> [Option<(&Arc<str>, MapKind)>; 5] {
         let named = self.maps.as_deref().map_or([None; 4], Maps::named);
         let [normal, rough, metal, glow] = named;
         let color = Some((&self.image, MapKind::Over));
@@ -540,14 +540,14 @@ pub struct Block {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
     /// The name the mesh was given to the renderer under.
-    pub mesh: Rc<str>,
+    pub mesh: Arc<str>,
     pub fit: Fit,
     /// Where the bones that bend the mesh are, by name, each in the block's own space.
     /// Empty for a mesh that is drawn as it was made.
-    pub pose: Vec<(Rc<str>, Transform)>,
+    pub pose: Vec<(Arc<str>, Transform)>,
     /// How the bones that are other parts of a body have moved from where they rest, by name,
     /// each in the block's own space. One that `pose` names too is where that has it.
-    pub limbs: Vec<(Rc<str>, Transform)>,
+    pub limbs: Vec<(Arc<str>, Transform)>,
     /// How far each of a face's controls is, by its number in
     /// [`FACE_CONTROLS`](placewright_mesh::FACE_CONTROLS), 0 to 1: those that are not 0.
     /// Only a mesh with a face to move heeds them.
@@ -597,7 +597,7 @@ pub enum Fit {
 /// The images on a custom mesh, each by the name it was given to the renderer under.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Skin {
-    pub color: Option<Rc<str>>,
+    pub color: Option<Arc<str>>,
     pub maps: Maps,
     pub alpha: AlphaMode,
     /// Multiplies the colour image.
@@ -642,7 +642,7 @@ pub enum AlphaMode {
 
 impl Skin {
     /// The images it names, each with what it is held as.
-    pub fn maps(&self, transparency: f32) -> [Option<(&Rc<str>, MapKind)>; 5] {
+    pub fn maps(&self, transparency: f32) -> [Option<(&Arc<str>, MapKind)>; 5] {
         let color = match self.alpha {
             AlphaMode::Overlay => MapKind::Over,
             AlphaMode::Transparency if transparency > 0.0 => MapKind::Over,
@@ -686,19 +686,19 @@ pub struct Fog {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sky {
     /// Seen looking along +Z.
-    pub back: Option<Rc<str>>,
+    pub back: Option<Arc<str>>,
     /// Seen looking along -Y.
-    pub down: Option<Rc<str>>,
+    pub down: Option<Arc<str>>,
     /// Seen looking along -Z.
-    pub front: Option<Rc<str>>,
+    pub front: Option<Arc<str>>,
     /// Seen looking along -X.
-    pub left: Option<Rc<str>>,
+    pub left: Option<Arc<str>>,
     /// Seen looking along +X.
-    pub right: Option<Rc<str>>,
+    pub right: Option<Arc<str>>,
     /// Seen looking along +Y.
-    pub up: Option<Rc<str>>,
-    pub sun: Option<Rc<str>>,
-    pub moon: Option<Rc<str>>,
+    pub up: Option<Arc<str>>,
+    pub sun: Option<Arc<str>>,
+    pub moon: Option<Arc<str>>,
     /// How wide the sun's image is, in degrees.
     pub sun_angular_size: f32,
     /// How wide the moon's image is, in degrees.
@@ -803,12 +803,12 @@ impl Default for Lighting {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Viewport {
     /// What the [paint](crate::GuiPaint::View) that shows it names it.
-    pub name: Rc<str>,
+    pub name: Arc<str>,
     /// Its width and height in pixels.
     pub size: [u32; 2],
     /// The blocks, the camera and the lighting of this are drawn, over nothing: where
     /// there is no block the picture is clear.
-    pub frame: Rc<Frame>,
+    pub frame: Arc<Frame>,
 }
 
 /// Everything the renderer needs to draw one frame.
@@ -829,7 +829,7 @@ pub struct Frame {
     /// The colour laid over the picture's edges, if there is one.
     pub vignette: Option<Vignette>,
     /// The particles, beams, trails and lights in the world, if there are any.
-    pub effects: Option<Rc<Effects>>,
+    pub effects: Option<Arc<Effects>>,
     /// What is done to the picture once the world is drawn, and the clouds in its sky.
     pub post: Post,
     /// The adornments over the world.
@@ -874,7 +874,7 @@ pub struct Vignette {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pointer {
     /// The name the image was given to the renderer under.
-    pub image: Rc<str>,
+    pub image: Arc<str>,
     /// Its left and top edges, in pixels from the picture's top left.
     pub position: [f32; 2],
     /// Its width and height in pixels.

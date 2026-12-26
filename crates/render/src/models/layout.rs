@@ -3,12 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap as HashMap;
 
 use crate::device::make::bytes;
-use crate::models::level::{Going, Steps};
+use crate::models::level::{Going, Sight, Steps};
 use crate::models::model_painter::Stand;
 use crate::models::model_pipelines::{instance_buffer, Variant, INSTANCE_FLOATS};
 
@@ -70,6 +70,8 @@ pub(super) struct Draw {
     pub(super) instances: Range<u32>,
     /// The most any of them is as large as the mesh.
     pub(super) scale: f32,
+    /// Whether each is [large](LARGE) on the picture.
+    pub(super) large: bool,
 }
 
 /// The items of one key, side by side among the instances from `start`, where there is
@@ -88,6 +90,50 @@ struct Place {
     at: usize,
 }
 
+/// How many pixels across a mesh is that is large on the picture. What an image cuts out of
+/// one is worth a draw of its depth alone first; of a smaller one the corners cost more than the
+/// light on what is hidden.
+const LARGE: f32 = 64.0;
+
+/// What is in view of a picture, side by side, as the device is told of it anew each frame.
+#[derive(Default)]
+pub(super) struct Shown {
+    buffer: Option<wgpu::Buffer>,
+    room: usize,
+    used: usize,
+}
+
+impl Shown {
+    /// Begins a frame, whose first instances may take the place of the last one's.
+    pub(super) fn begin(&mut self) {
+        self.used = 0;
+    }
+
+    /// Sends the instances of some draws, and gives the buffer they are in and the place of the
+    /// first. What the frame sent before stays where it is.
+    pub(super) fn send(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        told: &[f32],
+    ) -> Option<(wgpu::Buffer, u32)> {
+        let count = told.len() / INSTANCE_FLOATS;
+        if self.buffer.is_none() || self.used + count > self.room {
+            // The one there was is held by the passes that read it until they are done.
+            self.room = (self.room.max(count) * 2).max(256);
+            self.buffer = Some(instance_buffer(device, self.room));
+            self.used = 0;
+        }
+        let (buffer, first) = (self.buffer.clone()?, self.used);
+        if count > 0 {
+            let offset = (first * INSTANCE_FLOATS * 4) as u64;
+            queue.write_buffer(&buffer, offset, &bytes(told));
+        }
+        self.used += count;
+        Some((buffer, first as u32))
+    }
+}
+
 /// The least room a batch is given.
 const LEAST_ROOM: usize = 4;
 
@@ -102,6 +148,9 @@ pub(super) struct Layout {
     /// The stamp of the block each place was last looked at for, and what became of it.
     looked: Vec<u64>,
     stands: Vec<Stand>,
+    /// The places of those that stand as blocks or are seen through, which are planned anew
+    /// each frame.
+    pub(super) plain: BTreeSet<usize>,
     /// The stamp of the block each place was last laid out for, and its mark.
     laid: Vec<u64>,
     marks: Vec<u32>,
@@ -112,7 +161,7 @@ pub(super) struct Layout {
     /// Those whose bones are told anew each frame.
     posed: BTreeSet<usize>,
     /// The places of the blocks that name each mesh and image. Some may no longer.
-    users: HashMap<Rc<str>, Vec<usize>>,
+    users: HashMap<Arc<str>, Vec<usize>>,
     /// A key of the names each place is noted under, and how many notes there are.
     named: Vec<u64>,
     notes: usize,
@@ -152,6 +201,7 @@ impl Layout {
         }
         self.reach.retain(|at, _| *at < count);
         self.posed.split_off(&count);
+        self.plain.split_off(&count);
         self.looked.resize(count, NONE);
         self.laid.resize(count, NONE);
         self.named.resize(count, 0);
@@ -170,6 +220,11 @@ impl Layout {
     /// Notes what becomes of a block just looked at.
     pub(super) fn stands(&mut self, at: usize, stand: Stand) {
         self.stands[at] = stand;
+        if matches!(stand, Stand::Block | Stand::Clear) {
+            self.plain.insert(at);
+        } else {
+            self.plain.remove(&at);
+        }
     }
 
     /// What becomes of the block at a place.
@@ -183,7 +238,7 @@ impl Layout {
         &mut self,
         at: usize,
         key: u64,
-        names: impl Iterator<Item = &'n Rc<str>>,
+        names: impl Iterator<Item = &'n Arc<str>>,
     ) {
         if self.named[at] == key {
             return;
@@ -194,7 +249,7 @@ impl Layout {
             match self.users.get_mut(name) {
                 Some(users) => users.push(at),
                 None => {
-                    self.users.insert(Rc::clone(name), vec![at]);
+                    self.users.insert(Arc::clone(name), vec![at]);
                 }
             }
         }
@@ -489,9 +544,56 @@ impl Layout {
                         key: batch.key,
                         instances: at..at + 1,
                         scale: item.scale,
+                        large: true,
                     }),
                 }
                 left = Some(spare);
+            }
+        }
+        draws
+    }
+
+    /// The draws of what is `inside` the view of the keys `of` takes, but for what is too small
+    /// for `sight` to see. What the device is to be told of each goes into `told`, those of one
+    /// draw side by side and the nearest first, as what they hide is then not lit.
+    pub(super) fn seen(
+        &self,
+        of: impl Fn(&Key) -> bool,
+        inside: impl Fn(&Item) -> bool,
+        sight: &Sight,
+        told: &mut Vec<f32>,
+    ) -> Vec<Draw> {
+        let mut draws: Vec<Draw> = Vec::new();
+        // In one number that sorts: whether it is small, how far off it is and its place.
+        let mut order: Vec<u64> = Vec::new();
+        for batch in self.in_order().filter(|batch| of(&batch.key)) {
+            order.clear();
+            for (at, item) in batch.items.iter().enumerate() {
+                if item.unseen || !inside(item) {
+                    continue;
+                }
+                let (away, pixels) = sight.of(item.low, item.high);
+                if pixels >= sight.least {
+                    let small = u64::from(pixels < LARGE) << 63;
+                    let away = u64::from((away * 16.0) as u32 >> 1) << 32;
+                    order.push(small | away | at as u64);
+                }
+            }
+            order.sort_unstable();
+            for alike in order.chunk_by(|a, b| a >> 63 == b >> 63) {
+                let from = (told.len() / INSTANCE_FLOATS) as u32;
+                let mut scale: f32 = 0.0;
+                for at in alike.iter().map(|key| (key & u64::from(u32::MAX)) as usize) {
+                    let slot = (batch.start + at) * INSTANCE_FLOATS;
+                    told.extend_from_slice(&self.data[slot..slot + INSTANCE_FLOATS]);
+                    scale = scale.max(batch.items[at].scale);
+                }
+                draws.push(Draw {
+                    key: batch.key,
+                    instances: from..from + alike.len() as u32,
+                    scale,
+                    large: alike[0] >> 63 == 0,
+                });
             }
         }
         draws
@@ -510,6 +612,7 @@ impl Layout {
                     key: batch.key,
                     instances: at..at + 1,
                     scale,
+                    large: true,
                 }
             })
             .collect()
@@ -578,6 +681,42 @@ mod tests {
             .collect();
         out.sort_unstable();
         out
+    }
+
+    #[test]
+    fn what_is_in_view_is_drawn_nearest_first_and_the_smallest_not_at_all() {
+        let mut layout = Layout::default();
+        // How far off each cube of a stud is, in the order they are laid out. A stud is 200
+        // pixels across from one stud off.
+        let away = [90.0, 3.0, 2.0, 400.0, 20.0, 1.0, 30.0];
+        layout.follow(&[1; 7]);
+        for (block, away) in away.into_iter().enumerate() {
+            let mut one = laid(block, 0, away);
+            one.item.low = [0.0, 0.0, away];
+            one.item.high = [1.0, 0.0, away];
+            one.item.unseen = away == 1.0;
+            layout.settle(block, &[one]);
+        }
+        layout.close_up();
+        let sight = Sight {
+            eye: [0.0; 3],
+            sharp: 1.0,
+            parallel: false,
+            stud: 200.0,
+            least: 1.0,
+        };
+        let mut told = Vec::new();
+        let inside = |item: &Item| item.low[2] != 30.0;
+        let draws = layout.seen(|_| true, inside, &sight, &mut told);
+        let told: Vec<f32> = told.iter().step_by(INSTANCE_FLOATS).copied().collect();
+        let drawn: Vec<(bool, &[f32])> = draws
+            .iter()
+            .map(|draw| {
+                let at = draw.instances.start as usize..draw.instances.end as usize;
+                (draw.large, &told[at])
+            })
+            .collect();
+        assert_eq!(drawn, [(true, &[2.0, 3.0][..]), (false, &[20.0, 90.0][..])]);
     }
 
     #[test]
@@ -657,7 +796,7 @@ mod tests {
         assert_eq!(layout.due(&[5, 6, 7], &[], |_| false), [0, 1, 2]);
         assert!(layout.follow(&[5, 6, 7]).is_empty());
         assert!(layout.due(&[5, 6, 7], &[], |_| false).is_empty());
-        let rock: Rc<str> = "rock".into();
+        let rock: Arc<str> = "rock".into();
         layout.note(1, 9, [&rock].into_iter());
         layout.touch("rock");
         layout.touch("tree");

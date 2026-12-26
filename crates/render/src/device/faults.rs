@@ -119,11 +119,13 @@ mod tests {
                 &told,
             )
         }));
-        let thread = std::rc::Rc::new(std::cell::Cell::new(None));
-        let started = std::rc::Rc::clone(&thread);
-        let runner: Runner = Box::new(move |job| started.set(Some(std::thread::spawn(job))));
+        let thread = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let started = std::sync::Arc::clone(&thread);
+        let runner: Runner = Box::new(move |job| {
+            *started.lock().unwrap() = Some(std::thread::spawn(job));
+        });
         later.start(&runner);
-        let thread = thread.take().unwrap();
+        let thread = thread.lock().unwrap().take().unwrap();
         // However long the thread takes: once it has ended there must be a fault, and one
         // seen before then must have the words too.
         let fault = loop {

@@ -1,7 +1,7 @@
 //! Draws a frame's interfaces.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::device::faults::Faults;
 use crate::device::later::{Away, Later, Work};
@@ -54,7 +54,7 @@ pub(crate) struct GuiPainter {
     blank: wgpu::TextureView,
     blank_group: wgpu::BindGroup,
     /// The images drawn so far, each bound beside the glyphs.
-    pub(super) images: HashMap<Rc<str>, wgpu::BindGroup>,
+    pub(super) images: HashMap<Arc<str>, wgpu::BindGroup>,
     pub(super) layers: Vec<HeldLayer>,
     /// Groups' textures none shows now, kept for the frame.
     pub(super) spare: Vec<Canvas>,

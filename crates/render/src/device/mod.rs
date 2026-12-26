@@ -14,6 +14,8 @@ mod setup;
 pub(crate) mod shaders;
 mod shadow_pass;
 pub(crate) mod targets;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod threaded;
 mod viewports;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod warm;

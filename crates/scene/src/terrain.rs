@@ -9,9 +9,11 @@
 //! On a client that is streamed its terrain, the chunks it does not hold are meshed
 //! from their [gists](placewright_terrain::far), with the least detail.
 
+use crate::names::{shared, Named};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::material::{self, find_variant};
 use placewright_core::workspace::wind;
@@ -146,7 +148,7 @@ pub struct TerrainCache {
     coarse: [f32; 3],
     /// The voxels it holds and the gists of the rest, together.
     drawn: Drawn,
-    mesh: Rc<TerrainMesh>,
+    mesh: Arc<TerrainMesh>,
     mesher: Mesher,
     /// What went wrong reading the grid, until it is taken.
     warning: Option<String>,
@@ -228,7 +230,7 @@ impl TerrainCache {
             self.levels.clear();
             self.looked_from = None;
             self.drawn = Drawn::default();
-            self.mesh = Rc::new(TerrainMesh::new());
+            self.mesh = Arc::new(TerrainMesh::new());
         }
         let bytes = model.read(id).bytes("SmoothGrid").unwrap_or_default();
         let stored_slots = model.read(id).bytes("Materials").unwrap_or_default();
@@ -252,7 +254,7 @@ impl TerrainCache {
         }
         let materials = materials(model, live.borrow().slots());
         Some(Terrain {
-            mesh: Rc::clone(&self.mesh),
+            mesh: Arc::clone(&self.mesh),
             materials,
             water: water(model, id),
             grass: grass(model, id),
@@ -352,7 +354,7 @@ impl TerrainCache {
         };
         // The renderer keeps no hold on the mesh between frames, so this changes it in
         // place rather than copying it.
-        let mesh = Rc::make_mut(&mut self.mesh);
+        let mesh = Arc::make_mut(&mut self.mesh);
         for at in waiting {
             if !more() {
                 break;
@@ -535,9 +537,10 @@ fn from_variant(model: &DataModel, variant: InstanceId, plain: TerrainMaterial) 
 /// colour alone under the other maps.
 fn variant_image(model: &DataModel, id: InstanceId) -> Option<TerrainImage> {
     let of = model.read(id);
-    let name = of
-        .content("ColorMapContent")
-        .or_else(|| of.text("ColorMap").filter(|name| !name.is_empty()));
+    let name = of.asset("ColorMapContent").or_else(|| {
+        let name = of.text("ColorMap").filter(|name| !name.is_empty());
+        name.map(shared)
+    });
     let maps = crate::look::maps(of);
     let any = [&maps.normal, &maps.roughness, &maps.metalness, &maps.glow];
     if name.is_none() && any.into_iter().all(Option::is_none) {

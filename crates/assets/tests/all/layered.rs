@@ -1,7 +1,7 @@
 //! A renderer is fed the meshes that layered clothing is fitted as.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::made::Made;
 use placewright_core::{DataModel, Value};
@@ -44,7 +44,7 @@ impl Held {
 }
 
 /// Runs frames until all has come. Gives the mesh the garment is then drawn as.
-fn settle(model: &DataModel, feed: &mut ImageFeed, held: &mut Held) -> Rc<str> {
+fn settle(model: &DataModel, feed: &mut ImageFeed, held: &mut Held) -> Arc<str> {
     let mut quiet = 0;
     for turn in 0..2000 {
         let blocks = blocks(model);

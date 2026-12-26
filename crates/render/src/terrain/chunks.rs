@@ -1,6 +1,6 @@
 //! Chunks' triangles on the device, and the buffers they are put in.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::device::make::vertex_buffer;
 use crate::math::Sides;
@@ -34,7 +34,7 @@ impl Part {
 
 /// One chunk on the device: the chunk it was made from, its ground and its water.
 pub(super) struct Slot {
-    pub(super) from: Rc<TerrainChunk>,
+    pub(super) from: Arc<TerrainChunk>,
     pub(super) ground: Option<Part>,
     pub(super) water: Option<Part>,
 }

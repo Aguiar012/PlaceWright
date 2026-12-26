@@ -5,7 +5,7 @@
 //! may show, so a pixel works out only those. A light with shadows has one map, or six
 //! for a point, drawn again only when the light or what stands in its reach changes.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::device::make::{shadow_maps_entry, uniform_buffer, uniform_entry};
 use crate::effects::{Effects, LightShape, LocalLight};
@@ -98,7 +98,7 @@ impl LocalLights {
     pub fn send(
         &mut self,
         queue: &wgpu::Queue,
-        effects: Option<&Rc<Effects>>,
+        effects: Option<&Arc<Effects>>,
         camera: &Camera,
         aspect: f32,
         size: [f32; 2],

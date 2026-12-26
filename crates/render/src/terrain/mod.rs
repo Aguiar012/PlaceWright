@@ -18,7 +18,7 @@ mod terrain_pipelines;
 mod vertices;
 mod water;
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub use material::{
     TerrainImage, TerrainMaterial, TerrainTiling, DEFAULT_MATERIALS, DEFAULT_TERRAIN_COLORS,
@@ -33,7 +33,7 @@ pub struct Terrain {
     /// The surface. The renderer keeps what it made of each chunk and makes again only
     /// the chunks that changed since the revision it last saw, so a host keeps one
     /// mesh and changes it, rather than handing over a new one.
-    pub mesh: Rc<TerrainMesh>,
+    pub mesh: Arc<TerrainMesh>,
     /// Each material's look, by its number: its slot less two. One with no look
     /// is drawn in its default's colour alone, or grass's past the defaults.
     pub materials: Vec<TerrainMaterial>,

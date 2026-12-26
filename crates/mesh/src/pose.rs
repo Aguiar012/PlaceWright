@@ -62,10 +62,10 @@ impl Frame {
 /// Where a mesh's bones are, by name, in the part's own space.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Pose {
-    pub bones: Vec<(std::rc::Rc<str>, Frame)>,
+    pub bones: Vec<(std::sync::Arc<str>, Frame)>,
     /// How the bones that are parts of a body have moved from where they rest, by name, in
     /// the part's own space. `bones` counts before these.
-    pub limbs: Vec<(std::rc::Rc<str>, Frame)>,
+    pub limbs: Vec<(std::sync::Arc<str>, Frame)>,
     /// What of the mesh is at the middle of the part.
     pub middle: [f32; 3],
     /// How much larger the part is than its mesh, along each axis.

@@ -13,6 +13,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::{DataModel, Follower, InstanceId, TreeChange};
 use placewright_mesh::{bone_in_limb, limb_bone};
@@ -69,13 +70,13 @@ const READ: [&str; 30] = [
 #[derive(Debug)]
 pub(super) struct Followed {
     pub part: InstanceId,
-    pub bone: Rc<str>,
+    pub bone: Arc<str>,
     pub has_bones: bool,
 }
 
 #[derive(Debug)]
 pub(super) struct Fit {
-    pub name: Rc<str>,
+    pub name: Arc<str>,
     pub recipe: Rc<Recipe>,
     pub limbs: Vec<Followed>,
 }
@@ -89,8 +90,8 @@ pub(super) struct Fits {
 
 /// What draws a fitted part: the mesh, and where the limbs it follows are.
 pub(crate) struct Look {
-    pub mesh: Rc<str>,
-    pub limbs: Vec<(Rc<str>, Transform)>,
+    pub mesh: Arc<str>,
+    pub limbs: Vec<(Arc<str>, Transform)>,
 }
 
 #[derive(Default)]
@@ -105,7 +106,7 @@ struct State {
     parts: HashMap<InstanceId, Vec<InstanceId>>,
     fits: HashMap<InstanceId, Fits>,
     /// The meshes that were made, and whether they could be.
-    made: HashMap<Rc<str>, bool>,
+    made: HashMap<Arc<str>, bool>,
 }
 
 /// The fitted parts of one tree.
@@ -139,7 +140,7 @@ impl Worn {
     }
 
     /// Every fit that is wanted or shown.
-    pub fn recipes(&self) -> HashMap<Rc<str>, Rc<Recipe>> {
+    pub fn recipes(&self) -> HashMap<Arc<str>, Rc<Recipe>> {
         let state = self.state.borrow();
         let fits = state.fits.values();
         let all = fits.flat_map(|fits| fits.shown.iter().chain([&fits.wanted]));
@@ -193,7 +194,7 @@ impl Worn {
         for wearer in dirty {
             state.read(model, wearer);
         }
-        let named = |name: &Rc<str>, fits: &HashMap<InstanceId, Fits>| {
+        let named = |name: &Arc<str>, fits: &HashMap<InstanceId, Fits>| {
             fits.values().any(|fits| {
                 let shown = fits.shown.as_ref().is_some_and(|fit| fit.name == *name);
                 shown || fits.wanted.name == *name
@@ -207,7 +208,7 @@ impl Worn {
     /// The mesh that the image of a `Decal` with a `WrapTextureTransfer` is laid on.
     /// `None` for a `Decal` that is drawn as any other, and `None` inside while there is
     /// nothing of it to see.
-    pub fn laid(&self, decal: InstanceId) -> Option<Option<Rc<str>>> {
+    pub fn laid(&self, decal: InstanceId) -> Option<Option<Arc<str>>> {
         let state = self.state.borrow();
         let fits = state.fits.get(&decal)?;
         if state.made.get(&fits.wanted.name) == Some(&false) {

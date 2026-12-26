@@ -3,7 +3,7 @@
 
 use std::collections::hash_map::Entry;
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use rustc_hash::FxHasher;
 
@@ -18,7 +18,7 @@ use crate::models::bend::{pose_of, tell, BONE_FLOATS};
 use crate::models::held::hold_mesh;
 use crate::models::layout::{Item, Key, Laid, Reach};
 use crate::models::level::{off, Sight, Steps};
-use crate::models::model_painter::{shows_pattern, wanted, Look, ModelPainter, Stand};
+use crate::models::model_painter::{shows_pattern, wanted, Look, ModelPainter, Numbered, Stand};
 use crate::models::model_pipelines::{Pass, INSTANCE_FLOATS};
 use crate::{
     AlphaMode, Block, Blocks, Color, Fit, Lay, MapKind, Material, Model, ModelMesh, Shade, Skin,
@@ -160,6 +160,7 @@ impl ModelPainter {
                 self.next_mesh += 1;
                 let made = hold_mesh(device, self.next_mesh, ModelMesh::new(bent), false)?;
                 let shown = (made.id, [made.low, made.high]);
+                self.numbered.insert(made.id, Numbered::Bent((held, pose)));
                 room.insert((made, self.frame));
                 Some(shown)
             }
@@ -171,7 +172,7 @@ impl ModelPainter {
     fn look(
         &mut self,
         device: &wgpu::Device,
-        maps: [Option<(&Rc<str>, MapKind)>; 5],
+        maps: [Option<(&Arc<str>, MapKind)>; 5],
     ) -> (u32, u32) {
         let mut flags = 0;
         let mut look: Look = [None, None, None, None, None];
@@ -216,6 +217,7 @@ impl ModelPainter {
     /// Counts a frame, all of whose plans come after this.
     pub fn next_frame(&mut self) {
         self.frame += 1;
+        self.shown.begin();
     }
 
     /// Lays out what changed of a frame's meshes since the last, for the draws after it.
@@ -260,7 +262,14 @@ impl ModelPainter {
         }
         self.scratch = laid;
         let frame = self.frame;
-        self.bent.retain(|_, (_, last)| *last + KEPT_BENT > frame);
+        let numbered = &mut self.numbered;
+        self.bent.retain(|_, (held, last)| {
+            let keeps = *last + KEPT_BENT > frame;
+            if !keeps {
+                numbered.remove(&held.id);
+            }
+            keeps
+        });
         self.layout.send(device, queue);
         if let Some(held) = &mut self.bones {
             let meshes = self.meshes.values_mut().flatten();
@@ -283,7 +292,7 @@ impl ModelPainter {
             return;
         };
         let (id, low, high) = (held.id, held.low, held.high);
-        let (mut levels, strays) = (held.levels.len(), Rc::clone(&held.strays));
+        let (mut levels, strays) = (held.levels.len(), Arc::clone(&held.strays));
         let whole = math::minus(high, low);
         let own_middle = [0, 1, 2].map(|i| (low[i] + high[i]) / 2.0);
         let (stretch, middle) = match model.fit {

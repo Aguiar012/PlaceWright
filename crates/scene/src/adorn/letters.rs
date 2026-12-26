@@ -1,7 +1,7 @@
 //! The letters of a wireframe's labels: each an image the renderer is given once.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_render::{Image, Renderer};
 use placewright_text::{Face, Fonts, GlyphKey, Request};
@@ -23,7 +23,7 @@ pub(crate) fn is_letter(name: &str) -> bool {
 /// pixels.
 #[derive(Clone)]
 struct Letter {
-    image: Rc<str>,
+    image: Arc<str>,
     offset: [f32; 2],
     size: [f32; 2],
 }
@@ -31,7 +31,7 @@ struct Letter {
 /// A letter of a label laid out: its image, its left top corner from the label's own,
 /// right and down, and its size, in pixels.
 pub(super) struct Laid {
-    pub image: Rc<str>,
+    pub image: Arc<str>,
     pub at: [f32; 2],
     pub size: [f32; 2],
 }
@@ -41,7 +41,7 @@ pub(super) struct Laid {
 pub(super) struct Letters {
     known: HashMap<GlyphKey, Option<Letter>>,
     /// Those the renderer has not been given.
-    fresh: Vec<(Rc<str>, Image)>,
+    fresh: Vec<(Arc<str>, Image)>,
 }
 
 impl Letters {
@@ -61,7 +61,7 @@ impl Letters {
                 let white = |covered: &u8| [255, 255, 255, *covered];
                 let rgba = drawn.coverage.iter().flat_map(white).collect();
                 let image = Image::new(drawn.width, drawn.height, rgba)?;
-                let name: Rc<str> = format!("{PREFIX}{next}").into();
+                let name: Arc<str> = format!("{PREFIX}{next}").into();
                 self.fresh.push((name.clone(), image));
                 Some(Letter {
                     image: name,

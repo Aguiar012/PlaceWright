@@ -1,7 +1,7 @@
 //! Readying what frames need: the pipelines on the host's runner or here, the
 //! terrain's chunks and the grass near the camera.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::device::wgpu_renderer::WgpuRenderer;
 use crate::frame::plan;
@@ -119,13 +119,13 @@ impl WgpuRenderer {
 
     /// Finds whether the blocks of a viewport, or of the world, need the pipelines that
     /// draw materials' patterns.
-    pub(super) fn want_patterned(&mut self, view: Option<&Rc<str>>, frame: &Frame) {
+    pub(super) fn want_patterned(&mut self, view: Option<&Arc<str>>, frame: &Frame) {
         if self.patterned.wanted {
             return;
         }
         self.models.turn_to(view);
         self.models.follow(&frame.blocks);
-        self.patterned.wanted = plan::has_patterned(frame, &|at| self.models.stand(at));
+        self.patterned.wanted = plan::has_patterned(frame, self.models.standing());
     }
 
     /// Readies all `frame` needs, as a frame of a host that does not ready frames

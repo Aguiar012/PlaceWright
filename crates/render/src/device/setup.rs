@@ -384,6 +384,7 @@ impl WgpuRenderer {
             detail: Detail::FULL,
             drawn_maps: Default::default(),
             kept_maps: Default::default(),
+            acquired: None,
         };
         // A browser compiles away from the page from the start.
         #[cfg(target_arch = "wasm32")]

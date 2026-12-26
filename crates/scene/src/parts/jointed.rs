@@ -9,12 +9,14 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::value::CFrame;
 use placewright_core::{DataModel, Follower, InstanceId, TreeChange};
 use placewright_render::Transform;
 
 use super::wearer::joined;
+use crate::names::shared;
 use crate::placed;
 
 /// The joints an animation moves.
@@ -42,7 +44,7 @@ const STILL: f32 = 1e-4;
 #[derive(Clone, Debug)]
 struct Limb {
     part: InstanceId,
-    name: Rc<str>,
+    name: Arc<str>,
     /// Where the part it bends is seen from it, with no animation.
     rest: CFrame,
 }
@@ -124,7 +126,7 @@ impl Jointed {
 
     /// How each part that bends this one has moved from its rest, in this one's space, by
     /// the name of the bone it is. Nothing while all are at rest.
-    pub fn moved(&self, model: &DataModel, part: InstanceId) -> Vec<(Rc<str>, Transform)> {
+    pub fn moved(&self, model: &DataModel, part: InstanceId) -> Vec<(Arc<str>, Transform)> {
         let state = self.state.borrow();
         let Some(limbs) = state.limbs.get(&part) else {
             return Vec::new();
@@ -150,7 +152,7 @@ impl Jointed {
             model
                 .name(part)
                 .ok()
-                .map(|name| (name, Transform::IDENTITY)),
+                .map(|name| (shared(name), Transform::IDENTITY)),
         );
         moved
     }
@@ -258,7 +260,7 @@ impl State {
                 .filter_map(|(other, seen)| {
                     Some(Limb {
                         part: other,
-                        name: model.name(other).ok()?,
+                        name: shared(model.name(other).ok()?),
                         rest: seen.inverse(),
                     })
                 })

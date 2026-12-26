@@ -80,7 +80,7 @@ fn atmosphere(model: &DataModel, id: InstanceId) -> Atmosphere {
 
 pub(crate) fn sky(model: &DataModel, id: InstanceId) -> Sky {
     let image = |name: &str| match model.get(id, name) {
-        Ok(Value::Content(image)) => image,
+        Ok(Value::Content(image)) => image.map(crate::names::shared),
         _ => None,
     };
     let of = model.read(id);

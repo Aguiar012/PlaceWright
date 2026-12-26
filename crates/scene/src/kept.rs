@@ -4,7 +4,6 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
 
 use placewright_core::humanoid::ROOT_VELOCITY;
 use placewright_core::streaming::Distant;
@@ -244,7 +243,7 @@ impl Kept {
                     }
                 }
                 self.owner(model, Some(id), worn, dirty);
-                let decides = |class: Rc<str>| &*class == "MaterialVariant";
+                let decides = |class: std::rc::Rc<str>| &*class == "MaterialVariant";
                 dirty.all |= model.class_name(id).is_ok_and(decides);
             }
         }

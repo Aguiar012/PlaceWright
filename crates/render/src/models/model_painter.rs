@@ -3,7 +3,7 @@
 //! drawn together.
 
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap as HashMap, FxHasher};
 
@@ -15,7 +15,7 @@ use crate::device::shaders::{PICTURE_BEND, SHADOW_BEND};
 use crate::math::{Mat4, Sides};
 use crate::models::bend::Bones;
 use crate::models::held::{hold_map, hold_mesh, HeldMesh};
-use crate::models::layout::{Draw, Key, Laid, Layout};
+use crate::models::layout::{Draw, Key, Laid, Layout, Shown};
 use crate::models::model_pipelines::{shadow_pipelines, Drawing, Maker, Pass, Variant};
 use crate::parts::material::has_pattern;
 use crate::{
@@ -35,11 +35,19 @@ pub(crate) enum Stand {
     Waits,
 }
 
+/// Which of a variant's pipelines.
+#[derive(Clone, Copy)]
+enum Which {
+    Lit,
+    Depth,
+    Left,
+}
+
 /// How many corners out of view cost less to draw than one more call to the device.
 const SPARE_CORNERS: usize = 6000;
 
 /// The images bound for one look, by name; `None` where there is none to show.
-pub(super) type Look = [Option<(Rc<str>, MapKind)>; 5];
+pub(super) type Look = [Option<(Arc<str>, MapKind)>; 5];
 
 /// What the painter is made from.
 pub(crate) struct Setup<'a> {
@@ -70,23 +78,28 @@ pub(crate) struct ModelPainter {
     pub(super) sampler: wgpu::Sampler,
     /// What stands for an image there is none of: white, a level normal, and white.
     pub(super) blanks: [wgpu::TextureView; 3],
-    pub(super) meshes: HashMap<Rc<str>, Option<HeldMesh>>,
+    pub(super) meshes: HashMap<Arc<str>, Option<HeldMesh>>,
+    /// Where the mesh of each number is held.
+    pub(super) numbered: HashMap<u32, Numbered>,
     /// What bends meshes on the device, where it can.
     pub(super) bones: Option<Bones>,
     /// What the last frame's bones were told as, kept for its room.
     pub(super) told: Vec<f32>,
     /// Meshes bent on the processor, by their mesh and a key of the pose, with the frame last drawn in.
     pub(super) bent: HashMap<(u32, u64), (HeldMesh, u64)>,
-    pub(super) maps: HashMap<(Rc<str>, MapKind), Option<wgpu::TextureView>>,
+    pub(super) maps: HashMap<(Arc<str>, MapKind), Option<wgpu::TextureView>>,
     pub(super) looks: HashMap<Look, u32>,
     pub(super) groups: Vec<wgpu::BindGroup>,
     /// The numbers of the groups that are no look's any more.
     pub(super) free_groups: Vec<u32>,
     /// What is laid out of the picture being drawn: of the viewport `of`, or of the world.
     pub(super) layout: Layout,
-    of: Option<Rc<str>>,
+    /// What is in view, as the device is told of it, and the room to gather it in.
+    pub(super) shown: Shown,
+    seen: Vec<f32>,
+    of: Option<Arc<str>>,
     /// What is laid out of the others.
-    others: HashMap<Option<Rc<str>>, Layout>,
+    others: HashMap<Option<Arc<str>>, Layout>,
     /// Room to lay a block out in.
     pub(super) scratch: Vec<Laid>,
     /// Keys of the shadows cast round lights, by where they are and how far they reach,
@@ -98,8 +111,16 @@ pub(crate) struct ModelPainter {
     pub(super) frame: u64,
 }
 
+/// Where a mesh on the device is held.
+pub(super) enum Numbered {
+    /// As it was made, by its name.
+    Made(Arc<str>),
+    /// Bent on the processor, by the mesh and a key of the pose.
+    Bent((u32, u64)),
+}
+
 /// The images of a block's mesh, each with what it is held as.
-pub(super) fn wanted<'a>(model: &'a Model, block: &Block) -> [Option<(&'a Rc<str>, MapKind)>; 5] {
+pub(super) fn wanted<'a>(model: &'a Model, block: &Block) -> [Option<(&'a Arc<str>, MapKind)>; 5] {
     model
         .skin
         .as_ref()
@@ -168,12 +189,15 @@ impl ModelPainter {
                 blank(MapKind::Grey, &[255]),
             ],
             meshes: HashMap::default(),
+            numbered: HashMap::default(),
             bent: HashMap::default(),
             maps: HashMap::default(),
             looks: HashMap::default(),
             groups: Vec::new(),
             free_groups: Vec::new(),
             layout: Layout::default(),
+            shown: Shown::default(),
+            seen: Vec::new(),
             of: None,
             others: HashMap::default(),
             scratch: Vec::new(),
@@ -191,18 +215,24 @@ impl ModelPainter {
         if let Some(Some(old)) = self.meshes.get(name) {
             let old = old.id;
             self.corners.retain(|(id, _), _| *id != old);
+            self.numbered.remove(&old);
         }
         for (level, corners) in held.iter().flat_map(|held| held.levels.iter().enumerate()) {
             let count = corners.len();
             self.corners.insert((self.next_mesh, level), count);
         }
-        self.meshes.insert(name.into(), held);
-        self.touch(name);
+        let name: Arc<str> = name.into();
+        if held.is_some() {
+            let made = Numbered::Made(Arc::clone(&name));
+            self.numbered.insert(self.next_mesh, made);
+        }
+        self.meshes.insert(Arc::clone(&name), held);
+        self.touch(&name);
     }
 
     /// Turns to a viewport of this name, or to the world: what is asked after it is of
     /// that one's blocks.
-    pub fn turn_to(&mut self, view: Option<&Rc<str>>) {
+    pub fn turn_to(&mut self, view: Option<&Arc<str>>) {
         if self.of.as_ref() == view {
             return;
         }
@@ -213,9 +243,9 @@ impl ModelPainter {
     }
 
     /// Lets go of what was laid out of a viewport that is no more.
-    pub fn forget_view(&mut self, view: &Rc<str>) {
+    pub fn forget_view(&mut self, view: &Arc<str>) {
         self.turn_to(None);
-        self.others.remove(&Some(Rc::clone(view)));
+        self.others.remove(&Some(Arc::clone(view)));
     }
 
     /// Has what is drawn by a mesh or an image looked at again.
@@ -263,7 +293,7 @@ impl ModelPainter {
         let Some(kind) = live.kind() else {
             return;
         };
-        let key = (Rc::from(name), kind);
+        let key = (Arc::from(name), kind);
         let held = self.maps.get(&key).and_then(Option::as_ref);
         if let Some(view) = held.filter(|view| fits_live(view.texture(), live)) {
             return write_patches(queue, view.texture(), patches);
@@ -279,6 +309,7 @@ impl ModelPainter {
     pub fn forget(&mut self, name: &str) {
         if let Some(Some(old)) = self.meshes.remove(name) {
             self.corners.retain(|(id, _), _| *id != old.id);
+            self.numbered.remove(&old.id);
         }
         let before = self.maps.len();
         self.maps.retain(|(of, _), _| &**of != name);
@@ -318,7 +349,7 @@ impl ModelPainter {
 
     /// How a block's mesh is drawn.
     pub(super) fn variant(&self, model: &Model, block: &Block) -> Variant {
-        let shows = |map: Option<(&Rc<str>, MapKind)>| {
+        let shows = |map: Option<(&Arc<str>, MapKind)>| {
             map.is_some_and(|(name, kind)| {
                 matches!(self.maps.get(&(name.clone(), kind)), Some(Some(_)))
             })
@@ -354,6 +385,13 @@ impl ModelPainter {
     /// last [followed](Self::follow).
     pub fn stand(&self, at: usize) -> Stand {
         self.layout.stand(at)
+    }
+
+    /// The places of the blocks drawn as they are or seen through, in order, and which of the
+    /// two each is.
+    pub fn standing(&self) -> impl Iterator<Item = (usize, Stand)> + Clone + '_ {
+        let layout = &self.layout;
+        layout.plain.iter().map(|at| (*at, layout.stand(*at)))
     }
 
     /// Looks at those of the blocks that changed since the last time.
@@ -466,11 +504,12 @@ impl ModelPainter {
         (&self.map_layout, bend)
     }
 
-    /// The meshes on the device by number: those as they were made and those bent.
-    fn by_number(&self) -> HashMap<u32, &HeldMesh> {
-        let made = self.meshes.values().flatten();
-        let bent = self.bent.values().map(|(held, _)| held);
-        made.chain(bent).map(|held| (held.id, held)).collect()
+    /// The mesh of a number, as it was made or bent.
+    fn by_number(&self, number: u32) -> Option<&HeldMesh> {
+        match self.numbered.get(&number)? {
+            Numbered::Made(name) => self.meshes.get(name)?.as_ref(),
+            Numbered::Bent(of) => self.bent.get(of).map(|(held, _)| held),
+        }
     }
 
     /// How many meshes of a key that are out of view may be drawn between two in view, to
@@ -483,44 +522,48 @@ impl ModelPainter {
     fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
+        instances: &wgpu::Buffer,
         draws: &[Draw],
         bend: u32,
         finest: f32,
-        pipeline: impl Fn(Variant) -> Option<wgpu::RenderPipeline>,
+        pipeline: impl Fn(&Draw) -> Option<wgpu::RenderPipeline>,
     ) -> bool {
         if draws.is_empty() {
             return true;
         }
-        let meshes = self.by_number();
         let mut whole = true;
-        let mut set: Option<(Variant, bool)> = None;
+        // The variant and whether it is large, which choose the pipeline.
+        let mut set: Option<((Variant, bool), bool)> = None;
         let mut bound = (None, None);
-        let Some(instances) = self.layout.buffer() else {
-            return true;
-        };
+        let mut held = None;
         pass.set_vertex_buffer(1, instances.slice(..));
-        for Draw {
-            key: draw,
-            instances,
-            scale,
-        } in draws
-        {
-            if set.map(|(variant, _)| variant) != Some(draw.variant) {
-                let made = pipeline(draw.variant);
+        for one in draws {
+            let Draw {
+                key: draw,
+                instances,
+                scale,
+                large,
+            } = one;
+            let kind = (draw.variant, *large);
+            if set.map(|(kind, _)| kind) != Some(kind) {
+                let made = pipeline(one);
                 whole &= made.is_some();
                 if let Some(made) = &made {
                     pass.set_pipeline(made);
                 }
-                set = Some((draw.variant, made.is_some()));
+                set = Some((kind, made.is_some()));
             }
-            let (Some((_, true)), Some(mesh), Some(group)) = (
-                set,
-                meshes.get(&draw.mesh),
-                self.groups.get(draw.look as usize),
-            ) else {
+            let new = bound.0 != Some(draw.mesh);
+            if new {
+                held = self.by_number(draw.mesh);
+            }
+            let (Some((_, true)), Some(mesh), Some(group)) =
+                (set, held, self.groups.get(draw.look as usize))
+            else {
+                bound.0 = None;
                 continue;
             };
-            if bound.0 != Some(draw.mesh) {
+            if new {
                 bound.0 = Some(draw.mesh);
                 pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -555,39 +598,63 @@ impl ModelPainter {
             |item| sides.hold(item.low, item.high),
             |key| self.spare(key),
         );
-        self.draw(pass, &draws, SHADOW_BEND, finest, |variant| {
+        let Some(instances) = self.layout.buffer() else {
+            return;
+        };
+        self.draw(pass, instances, &draws, SHADOW_BEND, finest, |draw| {
+            let variant = draw.key.variant;
             let cut = usize::from(variant.pass == Pass::Cut);
             Some(shadow[cut][usize::from(variant.double_sided)].clone())
         });
     }
 
-    fn pipeline_for(&self, variant: Variant) -> Option<wgpu::RenderPipeline> {
-        Some(self.pipelines.get(&variant)?.get()?.lit.clone())
-    }
-
-    /// Draws the solid meshes in view and the images on them, and says whether each there was a pipeline for.
-    /// The pass has the globals bound at 0 and the sky at 2; this binds its own images
-    /// at 1.
-    pub fn draw_solid(&self, pass: &mut wgpu::RenderPass<'_>, view: &Mat4) -> bool {
+    /// Draws the solid meshes in view and the images on them, and says whether each there was a
+    /// pipeline for. The pass has the globals bound at 0 and the sky at 2; this binds its own
+    /// images at 1.
+    pub fn draw_solid(
+        &mut self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        pass: &mut wgpu::RenderPass<'_>,
+        view: &Mat4,
+    ) -> bool {
+        let Some(sight) = self.layout.going.seen() else {
+            return true;
+        };
         let sides = Sides::new(view);
-        let draws = self.layout.draws(
+        let mut told = std::mem::take(&mut self.seen);
+        told.clear();
+        let mut draws = self.layout.seen(
             |key| key.variant.pass != Pass::Clear,
-            |item| !item.unseen,
             |item| sides.hold(item.low, item.high),
-            |key| self.spare(key),
+            &sight,
+            &mut told,
         );
-        // The depth of what is cut out before the light of anything, which then falls only on
-        // what is nearest.
-        let cut: Vec<Draw> = draws
-            .iter()
-            .filter(|draw| draw.key.variant.pass == Pass::Cut)
-            .cloned()
-            .collect();
-        self.draw(pass, &cut, PICTURE_BEND, 0.0, |variant| {
-            self.pipelines.get(&variant)?.get()?.depth.clone()
+        let sent = self.shown.send(device, queue, &told);
+        self.seen = told;
+        let Some((instances, first)) = sent else {
+            return true;
+        };
+        for draw in &mut draws {
+            draw.instances = draw.instances.start + first..draw.instances.end + first;
+        }
+        // The depth of what is cut out and large before the light of anything, which then falls
+        // only on what is nearest.
+        let twice = |draw: &Draw| draw.large && draw.key.variant.pass == Pass::Cut;
+        let large: Vec<Draw> = draws.iter().filter(|draw| twice(draw)).cloned().collect();
+        let of = |variant, which: Which| {
+            let made = self.pipelines.get(&variant)?.get()?;
+            Some(match (&made.twice, which) {
+                (Some(twice), Which::Depth) => twice[0].clone(),
+                (Some(twice), Which::Left) => twice[1].clone(),
+                _ => made.lit.clone(),
+            })
+        };
+        self.draw(pass, &instances, &large, PICTURE_BEND, 0.0, |draw| {
+            of(draw.key.variant, Which::Depth)
         });
-        self.draw(pass, &draws, PICTURE_BEND, 0.0, |variant| {
-            self.pipeline_for(variant)
+        self.draw(pass, &instances, &draws, PICTURE_BEND, 0.0, |draw| {
+            let which = if twice(draw) { Which::Left } else { Which::Lit };
+            of(draw.key.variant, which)
         })
     }
 
@@ -615,8 +682,11 @@ impl ModelPainter {
             |item| sides.hold(item.low, item.high),
             |key| self.spare(key),
         );
-        self.draw(pass, &draws, PICTURE_BEND, 0.0, |variant| {
-            Some(pipelines[usize::from(variant.double_sided)].clone())
+        let Some(instances) = self.layout.buffer() else {
+            return;
+        };
+        self.draw(pass, instances, &draws, PICTURE_BEND, 0.0, |draw| {
+            Some(pipelines[usize::from(draw.key.variant.double_sided)].clone())
         });
     }
 
@@ -624,8 +694,12 @@ impl ModelPainter {
     /// on it.
     pub fn draw_clear(&self, pass: &mut wgpu::RenderPass<'_>, block: usize) -> bool {
         let draws = self.layout.draws_of(block);
-        self.draw(pass, &draws, PICTURE_BEND, 0.0, |variant| {
-            self.pipeline_for(variant)
+        let Some(instances) = self.layout.buffer() else {
+            return true;
+        };
+        self.draw(pass, instances, &draws, PICTURE_BEND, 0.0, |draw| {
+            let made = self.pipelines.get(&draw.key.variant)?.get()?;
+            Some(made.lit.clone())
         })
     }
 }

@@ -73,7 +73,9 @@ impl WgpuRenderer {
             // light costs far more than its depth.
             whole &= self.draw_blocks(&mut pass, draws);
             mark(&mut pass, "blocks");
-            whole &= self.models.draw_solid(&mut pass, view);
+            whole &= self
+                .models
+                .draw_solid((&self.device, &self.queue), &mut pass, view);
             mark(&mut pass, "models");
             self.terrain.draw_grass(
                 &mut pass,

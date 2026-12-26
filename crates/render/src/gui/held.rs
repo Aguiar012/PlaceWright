@@ -2,7 +2,7 @@
 //! keeping them from one frame to the next.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::device::make::{bind, buffer_of, bytes, texture_of, uniform_buffer, vertex_buffer};
 use crate::gui::gui_painter::GuiPainter;
@@ -33,7 +33,7 @@ pub(super) struct HeldGroup {
 
 /// A layer on the device.
 pub(super) struct HeldLayer {
-    shapes: Rc<GuiShapes>,
+    shapes: Arc<GuiShapes>,
     pub(super) quads: wgpu::Buffer,
     /// The gradients and the group that binds them, if it has any.
     pub(super) gradients: Option<(wgpu::Buffer, wgpu::BindGroup)>,
@@ -57,19 +57,19 @@ impl GuiPainter {
                 .layers
                 .iter()
                 .zip(layers)
-                .all(|(held, layer)| Rc::ptr_eq(&held.shapes, &layer.shapes));
+                .all(|(held, layer)| Arc::ptr_eq(&held.shapes, &layer.shapes));
         if !as_held {
             // A held layer that is still wanted stays with its shapes; the buffers of
             // the others serve what is new.
             let mut held: HashMap<*const GuiShapes, Vec<HeldLayer>> = HashMap::new();
             for layer in self.layers.drain(..) {
-                held.entry(Rc::as_ptr(&layer.shapes))
+                held.entry(Arc::as_ptr(&layer.shapes))
                     .or_default()
                     .push(layer);
             }
             let kept: Vec<Option<HeldLayer>> = layers
                 .iter()
-                .map(|layer| held.get_mut(&Rc::as_ptr(&layer.shapes))?.pop())
+                .map(|layer| held.get_mut(&Arc::as_ptr(&layer.shapes))?.pop())
                 .collect();
             let mut old: Vec<wgpu::Buffer> = Vec::new();
             for layer in held.into_values().flatten() {
@@ -109,7 +109,7 @@ impl GuiPainter {
                 if !self.images.contains_key(name) {
                     if let Some(view) = image(name) {
                         let group = self.bind(device, &view);
-                        self.images.insert(Rc::clone(name), group);
+                        self.images.insert(Arc::clone(name), group);
                     }
                 }
             }
@@ -122,7 +122,7 @@ impl GuiPainter {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        shapes: &Rc<GuiShapes>,
+        shapes: &Arc<GuiShapes>,
         old: &mut Vec<wgpu::Buffer>,
     ) -> HeldLayer {
         let most = device.limits().max_texture_dimension_2d;
@@ -178,7 +178,7 @@ impl GuiPainter {
             (buffer, group)
         });
         HeldLayer {
-            shapes: Rc::clone(shapes),
+            shapes: Arc::clone(shapes),
             quads,
             gradients,
             batches: Vec::new(),

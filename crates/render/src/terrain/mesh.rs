@@ -1,8 +1,8 @@
 //! The surface of a terrain, already meshed, in chunks.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use crate::terrain::TERRAIN_MATERIALS;
 
@@ -98,7 +98,7 @@ const LOG_SLACK: usize = 256;
 pub struct TerrainMesh {
     /// This mesh's own number: a mesh with another is another terrain.
     id: u64,
-    chunks: BTreeMap<[i32; 3], Rc<TerrainChunk>>,
+    chunks: BTreeMap<[i32; 3], Arc<TerrainChunk>>,
     revision: u64,
     /// Each change, oldest first: its revision and its chunk.
     log: VecDeque<(u64, [i32; 3])>,
@@ -155,7 +155,7 @@ impl TerrainMesh {
             return;
         }
         self.count(&chunk, true);
-        if let Some(old) = self.chunks.insert(at, Rc::new(chunk)) {
+        if let Some(old) = self.chunks.insert(at, Arc::new(chunk)) {
             self.count(&old, false);
         }
         self.changed(at);
@@ -170,12 +170,12 @@ impl TerrainMesh {
     }
 
     /// The chunk at a place.
-    pub fn chunk(&self, at: [i32; 3]) -> Option<&Rc<TerrainChunk>> {
+    pub fn chunk(&self, at: [i32; 3]) -> Option<&Arc<TerrainChunk>> {
         self.chunks.get(&at)
     }
 
     /// Every chunk with its place, in order of place.
-    pub fn chunks(&self) -> impl Iterator<Item = ([i32; 3], &Rc<TerrainChunk>)> + '_ {
+    pub fn chunks(&self) -> impl Iterator<Item = ([i32; 3], &Arc<TerrainChunk>)> + '_ {
         self.chunks.iter().map(|(at, chunk)| (*at, chunk))
     }
 

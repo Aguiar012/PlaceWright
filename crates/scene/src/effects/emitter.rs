@@ -4,7 +4,7 @@
 //! `Fire`, `Smoke`, `Sparkles` or an explosion has one for each part of its look, with
 //! settings of our own.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_render::{Sprite, Transform};
 
@@ -69,7 +69,7 @@ pub struct Flipbook {
 /// All that sets how an emitter's particles look and move.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
-    pub image: Option<Rc<str>>,
+    pub image: Option<Arc<str>>,
     pub enabled: bool,
     pub rate: f32,
     pub lifetime: [f32; 2],

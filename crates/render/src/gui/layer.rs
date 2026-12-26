@@ -1,7 +1,7 @@
 //! An interface as a frame holds it: layers of quads, each in a plane of its own.
 
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// Farther than any pixel of a layer, and still exact to a part of a pixel.
 pub(super) const FARTHEST: f32 = 100_000.0;
@@ -10,8 +10,8 @@ pub(super) const FARTHEST: f32 = 100_000.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct GuiLayer {
     pub place: GuiPlace,
-    /// The same `Rc` as the last frame's says nothing in it has changed.
-    pub shapes: Rc<GuiShapes>,
+    /// The same `Arc` as the last frame's says nothing in it has changed.
+    pub shapes: Arc<GuiShapes>,
 }
 
 /// Where a layer is.
@@ -122,7 +122,7 @@ pub enum GuiPaint {
     Image {
         /// The name the image was given to the renderer under. One never given is not
         /// drawn.
-        name: Rc<str>,
+        name: Arc<str>,
         /// Left, top, right, bottom of the part shown, each from 0 to 1.
         uv: [f32; 4],
         /// How many times that part repeats across and down.
@@ -132,7 +132,7 @@ pub enum GuiPaint {
     },
     /// The whole of a [`Viewport`](crate::Viewport)'s picture, by its name. One that is
     /// not drawn yet shows nothing.
-    View(Rc<str>),
+    View(Arc<str>),
     /// What a group drew where the rectangle lies: the rectangle, turned or not, is a
     /// window on the group's `bounds`. In a group, only one that comes before it.
     Group(u32),

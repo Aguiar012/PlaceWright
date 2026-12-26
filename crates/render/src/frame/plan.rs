@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::models::model_painter::Stand;
 use crate::parts::material::has_pattern;
@@ -140,7 +140,7 @@ pub(crate) fn look(block: &Block) -> u32 {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Draw {
     /// The image, or `None` for plain white.
-    pub image: Option<Rc<str>>,
+    pub image: Option<Arc<str>>,
     pub vertices: Range<u32>,
     pub instances: Range<u32>,
     /// Whether what is drawn hides what is drawn behind it later.
@@ -289,16 +289,21 @@ pub(crate) fn drawable<'a>(
 }
 
 /// Whether a frame has a block to draw with a pattern, which needs the patterned
-/// pipelines; `stand` as [`plan`] takes it.
-pub(crate) fn has_patterned(frame: &Frame, stand: &dyn Fn(usize) -> Stand) -> bool {
-    let mut blocks = frame.blocks.iter().enumerate();
-    blocks.any(|(at, block)| stand(at) == Stand::Block && has_pattern(block.material))
+/// pipelines; `standing` as [`plan`] takes it.
+pub(crate) fn has_patterned(
+    frame: &Frame,
+    mut standing: impl Iterator<Item = (usize, Stand)>,
+) -> bool {
+    standing.any(|(at, stand)| {
+        let block = frame.blocks.get(at).filter(|_| stand == Stand::Block);
+        block.is_some_and(|block| has_pattern(block.material))
+    })
 }
 
 /// Plans a frame. `has_image` says whether the renderer holds an image of that name;
-/// a surface naming any other is left out. `stand` says of which places' blocks a custom mesh
-/// is drawn in place of: of those only the ones that can be seen through are planned, in
-/// their place among the others that can.
+/// a surface naming any other is left out. `standing` has the places of the blocks to plan, in
+/// order: those with no custom mesh drawn in place of them, and of the others only those that
+/// can be seen through, which are planned in their place among the rest that can.
 ///
 /// The blocks that cast shadows come first among the instances, as [`Plan::casters`]:
 /// those that are faded for this player, which only the shadow maps draw as solid, and
@@ -311,7 +316,7 @@ pub(crate) fn has_patterned(frame: &Frame, stand: &dyn Fn(usize) -> Stand) -> bo
 pub(crate) fn plan(
     frame: &Frame,
     has_image: &dyn Fn(&str) -> bool,
-    stand: &dyn Fn(usize) -> Stand,
+    standing: impl Iterator<Item = (usize, Stand)> + Clone,
 ) -> Plan {
     let mut plan = Plan::default();
     let sized = |block: &&Block| {
@@ -320,11 +325,11 @@ pub(crate) fn plan(
             .iter()
             .all(|side| side.is_finite() && *side > 0.0)
     };
-    let (mut solid, clear): (Vec<&Block>, Vec<&Block>) = frame
-        .blocks
-        .iter()
-        .enumerate()
-        .filter(|(at, _)| stand(*at) == Stand::Block)
+    let of = |wanted: Stand| {
+        let places = standing.clone().filter(move |(_, stand)| *stand == wanted);
+        places.filter_map(|(at, _)| Some((at, frame.blocks.get(at)?)))
+    };
+    let (mut solid, clear): (Vec<&Block>, Vec<&Block>) = of(Stand::Block)
         .map(|(_, block)| block)
         .filter(sized)
         .partition(|block| block.transparency <= 0.0 && block.material != Material::ForceField);
@@ -362,7 +367,7 @@ pub(crate) fn plan(
 
     let has = |surface: &Surface| has_image(&surface.image);
     type Group<'a> = Vec<(&'a Block, Laid<'a>)>;
-    let mut groups: BTreeMap<(u32, Rc<str>, Shape, Face), Group> = BTreeMap::new();
+    let mut groups: BTreeMap<(u32, Arc<str>, Shape, Face), Group> = BTreeMap::new();
     for block in solid.iter().copied() {
         for laid in drawable(block, block.size, &has) {
             let surface = laid.surface;
@@ -398,10 +403,7 @@ pub(crate) fn plan(
     };
     let mut clear: Vec<(f32, &Block, Option<usize>)> =
         clear.into_iter().map(|b| (distance(b), b, None)).collect();
-    clear.extend(frame.blocks.iter().enumerate().filter_map(|(at, block)| {
-        if stand(at) != Stand::Clear {
-            return None;
-        }
+    clear.extend(of(Stand::Clear).filter_map(|(at, block)| {
         let shown = alpha(block.transparency).is_some() || !block.surfaces.is_empty();
         shown.then(|| (distance(block), block, Some(at)))
     }));
@@ -455,7 +457,16 @@ mod tests {
 
     /// The plan of a frame none of whose blocks shows a custom mesh.
     fn plan(frame: &Frame, has_image: &dyn Fn(&str) -> bool) -> Plan {
-        super::plan(frame, has_image, &|_| Stand::Block)
+        let standing = (0..frame.blocks.len()).map(|at| (at, Stand::Block));
+        super::plan(frame, has_image, standing)
+    }
+
+    /// What each of a frame's blocks stands as.
+    fn all<'a>(
+        frame: &'a Frame,
+        stand: impl Fn(usize) -> Stand + Clone + 'a,
+    ) -> impl Iterator<Item = (usize, Stand)> + Clone + 'a {
+        (0..frame.blocks.len()).map(move |at| (at, stand(at)))
     }
 
     fn block(z: f32, transparency: f32, surfaces: Vec<Surface>) -> Block {
@@ -524,19 +535,19 @@ mod tests {
             ..block(0.0, 0.0, vec![])
         };
         let plastic = frame(vec![block_of(Material::Plastic), block_of(Material::Neon)]);
-        assert!(!has_patterned(&plastic, &|_| Stand::Block));
+        assert!(!has_patterned(&plastic, all(&plastic, |_| Stand::Block)));
         let brick = frame(vec![block_of(Material::Plastic), block_of(Material::Brick)]);
-        assert!(has_patterned(&brick, &|_| Stand::Block));
+        assert!(has_patterned(&brick, all(&brick, |_| Stand::Block)));
         // The needs are those of the draws.
         for frame in [&plastic, &brick] {
             let drawn = plan(frame, &|_| false)
                 .draws
                 .iter()
                 .any(|draw| draw.patterned);
-            assert_eq!(drawn, has_patterned(frame, &|_| Stand::Block));
+            assert_eq!(drawn, has_patterned(frame, all(frame, |_| Stand::Block)));
         }
         // A custom mesh in the brick block's place has pipelines of its own.
-        assert!(!has_patterned(&brick, &|_| Stand::Model));
+        assert!(!has_patterned(&brick, all(&brick, |_| Stand::Model)));
     }
 
     #[test]
@@ -915,16 +926,18 @@ mod tests {
                 false => Stand::Block,
             }
         };
-        let plan = super::plan(&frame, &|_| true, &as_model(6.0));
+        let plan = super::plan(&frame, &|_| true, all(&frame, as_model(6.0)));
         let models: Vec<_> = plan.draws.iter().map(|draw| draw.model).collect();
         assert_eq!(models, [None, None, Some(1), None]);
         // A solid one, and one whose mesh has not come, are not planned here at all.
         assert_eq!(
-            super::plan(&frame, &|_| true, &as_model(4.0)).draws.len(),
+            super::plan(&frame, &|_| true, all(&frame, as_model(4.0)))
+                .draws
+                .len(),
             3
         );
         assert_eq!(
-            super::plan(&frame, &|_| true, &|_| Stand::Waits),
+            super::plan(&frame, &|_| true, all(&frame, |_| Stand::Waits)),
             Plan::default()
         );
     }

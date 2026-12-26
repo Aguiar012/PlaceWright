@@ -8,7 +8,7 @@ mod brush;
 mod look;
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::InstanceId;
 use placewright_gui::{Gui, Where};
@@ -28,7 +28,7 @@ struct Held {
     version: u64,
     /// The images that had come then, if one it shows had not.
     waits: Option<u64>,
-    shapes: Rc<GuiShapes>,
+    shapes: Arc<GuiShapes>,
     /// The `ViewportFrame`s in it that show.
     views: Vec<Shown>,
 }
@@ -150,7 +150,7 @@ impl GuiPainter {
                     let waits = brush.waits;
                     let views = std::mem::take(&mut brush.views);
                     let loaded = std::mem::take(&mut brush.loaded);
-                    let shapes = Rc::new(brush.finish());
+                    let shapes = Arc::new(brush.finish());
                     for id in loaded {
                         gui.note_loaded(id);
                     }

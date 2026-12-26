@@ -4,7 +4,7 @@
 //! Each is named by what it is made from, so that a picture names it as it names any
 //! mesh, and the [feed](crate::images::ImageFeed) makes it where it would load another.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::value::vector::{cross, dot, length, sub};
 use placewright_mesh::{Mesh, Vertex};
@@ -30,14 +30,14 @@ const ALTERNATING: u32 = 0;
 const BRIDGE: u32 = 1;
 
 /// The name of the mesh of a shape that fills its box.
-pub(crate) fn of_shape(shape: Shape) -> Rc<str> {
+pub(crate) fn of_shape(shape: Shape) -> Arc<str> {
     let name = SHAPES.iter().find(|(_, known)| *known == shape);
     let name = name.map_or("block", |(name, _)| name);
     format!("{PREFIX}{name}").into()
 }
 
 /// The name of the mesh a `SpecialMesh` of one of the older `MeshType`s draws.
-pub(crate) fn of_ramp(mesh_type: &str) -> Option<Rc<str>> {
+pub(crate) fn of_ramp(mesh_type: &str) -> Option<Arc<str>> {
     let name = match mesh_type {
         "Prism" => "prism",
         "Pyramid" => "pyramid",
@@ -49,7 +49,7 @@ pub(crate) fn of_ramp(mesh_type: &str) -> Option<Rc<str>> {
 }
 
 /// The name of the mesh of a truss as large as `size` with the supports of `style`.
-pub(crate) fn of_truss(size: [f32; 3], style: u32) -> Rc<str> {
+pub(crate) fn of_truss(size: [f32; 3], style: u32) -> Arc<str> {
     let [x, y, z] = size.map(|side| (side * 100.0).round() / 100.0);
     format!("{PREFIX}truss:{style}:{x}:{y}:{z}").into()
 }

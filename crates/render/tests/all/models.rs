@@ -1,7 +1,7 @@
 //! Custom meshes and adornments drawn on a device and read back pixel by pixel. Skipped
 //! where there is no graphics adapter.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::support::{close, near, renderer, rgb};
 use placewright_mesh::{Bone, FacePose, Frame as Rest, Mesh, Vertex};
@@ -214,7 +214,7 @@ fn a_mesh_bends_alike_on_the_device_and_on_the_processor(
     };
     let mut bent = block("strip", [2.0, 4.0, 1.0]);
     let model = bent.model.as_mut().unwrap();
-    model.pose = vec![(Rc::from("Low"), low), (Rc::from("High"), leaning)];
+    model.pose = vec![(Arc::from("Low"), low), (Arc::from("High"), leaning)];
     model.double_sided = true;
     let mut straight = bent.clone();
     straight.model.as_mut().unwrap().pose[1].1 = Transform::IDENTITY;

@@ -21,7 +21,7 @@ struct Room {
     workspace: InstanceId,
     body: InstanceId,
     fitting: Fitting,
-    made: HashMap<Rc<str>, Option<Mesh>>,
+    made: HashMap<Arc<str>, Option<Mesh>>,
     /// How many meshes were made in all.
     count: usize,
 }
@@ -60,7 +60,7 @@ impl Room {
         crate::blocks(&self.model).swap_remove(at)
     }
 
-    fn mesh(&self, part: InstanceId) -> Rc<str> {
+    fn mesh(&self, part: InstanceId) -> Arc<str> {
         self.drawn(part).model.unwrap().mesh
     }
 

@@ -1,7 +1,7 @@
 //! Terrain drawn on a device with the images and maps of a material variant, and read
 //! back pixel by pixel. Skipped where there is no graphics adapter.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::support::{renderer, rgb};
 use placewright_render::{
@@ -13,7 +13,7 @@ const SIZE: u32 = 200;
 
 /// A wall of the first slot a place sets itself, facing the camera five studs away and
 /// filling the picture: 20 pixels to a stud.
-fn wall() -> Rc<TerrainMesh> {
+fn wall() -> Arc<TerrainMesh> {
     let mut mesh = TerrainMesh::new();
     let solid = TerrainTriangles {
         positions: [[-10.0, -10.0], [10.0, -10.0], [10.0, 10.0], [-10.0, 10.0]]
@@ -32,11 +32,11 @@ fn wall() -> Rc<TerrainMesh> {
             ..TerrainChunk::default()
         },
     );
-    Rc::new(mesh)
+    Arc::new(mesh)
 }
 
 /// A place's own slot of concrete, white, with this image on every face.
-fn frame(mesh: &Rc<TerrainMesh>, image: TerrainImage, lighting: Lighting) -> Frame {
+fn frame(mesh: &Arc<TerrainMesh>, image: TerrainImage, lighting: Lighting) -> Frame {
     let mut materials = vec![TerrainMaterial::colour_alone(Color::WHITE, 2); 21];
     let mut slot = TerrainMaterial::colour_alone(Color::new(0.5, 0.5, 0.5), 2);
     slot.side = Some(image);
@@ -52,7 +52,7 @@ fn frame(mesh: &Rc<TerrainMesh>, image: TerrainImage, lighting: Lighting) -> Fra
         blocks: Vec::new().into(),
         highlights: Vec::new(),
         terrain: Some(Terrain {
-            mesh: Rc::clone(mesh),
+            mesh: Arc::clone(mesh),
             materials,
             water: Water::default(),
             grass: None,
@@ -184,7 +184,7 @@ fn a_variants_metalness_map_makes_the_ground_mirror_in_its_own_colour(renderer: 
         ("white", &plain([255; 3])),
         ("sky", &plain([200; 3])),
     ];
-    let side = Some(Rc::from("sky"));
+    let side = Some(Arc::from("sky"));
     let sky = Sky {
         back: side.clone(),
         down: side.clone(),

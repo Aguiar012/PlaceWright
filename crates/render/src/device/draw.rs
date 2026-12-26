@@ -67,7 +67,12 @@ impl WgpuRenderer {
         let drawn = [self.config.width, self.config.height]
             .map(|side| drawn_side(side, self.targets.resolution));
         let marks = self.highlights.number(&self.queue, frame, drawn);
-        let sight = Sight::new(&frame.camera, drawn, self.detail.mesh_strays);
+        let sight = Sight::new(
+            &frame.camera,
+            drawn,
+            self.detail.mesh_strays,
+            self.detail.mesh_least,
+        );
         self.models
             .plan(&self.device, &self.queue, &frame.blocks, sight, marks);
         // Whether a highlight is in view, which takes passes of its own.
@@ -79,9 +84,8 @@ impl WgpuRenderer {
             &view_projection,
             drawn,
         );
-        let planned = plan::plan(frame, &|name| self.images.contains_key(name), &|at| {
-            self.models.stand(at)
-        });
+        let has_image = |name: &str| self.images.contains_key(name);
+        let planned = plan::plan(frame, &has_image, self.models.standing());
         let shadow_draws: Vec<_> = planned.shadow_draws().collect();
         let Plan {
             instances,

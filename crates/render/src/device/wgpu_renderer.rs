@@ -123,6 +123,8 @@ pub struct WgpuRenderer {
     pub(super) drawn_maps: [Option<Drawn>; MAPS],
     /// The sun's maps the last frame looked in, which the next may look in again.
     pub(super) kept_maps: [Option<Cascade>; CASCADES],
+    /// The window's picture the next frame is drawn to, if it has been waited for.
+    pub(super) acquired: Option<wgpu::SurfaceTexture>,
 }
 
 impl WgpuRenderer {
@@ -196,6 +198,19 @@ impl WgpuRenderer {
         self.whole
     }
 
+    /// Waits for the window's next picture. Where there is none the surface is set up again.
+    fn next_picture(&self) -> Option<wgpu::SurfaceTexture> {
+        let surface = self.surface.as_ref()?;
+        match surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(picture)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(picture) => Some(picture),
+            _ => {
+                surface.configure(&self.device, &self.config);
+                None
+            }
+        }
+    }
+
     /// Gives the renderer somewhere to make what is slow to make, natively a thread
     /// of the host's: each pipeline is started on it at once. In a browser the browser
     /// itself does that, from the renderer's start.
@@ -235,6 +250,8 @@ impl Renderer for WgpuRenderer {
         }
         self.config.width = width;
         self.config.height = height;
+        // One of the old size is let go of before the surface is set up again.
+        self.acquired = None;
         if let Some(surface) = &self.surface {
             surface.configure(&self.device, &self.config);
         }
@@ -308,22 +325,25 @@ impl Renderer for WgpuRenderer {
         self.models.forget(name);
     }
 
+    fn acquire(&mut self) -> bool {
+        if self.surface.is_some() && self.acquired.is_none() {
+            self.acquired = self.next_picture();
+            return self.acquired.is_some();
+        }
+        true
+    }
+
     fn render(&mut self, frame: &Frame) -> Presented {
-        let Some(surface) = &self.surface else {
+        if self.surface.is_none() {
             // Drawn all the same, so a host can measure what frames cost.
             if !self.host_prepares {
                 self.ready_all(frame);
             }
             self.draw(frame, &self.picture_texture());
             return Presented::Skipped;
-        };
-        let target = match surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(target)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(target) => target,
-            _ => {
-                surface.configure(&self.device, &self.config);
-                return Presented::Skipped;
-            }
+        }
+        let Some(target) = self.acquired.take().or_else(|| self.next_picture()) else {
+            return Presented::Skipped;
         };
         if !self.host_prepares {
             self.ready_all(frame);

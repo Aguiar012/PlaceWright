@@ -2,8 +2,8 @@
 //! again only for those that changed since the last frame.
 
 use std::ops::Deref;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use crate::Block;
 
@@ -11,7 +11,7 @@ use crate::Block;
 /// unless it is a copy, so blocks of one stamp are the same; one that is changed gets a new
 /// one. Cloning them copies none.
 #[derive(Clone, Debug, Default)]
-pub struct Blocks(Rc<Held>);
+pub struct Blocks(Arc<Held>);
 
 #[derive(Clone, Debug, Default)]
 struct Held {
@@ -29,7 +29,7 @@ fn stamp() -> u64 {
 
 impl Blocks {
     fn held(&mut self) -> &mut Held {
-        Rc::make_mut(&mut self.0)
+        Arc::make_mut(&mut self.0)
     }
 
     /// The stamp of each.
@@ -86,7 +86,7 @@ impl Blocks {
 
     /// The blocks, as a list to do as one likes with.
     pub fn into_vec(self) -> Vec<Block> {
-        Rc::unwrap_or_clone(self.0).blocks
+        Arc::unwrap_or_clone(self.0).blocks
     }
 }
 
@@ -107,7 +107,7 @@ impl PartialEq for Blocks {
 impl From<Vec<Block>> for Blocks {
     fn from(blocks: Vec<Block>) -> Blocks {
         let stamps = blocks.iter().map(|_| stamp()).collect();
-        Blocks(Rc::new(Held { blocks, stamps }))
+        Blocks(Arc::new(Held { blocks, stamps }))
     }
 }
 

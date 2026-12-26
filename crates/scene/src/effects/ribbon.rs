@@ -1,6 +1,6 @@
 //! Beams and trails, as the flat pieces they are drawn in.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_render::{Ribbon, RibbonEnd, Transform};
 
@@ -22,7 +22,7 @@ pub enum Tiling {
 /// What a beam and a trail have alike.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
-    pub image: Option<Rc<str>>,
+    pub image: Option<Arc<str>>,
     pub enabled: bool,
     pub color: Colors,
     pub transparency: Curve,

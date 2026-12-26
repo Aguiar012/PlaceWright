@@ -8,7 +8,7 @@ pub type Job = Box<dyn FnOnce() + Send>;
 
 /// Runs each job it is given on a thread of its own, named `name`. A job whose thread
 /// cannot be started is run where it is given.
-pub fn runner(name: &'static str) -> Box<dyn Fn(Job)> {
+pub fn runner(name: &'static str) -> Box<dyn Fn(Job) + Send> {
     Box::new(move |job: Job| {
         let job = Arc::new(Mutex::new(Some(job)));
         let theirs = Arc::clone(&job);

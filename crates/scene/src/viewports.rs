@@ -2,7 +2,7 @@
 //!
 //! See `.claude/docs/design/gui.md`.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::{DataModel, InstanceId};
 use placewright_render::{Camera, Color, Frame, Lighting, PlainLight, Post, Sky, Viewport};
@@ -20,7 +20,7 @@ pub struct Shown {
 }
 
 /// The name a `ViewportFrame`'s picture goes by.
-pub(crate) fn name_of(id: InstanceId) -> Rc<str> {
+pub(crate) fn name_of(id: InstanceId) -> Arc<str> {
     format!("viewport {id:?}").into()
 }
 
@@ -44,7 +44,7 @@ pub fn viewports(model: &DataModel, shown: &[Shown]) -> Vec<Viewport> {
         Viewport {
             name: name_of(shown.id),
             size: shown.size,
-            frame: Rc::new(Frame {
+            frame: Arc::new(Frame {
                 // What a mirror shows where there is no sky.
                 clear: ambient,
                 camera: camera(model, shown.id),

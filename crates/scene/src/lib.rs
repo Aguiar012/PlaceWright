@@ -12,6 +12,7 @@ pub mod effects;
 pub mod gui;
 mod kept;
 mod lighting;
+mod names;
 mod parts;
 mod pictures;
 pub mod terrain;
@@ -28,7 +29,8 @@ pub use placewright_core::lighting::{moon_direction, sun_direction};
 pub use terrain::TerrainCache;
 pub use viewports::{viewports, Shown};
 
-use std::rc::Rc;
+use crate::names::{shared, Named};
+use std::sync::Arc;
 
 use placewright_core::part::PartShape;
 use placewright_core::streaming::DistantPart;
@@ -212,7 +214,7 @@ fn block(
         if let Some(custom) = &mut custom {
             custom.limbs = jointed.moved(model, id);
         }
-        let content = model.read(id).content("MeshContent");
+        let content = model.read(id).asset("MeshContent");
         let edited = content.as_deref().and_then(placewright_core::made::edited);
         if let (Some(edited), Some(custom)) = (edited, &mut custom) {
             // It keeps the scale and the place it had when the part was made of it.
@@ -341,10 +343,10 @@ fn data_mesh(model: &DataModel, id: InstanceId) -> Option<InstanceId> {
 const UPRIGHT: &str = "Upright";
 
 /// The name of a mesh's `MeshType`, or of what its class has it be.
-fn mesh_type(model: &DataModel, mesh: InstanceId) -> Option<Rc<str>> {
+fn mesh_type(model: &DataModel, mesh: InstanceId) -> Option<Arc<str>> {
     let of = model.read(mesh);
     if of.is("SpecialMesh") {
-        return of.item_name("MeshType");
+        return of.item_name("MeshType").map(shared);
     }
     let kinds = [
         ("BlockMesh", "Brick"),

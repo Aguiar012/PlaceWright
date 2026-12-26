@@ -1,6 +1,6 @@
 //! The look of terrain's materials, and what the shader is told of them.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::terrain::Terrain;
 use crate::Color;
@@ -63,24 +63,24 @@ pub enum TerrainTiling {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerrainImage {
     /// Its colour, or `None` for its material's own colour alone under its maps.
-    pub name: Option<Rc<str>>,
+    pub name: Option<Arc<str>>,
     pub studs: f32,
     pub tiling: TerrainTiling,
     /// How its surface faces at each pixel: red the share along the image's width,
     /// green up its height, blue out of it, each from -1 at 0 to 1 at 255.
-    pub normal: Option<Rc<str>>,
+    pub normal: Option<Arc<str>>,
     /// How rough its surface is at each pixel, from 0 at black to 1 at white.
-    pub roughness: Option<Rc<str>>,
+    pub roughness: Option<Arc<str>>,
     /// How far it is metal at each pixel, from 0 at black to 1 at white.
-    pub metalness: Option<Rc<str>>,
+    pub metalness: Option<Arc<str>>,
     /// How much of `light` it gives off at each pixel, from 0 at black to 1 at white.
-    pub glow: Option<Rc<str>>,
+    pub glow: Option<Arc<str>>,
     /// The light it gives off where `glow` is white, as a share of its colour.
     pub light: [f32; 3],
 }
 
 impl TerrainImage {
-    pub fn new(name: impl Into<Rc<str>>, studs: f32) -> TerrainImage {
+    pub fn new(name: impl Into<Arc<str>>, studs: f32) -> TerrainImage {
         TerrainImage {
             name: Some(name.into()),
             studs,
@@ -94,14 +94,18 @@ impl TerrainImage {
     }
 
     /// The image with a normal map and a roughness map.
-    pub fn with_maps(mut self, normal: impl Into<Rc<str>>, roughness: impl Into<Rc<str>>) -> Self {
+    pub fn with_maps(
+        mut self,
+        normal: impl Into<Arc<str>>,
+        roughness: impl Into<Arc<str>>,
+    ) -> Self {
         self.normal = Some(normal.into());
         self.roughness = Some(roughness.into());
         self
     }
 
     /// The names of its maps.
-    fn maps(&self) -> impl Iterator<Item = &Rc<str>> {
+    fn maps(&self) -> impl Iterator<Item = &Arc<str>> {
         [&self.normal, &self.roughness, &self.metalness, &self.glow]
             .into_iter()
             .flatten()
@@ -142,7 +146,7 @@ pub struct TerrainMaterial {
 
 impl TerrainMaterial {
     /// A material drawn with one image on every face, a tile to `studs`.
-    pub fn plain(image: impl Into<Rc<str>>, studs: f32, color: Color, base: u8) -> Self {
+    pub fn plain(image: impl Into<Arc<str>>, studs: f32, color: Color, base: u8) -> Self {
         TerrainMaterial {
             side: Some(TerrainImage::new(image, studs)),
             top: None,
@@ -174,12 +178,12 @@ impl TerrainMaterial {
     }
 
     /// The names of the images it is drawn with, its maps included.
-    pub fn images(&self) -> impl Iterator<Item = &Rc<str>> {
+    pub fn images(&self) -> impl Iterator<Item = &Arc<str>> {
         self.colour_images().chain(self.maps())
     }
 
     /// The names of its colour images, without their maps.
-    pub fn colour_images(&self) -> impl Iterator<Item = &Rc<str>> {
+    pub fn colour_images(&self) -> impl Iterator<Item = &Arc<str>> {
         [&self.side, &self.top, &self.bottom]
             .into_iter()
             .flatten()
@@ -187,7 +191,7 @@ impl TerrainMaterial {
     }
 
     /// The names of its images' maps: normal, roughness, metalness and glow.
-    pub fn maps(&self) -> impl Iterator<Item = &Rc<str>> {
+    pub fn maps(&self) -> impl Iterator<Item = &Arc<str>> {
         [&self.side, &self.top, &self.bottom]
             .into_iter()
             .flatten()
@@ -316,7 +320,7 @@ pub(crate) fn material_floats(
             arrays[3].push(face.map_or(DEFAULT_TILE_STUDS, |image| image.studs.max(0.01)));
             // A map waits for its image, where it has one.
             let read = face.filter(|image| image.name.is_none() || colour.is_some());
-            let mut push = |array: usize, name: fn(&TerrainImage) -> &Option<Rc<str>>| {
+            let mut push = |array: usize, name: fn(&TerrainImage) -> &Option<Arc<str>>| {
                 let at = read.and_then(|image| map(name(image).as_deref()?));
                 arrays[array].push(found(at));
             };
@@ -386,7 +390,7 @@ mod tests {
         worn.side = Some(side);
         materials.push(worn);
         let terrain = Terrain {
-            mesh: Rc::default(),
+            mesh: Arc::default(),
             materials,
             water: Water::default(),
             grass: None,

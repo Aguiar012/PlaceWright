@@ -1,7 +1,7 @@
 //! Quads made ready for the device: the draws that cover them, and their bytes.
 
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::gui::layer::FARTHEST;
 use crate::gui::{
@@ -19,7 +19,7 @@ const NO_GRADIENT: u32 = u32::MAX;
 pub(super) enum Texture {
     /// None of them reads one.
     Any,
-    Image(Rc<str>),
+    Image(Arc<str>),
     Group(usize),
 }
 
@@ -75,7 +75,7 @@ pub(super) fn batches(
     let end = range.end.min(shapes.quads.len() as u32);
     let mut out: Vec<Batch> = Vec::new();
     // The last name asked about: quads that read one image mostly come together.
-    let mut asked: Option<(&Rc<str>, bool)> = None;
+    let mut asked: Option<(&Arc<str>, bool)> = None;
     for index in range.start.min(end)..end {
         let texture = match &shapes.quads[index as usize].paint {
             GuiPaint::Solid | GuiPaint::Glyph { .. } | GuiPaint::Shadow(_) => Texture::Any,
@@ -86,7 +86,7 @@ pub(super) fn batches(
                 if !come {
                     continue;
                 }
-                Texture::Image(Rc::clone(name))
+                Texture::Image(Arc::clone(name))
             }
             GuiPaint::Group(group) => {
                 if *group as usize >= groups {

@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use super::drawn::Drawn;
 use super::videos::Videos;
+use crate::names::shared;
 use crate::parts::fitting::{Fetch, Fitting, Piece};
 use crate::parts::recipe::is_fitted;
 use crate::parts::worn::Worn;
@@ -64,9 +65,9 @@ type Done = (Vec<(String, Made)>, Option<String>);
 /// [`set_runner`](ImageFeed::set_runner).
 pub struct ImageFeed {
     loader: Loader,
-    asked: HashSet<(Rc<str>, Use)>,
+    asked: HashSet<(Arc<str>, Use)>,
     /// What each thing still to come, or come and not yet decoded, is wanted as.
-    uses: HashMap<Rc<str>, Vec<Use>>,
+    uses: HashMap<Arc<str>, Vec<Use>>,
     /// What has come and is not yet decoded, in the order it came.
     arrived: VecDeque<Loaded>,
     /// Where decoding is run, and how many at once, if the host gave somewhere.
@@ -79,14 +80,14 @@ pub struct ImageFeed {
     /// them asked for: which putting of each, and how many had been dropped then.
     game: Rc<GameFiles>,
     fitting: Fitting,
-    of_game: HashMap<(Rc<str>, Use), u64>,
+    of_game: HashMap<(Arc<str>, Use), u64>,
     drops: u64,
     /// The images of its that scripts draw on.
     drawn: Drawn,
     /// What its videos show.
     videos: Videos,
     /// The width and height of each image that has come.
-    sizes: HashMap<Rc<str>, [u32; 2]>,
+    sizes: HashMap<Arc<str>, [u32; 2]>,
     /// The blocks of the last frame, then of each picture within it.
     seen: Vec<Seen>,
 }
@@ -100,7 +101,7 @@ struct Seen {
 }
 
 /// The mesh a block shows, and the images over it.
-fn of_model(block: &Block) -> impl Iterator<Item = (&Rc<str>, Use)> {
+fn of_model(block: &Block) -> impl Iterator<Item = (&Arc<str>, Use)> {
     block.model.iter().flat_map(|model| {
         let maps = model
             .skin
@@ -238,7 +239,7 @@ impl ImageFeed {
         }
         self.drops = game.drops();
         let named = self.of_game.keys().map(|(name, _)| name);
-        let gone: HashSet<Rc<str>> = named
+        let gone: HashSet<Arc<str>> = named
             .chain(self.drawn.names())
             .filter(|name| !(same && game.has(file_of(name))))
             .cloned()
@@ -256,7 +257,7 @@ impl ImageFeed {
 
     /// Reads a file the running game made, once for each time it is made anew. One it has
     /// not is not drawn, and looked for again with the next picture.
-    fn ask_game(&mut self, name: &Rc<str>, used: Use) {
+    fn ask_game(&mut self, name: &Arc<str>, used: Use) {
         if name.starts_with(DRAWN) {
             let kind = match used {
                 Use::Image => None,
@@ -264,7 +265,7 @@ impl ImageFeed {
                 Use::Mesh | Use::Smoothed(_) | Use::Piece(_) => return,
             };
             if let Some(size) = self.drawn.want(&self.game, name, kind) {
-                self.sizes.insert(Rc::clone(name), size);
+                self.sizes.insert(Arc::clone(name), size);
             }
             return;
         }
@@ -272,7 +273,7 @@ impl ImageFeed {
         let Some(serial) = self.game.serial(file) else {
             return;
         };
-        let key = (Rc::clone(name), used);
+        let key = (Arc::clone(name), used);
         if self.of_game.get(&key) == Some(&serial) {
             return;
         }
@@ -300,7 +301,7 @@ impl ImageFeed {
     }
 
     /// Asks for something that has not been asked for as this before.
-    fn ask(&mut self, name: &Rc<str>, used: Use) {
+    fn ask(&mut self, name: &Arc<str>, used: Use) {
         if name.starts_with(SCHEME) {
             return self.ask_game(name, used);
         }
@@ -322,7 +323,7 @@ impl ImageFeed {
             Some((mesh, degrees)) => (mesh.into(), Use::Smoothed(degrees)),
             None => (name.clone(), used),
         };
-        self.uses.entry(Rc::clone(&of)).or_default().push(used);
+        self.uses.entry(Arc::clone(&of)).or_default().push(used);
         self.loader.request(&of);
     }
 
@@ -357,7 +358,7 @@ impl ImageFeed {
 
     /// Asks for an image that is made into something else where it is shown, so that it
     /// is given whole each time it changes.
-    fn ask_whole(&mut self, name: &Rc<str>) {
+    fn ask_whole(&mut self, name: &Arc<str>) {
         self.ask(name, Use::Image);
         if self.drawn.has(name) {
             self.drawn.want_whole(name);
@@ -452,10 +453,10 @@ impl ImageFeed {
 
     /// How large an image is, for what cuts or fits it, once it has come. Asks for one
     /// that has not been asked for before.
-    pub fn size_of(&mut self, name: &Rc<str>) -> Option<[u32; 2]> {
+    pub fn size_of(&mut self, name: &str) -> Option<[u32; 2]> {
         let size = self.sizes.get(name).copied();
         if size.is_none() {
-            self.ask(name, Use::Image);
+            self.ask(&shared(name), Use::Image);
         }
         size
     }

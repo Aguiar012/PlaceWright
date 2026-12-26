@@ -326,7 +326,7 @@ fn a_face_is_posed_and_goes_with_its_mesh() {
     for cut in 1..60 {
         assert!(read(&bytes[..bytes.len() - cut]).is_err());
     }
-    let shown = |face: &[(u8, f32)], bones: Vec<(std::rc::Rc<str>, Frame)>| {
+    let shown = |face: &[(u8, f32)], bones: Vec<(std::sync::Arc<str>, Frame)>| {
         let pose = Pose {
             bones,
             scale: [1.0; 3],

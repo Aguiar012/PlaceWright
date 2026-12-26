@@ -1,6 +1,6 @@
 //! One frame of a game, as every host runs and draws it.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_client::Client;
 use placewright_render::{
@@ -199,7 +199,7 @@ impl WorldView {
         let ours = |name: &str| self.cursors.iter().find(|(ours, ..)| *ours == name);
         let named = ours(&icon);
         if named.is_none() && !icon.is_empty() {
-            let name: Rc<str> = icon.into();
+            let name: Arc<str> = icon.into();
             let size = self
                 .images
                 .as_mut()
