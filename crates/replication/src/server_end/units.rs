@@ -51,6 +51,13 @@ impl Extent {
         })
     }
 
+    /// Whether it is anywhere: a script can put a part where no number is.
+    fn is_somewhere(&self) -> bool {
+        let CFrame { position, rotation } = &self.frame;
+        let mut all = position.iter().chain(rotation.iter().flatten());
+        all.all(|n| n.is_finite()) && self.half.iter().all(|n| n.is_finite())
+    }
+
     /// How far it reaches from its middle along each axis of the world.
     fn reach(&self) -> [f32; 3] {
         self.frame.rotation.map(|row| {
@@ -89,8 +96,8 @@ impl Unit {
         Unit {
             hold,
             extents: Vec::new(),
-            low: [0.0; 3],
-            high: [0.0; 3],
+            low: [f32::INFINITY; 3],
+            high: [f32::NEG_INFINITY; 3],
             above,
             weight: 1,
             group: None,
@@ -105,7 +112,7 @@ impl Unit {
             .collect();
         self.low = [f32::INFINITY; 3];
         self.high = [f32::NEG_INFINITY; 3];
-        for extent in &self.extents {
+        for extent in self.extents.iter().filter(|extent| extent.is_somewhere()) {
             let reach = extent.reach();
             for (axis, reach) in reach.into_iter().enumerate() {
                 let middle = extent.frame.position[axis];
@@ -117,6 +124,7 @@ impl Unit {
 
     /// The square of the distance from the nearest focus to the nearest point of
     /// its parts. Past the square `most` it may give too little, but no less than `most`.
+    /// One with no part that is anywhere is as far as can be.
     pub(crate) fn distance2(&self, foci: &[Focus], most: f32) -> f32 {
         let to = |focus: &Focus| {
             let (point, scale) = (focus.at, focus.scale * focus.scale);
@@ -129,10 +137,11 @@ impl Unit {
             if round * scale > most {
                 return round * scale;
             }
-            let each = self.extents.iter().map(|extent| extent.distance2(point));
+            let there = self.extents.iter().filter(|extent| extent.is_somewhere());
+            let each = there.map(|extent| extent.distance2(point));
             each.fold(f32::INFINITY, f32::min) * scale
         };
-        if self.extents.is_empty() {
+        if self.low[0] > self.high[0] {
             return f32::INFINITY;
         }
         foci.iter().map(to).fold(f32::INFINITY, f32::min)
