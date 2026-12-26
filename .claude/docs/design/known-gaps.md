@@ -8,24 +8,21 @@ These are not built. Each is needed by the milestone named.
 4. **The script API's methods and events are registered by hand.** [The table of the script API](values-and-class-data.md#the-table-of-the-script-api) knows them all, but a member that is not built reads as one that does not exist and is not told of as missing.
 5. **Part of what is solid is only a box.** A union that [cannot be made](meshes.md#unions) from its parts is its box. The rough terrain materials, slate, rock, basalt, cracked lava and ice, are rough by a noise of our own, as Studio's cannot be known from its results, so a point of their ground is up to a stud from where Studio has it.
 7. **Physics is not yet Studio's to the last part.** [The physics places](../physics-places.md#where-we-differ) list what differs. The furthest off are parts that only friction makes roll, and welded balls and wheels on a ramp. [Air](physics.md#air) has never been compared.
-8. **The sync walks every instance under `Workspace` each step.** It moves to change signals when place size makes that cost matter.
 9. **Parts are drawn in our own materials.** A material's pattern and a finish lie on a head, a bevel, a round or a slope as on the nearest face of its box, so a wedge's slope shows its top surface stretched along the slope. Materials are our own patterns, not Studio's images, so each is like Studio's in kind and colour and not in detail. Glass does not bend or hide what is behind it, a force field has no moving pattern, neon has a glow only from a `BloomEffect`, and metal mirrors only the sky's light, not the scene.
 10. **See-through blocks are sorted by their centres,** so two that cross, or a large one round a small one, can blend in the wrong order.
 11. **An image is drawn only if the pack holds it:** nothing is fetched by id as the game runs, and a surface naming any other is not drawn.
-12. **The whole scene is re-read every frame,** and only custom meshes and terrain are left out where they are out of view. It moves to change signals when place size makes that cost matter.
 13. **Input the interface takes is only marked.** `gameProcessedEvent` is true for it. A layer's `InputSinkEnabled`, which no public page describes, is not read.
 14. **Some input falls short.** Keys are named as on a US keyboard, a trackpad's pan is a wheel, the motors in triggers do not run, a phone does not shake, and a browser hears only gamepads of the standard layout. [The input list](../features/input.md) has every member.
 17. **The default player module has no `GetCameras`.** [Pathfinding](pathfinding.md) takes every part that collides to be in the way, whatever its collision group.
 19. **A `Humanoid` falls over only when told to,** as one box and not limb by limb. It does not trip, and a swimmer's or climber's capsule stays upright while its body leans.
 20. **A character is a capsule** with its colliding limbs beside it, so an arm that a script has collide is a box or a hull and the torso is round. `CollisionType` is not read. One moved by a [`ControllerManager`](controllers.md) is a box about the head and the trunk.
 21. **A floor steeper than about 75 degrees holds no character,** whatever `MaxSlopeAngle` says, and neither does a gap narrower than the capsule that lies under its middle: the character drops until the capsule itself rests on the sides.
-23. **The controller walks every instance under `Workspace` each step** to find the characters, as the physics sync does for parts.
 24. **A hidden character casts no shadow,** because no see-through block does.
 25. **What a script welds to a limb follows it.** An anchored part welded to a limb is carried along instead of holding the character.
 26. **Part of animation is not built.** `Animator:RegisterEvaluationParallelCallback`, root motion and what an `AnimationRigData` holds are on no public page, a `ValueCurve` from a file has no keys, and the poses of a face in a mesh file are not read, so only a face whose poses a script gave moves. [Animation](../features/animation.md) lists every member.
 27. **What an animation graph picks at random is each side's own.** The sides send each other a track's parameters and not what its nodes have chosen, so a `RandomSequence` with a `Seed` of -1 plays in another order on each client, and a client that joins late starts a graph from its beginning.
 28. **The default animation script has one clip for each thing a character does.** No blend between a walk and a run, and none of the values a place sets to change the default animations. `PlaceWrightDev.DefaultRig()` is temporary.
-29. **Joints are found by walking every instance under `Workspace` each step,** and each `Animator` walks its rig. Both move to change signals when place size makes that cost matter.
+29. **Each `Animator` walks its rig every step** to find the joints it moves.
 30. **The default rig is simple shapes,** and its look has been judged from still pictures only. The head and hair of a tall character stand above the controller's capsule.
 31. **Post effects work from the finished picture,** after its tone curve, so everything past white glows alike, and `ColorGradingEffect`'s retro tones are only a cut at white. What is seen through is as sharp as what is behind it. A colour table (`ColorLutContent`) is not read.
 32. **Clouds are only in the sky.** They are not in the water's mirror. `Lighting.AmbientOcclusionIntensity` and `LightAttenuationMode`, which no public page describes, are not read.
@@ -36,7 +33,7 @@ These are not built. Each is needed by the milestone named.
 38. **`Player.Presence` says `Connected` from the start.**
 40. **A `ForceField` is a plain ball,** with no sparkle and with flat sides at its rim, and only `TakeDamage` asks about it.
 41. **Destroyed instances are never released.** A destroyed character leaves the tree but keeps its slots in the `DataModel`, as every destroyed instance does: nothing knows when no script refers to it any more.
-42. **Health and the spawn locations are found by walking every instance under `Workspace`,** the first once a step.
+42. **The spawn locations are found by walking every instance under `Workspace`.**
 43. **One thin ray finds what is in the camera's way,** so the edge of the view can still cut into a wall or the ground.
 46. **Not everything is shown between steps.** What a tween or a script does to the interface, a size, a colour or the controls of a face also goes once a step.
 47. **A track a script registered an animation for is seen on one side,** as on Roblox.

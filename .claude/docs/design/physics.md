@@ -76,7 +76,7 @@ These see bodies where they were after the last step, and only bodies that colli
 
 ## Keeping it in step with the tree
 
-`Physics::sync(&DataModel)` walks `Workspace`. Every instance whose class derives from `BasePart`, other than `Terrain`, is a body, read from these properties. [The terrain](#terrain) has a body of its own.
+`Physics::sync(&DataModel)` mirrors `Workspace`. Every instance whose class derives from `BasePart`, other than `Terrain`, is a body, read from these properties. [The terrain](#terrain) has a body of its own.
 
 | Property | Becomes |
 |---|---|
@@ -90,7 +90,9 @@ These see bodies where they were after the last step, and only bodies that colli
 | `Material` | The same five numbers where there are no custom ones, those of the part's `MaterialVariant` first, or if it states none those of the variant that [overrides](../features/parts.md#materialvariant-and-materialservice) the material: what `PhysicalProperties.new(material)` gives in Studio, by the material's name. A material not in the table is Plastic: 0.7, 0.3, 0.5, 1 and 1 |
 | `AssemblyLinearVelocity`, `AssemblyAngularVelocity` | The velocities a part starts with. A file stores them as `Velocity` and `RotVelocity`. In a script those are of one place: `Velocity` reads how fast the part's own position moves, and setting either goes by the root part's position and not the centre of mass. On an anchored part they move its surface and not the part |
 
-A part an enabled `Motor6D` or `Motor` holds is of one body with the other, at the place the [joint](rig-and-animation.md#joints) puts it; one held to a character's limb is no box. A part is added when first seen, replaced when any of these differs from what was last mirrored, and removed when it has left `Workspace`. When only places changed the body is moved and not replaced. Gravity is `Workspace.Gravity`. Welds and constraints are read in the same walk; see [constraints](constraints.md). The walk compares; it does not listen to signals, so it is the same in deferred and immediate mode.
+A part an enabled `Motor6D` or `Motor` holds is of one body with the other, at the place the [joint](rig-and-animation.md#joints) puts it; one held to a character's limb is no box. A part is added when first seen, replaced when any of these differs from what was last mirrored, and removed when it has left `Workspace`. When only places changed the body is moved and not replaced. Gravity is `Workspace.Gravity`. Welds and constraints are read in the same call; see [constraints](constraints.md).
+
+The first sync reads all of `Workspace`. Each one after follows the tree's journal (`DataModel::follow`) and reads only the instances changed since, so a place at rest costs nothing however large it is. The journal is written as a value is stored and not by a signal, so it is the same in deferred and immediate mode. Which parts are welded together is kept by `Welds` and worked out again only where a weld, or what it holds, changed. A test in `crates/physics/tests/all/kept.rs` makes changes at random and checks a kept world against one made afresh.
 
 `Physics::set_claimed(parts)` names the parts something else simulates. They are no boxes and their `CFrame` is not written; the box of a part claimed now is removed at once, so the claimer may use the part's `BodyId` for a body of its own. The [character controller](character.md) claims every part of a character. Of the claimed parts only the one with the claimer's body leads what is [welded](constraints.md#welded-parts) to it, as a limb a `Motor6D` holds does; any other claimed part welded to one of these follows it.
 
