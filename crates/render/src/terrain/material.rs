@@ -132,7 +132,7 @@ pub struct TerrainMaterial {
     pub top: Option<TerrainImage>,
     pub bottom: Option<TerrainImage>,
     /// The colour that tints the image. Its base material's colour in
-    /// [`DEFAULT_TERRAIN_COLORS`] shows the image as it is.
+    /// [`DEFAULT_TERRAIN_COLORS`] shows a `Varied` image as it is, and white any other.
     pub color: Color,
     /// The default material it is made of, 0 for grass to 20 for pavement: how rough it
     /// is where no map says, how much it varies far off, whether it glows, how far it
@@ -260,8 +260,10 @@ pub(crate) const MATERIAL_ARRAYS: usize = 13;
 /// vector for each material, one after the other.
 ///
 /// - The colour its images are multiplied by, linear: its colour over its base
-///   material's default, so the default shows an image as it is.
-/// - Its own colour, linear, which a face with no image to read is drawn in.
+///   material's default, so the default shows an image as it is; w which faces have an
+///   image of a variant's, 1 for the sides', 2 for the top's and 4 for the bottom's.
+/// - Its own colour, linear, which a face with no image to read is drawn in, and which a
+///   variant's image is multiplied by.
 /// - The layer among the material images of its side's, top's and bottom's image, or
 ///   -1 for none there to read; w unused.
 /// - How many studs a tile of each of the three spans; w which of the three are not as
@@ -294,14 +296,17 @@ pub(crate) fn material_floats(
         let color = material.map_or(DEFAULT_TERRAIN_COLORS[base], |m| m.color);
         let own = color.linear();
         let default = DEFAULT_TERRAIN_COLORS[base].linear();
+        let faces = material.map_or([None; 3], TerrainMaterial::faces);
+        // A variant's image shows as it is under white, not under its base's default.
+        let is_own = |at: usize| faces[at].is_some_and(|i| i.tiling != TerrainTiling::Varied);
+        let own_faces = (0..3).filter(|at| is_own(*at)).map(|at| 1 << at).sum::<u8>();
         arrays[0].extend([
             own[0] / default[0].max(1e-4),
             own[1] / default[1].max(1e-4),
             own[2] / default[2].max(1e-4),
-            0.0,
+            f32::from(own_faces),
         ]);
         arrays[1].extend([own[0], own[1], own[2], 0.0]);
-        let faces = material.map_or([None; 3], TerrainMaterial::faces);
         for (at, face) in faces.into_iter().enumerate() {
             let colour = face.and_then(|image| layer(image.name.as_deref()?));
             arrays[2].push(found(colour));
@@ -412,6 +417,9 @@ mod tests {
         assert!(vector(0, 21)[0] > 1.0 && vector(0, 21)[1] == 0.0);
         assert_eq!(vector(2, 21), [0.0, 5.0, 0.0, 0.0]);
         assert_eq!(vector(3, 21), [10.0, 4.0, 10.0, 2.0]);
+        // Which faces have a variant's image, that white shows as it is.
+        assert_eq!((vector(0, 0)[3], vector(0, 21)[3]), (0.0, 0.0));
+        assert_eq!((vector(0, 23)[3], vector(1, 23)), (7.0, [1.0, 1.0, 1.0, 0.0]));
         // No image: its own colour, and no layers.
         assert_eq!(vector(1, 22), [1.0, 0.0, 1.0, 0.0]);
         assert_eq!(&vector(2, 22)[..3], &[-1.0; 3]);

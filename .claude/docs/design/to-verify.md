@@ -403,7 +403,6 @@ Part of the [headless core design](../core-design.md): behaviour still to check 
 437. Whether Firefox and Safari give an audio worklet a WebAssembly module, as Chrome does. The browser client's sound was tried in Chrome alone.
 438. Which parts beyond those with `AudioCanCollide` off a sound goes through, such as those near the source.
 439. How far terrain that is not streamed in looks in Studio, and how soon it shows. The design draws it in voxels 32 studs wide, told nearest first at 4 KiB a turn.
-440. Whether a `MaterialVariant`'s `ColorMap` on terrain is tinted by `MaterialColors` and by its slot's colour. The design tints it by the colour over the base's default, as the base's own image is.
 441. What terrain shows whose variant has maps but no `ColorMap`, and whose variant has no image at all. The design shows the slot's colour under the maps, and the base material as it is.
 442. How `MaterialPattern.Organic` looks on terrain and at what scale. The design mixes copies of the image turned aside, in patches of about a tile and a half, as on parts.
 443. Which `TerrainDetail` counts where two name one face. The design takes the first child.

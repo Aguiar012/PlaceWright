@@ -7,7 +7,9 @@
 // `globals.wgsl` and `lit.wgsl` are put before this file.
 
 struct Terrain {
-    // For each material: what its images are multiplied by, linear.
+    // For each material: what its images are multiplied by, linear; w the faces whose
+    // image is a variant's, which its own colour multiplies: 1 for the sides, 2 for the
+    // top and 4 for the bottom.
     tints: array<vec4<f32>, 62>,
     // For each material: its own colour, linear, which a face with no image to read is
     // drawn in.
@@ -235,7 +237,8 @@ fn material_at(
     if layer < 0 && max(max(relief, roughness), max(metalness, glows)) < 0.0 {
         return Sampled(own, vec3<f32>(0.0), surface.x, 0.0, vec3<f32>(0.0));
     }
-    let tint = terrain.tints[material].rgb;
+    let is_variant = ((u32(terrain.tints[material].w) >> face) & 1u) == 1u;
+    let tint = select(terrain.tints[material].rgb, own, is_variant);
     let span = terrain.tiles[material][face];
     let varied = terrain.varied[material][face];
     let far = far_share * max(varied, 0.0);
