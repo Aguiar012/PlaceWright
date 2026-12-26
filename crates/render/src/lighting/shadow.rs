@@ -350,8 +350,10 @@ impl Drawn {
 pub(crate) enum Redraw {
     /// None: it would be drawn as it is.
     Nothing,
-    /// All of it: it moved, the light turned, the terrain changed, or much moved.
+    /// All of it: it is another map, or it is not known what changed.
     All,
+    /// All of it, as what changed reaches over much of it.
+    Most,
     /// Only these texels, each a square from so far across and down, so wide and so high, where
     /// something moved, came or went.
     Parts(Vec<[u32; 4]>),
@@ -411,7 +413,7 @@ impl Parts {
             }
         }
         if whole > MOST_PART * side * side {
-            Redraw::All
+            Redraw::Most
         } else if parts.is_empty() {
             Redraw::Nothing
         } else {

@@ -80,6 +80,10 @@ impl WgpuRenderer {
                     self.steady[at] = 0;
                     None
                 }
+                Redraw::Most => {
+                    self.steady[at] += 1;
+                    None
+                }
                 Redraw::Parts(parts) => {
                     self.steady[at] += 1;
                     Some(parts)
@@ -100,7 +104,7 @@ impl WgpuRenderer {
                 };
                 let parts = match redraw {
                     Redraw::Nothing => None,
-                    Redraw::All => Some(None),
+                    Redraw::All | Redraw::Most => Some(None),
                     Redraw::Parts(parts) => Some(Some(parts)),
                 };
                 if let Some(parts) = parts {
