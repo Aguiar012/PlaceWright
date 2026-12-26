@@ -81,6 +81,28 @@ impl Bulk {
         bulk.is_sound().then_some(bulk)
     }
 
+    /// How many [`numbers`](Self::numbers) say it.
+    pub(crate) const NUMBERS: usize = 13;
+
+    /// Every number of it, to be kept in a file.
+    pub(crate) fn numbers(&self) -> [f64; Bulk::NUMBERS] {
+        let mut numbers = [0.0; Bulk::NUMBERS];
+        let own = [self.volume].into_iter().chain(self.middle);
+        for (number, own) in numbers.iter_mut().zip(own.chain(self.spread.concat())) {
+            *number = own;
+        }
+        numbers
+    }
+
+    pub(crate) fn of_numbers(numbers: [f64; Bulk::NUMBERS]) -> Bulk {
+        let triple = |at: usize| each(|n| numbers[at + n]);
+        Bulk {
+            volume: numbers[0],
+            middle: triple(1),
+            spread: [4, 7, 10].map(triple),
+        }
+    }
+
     /// Whether its middle is in its box, as it is not when the holes and folds of a mesh
     /// make no solid.
     fn is_sound(&self) -> bool {

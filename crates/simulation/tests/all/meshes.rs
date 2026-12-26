@@ -2,8 +2,9 @@
 
 use crate::support::run;
 use placewright_pack::Side;
-use placewright_simulation::MeshFeed;
-use placewright_testkit::meshes::troughs;
+use placewright_physics::{read_cuts, write_cuts, Fit};
+use placewright_simulation::{cut_mesh, MeshFeed};
+use placewright_testkit::meshes::{trough, troughs, troughs_with};
 use placewright_testkit::world::{floor, World};
 
 #[test]
@@ -16,6 +17,25 @@ fn a_mesh_part_collides_as_its_mesh_by_its_fidelity() {
 fn a_mesh_cut_by_the_hosts_runner_collides_the_same() {
     let feed = MeshFeed::new(troughs(Side::Server));
     collides(feed.with_runner(Box::new(|job| job())));
+}
+
+#[test]
+fn a_mesh_whose_hulls_the_pack_has_collides_the_same_and_one_it_lacks_a_fit_of_is_cut() {
+    let of = |fits: &[Fit]| {
+        let cuts = cut_mesh(&trough(), fits.iter().copied()).unwrap();
+        // Cut again, a mesh comes to the same hulls.
+        assert_eq!(cut_mesh(&trough(), fits.iter().copied()), Ok(cuts.clone()));
+        let kept = write_cuts(&cuts);
+        assert_eq!(read_cuts(&kept), Some(cuts));
+        kept
+    };
+    let all = of(&[Fit::Box, Fit::Hull, Fit::Cut, Fit::Close]);
+    let some = of(&[Fit::Box, Fit::Hull]);
+    let damaged = all[..40].to_vec();
+    for hulls in [all, some, damaged] {
+        let feed = MeshFeed::new(troughs_with(Side::Server, Some(hulls)));
+        collides(feed.with_runner(Box::new(|job| job())));
+    }
 }
 
 fn collides(mut feed: MeshFeed) {

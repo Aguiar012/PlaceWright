@@ -24,7 +24,7 @@ use placewright_interact as interact;
 use placewright_physics::{Answers, Physics};
 use placewright_script::{OpenStep, Runtime};
 
-pub use meshes::MeshFeed;
+pub use meshes::{cut_mesh, MeshFeed};
 use pace::Pace;
 
 /// The states each character this side moves entered, in order, since they were

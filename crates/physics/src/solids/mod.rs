@@ -7,7 +7,7 @@
 //! what touches what. Both ask here. What changes in the tree is followed by its
 //! journal, so keeping up costs by what changed and not by how many parts there are.
 
-mod describe;
+pub(crate) mod describe;
 mod faces;
 pub(crate) mod joints;
 mod made;
