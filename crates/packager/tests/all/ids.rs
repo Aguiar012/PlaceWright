@@ -221,6 +221,107 @@ fn an_argument_is_what_the_calls_give() {
 }
 
 #[test]
+fn a_function_given_to_another_is_called_where_that_one_calls_it() {
+    check(
+        "handed",
+        &[
+            ("local function play(id) s.SoundId = 'rbxassetid://' .. id end\nlocal function each(ids, work) for _, id in ids do work(id) end end\neach({ 101, 102 }, play)", "101 102"),
+            // One that is made by another, which calls what it was given.
+            ("local function load(id) print('rbxassetid://' .. id) end\nlocal function once(work) return function(id) local ok = pcall(work, id) return ok end end\nlocal loadOnce = once(load) loadOnce(101)", "101"),
+            ("local M = {} function M:each(work) work(101) end\nM:each(function(id) print('rbxassetid://' .. id) end)", "101"),
+        ],
+    );
+}
+
+#[test]
+fn a_table_of_uploads_is_followed_to_what_loads_them() {
+    // As roblox-ts writes it: the ids in one module, listed by a second, and loaded in a
+    // third by a function that another makes.
+    let uploads =
+        "return { models = { Female = { body = { Lean = 7000001, Base = 7000002 }, eyes = 7000003 },\n\
+        Male = { body = { Lean = 7000004 } } }, textures = { Eye = 7000005 } }";
+    let catalog = "local MODELS = require(script.Parent.uploads).models\n\
+        local function presetsOf(gender, kind)\n\tlocal presets = {}\n\
+        \tlocal _result = MODELS[gender]\n\tif _result ~= nil then _result = _result[kind] end\n\
+        \tfor name, id in pairs(_result) do\n\t\tlocal _arg0 = { name = name, id = id }\n\
+        \t\ttable.insert(presets, _arg0)\n\tend\n\treturn presets\nend\n\
+        return { presetsOf = presetsOf }";
+    let models = "local presetsOf = require(script.Parent.catalog).presetsOf\n\
+        local function insert(id)\n\
+        \tlocal ok, result = pcall(function() return game.InsertService:LoadAsset(id) end)\n\
+        \treturn result\nend\n\
+        local function loader(load) return function(id) return pcall(load, id) end end\n\
+        local loadUpload = loader(insert)\n\
+        return { presetModel = function(gender, kind)\n\tlocal found\n\
+        \tfor _, each in presetsOf(gender, kind) do found = each end\n\
+        \treturn loadUpload(found.id)\nend }";
+    let modules = vec![
+        script("ModuleScript", "uploads", uploads),
+        script("ModuleScript", "catalog", catalog),
+        script("ModuleScript", "models", models),
+    ];
+    let storage = item("ReplicatedStorage", "ReplicatedStorage", modules);
+    let report = place("uploads", vec![storage]);
+    // What only the table's other parts hold is not loaded.
+    assert_eq!(
+        ids(&report),
+        "7000001? 7000002? 7000003? 7000004?",
+        "{report}"
+    );
+    assert!(report
+        .uses
+        .iter()
+        .all(|used| used.kind == Some(AssetKind::Model)));
+    assert_eq!(
+        report.uses[0].to_string(),
+        "script ReplicatedStorage.uploads:1 (from table `uploads.models.Female.body`, given \
+         to a call that loads an asset at ReplicatedStorage.models:3)"
+    );
+}
+
+#[test]
+fn a_key_that_takes_long_to_follow_is_not_known_and_the_table_is_read_whole() {
+    // Each function gives what both calls of the next give, for its own argument.
+    let mut source = "local Ids = { A = 101, B = 102 }\n".to_owned();
+    source.push_str("local function f0(x) return x end\n");
+    for n in 1..14 {
+        let _ = writeln!(
+            source,
+            "local function f{n}(x) return f{0}(x) or f{0}(x) end",
+            n - 1
+        );
+    }
+    source.push_str("print('rbxassetid://' .. Ids[f13('A')])");
+    check("long-key", &[(&source, "101 102")]);
+}
+
+#[test]
+fn a_number_as_long_as_the_ids_given_now_is_possible_by_that_alone() {
+    check(
+        "length",
+        &[
+            ("local Uploads = { Slim = 74692338561025, Base = '113686490562753' }", "74692338561025? 113686490562753?"),
+            ("show(74_692_338_561_025)", "74692338561025?"),
+            // 13 digits, as a time in milliseconds has; 16; a sum; and words.
+            ("local a = { 1700000000000, 1000000000000000, -74692338561025, 74692338561025.5, 'n74692338561025' }", ""),
+            // Names that say what else it is, unless they say it is an asset too.
+            ("local PlaceIds = { Lobby = 74692338561025 } local BadgeId = 74692338561026 local seed = 74692338561027", ""),
+            ("local PlaceIcons = { Lobby = 74692338561025 }", "74692338561025?"),
+            ("local PlayerModels = { Slim = 74692338561025 }", "74692338561025?"),
+            // A place's, by its use.
+            ("local lobby = 74692338561025 game:GetService('TeleportService'):Teleport(lobby)", ""),
+            // One found by its use says more.
+            ("local a = 74692338561025 print('rbxassetid://' .. a)", "74692338561025"),
+        ],
+    );
+    let report = one_script("length-via", "local Uploads = { Slim = 74692338561025 }");
+    assert_eq!(
+        report.uses[0].to_string(),
+        "script Workspace.Main:1 (from table `Uploads`, by its length alone)"
+    );
+}
+
+#[test]
 fn the_kind_is_of_what_the_reference_comes_to() {
     let source = "local function asset(id) return 'rbxassetid://' .. id end\n\
         sound.SoundId = asset(101)\n\

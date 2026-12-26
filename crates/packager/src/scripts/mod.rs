@@ -9,7 +9,9 @@
 //! - A number with no prefix is only taken where the words round it say it is an asset:
 //!   given to a call that loads one (`LoadAsset(123)`), set to a property that holds one
 //!   (`SoundId = 1234567`), or kept under a name that says so when a join could not be
-//!   followed. It is marked possible. Any other number is not an asset, however long.
+//!   followed. It is marked possible.
+//! - So is a number of 14 or 15 digits, as long as the ids given now, wherever it is
+//!   written, unless its name says it is something else. Any other number is not an asset.
 //!
 //! Every number passes [`ids::check`]; one that fails is given with why.
 
@@ -25,7 +27,7 @@ use placewright_pack::ids::{Thumbnail, PERSON};
 
 use crate::asset_refs::ids::{self, Refusal, Sure};
 use crate::asset_refs::references::{self, AssetKind};
-use crate::place_ids::Evidence;
+use crate::place_ids::{Evidence, How};
 use crate::scripts::follow::{
     gives_module, loaded_by, At, Env, Follower, Origin, Script, Val, Why,
 };
@@ -125,12 +127,9 @@ pub fn scan(model: &DataModel) -> (Scan, Evidence) {
     scanner.texts();
     scanner.named_like_assets();
     scanner.objects(&all);
-    let Scanner {
-        mut follow,
-        mut scan,
-        ..
-    } = scanner;
-    let places = crate::place_ids::scan(&mut follow, &all);
+    let places = crate::place_ids::scan(&mut scanner.follow, &all);
+    scanner.long_as_ids(&places);
+    let mut scan = scanner.scan;
     // One way of using a number may refuse it and another take it.
     let taken: HashSet<_> = scan.found.iter().map(|found| found.spot.clone()).collect();
     scan.refused.retain(|refused| {
@@ -766,12 +765,8 @@ impl<'t> Scanner<'t> {
             let tree = &self.scripts[script].tree;
             for expr in 0..tree.exprs.len() {
                 let at = At { script, expr };
-                let text = match tree.node(expr) {
-                    Node::Number(number) => ids::without_marks(number),
-                    Node::Text(text) if text.bytes().all(|b| b.is_ascii_digit()) => {
-                        (*text).to_owned()
-                    }
-                    _ => continue,
+                let Some(text) = digits_of(tree.node(expr)) else {
+                    continue;
                 };
                 let origin = Origin::Script(at);
                 if self.taken.contains_key(&origin) {
@@ -805,6 +800,40 @@ impl<'t> Scanner<'t> {
                     Err(_) => {}
                 }
             }
+        }
+    }
+
+    /// The numbers as long as the ids assets are given now that nothing else took, as the
+    /// way from one to where it is loaded may be longer than is followed. One that is a
+    /// place's id by its use, or that its names say is something else, is passed over.
+    fn long_as_ids(&mut self, places: &Evidence) {
+        // What is only named as a place's is judged by its names below.
+        let used = places.uses.iter().filter(|used| used.how != How::Named);
+        let places: HashSet<u64> = used.map(|used| used.id).collect();
+        for at in self.each_expr() {
+            let id = digits_of(self.follow.node(at)).map(|text| ids::check(&text, Sure::Possible));
+            let Some(Ok(id)) = id else {
+                continue;
+            };
+            let origin = Origin::Script(at);
+            if id < ids::LEAST_MODERN || places.contains(&id) || self.taken.contains_key(&origin) {
+                continue;
+            }
+            let names = self.follow.names_to(at);
+            let words: Vec<String> = names.iter().flat_map(|name| words_of(name)).collect();
+            let any = |of: &[&str]| words.iter().any(|word| of.contains(&word.as_str()));
+            if any(&OTHER_LONG_IDS) && !any(&ASSET_WORDS) {
+                continue;
+            }
+            let from = self.from(&origin).map(|from| format!("from {from}, "));
+            let found = Found {
+                spot: self.spot(&origin),
+                reference: references::reference_to(id),
+                kind: None,
+                possible: true,
+                via: Some(format!("{}by its length alone", from.unwrap_or_default())),
+            };
+            self.found(found, &origin);
         }
     }
 
@@ -871,6 +900,15 @@ impl<'t> Scanner<'t> {
     }
 }
 
+/// A number as a script writes it, or a text of digits alone.
+fn digits_of(node: &Node<'_>) -> Option<String> {
+    match node {
+        Node::Number(number) => Some(ids::without_marks(number)),
+        Node::Text(text) if text.bytes().all(|b| b.is_ascii_digit()) => Some((*text).to_owned()),
+        _ => None,
+    }
+}
+
 /// The ids an emote is given by: the second argument of `AddEmote`, and each of the lists
 /// in the table `SetEmotes` takes.
 fn emotes_in(tree: &luau::Tree<'_>, call: &Node<'_>) -> Vec<usize> {
@@ -911,6 +949,21 @@ const ASSET_WORDS: [&str; 15] = [
 const OTHER_IDS: [&str; 21] = [
     "user", "player", "group", "pass", "gamepass", "product", "badge", "place", "universe", "game",
     "owner", "creator", "team", "price", "cost", "time", "seed", "max", "min", "count", "amount",
+];
+
+/// The words of a name that say a number of 14 or 15 digits is something else. Fewer than
+/// [`OTHER_IDS`], as few other things have numbers so long, and a table of a game's own
+/// models may be called `PlayerModels`.
+const OTHER_LONG_IDS: [&str; 9] = [
+    "user",
+    "pass",
+    "gamepass",
+    "product",
+    "badge",
+    "place",
+    "universe",
+    "experience",
+    "seed",
 ];
 
 /// The words of a name, each lower case and without an `s` at its end: `SoundIDs` is

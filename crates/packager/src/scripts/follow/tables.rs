@@ -6,7 +6,7 @@ use std::rc::Rc;
 use crate::asset_refs::references;
 use crate::scripts::follow::objects::is_value;
 use crate::scripts::follow::seen::{Seen, Val, Why};
-use crate::scripts::follow::{At, Env, Fields, Follower, Path, DEEPEST};
+use crate::scripts::follow::{At, Env, Fields, Follower, Path, DEEPEST, KEY_STEPS};
 use crate::scripts::luau::{Goes, Node, Source};
 
 impl<'t> Follower<'t> {
@@ -223,6 +223,25 @@ impl<'t> Follower<'t> {
         Some(seen)
     }
 
+    /// The texts the key a table is read by can be. It only narrows down what is read, so
+    /// it is given few steps: with it not known, everything in the table is taken.
+    fn key_texts(&mut self, key: At, env: &Env) -> Option<Vec<Rc<str>>> {
+        let (most, cuts, turns) = (self.most_steps, self.cuts, self.turns);
+        let least = self.steps + KEY_STEPS;
+        if least >= most {
+            return self.eval(key, env).texts();
+        }
+        self.most_steps = least;
+        let texts = self.eval(key, env).texts();
+        self.most_steps = most;
+        self.steps = self.steps.min(least);
+        if self.turns == turns {
+            // It is as cut short whenever it is asked, so what comes of it may be kept.
+            self.cuts = cuts;
+        }
+        texts
+    }
+
     pub(super) fn index(&mut self, base: At, key: At, env: &Env) -> Seen {
         let tree = self.tree(base);
         let name = tree.text(key.expr);
@@ -247,7 +266,7 @@ impl<'t> Follower<'t> {
         let tables: Vec<_> = on.tables().collect();
         if !tables.is_empty() {
             seen.why.extend(on.why.iter().cloned());
-            match self.eval(key, env).texts() {
+            match self.key_texts(key, env) {
                 Some(names) => {
                     for name in names {
                         let found = self
