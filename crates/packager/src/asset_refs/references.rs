@@ -12,12 +12,15 @@ use placewright_core::value::asset::{after, id_digits, site_path};
 use placewright_pack::ids::{Thumbnail, PERSON};
 use placewright_rig::bundled;
 
+use crate::asset_refs::defaults;
+
 pub use placewright_core::value::asset::{asset_id, is_reference, reference_to};
 
 /// What stands for a reference in a pack.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Resolution {
-    /// One of the engine's own assets, by its id.
+    /// One of the engine's own assets, or one of the [defaults library](defaults), by its
+    /// id.
     Replaced(&'static str),
     /// Nothing, and nothing is needed, for the reason given.
     NotNeeded(&'static str),
@@ -93,6 +96,11 @@ pub(crate) fn is_by_name(text: &str) -> bool {
     after(text, "rbxgameasset://").is_some()
 }
 
+/// Whether a text names a file Roblox ships with its programs, `rbxasset://textures/face.png`.
+pub(crate) fn is_shipped(text: &str) -> bool {
+    after(text, "rbxasset://").is_some()
+}
+
 /// Where a reference in a text may start: at `rbx` or `http`.
 pub(crate) fn starts(text: &str) -> impl Iterator<Item = usize> + '_ {
     let bytes = text.as_bytes();
@@ -134,13 +142,17 @@ const OWN_PARTICLES: &str = "a particle's usual detail, which the engine does no
 pub fn resolve(reference: &str) -> Resolution {
     let trimmed = reference.trim();
     let id = asset_id(trimmed);
-    let same = |from: &str| from == trimmed || (id.is_some() && asset_id(from) == id);
-    let is_shipped = |from: &str| from.eq_ignore_ascii_case(trimmed);
+    let shipped = defaults::key(trimmed);
+    let same = |from: &str| {
+        from == trimmed
+            || (id.is_some() && asset_id(from) == id)
+            || (shipped.is_some() && defaults::key(from) == shipped)
+    };
     // Asset 0 is how a place writes that there is none.
     if id_digits(trimmed).is_some_and(|digits| digits.bytes().all(|b| b == b'0')) {
         return Resolution::NotNeeded("asset 0, which stands for no asset");
     }
-    if let Some((_, ours)) = SHIPPED.iter().find(|(from, _)| is_shipped(from)) {
+    if let Some((_, ours)) = SHIPPED.iter().find(|(from, _)| same(from)) {
         return Resolution::Replaced(ours);
     }
     if let Some((_, why)) = NOT_NEEDED.iter().find(|(from, _)| same(from)) {
@@ -158,6 +170,9 @@ pub fn resolve(reference: &str) -> Resolution {
     }
     if after(trimmed, FONTS).is_some() {
         return Resolution::NotNeeded("a font, and the engine has its own for it");
+    }
+    if let Some(original) = defaults::stands_for(trimmed) {
+        return Resolution::Replaced(original.id);
     }
     Resolution::Unresolved
 }

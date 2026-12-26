@@ -35,7 +35,7 @@ An image has at most 8192 pixels a side; uploads take less than 8000.
 | `rbxassetid://123` | Built | |
 | `http://www.roblox.com/asset/?id=123` and any `asset` address on a `roblox.com` host | Built | The same asset as `rbxassetid://123`. A version in it is not read: the newest is fetched |
 | `rbxassetid` of a decal, a shirt, trousers or a T-shirt | Built | The image that asset names is shown |
-| `rbxasset://` | Built | Our original where there is one: the default sky, the spawn mark, the default face, the death sound, the fonts, `Fire`, `Smoke` and `Sparkles`. Else the project's file |
+| `rbxasset://` | Built | Our original where there is one: the default sky, the spawn mark, the default face, the death sound, the fonts, `Fire`, `Smoke` and `Sparkles`, and those of [the defaults library](../packager.md#the-defaults-library): the character's and the older sounds, particles, pointers, icons, controller buttons, keys and panels. The project's file goes before any of them. Sheets of several pictures have no original |
 | `rbxgameasset://Images/Name` | Built | The project's file |
 | `rbxthumb://type=Asset` | Built | The asset's own image, or the project's file |
 | `rbxthumb://type=GameIcon` | Built | The game's icon, or the project's file |

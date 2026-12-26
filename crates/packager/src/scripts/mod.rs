@@ -18,6 +18,7 @@
 pub(crate) mod follow;
 pub(crate) mod luau;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -25,6 +26,7 @@ use placewright_core::{DataModel, InstanceId, Value};
 
 use placewright_pack::ids::{Thumbnail, PERSON};
 
+use crate::asset_refs::defaults::stands_for;
 use crate::asset_refs::ids::{self, Refusal, Sure};
 use crate::asset_refs::references::{self, AssetKind};
 use crate::place_ids::{Evidence, How};
@@ -688,11 +690,22 @@ impl<'t> Scanner<'t> {
                     continue;
                 }
                 let rest = &text[start..];
-                let end = rest
+                // Older scripts name a default with a backslash, which a string of a script
+                // has twice: `"rbxasset://sounds\\hit.wav"`. One alone is of a mark, as `\n`.
+                let shipped = references::is_shipped(rest);
+                let read = if shipped {
+                    Cow::Owned(rest.replace("\\\\", "//"))
+                } else {
+                    Cow::Borrowed(rest)
+                };
+                let end = read
                     .find(|c: char| c.is_whitespace() || "\"'`<>{}()[],;|\\".contains(c))
                     .unwrap_or(rest.len());
-                // The name of an asset of the game may have spaces in it.
-                let named = references::is_by_name(whole) && rest.starts_with(whole);
+                // The name of an asset of the game may have spaces in it, and so may a
+                // default's, as `Rocket shot.wav`.
+                let named = (references::is_by_name(whole)
+                    || stands_for(&slashed(whole)).is_some())
+                    && rest.starts_with(whole);
                 let end = if named { whole.len() } else { end };
                 let reference = &rest[..end];
                 if !references::is_reference(reference) {
@@ -717,7 +730,11 @@ impl<'t> Scanner<'t> {
                         line: Some(self.follow.line(at) + text[..start].matches('\n').count()),
                         field: None,
                     },
-                    reference: reference.to_owned(),
+                    reference: if shipped {
+                        slashed(reference)
+                    } else {
+                        reference.to_owned()
+                    },
                     kind,
                     possible: false,
                     via: None,
@@ -1012,4 +1029,9 @@ fn is_named_like_an_asset<'n>(names: impl IntoIterator<Item = &'n str>) -> bool 
                 .any(|word| ASSET_WORDS.contains(&word.as_str()));
     }
     says
+}
+
+/// A text as its script holds it, each backslash written once.
+fn slashed(text: &str) -> String {
+    text.replace("\\\\", "\\")
 }

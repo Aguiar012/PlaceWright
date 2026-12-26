@@ -2,6 +2,7 @@
 
 mod assets;
 mod common;
+mod defaults;
 mod ids;
 mod outputs;
 mod packs;

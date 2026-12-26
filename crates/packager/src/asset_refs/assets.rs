@@ -25,6 +25,7 @@ pub use placewright_pack::FileType;
 use placewright_pack::{Kind, PackBuilder};
 use placewright_place::{ModelFile, StandsFor};
 
+use crate::asset_refs::defaults;
 use crate::asset_refs::ids::{self, Sure};
 use crate::asset_refs::references::{self, AssetKind, Resolution};
 use crate::asset_refs::videos::{self, Conversion, Programs};
@@ -883,9 +884,7 @@ fn status(key: &Key, project: &Project, files: &Files) -> Status {
         return Status::SetAside("the game's icon, which the project gives");
     }
     // A file of the client's own has no id to download it by, and is not ours to copy.
-    let shipped = reference
-        .get(..11)
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("rbxasset://"));
+    let shipped = references::is_shipped(reference);
     Status::NoFile(match content_ids::file_of(reference) {
         Some(place) if shipped => format!(
             "it is one of the files Roblox ships with its own programs, which PlaceWright \
@@ -1004,6 +1003,10 @@ pub fn pack(
                 ))
             }
             (Status::Ours(ours), _) => {
+                // One of the defaults library is in a pack only for being named.
+                if let Some(kind) = defaults::kind(ours) {
+                    builder.add(ours, kind, defaults::bytes(ours)?.into_owned());
+                }
                 held.insert(&asset.key, (*ours).to_owned());
                 name_as_used(builder, asset, ours);
                 continue;
