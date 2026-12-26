@@ -25,6 +25,8 @@ impl WgpuRenderer {
         if let Some(fault) = self.fault() {
             return Err(RenderError::Graphics(fault));
         }
+        // It is the same whatever was drawn before it.
+        self.kept_maps = Default::default();
         self.draw(frame, &texture);
 
         // Rows in the buffer are padded to the alignment a copy needs.

@@ -21,7 +21,7 @@ use crate::gui::gui_painter::GuiPainter;
 use crate::gui::overlay::OverlayPainter;
 use crate::highlight::HighlightPainter;
 use crate::lighting::local_lights::LocalLights;
-use crate::lighting::shadow::{Drawn, MAPS};
+use crate::lighting::shadow::{Cascade, Drawn, CASCADES, MAPS};
 use crate::lighting::shadow_maps::ShadowMap;
 use crate::models::model_painter::ModelPainter;
 use crate::parts::block_pipelines::Blocks;
@@ -121,6 +121,8 @@ pub struct WgpuRenderer {
     pub(super) detail: Detail,
     /// What each shadow map was last drawn from, if it holds a drawing.
     pub(super) drawn_maps: [Option<Drawn>; MAPS],
+    /// The sun's maps the last frame looked in, which the next may look in again.
+    pub(super) kept_maps: [Option<Cascade>; CASCADES],
 }
 
 impl WgpuRenderer {

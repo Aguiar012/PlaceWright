@@ -30,6 +30,88 @@ pub struct Cascade {
     pub far: f32,
     /// How many studs one texel of the map covers.
     pub texel: f32,
+    /// The ball it holds, in the world.
+    middle: [f32; 3],
+    radius: f32,
+    /// The way to the light it is seen from.
+    back: [f32; 3],
+}
+
+/// How much wider than its slice of the view a map is that is to be [kept](keep), so that
+/// the camera may move a little before the map must be drawn again.
+const SPARE: f32 = 1.0 / 16.0;
+
+/// The most a map kept may be wider than it would be made now.
+const WIDEST_KEPT: f32 = 1.2;
+
+/// How tall a thing is, in studs, whose shadow moves by no more than half a texel before
+/// the map is drawn again for the light having turned.
+const CASTER: f32 = 40.0;
+
+/// For each of the maps `now` wants, the one drawn `last` if it still holds all of its slice and the light
+/// has hardly turned since, else the new one, made a little wider so that it may be kept in its turn.
+/// Where the sun moves with the time of day every map would else be drawn every frame.
+pub fn keep(
+    last: &[Option<Cascade>; CASCADES],
+    now: [Cascade; CASCADES],
+    resolution: u32,
+) -> [Cascade; CASCADES] {
+    std::array::from_fn(|which| match last[which] {
+        Some(last) if last.serves(&now[which]) => last,
+        _ => now[which].widened(resolution),
+    })
+}
+
+impl Cascade {
+    /// A map of the ball of `radius` about `middle`, seen from the way `back`.
+    fn of(middle: [f32; 3], radius: f32, back: [f32; 3], far: f32, resolution: u32) -> Cascade {
+        // The light's own axes: it looks along its -Z, as a camera does.
+        let hint = if back[1].abs() > 0.99 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let right = unit(cross(hint, back));
+        let up = cross(back, right);
+        let texel = 2.0 * radius / resolution as f32;
+        let snap = |along: f32| (along / texel).round() * texel;
+        let (x, y, z) = (
+            snap(dot(middle, right)),
+            snap(dot(middle, up)),
+            dot(middle, back),
+        );
+        let (nearest, farthest) = (z + radius + BEHIND, z - radius);
+        let deep = 1.0 / (nearest - farthest);
+        Cascade {
+            matrix: [
+                [right[0] / radius, up[0] / radius, -back[0] * deep, 0.0],
+                [right[1] / radius, up[1] / radius, -back[1] * deep, 0.0],
+                [right[2] / radius, up[2] / radius, -back[2] * deep, 0.0],
+                [-x / radius, -y / radius, nearest * deep, 1.0],
+            ],
+            far,
+            texel,
+            middle,
+            radius,
+            back,
+        }
+    }
+
+    fn widened(&self, resolution: u32) -> Cascade {
+        let radius = self.radius * (1.0 + SPARE);
+        Cascade::of(self.middle, radius, self.back, self.far, resolution)
+    }
+
+    /// Whether this map can be looked in where `now` is wanted.
+    fn serves(&self, now: &Cascade) -> bool {
+        let turned = math::away(self.back, now.back);
+        // A texel of slack, as the map moves in whole ones.
+        let holds = math::away(self.middle, now.middle) + now.radius + self.texel <= self.radius;
+        self.far == now.far
+            && turned * CASTER <= 0.5 * self.texel
+            && holds
+            && self.radius <= now.radius * WIDEST_KEPT
+    }
 }
 
 /// The sphere round the part of the view between two distances: how far along the look
@@ -70,16 +152,7 @@ pub fn cascades(
     reach: [f32; CASCADES],
 ) -> [Cascade; CASCADES] {
     let aspect = math::shape(aspect);
-    // The light's own axes: it looks along its -Z, as a camera does.
     let back = unit(towards_light);
-    let hint = if back[1].abs() > 0.99 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let right = unit(cross(hint, back));
-    let up = cross(back, right);
-
     let eye = camera.transform.position;
     let look = camera.transform.look();
     let mut near = math::NEAR;
@@ -91,25 +164,7 @@ pub fn cascades(
             eye[1] + look[1] * ahead,
             eye[2] + look[2] * ahead,
         ];
-        let texel = 2.0 * radius / resolution as f32;
-        let snap = |along: f32| (along / texel).round() * texel;
-        let (x, y, z) = (
-            snap(dot(centre, right)),
-            snap(dot(centre, up)),
-            dot(centre, back),
-        );
-        let (nearest, farthest) = (z + radius + BEHIND, z - radius);
-        let deep = 1.0 / (nearest - farthest);
-        Cascade {
-            matrix: [
-                [right[0] / radius, up[0] / radius, -back[0] * deep, 0.0],
-                [right[1] / radius, up[1] / radius, -back[1] * deep, 0.0],
-                [right[2] / radius, up[2] / radius, -back[2] * deep, 0.0],
-                [-x / radius, -y / radius, nearest * deep, 1.0],
-            ],
-            far,
-            texel,
-        }
+        Cascade::of(centre, radius, back, far, resolution)
     })
 }
 
@@ -132,6 +187,9 @@ pub fn roofs(camera: &Camera, resolution: u32) -> Cascade {
         ],
         far: ROOF_REACH,
         texel,
+        middle: eye,
+        radius: ROOF_REACH,
+        back: [0.0, 1.0, 0.0],
     }
 }
 
@@ -187,11 +245,11 @@ impl Drawn {
         self.casts.is_some()
     }
 
-    /// Whether which blocks cast into the map decides how much of it is drawn again. Where
-    /// it moved, or nothing that casts did, it does not.
+    /// Whether the blocks that cast into the map are to be looked for: they are not where
+    /// nothing changed. One drawn whole wants them too, to be drawn in part the next time.
     pub(crate) fn asks_casts(&self, was: Option<&Drawn>) -> bool {
-        was.is_some_and(|was| {
-            (was.matrix, was.terrain) == (self.matrix, self.terrain) && was.all != self.all
+        was.is_none_or(|was| {
+            (was.matrix, was.terrain, was.all) != (self.matrix, self.terrain, self.all)
         })
     }
 }

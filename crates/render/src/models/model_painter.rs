@@ -16,7 +16,7 @@ use crate::math::{Mat4, Sides};
 use crate::models::bend::Bones;
 use crate::models::held::{hold_map, hold_mesh, HeldMesh};
 use crate::models::layout::{Draw, Key, Laid, Layout};
-use crate::models::model_pipelines::{shadow_pipelines, Maker, Pass, Variant};
+use crate::models::model_pipelines::{shadow_pipelines, Drawing, Maker, Pass, Variant};
 use crate::parts::material::has_pattern;
 use crate::{
     AlphaMode, Block, Blocks, LiveImage, MapKind, Material, Model, ModelMap, ModelMesh, Patch, Skin,
@@ -63,7 +63,7 @@ pub(crate) struct ModelPainter {
     modules: [Option<wgpu::ShaderModule>; 2],
     faults: Faults,
     /// Each made once a frame first wants it.
-    pipelines: HashMap<Variant, Later<wgpu::RenderPipeline>>,
+    pipelines: HashMap<Variant, Later<Drawing>>,
     /// The four pipelines that cast shadows: `[cut][double sided]`.
     shadow: Later<[[wgpu::RenderPipeline; 2]; 2]>,
     pub(super) map_layout: wgpu::BindGroupLayout,
@@ -443,7 +443,7 @@ impl ModelPainter {
         }
     }
 
-    fn pipeline(&mut self, device: &wgpu::Device, variant: Variant) -> Later<wgpu::RenderPipeline> {
+    fn pipeline(&mut self, device: &wgpu::Device, variant: Variant) -> Later<Drawing> {
         let which = usize::from(variant.patterned);
         let module = self.modules[which]
             .get_or_insert_with(|| shader(device, "model", &self.sources[which], &self.faults))
@@ -562,7 +562,7 @@ impl ModelPainter {
     }
 
     fn pipeline_for(&self, variant: Variant) -> Option<wgpu::RenderPipeline> {
-        self.pipelines.get(&variant)?.get().cloned()
+        Some(self.pipelines.get(&variant)?.get()?.lit.clone())
     }
 
     /// Draws the solid meshes in view and the images on them, and says whether each there was a pipeline for.
@@ -576,6 +576,16 @@ impl ModelPainter {
             |item| sides.hold(item.low, item.high),
             |key| self.spare(key),
         );
+        // The depth of what is cut out before the light of anything, which then falls only on
+        // what is nearest.
+        let cut: Vec<Draw> = draws
+            .iter()
+            .filter(|draw| draw.key.variant.pass == Pass::Cut)
+            .cloned()
+            .collect();
+        self.draw(pass, &cut, PICTURE_BEND, 0.0, |variant| {
+            self.pipelines.get(&variant)?.get()?.depth.clone()
+        });
         self.draw(pass, &draws, PICTURE_BEND, 0.0, |variant| {
             self.pipeline_for(variant)
         })

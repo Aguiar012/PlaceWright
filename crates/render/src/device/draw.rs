@@ -130,6 +130,8 @@ impl WgpuRenderer {
             SHADOW_SIZE,
             self.detail.shadow_reach,
         );
+        let maps = shadow::keep(&self.kept_maps, maps, SHADOW_SIZE);
+        self.kept_maps = maps.map(Some);
         let shadows = lit.shadow > 0.0
             && (!casters.is_empty() || self.models.casts_any() || self.terrain.has_ground())
             && lit.light.iter().any(|c| *c > 0.0);

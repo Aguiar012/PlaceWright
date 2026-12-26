@@ -3,7 +3,7 @@
 use crate::device::faults::{shader, Faults};
 use crate::device::make::pipeline_layout;
 use crate::device::pipeline::{
-    each_corner, each_instance, picture_samples, shadow_depth, strip, target, triangles,
+    depth, each_corner, each_instance, picture_samples, shadow_depth, strip, target, triangles,
     world_depth, Recipe,
 };
 use crate::terrain::fitter::Fitter;
@@ -53,11 +53,13 @@ impl PipelineMaker {
             &self.depth_layout,
         ];
         let water_layout = pipeline_layout(device, "water", &water_groups);
+        // Drawn after what stands on it, which shows where the two are at one depth.
+        let behind = Some(depth(true, wgpu::CompareFunction::Greater));
         let ground = Recipe {
             fragment: Some("ground"),
             buffers: &corners,
             primitive: triangles(false),
-            depth: world_depth(true),
+            depth: behind.clone(),
             multisample: picture_samples(),
             target: target(self.format, None),
             ..Recipe::new("terrain", &ground_layout, &shader)
@@ -69,7 +71,7 @@ impl PipelineMaker {
             buffers: &blades,
             // A blade is seen from both sides.
             primitive: strip(),
-            depth: world_depth(true),
+            depth: behind.clone(),
             multisample: picture_samples(),
             target: target(self.format, None),
             ..Recipe::new("grass", &ground_layout, &shader)

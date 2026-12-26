@@ -3,8 +3,8 @@
 use crate::device::faults::{shader, Faults};
 use crate::device::make::vertex_buffer;
 use crate::device::pipeline::{
-    each_corner, each_instance, picture_samples, shadow_depth, target, triangles, world_depth,
-    Recipe,
+    depth, each_corner, each_instance, picture_samples, shadow_depth, target, triangles,
+    world_depth, Recipe,
 };
 use crate::models::model::MODEL_VERTEX_BYTES;
 
@@ -70,32 +70,64 @@ pub(crate) fn mark_buffers() -> [Option<wgpu::VertexBufferLayout<'static>>; 2] {
     buffers(2)
 }
 
+/// What draws the meshes of one variant.
+#[derive(Clone)]
+pub(super) struct Drawing {
+    /// What puts down the depth alone first, for what is cut out.
+    pub(super) depth: Option<wgpu::RenderPipeline>,
+    pub(super) lit: wgpu::RenderPipeline,
+}
+
 impl Maker {
+    /// The pipelines of a variant. What an image cuts out, as leaves, is drawn twice: its depth
+    /// first, and then the light of what is nearest alone. Leaves lie many deep, and the light
+    /// of one costs far more than its depth.
     pub(super) fn make(
         &self,
         device: &wgpu::Device,
         variant: Variant,
         shader: &wgpu::ShaderModule,
-    ) -> wgpu::RenderPipeline {
+    ) -> Drawing {
         let clear = matches!(variant.pass, Pass::Clear | Pass::Over);
         let cut = variant.pass == Pass::Cut;
-        Recipe {
-            fragment: Some(if cut { "fragment_cut" } else { "fragment" }),
-            buffers: &buffers(CORNER.len()),
+        let buffers = buffers(CORNER.len());
+        let lit = Recipe {
+            fragment: Some(if cut { "fragment_left" } else { "fragment" }),
+            buffers: &buffers,
             primitive: triangles(variant.double_sided),
-            depth: world_depth(!clear),
-            multisample: wgpu::MultisampleState {
-                // The edge of what is cut out is as smooth as a mesh's own edge.
-                alpha_to_coverage_enabled: cut,
-                ..picture_samples()
+            depth: if cut {
+                Some(depth(false, wgpu::CompareFunction::Equal))
+            } else {
+                world_depth(!clear)
             },
+            multisample: picture_samples(),
             target: target(
                 self.format,
                 clear.then_some(wgpu::BlendState::ALPHA_BLENDING),
             ),
             ..Recipe::new("model", &self.layout, shader)
+        };
+        let first = Recipe {
+            fragment: Some("depth_cut"),
+            buffers: &buffers,
+            depth: world_depth(true),
+            multisample: wgpu::MultisampleState {
+                // The edge of what is cut out is as smooth as a mesh's own edge.
+                alpha_to_coverage_enabled: true,
+                ..picture_samples()
+            },
+            target: Some(wgpu::ColorTargetState {
+                format: self.format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::empty(),
+            }),
+            primitive: lit.primitive,
+            ..Recipe::new("model depth", &self.layout, shader)
+        };
+        Drawing {
+            depth: cut.then(|| first.make(device)),
+            lit: lit.make(device),
         }
-        .make(device)
     }
 }
 

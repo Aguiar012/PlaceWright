@@ -64,6 +64,7 @@ pub(super) struct Reach {
 }
 
 /// One call to the device.
+#[derive(Clone)]
 pub(super) struct Draw {
     pub(super) key: Key,
     pub(super) instances: Range<u32>,

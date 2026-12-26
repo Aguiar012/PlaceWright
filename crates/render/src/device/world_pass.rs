@@ -69,8 +69,12 @@ impl WgpuRenderer {
             if let Some((_, sky, ..)) = &self.sky_group {
                 pass.set_bind_group(2, sky, &[]);
             }
-            self.terrain.draw_land(&mut pass, view);
-            mark(&mut pass, "terrain ground");
+            // What stands on the ground first, as it hides much of it, and a pixel's
+            // light costs far more than its depth.
+            whole &= self.draw_blocks(&mut pass, draws);
+            mark(&mut pass, "blocks");
+            whole &= self.models.draw_solid(&mut pass, view);
+            mark(&mut pass, "models");
             self.terrain.draw_grass(
                 &mut pass,
                 view,
@@ -78,10 +82,8 @@ impl WgpuRenderer {
                 self.grass_reach(),
             );
             mark(&mut pass, "grass");
-            whole &= self.draw_blocks(&mut pass, draws);
-            mark(&mut pass, "blocks");
-            whole &= self.models.draw_solid(&mut pass, view);
-            mark(&mut pass, "models");
+            self.terrain.draw_land(&mut pass, view);
+            mark(&mut pass, "terrain ground");
             // The sky last of what is solid, where nothing is in front of it: only where
             // the depth is still as cleared, at the far plane, so a pixel that something
             // solid covers costs nothing.
