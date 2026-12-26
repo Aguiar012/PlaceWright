@@ -6,8 +6,9 @@
 //! this module's. A server's reach its clients by that name. Images are named so too.
 //!
 //! A name may end in where the middle of the mesh is in its part, as a share of the
-//! part's size: solid modelling keeps the frame of the part it began with, so what it
-//! makes need not lie about the middle of its own part.
+//! part's size: solid modelling keeps the frame of the part it began with, and a part of
+//! a mesh a script made keeps the mesh's own origin, so neither need lie about the middle
+//! of its part.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -50,7 +51,7 @@ pub struct Edited<'a> {
 
 /// Reads the content of a part that shows a mesh a script edits.
 pub fn edited(content: &str) -> Option<Edited<'_>> {
-    let (object, was) = content.strip_prefix(EDITED)?.split_once('/')?;
+    let (object, was) = split(content).0.strip_prefix(EDITED)?.split_once('/')?;
     let (_, numbers) = was.split_once(':')?;
     let mut numbers = numbers.split(',').map(|n| n.parse::<f32>().ok());
     let mut three = || Some([numbers.next()??, numbers.next()??, numbers.next()??]);
@@ -106,7 +107,7 @@ pub fn mesh_of(part: Reader<'_>) -> Option<Rc<str>> {
 }
 
 /// Where the middle of a part's solid is in the part, in studs. It is the part's own
-/// middle for all but what solid modelling made off it.
+/// middle for all but what the running game made off it.
 pub fn middle_of(part: Reader<'_>) -> [f32; 3] {
     let Some(name) = mesh_of(part).filter(|name| is_ours(name)) else {
         return [0.0; 3];
@@ -409,6 +410,7 @@ mod tests {
         let live = format!("{EDITED}1");
         let name = made.keep_edited(&live, [1].into(), [1.0, 2.5, 3.0], [0.0, -1.0, 1e-9]);
         let read = edited(&name).unwrap();
+        assert_eq!(edited(&off_centre(&name, [0.0, -0.4, 0.0])), Some(read));
         assert_eq!(read.live, live);
         assert_eq!(
             (read.size, read.middle),

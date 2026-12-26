@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use placewright_core::InstanceId;
 use placewright_gui::{Gui, Where};
-use placewright_render::{GuiLayer, GuiPlace, GuiShapes, Lighting, Renderer};
+use placewright_render::{GuiLayer, GuiPlace, GuiShapes, Renderer};
 
 use crate::pictures::images::ImageFeed;
 use crate::viewports::Shown;
@@ -48,14 +48,6 @@ impl Default for GuiPainter {
     }
 }
 
-/// The light of the world on a GUI that hangs in it.
-fn daylight(lighting: &Lighting) -> [f32; 3] {
-    let up = ((lighting.sun_direction[1] + 0.1) / 0.3).clamp(0.0, 1.0);
-    let sun = up * lighting.brightness.clamp(0.0, 1.0);
-    let ambient = lighting.outdoor_ambient;
-    [ambient.r, ambient.g, ambient.b].map(|channel| (channel + sun).min(1.0))
-}
-
 impl GuiPainter {
     pub fn new() -> GuiPainter {
         GuiPainter {
@@ -75,20 +67,15 @@ impl GuiPainter {
     /// asked for from `images`; a layer that waits for one is painted again when it has
     /// come. Give the renderer the letters with [`deliver`](Self::deliver) before it
     /// draws the frame.
-    pub fn paint(
-        &mut self,
-        gui: &mut Gui,
-        images: &mut ImageFeed,
-        lighting: &Lighting,
-    ) -> Vec<GuiLayer> {
-        let mut layers = self.paint_once(gui, images, lighting);
+    pub fn paint(&mut self, gui: &mut Gui, images: &mut ImageFeed) -> Vec<GuiLayer> {
+        let mut layers = self.paint_once(gui, images);
         // With no room left for a letter all is painted again in a larger atlas, or, in
         // the largest, in one without the letters no longer shown.
         while self.atlas.full {
             let last = self.atlas.size >= ATLAS_MOST;
             self.atlas = Atlas::new((self.atlas.size * 2).min(ATLAS_MOST));
             self.held.clear();
-            layers = self.paint_once(gui, images, lighting);
+            layers = self.paint_once(gui, images);
             if last {
                 self.atlas.full = false;
             }
@@ -96,13 +83,7 @@ impl GuiPainter {
         layers
     }
 
-    fn paint_once(
-        &mut self,
-        gui: &mut Gui,
-        images: &mut ImageFeed,
-        lighting: &Lighting,
-    ) -> Vec<GuiLayer> {
-        let light = daylight(lighting);
+    fn paint_once(&mut self, gui: &mut Gui, images: &mut ImageFeed) -> Vec<GuiLayer> {
         let looks = gui.layers();
         let scale = gui.scale;
         if self.scale != scale {
@@ -136,10 +117,8 @@ impl GuiPainter {
                     right: right.map(|n| n / by),
                     down: down.map(|n| n / by),
                     on_top,
-                    light: light.map(|light| {
-                        let influence = layer.light_influence.clamp(0.0, 1.0);
-                        (1.0 + (light - 1.0) * influence) * layer.brightness.max(0.0)
-                    }),
+                    light: [layer.brightness.max(0.0); 3],
+                    influence: layer.light_influence.clamp(0.0, 1.0),
                 },
                 Where::Nowhere => continue,
             };

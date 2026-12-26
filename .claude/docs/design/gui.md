@@ -42,7 +42,7 @@ A layer is a `ScreenGui` in the local player's `PlayerGui` or in `CoreGui`, or a
 - **`SurfaceGui`.** On the face of its `Adornee`, or else its parent, 0.01 studs or so off it, and seen from the front only. `SizingMode` `FixedSize` stretches `CanvasSize` over the face; `PixelsPerStud` takes the size from the face.
 - **`BillboardGui`.** Its size's scale is in studs and its offset in pixels. It is put on whole pixels of the window, so its words stay sharp at every distance. `AlwaysOnTop` makes it a layer over the picture, under every `ScreenGui`.
 - A `MaxDistance` of 0 is no limit.
-- **Light.** `LightInfluence` mixes full light with the day's: the outdoor ambient plus the sun by its height, up to 1. `Brightness` multiplies the result. Shadows do not fall on a GUI.
+- **Light.** `LightInfluence` mixes the GUI's own colours, times `Brightness`, with the same colours in the light a part's face has there, shadows among it. Haze and the tone curve lie over both: see [layers in the world](rendering.md#layers-in-the-world).
 
 ## Layout
 

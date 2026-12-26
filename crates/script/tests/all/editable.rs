@@ -156,6 +156,34 @@ fn a_part_shows_the_mesh_as_it_changes_and_collides_as_it_was() {
     assert_eq!((size(&content), size(live)), (5.0, 5.0));
 }
 
+/// As Studio places such a part: what it reads of one is the numbers here.
+#[test]
+fn a_part_of_a_made_mesh_keeps_the_origin_of_the_mesh_as_its_middle() {
+    prints(
+        "local mesh, v = cube(2)
+        for _, id in v do mesh:SetPosition(id, mesh:GetPosition(id) + Vector3.new(10, 0, 3)) end
+        local low, high = mesh:GetPosition(v[1]), mesh:GetPosition(v[1])
+        for _, id in v do low, high = low:Min(mesh:GetPosition(id)), high:Max(mesh:GetPosition(id)) end
+        local middle = (low + high) / 2
+        local _, kept = Assets:CreateDataModelContentAsync(Content.fromObject(mesh))
+        for _, content in {Content.fromObject(mesh), kept} do
+            local part = Assets:CreateMeshPartAsync(content)
+            part.CFrame = CFrame.new(0, 50, 0)
+            print(part.Size, part.Position, part.ExtentsCFrame.Position == middle + part.Position)
+            part.Size *= 2
+            print(part.ExtentsCFrame.Position == middle * 2 + part.Position)
+        end
+        print(Assets:CreateMeshPartAsync(Content.fromObject(cube(2))).ClassName)",
+        &[
+            "2, 2, 2 0, 50, 0 true",
+            "true",
+            "2, 2, 2 0, 50, 0 true",
+            "true",
+            "MeshPart",
+        ],
+    );
+}
+
 #[test]
 fn a_mesh_is_copied_and_kept_as_content() {
     prints(

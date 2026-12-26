@@ -25,7 +25,7 @@ const PASSED_ON_BY_MESHES: [&str; 2] = ["TextureContent", "DoubleSided"];
 
 /// How far off the middle of its part a solid may be and be called in the middle, as a
 /// share of its size.
-const MIDDLE: f32 = 1e-5;
+pub(crate) const MIDDLE: f32 = 1e-5;
 
 /// What the parts made are to be.
 #[derive(Clone, Debug)]

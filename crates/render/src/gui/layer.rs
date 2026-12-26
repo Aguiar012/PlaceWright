@@ -27,8 +27,12 @@ pub enum GuiPlace {
         down: [f32; 3],
         /// Whether it shows through what is in front of it.
         on_top: bool,
-        /// Multiplies its colours, in linear light: 1 shows them as they are.
+        /// Multiplies its colours, in linear light, where the world's light leaves them
+        /// alone: 1 shows them about as they are.
         light: [f32; 3],
+        /// How much of its colours the world's light makes, from 0 to 1, as it makes a
+        /// block's.
+        influence: f32,
     },
 }
 

@@ -247,6 +247,7 @@ impl WgpuRenderer {
         let gui = GuiPainter::new(
             &device,
             gui_painter::Setup {
+                globals: &globals_layout,
                 screen: flat,
                 world: config.format,
             },

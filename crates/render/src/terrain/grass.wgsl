@@ -152,7 +152,7 @@ fn grass_vertex(in: BladeIn) -> BladeOut {
     let rise = h * height * keep;
 
     let world = in.root + across * (side * width) + vec3<f32>(sway.x, rise, sway.y);
-    out.clip = globals.view_projection * vec4<f32>(world, 1.0);
+    out.clip = in_clip(world);
     // Lit by the face turned to the light, as a thin blade lets it through, turned up a
     // little, so blades facing the light are lighter than those edge on to it, from
     // wherever they are seen.

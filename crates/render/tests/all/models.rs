@@ -475,3 +475,37 @@ fn what_is_hidden_from_this_player_alone_still_casts_its_shadow(renderer: &mut W
         assert_ne!(middle(&hidden), middle(&solid));
     }
 }
+
+/// Two balls, one just inside the other, as far from the middle of the world as a game may
+/// put a stage of its own: the inner one never shows through.
+#[test]
+fn what_is_far_from_the_middle_of_the_world_is_drawn_as_finely_as_what_is_near() {
+    let Some(mut renderer) = renderer(SIZE, SIZE, true) else {
+        return;
+    };
+    // So far out a number holds no less than a 64th of a stud, two pixels here.
+    let (sin, cos) = 0.3_f32.sin_cos();
+    let mut at = |middle: [f32; 3]| {
+        let ball = Block {
+            transform: Transform {
+                position: middle,
+                rotation: [[cos, 0.0, sin], [0.0, 1.0, 0.0], [-sin, 0.0, cos]],
+            },
+            shape: Shape::Ball,
+            color: RED,
+            model: None,
+            ..block("", [2.0; 3])
+        };
+        let mut wanted = frame(vec![ball], Vec::new());
+        wanted.camera.transform = Transform {
+            position: [middle[0], middle[1], middle[2] + 10.0],
+            ..Transform::IDENTITY
+        };
+        wanted.camera.field_of_view = 16.0;
+        renderer.capture(&wanted).unwrap()
+    };
+    let near = at([0.0; 3]);
+    let far = at([0.0, 20_000.0, 200_000.0]);
+    let apart = differs(&near, &far);
+    assert!(apart < 100, "{apart} pixels differ");
+}

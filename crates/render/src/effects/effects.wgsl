@@ -51,12 +51,12 @@ fn light_through(world: vec3<f32>, ahead: f32) -> vec3<f32> {
 // A point as the eye sees it, moved `nearer` studs towards the eye for what hides what
 // alone, which leaves where it shows as it is.
 fn placed(world: vec3<f32>, nearer: f32) -> vec4<f32> {
-    var clip = globals.view_projection * vec4<f32>(world, 1.0);
+    var clip = in_clip(world);
     if nearer != 0.0 && clip.w > 0.0 {
         let to_eye = way_to_eye(world);
         let distance = length(to_eye);
         let moved = world + to_eye * (min(nearer, distance - 0.6) / max(distance, 0.001));
-        let there = globals.view_projection * vec4<f32>(moved, 1.0);
+        let there = in_clip(moved);
         clip.z = clamp(there.z / max(there.w, 0.001), 0.0, 1.0) * clip.w;
     }
     return clip;
