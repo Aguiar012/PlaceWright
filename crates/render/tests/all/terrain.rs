@@ -49,7 +49,7 @@ fn frame(mesh: &Rc<TerrainMesh>, image: TerrainImage, lighting: Lighting) -> Fra
             ..Camera::default()
         },
         lighting,
-        blocks: Vec::new(),
+        blocks: Vec::new().into(),
         highlights: Vec::new(),
         terrain: Some(Terrain {
             mesh: Rc::clone(mesh),

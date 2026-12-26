@@ -11,7 +11,7 @@
 //! and the picture says where its limbs are now, as it does of any mesh with bones.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use placewright_core::{DataModel, Follower, InstanceId, TreeChange};
@@ -123,6 +123,19 @@ impl Worn {
 
     pub fn revision(&self) -> u64 {
         self.revision.get()
+    }
+
+    /// The parts that are fitted, and those an image is laid on.
+    pub fn fitted(&self, model: &DataModel) -> BTreeSet<InstanceId> {
+        let state = self.state.borrow();
+        let part = |id: &InstanceId| {
+            if model.is_a(*id, "BasePart") == Ok(true) {
+                Some(*id)
+            } else {
+                model.parent(*id).ok().flatten()
+            }
+        };
+        state.fits.keys().filter_map(part).collect()
     }
 
     /// Every fit that is wanted or shown.

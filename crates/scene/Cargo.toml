@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+rustc-hash.workspace = true
 placewright-core.workspace = true
 placewright-gui.workspace = true
 placewright-render.workspace = true

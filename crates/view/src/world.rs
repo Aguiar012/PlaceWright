@@ -316,7 +316,7 @@ impl WorldView {
     ) -> Frame {
         let asked = client.take_effect_commands();
         let model = client.runtime.model().borrow();
-        let (blocks, highlights) = placewright_scene::blocks_and_highlights(&model);
+        let (blocks, highlights) = placewright_scene::kept_blocks(&model);
         let effects = self.effects.read(&model, &shot.camera, passed, &asked);
         let time = client.runtime.time();
         let fonts = &mut client.runtime.gui().fonts;
@@ -455,7 +455,7 @@ pub fn empty_frame() -> Frame {
         clear: BACKGROUND,
         camera: Camera::default(),
         lighting: Lighting::default(),
-        blocks: Vec::new(),
+        blocks: Vec::new().into(),
         highlights: Vec::new(),
         terrain: None,
         time: 0.0,

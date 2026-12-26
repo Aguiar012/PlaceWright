@@ -10,6 +10,7 @@
 mod adorn;
 pub mod effects;
 pub mod gui;
+mod kept;
 mod lighting;
 mod parts;
 mod pictures;
@@ -20,6 +21,7 @@ pub use pictures::{avatar, cursors, images, placeholders, wardrobe};
 
 pub use adorn::Adornments;
 pub use effects::EffectsCache;
+pub use kept::kept_blocks;
 pub use lighting::lighting;
 pub use lighting::post::post;
 pub use placewright_core::lighting::{moon_direction, sun_direction};
@@ -29,7 +31,7 @@ pub use viewports::{viewports, Shown};
 use std::rc::Rc;
 
 use placewright_core::part::PartShape;
-use placewright_core::streaming::{Distant, DistantPart};
+use placewright_core::streaming::DistantPart;
 use placewright_core::value::CFrame;
 use placewright_core::workspace::current_camera;
 use placewright_core::{DataModel, InstanceId, Reader};
@@ -39,7 +41,7 @@ use placewright_render::{
 
 use parts::look::{self, Variants};
 pub use parts::look::{face_of, finish_named};
-use parts::{clothing, constraints, highlights, made, models, worn};
+use parts::{clothing, made, models, worn};
 
 /// Every part under `Workspace`, as a block to draw, in tree order.
 ///
@@ -55,45 +57,18 @@ use parts::{clothing, constraints, highlights, made, models, worn};
 /// surfaces. A `ForceField` that shows is drawn as a
 /// [glowing ball](FORCE_FIELD_SIZE) round what it protects. A constraint or an
 /// attachment whose `Visible` is on is drawn as blocks of its own, after them all, and so
-/// is what [stands for](Distant) the parts a client of a streaming place does not have.
+/// is what [stands for](placewright_core::streaming::Distant) the parts a client of a streaming place does not have.
 pub fn blocks(model: &DataModel) -> Vec<Block> {
     blocks_and_highlights(model).0
 }
 
 /// The [`blocks`], and the `Highlight`s that show, each with which of the blocks it
 /// marks. A part in a highlighted model, in another highlighted model or highlighted
-/// itself, is marked by the innermost alone.
+/// itself, is marked by the innermost alone. Everything is read; for picture after picture
+/// of one tree there is [`kept_blocks`].
 pub fn blocks_and_highlights(model: &DataModel) -> (Vec<Block>, Vec<Highlight>) {
-    let Some(workspace) = model.service("Workspace") else {
-        return Default::default();
-    };
-    let mut blocks = Vec::new();
-    let mut pins = Vec::new();
-    let mut laid = Vec::new();
-    let variants = Variants::default();
-    let worn = worn::Worn::of(model);
-    worn.refresh(model);
-    let mut highlights = highlights::Highlights::read(model);
-    let all = model.descendants(workspace).unwrap_or_default();
-    for &id in &all {
-        if let Some(part) = block(model, id, &variants, &worn) {
-            highlights.note(model, id, blocks.len());
-            look::pins(model, id, &part, &mut pins);
-            laid.extend(look::laid(model, id, &part, &worn));
-            blocks.push(part);
-        } else {
-            blocks.extend(force_field(model, id));
-        }
-    }
-    blocks.append(&mut pins);
-    blocks.append(&mut laid);
-    if let Ok(distant) = model.attached::<Distant>(workspace) {
-        blocks.extend(distant.0.borrow().iter().map(stand_in));
-    }
-    for id in all {
-        constraints::draw(model, id, &mut blocks);
-    }
-    (blocks, highlights.into_list())
+    let (blocks, highlights) = kept::Kept::default().read(model, None);
+    (Rc::unwrap_or_clone(blocks), highlights)
 }
 
 /// What stands for a part this client does not have.

@@ -26,7 +26,7 @@ fn frame(gui: Vec<GuiLayer>) -> Frame {
             ..Camera::default()
         },
         lighting: Lighting::default(),
-        blocks: Vec::new(),
+        blocks: Vec::new().into(),
         highlights: Vec::new(),
         terrain: None,
         time: 0.0,
@@ -529,7 +529,7 @@ fn a_layer_in_the_world_is_hidden_by_what_is_before_it_unless_on_top(renderer: &
         };
         renderer.capture(&wanted).unwrap()
     };
-    let open = shot(false, Vec::new());
+    let open = shot(false, Vec::new().into());
     close(rgb(&open, 50, 50), [51, 102, 153], 1);
     close(rgb(&open, 38, 50), [51, 102, 153], 1);
     close(rgb(&open, 61, 61), [51, 102, 153], 1);
@@ -537,13 +537,13 @@ fn a_layer_in_the_world_is_hidden_by_what_is_before_it_unless_on_top(renderer: &
     // Half of the pixel its edge crosses.
     assert!((60..240).contains(&rgb(&open, 37, 50)[0]));
     // A block in front hides its middle and not its sides.
-    let behind = shot(false, vec![block(3.0)]);
+    let behind = shot(false, vec![block(3.0)].into());
     assert_ne!(rgb(&behind, 50, 50), [51, 102, 153]);
     close(rgb(&behind, 39, 50), [51, 102, 153], 1);
-    let over = shot(true, vec![block(3.0)]);
+    let over = shot(true, vec![block(3.0)].into());
     close(rgb(&over, 50, 50), [51, 102, 153], 1);
     // Lying on a block's face it is not hidden by it.
-    let on = shot(false, vec![block(4.5)]);
+    let on = shot(false, vec![block(4.5)].into());
     close(rgb(&on, 50, 50), [51, 102, 153], 1);
     close(rgb(&on, 45, 42), [51, 102, 153], 1);
 }
@@ -874,7 +874,7 @@ fn viewport(name: &str, block: Block, light: PlainLight) -> Viewport {
         size: [32, 32],
         frame: Rc::new(Frame {
             lighting,
-            blocks: vec![block],
+            blocks: vec![block].into(),
             ..frame(Vec::new())
         }),
     }

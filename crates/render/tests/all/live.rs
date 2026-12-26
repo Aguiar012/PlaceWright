@@ -68,7 +68,7 @@ fn frame() -> Frame {
             ..Camera::default()
         },
         lighting: Lighting::default(),
-        blocks: vec![block(-3.0, None), block(0.0, Some("box"))],
+        blocks: vec![block(-3.0, None), block(0.0, Some("box"))].into(),
         highlights: Vec::new(),
         terrain: None,
         time: 0.0,

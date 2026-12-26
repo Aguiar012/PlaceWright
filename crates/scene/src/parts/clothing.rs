@@ -120,6 +120,11 @@ fn limb_of(name: &str) -> Option<(&'static Limb, Option<usize>)> {
     })
 }
 
+/// Whether a part of that name is a limb.
+pub(crate) fn is_limb(name: &str) -> bool {
+    limb_of(name).is_some()
+}
+
 /// The character a part is a limb of: its parent, if that has a `Humanoid`.
 fn wearer(model: &DataModel, part: InstanceId) -> Option<InstanceId> {
     let character = model.parent(part).ok()??;

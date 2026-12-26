@@ -94,6 +94,20 @@ enum Class {
     SurfaceLight,
 }
 
+/// The classes of them all, by name.
+const CLASSES: [&str; 10] = [
+    "ParticleEmitter",
+    "Fire",
+    "Smoke",
+    "Sparkles",
+    "Explosion",
+    "Beam",
+    "Trail",
+    "PointLight",
+    "SpotLight",
+    "SurfaceLight",
+];
+
 impl Class {
     fn named(name: &str) -> Option<Class> {
         Some(match name {
@@ -336,14 +350,17 @@ impl EffectsCache {
         let Some(workspace) = model.service("Workspace") else {
             return;
         };
-        for id in model.descendants(workspace).unwrap_or_default() {
-            let Some(class) = model
-                .class_name(id)
-                .ok()
-                .and_then(|name| Class::named(&name))
-            else {
+        let named = CLASSES
+            .iter()
+            .filter_map(|name| Some((*name, Class::named(name)?)));
+        let all = named.flat_map(|(name, class)| {
+            let all = model.instances_of(name);
+            all.map(move |id| (class, id))
+        });
+        for (class, id) in all {
+            if model.is_descendant_of(id, workspace) != Ok(true) {
                 continue;
-            };
+            }
             if class == Class::Explosion {
                 self.seen.push(id);
                 if !seen.contains(&id) {

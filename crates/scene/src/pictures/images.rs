@@ -6,7 +6,7 @@
 //! as they do on Roblox while textures load. A part that shows a mesh is not drawn until
 //! the mesh has come.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
@@ -23,6 +23,7 @@ use placewright_pack::{image, Loaded, Loader};
 use placewright_render::{
     Block, Frame, Image, Lighting, MapKind, ModelMap, ModelMesh, Renderer, Runner, Terrain,
 };
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 /// What something in the pack is drawn as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -165,8 +166,8 @@ impl ImageFeed {
     pub fn new(loader: Loader) -> ImageFeed {
         ImageFeed {
             loader,
-            asked: HashSet::new(),
-            uses: HashMap::new(),
+            asked: HashSet::default(),
+            uses: HashMap::default(),
             arrived: VecDeque::new(),
             runner: None,
             away: 0,
@@ -174,11 +175,11 @@ impl ImageFeed {
             ready: VecDeque::new(),
             game: Rc::default(),
             fitting: Fitting::default(),
-            of_game: HashMap::new(),
+            of_game: HashMap::default(),
             drops: 0,
             drawn: Drawn::default(),
             videos: Videos::default(),
-            sizes: HashMap::new(),
+            sizes: HashMap::default(),
         }
     }
 

@@ -56,7 +56,7 @@ fn frame(blocks: Vec<Block>, adorns: Vec<Adorn>) -> Frame {
             ..Camera::default()
         },
         lighting: Lighting::default(),
-        blocks,
+        blocks: blocks.into(),
         highlights: Vec::new(),
         terrain: None,
         time: 0.0,
@@ -353,7 +353,7 @@ fn a_parallel_camera_draws_what_is_far_as_large_as_what_is_near(renderer: &mut W
     by_eye(red, [80, 119, 180, 219]);
     by_eye(green, [280, 319, 180, 219]);
     // What is nearer hides what is farther, and what is stretched is twice as wide.
-    shown.blocks = vec![part(0.0, 900.0, RED), part(0.0, 899.0, GREEN)];
+    shown.blocks = vec![part(0.0, 900.0, RED), part(0.0, 899.0, GREEN)].into();
     shown.camera.takes_in = [0.5, 1.0];
     let image = draw(renderer, &shown);
     assert_eq!(found(&image, |[r, g, _]| r > 50 && g < r / 3), None);

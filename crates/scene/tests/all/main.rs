@@ -8,6 +8,7 @@ mod effects;
 mod extract;
 mod gui;
 mod highlights;
+mod kept;
 mod lighting;
 mod parts;
 mod terrain;

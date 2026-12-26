@@ -1,6 +1,6 @@
 //! Reads the `Highlight`s of the tree, and which parts each one marks.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use placewright_core::{DataModel, InstanceId};
 use placewright_render::{Color, Highlight, MOST_HIGHLIGHTS};
@@ -71,19 +71,26 @@ impl Highlights {
         None
     }
 
-    /// Notes that `part` is drawn as the picture's block number `block`.
-    pub fn note(&mut self, model: &DataModel, part: InstanceId, block: usize) {
-        if self.list.is_empty() {
-            return;
+    /// The highlights, each with which of the picture's blocks it marks: `at` says which
+    /// block each part is.
+    pub fn marking(
+        mut self,
+        model: &DataModel,
+        at: &BTreeMap<InstanceId, usize>,
+    ) -> Vec<Highlight> {
+        let mut parts = BTreeSet::new();
+        for adornee in self.by_adornee.keys() {
+            let below = model.descendants(*adornee).unwrap_or_default();
+            let all = below.into_iter().chain([*adornee]);
+            parts.extend(all.filter_map(|id| Some((*at.get(&id)?, id))));
         }
-        let own = self.by_adornee.get(&part).copied();
-        let marks = own.or_else(|| self.round(model, model.parent(part).ok()?));
-        if let Some(at) = marks {
-            self.list[at].blocks.push(block);
+        for (block, part) in parts {
+            let own = self.by_adornee.get(&part).copied();
+            let parent = model.parent(part).ok().flatten();
+            if let Some(at) = own.or_else(|| self.round(model, parent)) {
+                self.list[at].blocks.push(block);
+            }
         }
-    }
-
-    pub fn into_list(self) -> Vec<Highlight> {
         self.list
     }
 }

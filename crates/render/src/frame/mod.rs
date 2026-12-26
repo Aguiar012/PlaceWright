@@ -813,7 +813,7 @@ pub struct Frame {
     pub clear: Color,
     pub camera: Camera,
     pub lighting: Lighting,
-    pub blocks: Vec<Block>,
+    pub blocks: Rc<Vec<Block>>,
     /// What marks some of the blocks out, at most 255 of them.
     pub highlights: Vec<Highlight>,
     /// The voxel terrain, if the place has any.

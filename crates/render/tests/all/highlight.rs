@@ -57,7 +57,7 @@ fn draw(renderer: &mut WgpuRenderer, blocks: &[Block], highlights: &[Highlight])
             ..Camera::default()
         },
         lighting: Lighting::default(),
-        blocks: blocks.to_vec(),
+        blocks: blocks.to_vec().into(),
         highlights: highlights.to_vec(),
         terrain: None,
         time: 0.0,

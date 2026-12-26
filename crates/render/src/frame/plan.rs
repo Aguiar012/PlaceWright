@@ -494,7 +494,7 @@ mod tests {
             clear: Color::WHITE,
             camera: Camera::default(),
             lighting: crate::Lighting::default(),
-            blocks,
+            blocks: blocks.into(),
             highlights: Vec::new(),
             vignette: None,
             effects: None,

@@ -23,19 +23,31 @@ const MOST_COILS: f32 = 32.0;
 /// How much longer than it needs to be, in studs, a rope is before it is seen to hang.
 const SLACK: f32 = 0.05;
 
+fn is_attachment(class: &str) -> bool {
+    matches!(class, "Attachment" | "Bone")
+}
+
+/// Whether the instance is a constraint or an attachment whose `Visible` is on.
+pub(crate) fn shows(model: &DataModel, id: InstanceId) -> bool {
+    let of_these = |class: std::rc::Rc<str>| {
+        is_attachment(&class)
+            || class.ends_with("Constraint")
+            || crate::adorn::movers::CLASSES.contains(&&*class)
+    };
+    model.class_name(id).is_ok_and(of_these) && model.read(id).flag("Visible", false)
+}
+
 /// Adds the blocks a constraint or an attachment is drawn as, if it is one that shows.
 pub(crate) fn draw(model: &DataModel, id: InstanceId, out: &mut Vec<Block>) {
     let Ok(class) = model.class_name(id) else {
         return;
     };
     let class = &*class;
-    let attachment = matches!(class, "Attachment" | "Bone");
-    let joint = class.ends_with("Constraint") || crate::adorn::movers::CLASSES.contains(&class);
-    let shows = |name| model.read(id).flag(name, false);
-    if !(attachment || joint) || !shows("Visible") {
+    if !self::shows(model, id) {
         return;
     }
-    if attachment {
+    let shows = |name| model.read(id).flag(name, false);
+    if is_attachment(class) {
         let at = world_frame(model, id);
         out.push(ball(at.position, ATTACHMENT_SIZE, ATTACHMENT_COLOR));
         return;

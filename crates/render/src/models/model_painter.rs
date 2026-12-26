@@ -2,7 +2,7 @@
 //! many parts show it, and parts that show the same mesh under the same images are
 //! drawn together.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
 
 use crate::device::faults::{shader, Faults};
@@ -138,7 +138,7 @@ impl ModelPainter {
             sources: setup.sources,
             modules: [None, None],
             faults: std::sync::Arc::clone(setup.faults),
-            pipelines: HashMap::new(),
+            pipelines: HashMap::default(),
             shadow,
             map_layout,
             bones,
@@ -149,10 +149,10 @@ impl ModelPainter {
                 blank(MapKind::Normal, &[128; 2]),
                 blank(MapKind::Grey, &[255]),
             ],
-            meshes: HashMap::new(),
-            bent: HashMap::new(),
-            maps: HashMap::new(),
-            looks: HashMap::new(),
+            meshes: HashMap::default(),
+            bent: HashMap::default(),
+            maps: HashMap::default(),
+            looks: HashMap::default(),
             groups: Vec::new(),
             instances: instance_buffer(device, 256),
             room: 256,
