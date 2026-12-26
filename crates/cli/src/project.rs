@@ -9,10 +9,11 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use placewright_pack::image::Effort;
 use placewright_packager::assets::{self, Seen};
 use placewright_packager::outputs::{self, Runtimes};
 use placewright_packager::project::{PlaceEntry, Saves};
-use placewright_packager::{project, Hosting, Project};
+use placewright_packager::{project, Hosting, Progress, Project};
 use placewright_roles::BUILD_ID;
 
 use crate::{flags, CliError};
@@ -272,10 +273,10 @@ pub(crate) fn build(args: &[String]) -> Result<(), CliError> {
         None => Runtimes::beside_this_program(),
     };
     runtimes.check(BUILD_ID).map_err(CliError::failed)?;
-    let built = placewright_packager::build(&project, BUILD_ID, &mut |progress| {
-        eprintln!("{progress}");
-    })
-    .map_err(CliError::failed)?;
+    let mut say = |progress: Progress<'_>| eprintln!("{progress}");
+    let effort = Effort::Small;
+    let built = placewright_packager::build_for(&project, BUILD_ID, effort, &out, &mut say)
+        .map_err(CliError::failed)?;
     let written = outputs::write_with(&project, &built, &runtimes, &out, &mut |line| {
         eprintln!("{line}");
     })

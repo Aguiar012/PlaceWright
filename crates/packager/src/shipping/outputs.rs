@@ -42,6 +42,7 @@ use placewright_http::{GameKey, PRIVATE_FILE, PUBLIC_FILE};
 use placewright_pack::image::Effort;
 use placewright_pack::Pack;
 
+use crate::bake::Baked;
 use crate::build::Built;
 use crate::project::{Hosting, Project, AGENTS_NEED_COORDINATOR, CLIENT_NEEDS_COORDINATOR};
 use crate::shipping::icon;
@@ -385,7 +386,7 @@ fn browser_files(
     };
     let to = folder.join(WEB_FOLDER);
     copy_folder(&web, &to)?;
-    placewright_assets::write_folder(&built.client, &to.join(WEB_PACK))?;
+    placewright_assets::write_folder(&built.browser(), &to.join(WEB_PACK))?;
     written.made.push((
         to,
         format!(
@@ -597,6 +598,16 @@ fn player_exe(project: &Project, player: &Path, built: &Built) -> Result<Vec<u8>
 pub fn report(built: &Built, written: &Written) -> Vec<String> {
     let mut lines = crate::asset_refs::assets::report(&built.assets);
     lines.extend(built.boxes.iter().cloned());
+    let Baked {
+        images,
+        meshes,
+        hulls,
+    } = built.baked;
+    if built.baked != Baked::default() {
+        lines.push(format!(
+            "ready to load: {images} images, {meshes} meshes to draw and {hulls} to collide as"
+        ));
+    }
     for (path, what) in &written.made {
         lines.push(format!("made {}: {what}", path.display()));
     }

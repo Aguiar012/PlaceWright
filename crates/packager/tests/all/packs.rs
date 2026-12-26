@@ -272,9 +272,10 @@ fn the_games_translations_are_a_table_in_each_place() {
     assert!(error.contains("no column named Key or Source"), "{error}");
 }
 
-/// The other tests bake quickly: a build for players is the same game, made smaller.
+/// The other tests bake quickly: a build for players is the same game, made smaller,
+/// with what its images and meshes are made into beside them.
 #[test]
-fn a_build_for_players_is_a_quick_bake_made_smaller() {
+fn a_build_for_players_is_a_quick_bake_made_smaller_and_ready() {
     let project = project_for(&test_place("small"), "small");
     let quick = bake(&project);
     let small = placewright_packager::build(&project, BUILD, &mut |_| {}).unwrap();
@@ -282,6 +283,11 @@ fn a_build_for_players_is_a_quick_bake_made_smaller() {
         (&small.client, &quick.client, Side::Client),
         (&small.server, &quick.server, Side::Server),
     ] {
+        let ready = |kind| [Kind::Texture, Kind::DrawnMesh, Kind::Hulls].contains(&kind);
+        let textures = small.index.assets.values();
+        let textures = textures.filter(|asset| asset.kind == Kind::Texture).count();
+        assert_eq!(textures > 10, side == Side::Client, "{textures}");
+        let small = &small.subset_of(side, &|kind| !ready(kind));
         let (index, other) = (&small.index, &quick.index);
         assert_eq!(index.aliases, other.aliases);
         assert!(index.assets.keys().eq(other.assets.keys()));
