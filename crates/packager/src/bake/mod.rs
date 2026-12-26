@@ -12,7 +12,7 @@ mod blocks;
 mod wants;
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use placewright_pack::ids::{Form, GAME_ICON};
@@ -215,13 +215,13 @@ fn forget_others(folder: &Path, used: &BTreeSet<&str>) {
     let others = found
         .map(|file| file.path())
         .filter(|path| !(path.file_name()).is_some_and(|n| used.contains(&*n.to_string_lossy())));
-    for path in others.filter(is_ours) {
+    for path in others.filter(|path| is_ours(path)) {
         let _ = std::fs::remove_file(path);
     }
 }
 
 /// Whether a file is named as this names one.
-fn is_ours(path: &PathBuf) -> bool {
+fn is_ours(path: &Path) -> bool {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     path.is_file() && Hash::from_hex(&stem).is_some()
 }
