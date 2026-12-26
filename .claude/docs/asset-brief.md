@@ -259,7 +259,7 @@ All are in `assets/sounds/`, mono, 16-bit WAV at 44,100 samples a second, and [o
 | `falling.wav` | Yes | 3 seconds | Wind |
 | `jumping.wav` | No | 0.56 seconds | A light rush of air |
 | `landing.wav` | No | 0.52 seconds | A thud |
-| `splash.wav` | No | 1.76 seconds | A splash and bubbles |
+| `splash.wav` | No | 1.26 seconds | A splash and bubbles |
 | `getting_up.wav` | No | 0.8 seconds | A rustle |
 | `death.wav` | No | 0.32 seconds | A short cry |
 
@@ -275,10 +275,10 @@ Every sound here and in [the defaults library](#the-defaults-library) is generat
 | `generate.py` | Makes the takes with the model |
 | `finish.py` | Cuts each take to the part that sounds, fades its ends, chooses one, and writes it |
 
-- **One loudness.** `finish.py` sets every clip to the same loudness: the mean square of its loudest fifth of a second, weighted as the ear hears, at -20 dB, with no peak above -1 dB. A click too short to reach that under the ceiling is as loud as the ceiling lets it be. How loud a sound is in a game is its `Volume` alone.
+- **One loudness.** `finish.py` sets every clip to the same loudness: the mean square of its loudest fifth of a second, weighted as the ear hears, at -20 dB, with no peak above -1 dB. It is measured above 150 Hz, since small speakers play little under that, and what a take holds under 70 Hz, most of it a thump no speaker plays, is taken out first. A click too short to reach that under the ceiling is as loud as the ceiling lets it be. How loud a sound is in a game is its `Volume` alone.
 - **Loops are put together.** The running and climbing loops are single steps and knocks laid at set times; the falling and swimming loops are a take with its end cross-faded into its start.
 - **A clip played faster is made slower.** The running and swimming loops are made 1.85 and 1.6 times as long and as much lower, so that at the speed the engine plays them they sound as the takes do.
-- **The take is chosen by measure,** where `"take"` in the list names none: it starts soon, is one event of about the wanted length, and ends in quiet.
+- **The take is chosen by measure,** where `"take"` in the list names none: it starts soon, is one event of about the wanted length, ends in quiet, and small speakers play most of it.
 
 
 ## The defaults library

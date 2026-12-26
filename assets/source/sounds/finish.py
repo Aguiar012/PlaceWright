@@ -5,8 +5,8 @@
 Each take is cut to the part that sounds, faded at both ends, set to one loudness under a
 peak ceiling, and written mono, 16-bit, at RATE. The take chosen for a clip is the one
 named by its "take" in clips.json, or else the one that scores best on what can be
-measured: it starts soon, it is one event of about the wanted length, and it ends in
-quiet. With --audition every finished take is written there too, to be listened to.
+measured: it starts soon, it is one event of about the wanted length, it ends in quiet,
+and small speakers play most of it. What a take holds under RUMBLE is taken out first. With --audition every finished take is written there too, to be listened to.
 
 A clip with "build" is put together from finished takes: "steps" lays takes at given
 times in a loop of a given length, and "loop" cross-fades a take's end into its start. A build's "speed" is the
@@ -24,6 +24,8 @@ from scipy.signal import butter, lfilter, resample, resample_poly, sosfilt
 RATE = 44100
 LOUDNESS = -20.0  # dB, the mean square of the loudest fifth of a second, as the ear weighs it
 CEILING = -1.0  # dB, the highest peak
+RUMBLE = 70.0  # Hz: what a take holds under this is taken out, most of it a thump no speaker plays
+HEARD = 150.0  # Hz: loudness is measured above this
 
 
 def k_weighted(x, rate):
@@ -36,7 +38,9 @@ def k_weighted(x, rate):
     b = [(vh + vb * k / q + k * k) / a0, 2 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0]
     a = [1, 2 * (k * k - 1) / a0, (1 - k / q + k * k) / a0]
     x = lfilter(b, a, x)
-    return sosfilt(butter(2, 38.13547087602444, "highpass", fs=rate, output="sos"), x)
+    x = sosfilt(butter(2, 38.13547087602444, "highpass", fs=rate, output="sos"), x)
+    # Small speakers play little under this, so what lies there does not count as loud.
+    return sosfilt(butter(2, HEARD, "highpass", fs=rate, output="sos"), x)
 
 
 def loudness(x, rate):
@@ -98,12 +102,15 @@ def score(x, rate, want):
     # How much of the energy lies within the wanted length of the start.
     span = x[start : start + int(max(want, 0.15) * 1.5 * rate)]
     held = float((span**2).sum() / ((x**2).sum() + 1e-12))
-    return 4 * held - 2 * late - abs(np.log2(max(length, 0.02) / max(want, 0.05)))
+    # How much of it small speakers play.
+    high = sosfilt(butter(4, HEARD, "highpass", fs=rate, output="sos"), x)
+    heard = float((high**2).sum() / ((x**2).sum() + 1e-12))
+    return 4 * held + 3 * heard - 2 * late - abs(np.log2(max(length, 0.02) / max(want, 0.05)))
 
 
 def load(path):
     x, rate = sf.read(path, dtype="float64", always_2d=True)
-    return x.mean(axis=1), rate
+    return sosfilt(butter(4, RUMBLE, "highpass", fs=rate, output="sos"), x.mean(axis=1)), rate
 
 
 def to_rate(x, rate):
