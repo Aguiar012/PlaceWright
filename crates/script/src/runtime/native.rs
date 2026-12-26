@@ -52,7 +52,7 @@ mod interpreted {
     impl Native {
         pub(in crate::runtime) fn join(_: &Lua) {}
 
-        pub(super) fn lend(&self, _: &Lua, _: Box<dyn Fn(super::Job)>) {}
+        pub(super) fn lend(&self, _: &Lua, _: super::Runner) {}
 
         pub(in crate::runtime) fn loaded(&self, _: &Lua, _: &Function, _: &Rc<[u8]>) {}
 
