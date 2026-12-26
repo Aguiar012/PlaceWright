@@ -49,7 +49,7 @@ pub use walk::{AIR_ACCELERATION, GROUND_ACCELERATION, HEIGHT_GAIN, STICK_DISTANC
 
 use body::{shape_of, turn_and_lean, yaw_towards, Body, Form, Shape};
 use errand::Errands;
-use figure::{figure_of, keep_collisions, Figure, Stand};
+use figure::{figure_of, keep_collisions, Figure, Knowledge, Stand};
 use push::push_loose;
 use walk::{drive_one, enter, flat, Tick};
 use weight::{press, Press};
@@ -84,6 +84,11 @@ pub struct Characters {
     presses: BTreeMap<InstanceId, Press>,
     /// The living characters of the last step: each `Humanoid` with what holds it.
     living: Vec<(InstanceId, InstanceId)>,
+    /// What is under each character.
+    knowledge: Knowledge,
+    /// What the parts kept from the world were last found from: each `Humanoid` with its
+    /// root part and the number of changes under its character.
+    claimed_for: Vec<(InstanceId, InstanceId, u64)>,
     /// Says whether a character is this controller's to move, if not all are.
     only: Option<Only>,
 }
@@ -206,23 +211,15 @@ impl Characters {
         // No part of a character is a box of its own: the capsule is its whole body.
         // A dead character is let go: only the root part of one that came apart is kept
         // from the world, and one whose joints hold falls over as the one body it is.
-        let mut claimed = BTreeSet::new();
-        self.living.clear();
-        for (humanoid, character, root) in &found {
-            if humanoid::state(model, *humanoid) == HumanoidState::Dead {
-                if model.read(*humanoid).flag("BreakJointsOnDeath", true) {
-                    claimed.insert(*root);
-                }
-                continue;
-            }
-            self.living.push((*humanoid, *character));
-            for part in model.descendants(*character).unwrap_or_default() {
-                if model.is_a(part, PART_CLASS).unwrap_or(false) {
-                    claimed.insert(part);
-                }
-            }
+        let claimed_for = found.iter().map(|(humanoid, character, root)| {
+            let below = model.below_revision(*character).unwrap_or_default();
+            (*humanoid, *root, below)
+        });
+        let claimed_for: Vec<_> = claimed_for.collect();
+        if self.claimed_for != claimed_for {
+            self.claimed_for = claimed_for;
+            self.claim(model, physics, &found);
         }
-        physics.set_claimed(claimed);
         let mut others = Vec::new();
         if let Some(mine) = &self.only {
             let (ours, theirs): (Vec<_>, Vec<_>) = found
@@ -251,7 +248,8 @@ impl Characters {
                     }
                     _ => Stand::Capsule,
                 };
-                let figure = figure_of(model, physics, *character, *root, stand);
+                let known = self.knowledge.of(model, *character);
+                let figure = figure_of(model, physics, known, *root, stand);
                 figures.insert(*humanoid, figure);
             }
         }
@@ -313,6 +311,30 @@ impl Characters {
             &figures,
             tick.dt,
         );
+    }
+
+    /// Keeps the parts of the living characters from the world.
+    fn claim<W: PhysicsWorld>(
+        &mut self,
+        model: &DataModel,
+        physics: &mut Physics<W>,
+        found: &[(InstanceId, InstanceId, InstanceId)],
+    ) {
+        let mut claimed = BTreeSet::new();
+        self.living.clear();
+        for (humanoid, character, root) in found {
+            if humanoid::state(model, *humanoid) == HumanoidState::Dead {
+                if model.read(*humanoid).flag("BreakJointsOnDeath", true) {
+                    claimed.insert(*root);
+                }
+                continue;
+            }
+            self.living.push((*humanoid, *character));
+            claimed.extend(&self.knowledge.of(model, *character).parts);
+        }
+        let all: BTreeSet<InstanceId> = found.iter().map(|one| one.1).collect();
+        self.knowledge.keep(|character| all.contains(&character));
+        physics.set_claimed(claimed);
     }
 
     /// Has every living character weigh on what it stands or sits on.
@@ -524,7 +546,7 @@ impl Characters {
             }
         }
         for (humanoid, character) in &self.living {
-            keep_collisions(model, *humanoid, *character);
+            keep_collisions(model, *humanoid, *character, &mut self.knowledge);
         }
         for (humanoid, body) in &mut self.bodies {
             let id = BodyId::Instance(body.root);

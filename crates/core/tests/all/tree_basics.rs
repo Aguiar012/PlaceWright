@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use crate::tree_support::{model, named};
+use placewright_core::value::CFrame;
 use placewright_core::{flush, DataModel, Error, Listener, Signal, Value, FLUSH_DEPTH_LIMIT};
 
 fn counter(count: &Rc<Cell<u32>>) -> Listener {
@@ -519,4 +520,42 @@ fn an_instance_keeps_one_thing_of_each_type_until_released() {
     dm.release(part).unwrap();
     assert!(dm.attached::<Cell<u32>>(part).is_err());
     assert_eq!(Rc::strong_count(&kept), 1);
+}
+
+#[test]
+fn a_change_below_an_instance_is_another_number_and_motion_is_not() {
+    let dm = model();
+    let [top, middle, part] = ["T", "M", "P"].map(|name| named(&dm, "Part", name));
+    let mut dm = dm.borrow_mut();
+    dm.set_parent(middle, Some(top)).unwrap();
+    let mut last = dm.below_revision(top).unwrap();
+    let mut changed = |dm: &DataModel| {
+        let now = dm.below_revision(top).unwrap();
+        std::mem::replace(&mut last, now) != now
+    };
+    dm.set_parent(part, Some(middle)).unwrap();
+    assert!(changed(&dm), "one came");
+    assert!(!changed(&dm));
+    dm.set(part, "Transparency", Value::Number(0.5)).unwrap();
+    assert!(changed(&dm), "a property far below");
+    dm.set(part, "Transparency", Value::Number(0.5)).unwrap();
+    assert!(!changed(&dm), "the same value again");
+    dm.set_quietly(top, "Transparency", Value::Number(0.5))
+        .unwrap();
+    assert!(changed(&dm), "its own, though nobody is told");
+    dm.set(part, "Name", Value::string("Q")).unwrap();
+    assert!(changed(&dm), "a name");
+    let there = Value::CFrame(CFrame::from_position([1.0; 3]));
+    for name in ["CFrame", "Transform", "TimePosition"] {
+        dm.set_unchecked(part, name, there.clone()).unwrap();
+        assert!(!changed(&dm), "{name}");
+    }
+    dm.set_parent(middle, None).unwrap();
+    assert!(changed(&dm), "one left");
+    dm.set(part, "Transparency", Value::Number(0.0)).unwrap();
+    assert!(!changed(&dm), "what left is no longer below");
+    dm.set_parent(middle, Some(top)).unwrap();
+    assert!(changed(&dm));
+    dm.destroy(part).unwrap();
+    assert!(changed(&dm), "one was destroyed");
 }

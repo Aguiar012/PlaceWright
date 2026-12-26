@@ -530,3 +530,38 @@ fn a_character_a_script_puts_together_is_moved_too() {
     assert_eq!(world.printed(), ["Running true", "true"]);
     assert_eq!(world.simulation.borrow().characters.len(), 2);
 }
+
+#[test]
+fn a_change_under_a_character_counts_in_the_step_after_it() {
+    let world = World::new([0.0, STANDING, 0.0]);
+    world.steps(10);
+    world.run(
+        r#"
+        local arm = Instance.new("Part")
+        arm.Name = "LeftUpperArm"
+        arm.Size = Vector3.new(1, 2, 1)
+        arm.Position = Vector3.new(0, 30, 0)
+        arm.Parent = workspace.Character
+        "#,
+    );
+    world.steps(1);
+    let read = |script: &str| {
+        world.run(script);
+        world.printed().pop().unwrap()
+    };
+    let arm = "local arm = workspace.Character.LeftUpperArm ";
+    assert_eq!(
+        read(&format!("{arm} print(arm.CanCollide, arm.Position.Y)")),
+        "false 30"
+    );
+    // A script that wants it otherwise has its way until the next step, each time.
+    for _ in 0..3 {
+        world.run(&format!("{arm} arm.CanCollide = true"));
+        world.steps(1);
+        assert_eq!(read(&format!("{arm} print(arm.CanCollide)")), "false");
+    }
+    world.run(&format!("{arm} arm.Parent = workspace"));
+    world.steps(2);
+    let fell = read("print(workspace.LeftUpperArm.Position.Y < 30)");
+    assert_eq!(fell, "true");
+}

@@ -10,7 +10,7 @@ mod lookup;
 mod signals;
 
 use std::any::{Any, TypeId};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
@@ -75,6 +75,9 @@ const MOTION: [&str; 3] = [
     "AssemblyAngularVelocity",
 ];
 
+/// The properties an animation writes at every step it plays.
+const POSING: [&str; 2] = ["Transform", "TimePosition"];
+
 /// Whether a property is one a simulation writes at every step.
 pub fn is_motion(property: &str) -> bool {
     MOTION.contains(&property)
@@ -92,6 +95,9 @@ pub(super) struct Instance {
     properties: BTreeMap<Rc<str>, Value>,
     /// How many times a property other than those of [`MOTION`] changed.
     settings: u64,
+    /// How many times something below it, or it itself, was told to
+    /// [`stir`](DataModel::stir) it.
+    below: u64,
     connections: Vec<Connection>,
     pub(super) destroyed: bool,
     parent_locked: bool,
@@ -124,6 +130,8 @@ pub struct DataModel {
     next_seq: u64,
     /// How many times an instance has been moved in the tree.
     moves: u64,
+    /// Whether anyone has asked for a [`below_revision`](Self::below_revision).
+    counts_below: Cell<bool>,
     /// The tagged instances in the tree.
     pub(crate) tag_index: TagIndex,
     /// The changes made since the journal was last taken, if it is kept.
@@ -166,6 +174,7 @@ impl DataModel {
             pending: Vec::new(),
             next_seq: 0,
             moves: 0,
+            counts_below: Cell::new(false),
             tag_index: TagIndex::default(),
             journal: None,
             followed: RefCell::new(Vec::new()),
@@ -208,6 +217,7 @@ impl DataModel {
             children: Vec::new(),
             properties: BTreeMap::new(),
             settings: 0,
+            below: 0,
             connections: Vec::new(),
             destroyed: false,
             parent_locked: false,
@@ -537,6 +547,30 @@ impl DataModel {
         Ok(self.inst(id)?.settings)
     }
 
+    /// A number that is another each time an instance comes under this one or leaves it,
+    /// or one of those under it, or it itself, is renamed or has a property changed. What
+    /// a simulation or an animation writes at every step does not count. Whoever goes over
+    /// all that is under an instance at every step keeps what it found for as long as this
+    /// stays the same.
+    pub fn below_revision(&self, id: InstanceId) -> Result<u64, Error> {
+        let below = self.inst(id)?.below;
+        self.counts_below.set(true);
+        Ok(below)
+    }
+
+    /// Counts a change at an instance for all it is under.
+    fn stir(&mut self, id: Option<InstanceId>) {
+        // Nobody has a number that would have to be another.
+        if !self.counts_below.get() {
+            return;
+        }
+        let mut next = id;
+        while let Some(instance) = next.and_then(|id| self.inst_mut(id).ok()) {
+            instance.below += 1;
+            next = instance.parent;
+        }
+    }
+
     /// The stored value, else the class default, else nil.
     pub(super) fn stored(&self, instance: &Instance, property: &str) -> Value {
         instance
@@ -602,6 +636,7 @@ impl DataModel {
                 if instance.name != name {
                     let parent = instance.parent;
                     self.inst_mut(id)?.name = name;
+                    self.stir(Some(id));
                     self.note(|| TreeChange::Property {
                         id,
                         property: "Name".into(),
@@ -759,6 +794,9 @@ impl DataModel {
             });
             self.note_place(id, &property);
             let is_setting = !is_motion(&property);
+            if is_setting && !POSING.contains(&&*property) {
+                self.stir(Some(id));
+            }
             let instance = self.inst_mut(id)?;
             instance.settings += u64::from(is_setting);
             instance.edits = instance.edits.wrapping_add(1);
@@ -960,6 +998,8 @@ impl DataModel {
             instance.parent = new_parent;
         }
         self.moves += 1;
+        self.stir(old_parent);
+        self.stir(new_parent);
         self.note(|| TreeChange::Parent {
             id,
             from: old_parent,
