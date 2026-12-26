@@ -9,6 +9,7 @@ mod locales;
 pub(crate) mod random;
 pub(crate) mod records;
 pub(crate) mod region;
+pub(crate) mod shared_table;
 pub(crate) mod small_types;
 pub(crate) mod value_methods;
 pub(crate) mod value_types;
@@ -158,6 +159,9 @@ pub(crate) fn script_type_name(value: &LuaValue) -> String {
         }
         if crate::instance::collections::is_collection(data) {
             return "Collection".to_owned();
+        }
+        if data.is::<shared_table::SharedTableRef>() {
+            return shared_table::TYPE.to_owned();
         }
         if random::is_random(data) {
             return "Random".to_owned();

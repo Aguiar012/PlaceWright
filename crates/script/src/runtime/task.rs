@@ -34,6 +34,8 @@ pub(crate) enum Task {
         args: Vec<LuaValue>,
         /// Which values to resume it with.
         resume: ResumeWith,
+        /// Whether it goes on in a parallel phase, as what scheduled it was in one.
+        parallel: bool,
     },
     /// Work of the runtime itself, such as a timeout.
     Host(HostAction),
@@ -76,6 +78,7 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
                 thread: lua.current_thread(),
                 args: Vec::new(),
                 resume: resume(),
+                parallel: s.parallel.is_now(),
             };
             s.schedule(task, |scheduler, task| scheduler.wait(seconds, task));
             Ok(())
@@ -108,6 +111,7 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
                 thread: thread.clone(),
                 args: args.rest(1),
                 resume: ResumeWith::Args,
+                parallel: s.parallel.is_now(),
             };
             s.schedule(task, |scheduler, task| scheduler.defer(task));
             Ok(thread)
@@ -125,6 +129,7 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
                 thread: thread.clone(),
                 args: args.rest(2),
                 resume: ResumeWith::Args,
+                parallel: s.parallel.is_now(),
             };
             s.schedule(task, |scheduler, task| scheduler.delay(seconds, task));
             Ok(thread)

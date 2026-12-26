@@ -132,6 +132,7 @@ pub(crate) fn settle(
         thread,
         args,
         resume: ResumeWith::Args,
+        parallel: false,
     };
     shared.schedule(task, |scheduler, task| scheduler.defer(task));
 }

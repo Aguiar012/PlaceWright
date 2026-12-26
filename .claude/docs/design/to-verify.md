@@ -501,3 +501,10 @@ Part of the [headless core design](../core-design.md): behaviour still to check 
 535. The default `dt` of `SmoothDamp` in a `Heartbeat` and in a bound render step, and where a rotation that passes its target stops.
 536. How `PlayerListConfiguration`'s `Enabled` and `Open` go with `SetCoreGuiEnabled`, Tab and a client's own change of them, and whether the server's reach the client.
 537. What `CompositeValueCurve:GetValueAtTime` gives where a component has no curve or an empty one, and how it rounds an `Offset`. The design gives 0 for it.
+538. What a parallel phase says when a script reads an `Unsafe` property, sets a callback or calls `require`, and what `ConnectParallel`, `BindToMessage` and `BindToSimulationParallel` say to a script that may not call them.
+539. Whether `Connect`, `Once` and `Wait` may be called in a parallel phase on a signal kept from before, and in which kind of phase such a `Wait` resumes. The design allows them, and resumes it in parallel.
+540. Whether `RaycastParams` may be changed in a parallel phase. The design allows it.
+541. What becomes of a message sent to an actor before anything is bound to its topic, and of a function in a message or in a bindable's arguments between actors. The design drops the message, and gives nil for the function.
+542. Whether a script moved from one actor to another while it runs may go on calling `task.desynchronize`. The design keeps it with the actor it started in.
+543. How often a thread may go between parallel and serial within one resumption point. The design has 16 parallel phases in one.
+544. The words of a `SharedTable`'s errors, what `tostring` gives for one, the order its elements are gone through in, and whether it takes a buffer, an instance or a table that holds itself.

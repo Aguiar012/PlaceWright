@@ -12,7 +12,7 @@ use placewright_core::{InstanceId, Value};
 use crate::runtime::call::error_message;
 use crate::runtime::running::RunId;
 use crate::runtime::task::{ResumeWith, Task};
-use crate::runtime::{require, Code, Shared};
+use crate::runtime::{actors, require, Code, Shared};
 
 /// How a thread started by the host ended its first run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +48,7 @@ impl Shared {
                 thread: thread.clone(),
                 args,
                 resume: ResumeWith::Args,
+                parallel: self.parallel.is_now(),
             };
             self.schedule(task, |scheduler, task| scheduler.defer(task));
             return Outcome::Suspended;
@@ -147,7 +148,8 @@ impl Shared {
             return;
         }
         let started = (|| {
-            let args = crate::remote::carry::expand(self, lua, args)?;
+            let to = self.running.actor_of(run);
+            let args = crate::remote::carry::expand(self, lua, args, to)?;
             let thread = lua.create_thread(function.clone())?;
             self.running.own(&thread, run);
             Ok((thread, args))
@@ -174,7 +176,8 @@ impl Shared {
             return None;
         }
         let started = (|| {
-            let args = crate::remote::carry::expand(self, &lua, args)?;
+            let to = self.running.actor_of(run);
+            let args = crate::remote::carry::expand(self, &lua, args, to)?;
             let thread = lua.create_thread(function.clone())?;
             self.running.own(&thread, run);
             Ok((thread, args))
@@ -221,6 +224,7 @@ impl Shared {
 
     /// Takes a thread out of the scheduler, if it is in it.
     pub(crate) fn unschedule(&self, thread: &Thread) {
+        self.parallel.forget(thread);
         let handle = self
             .scheduled
             .borrow_mut()
@@ -252,6 +256,7 @@ impl Shared {
                 thread,
                 args,
                 resume,
+                parallel,
             } => {
                 let args = match resume {
                     ResumeWith::Args => args,
@@ -261,21 +266,30 @@ impl Shared {
                         vec![LuaValue::Number(waited), LuaValue::Number(now)]
                     }
                 };
-                self.resume(&thread, args);
+                if parallel {
+                    self.parallel.resume_later(thread, args);
+                } else {
+                    self.resume(&thread, args);
+                }
             }
             Task::Host(action) => action(self),
         }
     }
 
-    /// A new environment for one chunk: its own globals over the shared ones, with
-    /// `script` set if the chunk belongs to an instance.
-    fn environment(&self, lua: &Lua, script: Option<InstanceId>) -> mlua::Result<Table> {
+    /// A new environment for one chunk: its own globals over those its `Actor`'s scripts
+    /// share, with `script` set if the chunk belongs to an instance.
+    fn environment(
+        &self,
+        lua: &Lua,
+        script: Option<InstanceId>,
+        actor: Option<InstanceId>,
+    ) -> mlua::Result<Table> {
         let env = lua.create_table()?;
         if let Some(id) = script {
             env.raw_set("script", self.instance(lua, id)?)?;
         }
         let meta = lua.create_table()?;
-        meta.raw_set("__index", &self.base_env)?;
+        meta.raw_set("__index", self.globals_of(lua, actor)?)?;
         meta.raw_set("__metatable", "The metatable is locked")?;
         meta.set_readonly(true);
         env.set_metatable(Some(meta))?;
@@ -290,10 +304,11 @@ impl Shared {
         chunk_name: &str,
         code: &Code,
         script: Option<InstanceId>,
+        actor: Option<InstanceId>,
         stops: bool,
     ) -> mlua::Result<Thread> {
-        let env = self.environment(lua, script)?;
-        let run = self.running.begin(&env, script, stops)?;
+        let env = self.environment(lua, script, actor)?;
+        let run = self.running.begin(&env, script, actor, stops)?;
         let chunk = match code {
             Code::Text(source) => lua.load(source.as_str()).set_mode(ChunkMode::Text),
             Code::Bytecode(bytes) => lua.load(&bytes[..]).set_mode(ChunkMode::Binary),
@@ -314,7 +329,8 @@ impl Shared {
         code: &Code,
         script: Option<InstanceId>,
     ) -> Outcome {
-        match self.load(lua, chunk_name, code, script, script.is_some()) {
+        let actor = script.and_then(|script| actors::above(&self.model.borrow(), script));
+        match self.load(lua, chunk_name, code, script, actor, script.is_some()) {
             Ok(thread) => self.resume(&thread, Vec::new()),
             Err(error) => {
                 self.report(&error);

@@ -1774,7 +1774,7 @@ P	velocity	--rw	Vector3 Vector3	1000000	0	Goals	-	=Velocity
 C	Bone	Attachment	sn	10100000	-
 P	Transform	--rw	CoordinateFrame CFrame	10100000	0	Transform	-	-
 P	TransformedCFrame	--r-	CoordinateFrame CFrame	10100000	0	Derived Data	-	-
-P	TransformedWorldCFrame	--r-	CoordinateFrame CFrame	10100000	0	Derived World Data	-	-
+P	TransformedWorldCFrame	--r-u	CoordinateFrame CFrame	10100000	0	Derived World Data	-	-
 C	BoolValue	ValueBase	sn	0	-
 E	Changed	0	-	value bool boolean
 P	Value	s-rw	bool boolean	0	0	Data	-	-
@@ -2104,16 +2104,16 @@ E	ServerToClientUnderOver13FilteredResponseSignal	8000010	-	sender Instance Inst
 M	SetBubbleChatSettings	---	Void -	8000000	-	settings Variant -
 E	TimeoutChatAttempt	8000008	-	isPermanentTimeout bool boolean	endTime int64 number
 C	ChatInputBarConfiguration	TextChatConfigurations	s-	8000000	-
-P	AbsolutePosition	--r-	Vector2 Vector2	8000000	0	Data	-	-
+P	AbsolutePosition	--r-u	Vector2 Vector2	8000000	0	Data	-	-
 P	AbsolutePositionWrite	--rw	Vector2 Vector2	8000008	8	Data	-	-
-P	AbsoluteSize	--r-	Vector2 Vector2	8000000	0	Data	-	-
+P	AbsoluteSize	--r-u	Vector2 Vector2	8000000	0	Data	-	-
 P	AbsoluteSizeWrite	--rw	Vector2 Vector2	8000008	8	Data	-	-
 P	AutocompleteEnabled	s-rw	bool boolean	8000000	0	Behavior	-	-
 P	BackgroundColor3	s-rw	Color3 Color3	8000000	0	Appearance	-	-
 P	BackgroundTransparency	s-rw	double number	8000000	0	Appearance	-	-
 P	Enabled	s-rw	bool boolean	8000000	0	Behavior	-	-
 P	FontFace	s-rw	Font Font	8000000	0	Appearance	-	-
-P	IsFocused	--r-	bool boolean	8000000	0	Data	-	-
+P	IsFocused	--r-u	bool boolean	8000000	0	Data	-	-
 P	IsFocusedWrite	--rw	bool boolean	8000008	8	Data	-	-
 P	KeyboardKeyCode	s-rw	Enum EnumItem KeyCode	8000000	0	Behavior	-	-
 P	PlaceholderColor3	s-rw	Color3 Color3	8000000	0	Appearance	-	-
@@ -2124,9 +2124,9 @@ P	TextSize	s-rw	int64 number	8000000	0	Appearance	-	-
 P	TextStrokeColor3	s-rw	Color3 Color3	8000000	0	Appearance	-	-
 P	TextStrokeTransparency	s-rw	double number	8000000	0	Appearance	-	-
 C	ChatWindowConfiguration	TextChatConfigurations	s-	8000000	-
-P	AbsolutePosition	--r-	Vector2 Vector2	8000000	0	Data	-	-
+P	AbsolutePosition	--r-u	Vector2 Vector2	8000000	0	Data	-	-
 P	AbsolutePositionWrite	--rw	Vector2 Vector2	8000008	8	Data	-	-
-P	AbsoluteSize	--r-	Vector2 Vector2	8000000	0	Data	-	-
+P	AbsoluteSize	--r-u	Vector2 Vector2	8000000	0	Data	-	-
 P	AbsoluteSizeWrite	--rw	Vector2 Vector2	8000008	8	Data	-	-
 P	BackgroundColor3	s-rw	Color3 Color3	8000000	0	Appearance	-	-
 P	BackgroundTransparency	s-rw	double number	8000000	0	Appearance	-	-
@@ -2134,13 +2134,13 @@ M	DeriveNewMessageProperties	---	Instance Instance ChatWindowMessageProperties	8
 P	Enabled	s-rw	bool boolean	8000000	0	Behavior	-	-
 P	FontFace	s-rw	Font Font	8000000	0	Appearance	-	-
 P	HeightScale	s-rw	float number	8000000	0	Behavior	-	-
-P	HorizontalAlignment	s-rw	Enum EnumItem HorizontalAlignment	8000000	0	Data	-	-
+P	HorizontalAlignment	s-rwu	Enum EnumItem HorizontalAlignment	8000000	0	Data	-	-
 P	TextChannelDisplayMode	s-rw	Enum EnumItem TextChannelDisplayMode	8000000	2000000000000000	Behavior	-	-
 P	TextColor3	s-rw	Color3 Color3	8000000	0	Appearance	-	-
 P	TextSize	s-rw	int64 number	8000000	0	Appearance	-	-
 P	TextStrokeColor3	s-rw	Color3 Color3	8000000	0	Appearance	-	-
 P	TextStrokeTransparency	s-rw	double number	8000000	0	Appearance	-	-
-P	VerticalAlignment	s-rw	Enum EnumItem VerticalAlignment	8000000	0	Data	-	-
+P	VerticalAlignment	s-rwu	Enum EnumItem VerticalAlignment	8000000	0	Data	-	-
 P	WidthScale	s-rw	float number	8000000	0	Behavior	-	-
 C	ChatWindowMessageProperties	TextChatMessageProperties	--	8000000	-
 P	FontFace	--rw	Font Font	8000000	0	Appearance	-	-
@@ -3629,9 +3629,9 @@ M	PromptJoinCompleted	---	Void -	2000000000008	-	groupId int64 number	success bo
 E	ShowJoinPrompt	2000000000008	-	groupId int64 number
 C	GuiBase	Instance	s-	2000000	-
 C	GuiBase2d	GuiBase	s-	2000000	-
-P	AbsolutePosition	--r-	Vector2 Vector2	2000000	0	Data	-	-
-P	AbsoluteRotation	--r-	float number	2000000	0	Data	-	-
-P	AbsoluteSize	--r-	Vector2 Vector2	2000000	0	Data	-	-
+P	AbsolutePosition	--r-u	Vector2 Vector2	2000000	0	Data	-	-
+P	AbsoluteRotation	--r-u	float number	2000000	0	Data	-	-
+P	AbsoluteSize	--r-u	Vector2 Vector2	2000000	0	Data	-	-
 P	ActiveQueryNames	----	string string	2000008	8	Data	-	-
 P	AutoLocalize	s-rw	bool boolean	2000000	0	Localization	-	-
 P	ClippedRect	--r-	Rect2D Rect	2000008	8	Debugging	-	-
@@ -3720,7 +3720,7 @@ E	SelectionGained	2000000	-	inputDirection Enum EnumItem GuiNavigationDirection
 P	SelectionImageObject	s-rw	RefType Instance GuiObject	2000000	0	Appearance	-	-
 E	SelectionLost	2000000	-	inputDirection Enum EnumItem GuiNavigationDirection
 P	SelectionOrder	s-rw	int number	2000000	0	Selection	-	-
-P	SelectionRect2D	--r-	Rect2D Rect	2000008	8	Data	-	-
+P	SelectionRect2D	--r-u	Rect2D Rect	2000008	8	Data	-	-
 P	Sink	s---	Enum EnumItem InputSink	2000010	0	Data	-	-
 P	Size	s-rw	UDim2 UDim2	2000000	0	Data	-	-
 P	SizeConstraint	s-rw	Enum EnumItem SizeConstraint	2000000	0	Data	-	-
@@ -7165,8 +7165,8 @@ E	SendKnownScriptGuids	10	-	scriptGuids ValueArray table	updateType Enum EnumIte
 C	ScriptService	Instance	sg	0	-
 M	ResolveModulePath	---	Instance Instance Instance	0	-	relativeTo Instance Instance Instance	path string string
 C	ScrollingFrame	GuiObject	sn	2000000	-
-P	AbsoluteCanvasSize	--r-	Vector2 Vector2	2000000	0	Scrolling	-	-
-P	AbsoluteWindowSize	--r-	Vector2 Vector2	2000000	0	Scrolling	-	-
+P	AbsoluteCanvasSize	--r-u	Vector2 Vector2	2000000	0	Scrolling	-	-
+P	AbsoluteWindowSize	--r-u	Vector2 Vector2	2000000	0	Scrolling	-	-
 P	AutomaticCanvasSize	s-rw	Enum EnumItem AutomaticSize	2000000	0	Scrolling	-	-
 P	BottomImage	--rw	ContentId string	2000000	0	Scrolling	Image	-
 P	BottomImageContent	s-rw	Content Content	2000000	0	Scrolling	Image	-
@@ -8341,7 +8341,7 @@ M	CreateAndSavePropertySet	---	string string	8	-	source Instance Instance Instan
 M	CreateExtraAssetsFileFromPropertySet	---	string string	8	-	psetFileName string string
 P	Description	s-rw	string string	0	0	Data	-	-
 M	Done	---	Void -	0	-
-P	Enabled	--r-	bool boolean	0	0	Data	-	-
+P	Enabled	--r-u	bool boolean	0	0	Data	-	-
 M	Error	---	Void -	0	-	description string string	source Instance Instance Instance	line int number=0
 P	ErrorCount	--r-	int number	0	0	Results	-	-
 P	ExecuteWithStudioRun	s-rw	bool boolean	0	0	Settings	-	-
@@ -8496,7 +8496,7 @@ M	SendPresetAsync	y--	Instance Instance TextChatMessage	8000008	-	presetId strin
 M	SetDirectChatRequester	---	Void -	8000000	-	requester Instance Instance Player
 C	TextChannelWindow	GuiObject	sn	a000000	-
 P	FontFace	s-rw	Font Font	a000000	0	Appearance	-	-
-P	IsRendering	--r-	bool boolean	a000008	8	Data	-	-
+P	IsRendering	--r-u	bool boolean	a000008	8	Data	-	-
 P	ShowAvatars	s-rw	bool boolean	a000000	8000000	Appearance	-	-
 P	Target	s-rw	RefType Instance TextChannel	a000000	8000000	Data	-	-
 P	UseDefaultFont	s-rw	bool boolean	a000000	0	Appearance	-	-
@@ -8962,14 +8962,14 @@ P	TileMode	s-rw	Enum EnumItem GradientTileMode	2000000	0	Appearance	-	-
 P	Transparency	s-rw	NumberSequence NumberSequence	2000000	0	Appearance	-	-
 P	Type	s-rw	Enum EnumItem GradientType	2000000	0	Appearance	-	-
 C	UIGridLayout	UIGridStyleLayout	sn	2000000	-
-P	AbsoluteCellCount	--r-	Vector2 Vector2	2000000	0	Data	-	-
-P	AbsoluteCellSize	--r-	Vector2 Vector2	2000000	0	Data	-	-
+P	AbsoluteCellCount	--r-u	Vector2 Vector2	2000000	0	Data	-	-
+P	AbsoluteCellSize	--r-u	Vector2 Vector2	2000000	0	Data	-	-
 P	CellPadding	s-rw	UDim2 UDim2	2000000	0	Appearance	-	-
 P	CellSize	s-rw	UDim2 UDim2	2000000	0	Appearance	-	-
 P	FillDirectionMaxCells	s-rw	int number	2000000	0	Behavior	-	-
 P	StartCorner	s-rw	Enum EnumItem StartCorner	2000000	0	Behavior	-	-
 C	UIGridStyleLayout	UILayout	s-	2000000	-
-P	AbsoluteContentSize	--r-	Vector2 Vector2	2000000	0	Data	-	-
+P	AbsoluteContentSize	--r-u	Vector2 Vector2	2000000	0	Data	-	-
 M	ApplyLayout	---	Void -	2000000	
 P	FillDirection	s-rw	Enum EnumItem FillDirection	2000000	0	Behavior	-	-
 P	HorizontalAlignment	s-rw	Enum EnumItem HorizontalAlignment	2000000	0	Alignment	-	-

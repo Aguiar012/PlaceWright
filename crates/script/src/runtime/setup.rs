@@ -67,6 +67,9 @@ impl Runtime {
             modules: require::Modules::default(),
             running: Running::new(&lua)?,
             scheduled: RefCell::new(HashMap::new()),
+            parallel: crate::runtime::parallel::ParallelState::new(&lua)?,
+            actors: Default::default(),
+            shared_tables: crate::values::shared_table::SharedTables::new(&lua)?,
             flush_depth: Cell::new(0),
             native_depth: Cell::new(0),
             refusing: Cell::new(false),
@@ -168,6 +171,8 @@ impl Runtime {
         crate::values::value_types::register(&lua, &shared, &libraries)?;
         crate::values::brick_color::register(&lua, &shared, &libraries)?;
         sandbox::register_os(&lua, &shared, &libraries)?;
+        crate::runtime::parallel::register(&lua, &shared, &raw)?;
+        crate::values::shared_table::register(&lua, &shared, &raw, &libraries)?;
         require::register(&lua, &shared, &raw)?;
         log::register(&lua, &shared, &raw)?;
         settings::register(&lua, &shared, &raw)?;
@@ -200,6 +205,8 @@ impl Runtime {
         lists.extend(crate::assets::METHODS);
         lists.push(crate::characters::dressing::METHODS);
         lists.push(&crate::runtime::simulating::METHODS);
+        lists.push(&crate::runtime::actors::METHODS);
+        lists.push(&crate::values::shared_table::METHODS);
         lists.push(crate::localization::METHODS);
         lists.push(crate::world::streaming::METHODS);
         lists.push(crate::interface::reaching::METHODS);

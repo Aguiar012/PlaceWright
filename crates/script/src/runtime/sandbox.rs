@@ -31,7 +31,7 @@ const REMOVED: [&str; 7] = [
 ];
 
 /// The tables scripts share.
-const SHARED_TABLES: [&str; 2] = ["_G", "shared"];
+pub(super) const SHARED_TABLES: [&str; 2] = ["_G", "shared"];
 
 /// What `version()` gives. Its first number is never that of the engine a game was made
 /// on, so a game that asks can tell the two apart.
@@ -194,6 +194,7 @@ pub(crate) fn register_globals(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> m
                 thread,
                 args: Vec::new(),
                 resume: ResumeWith::WaitedAndTime,
+                parallel: s.parallel.is_now(),
             };
             s.schedule(task, |scheduler, task| scheduler.delay(seconds, task));
             Ok(())

@@ -216,6 +216,18 @@ pub fn write(
     runtimes: &Runtimes,
     out: &Path,
 ) -> Result<Written, String> {
+    write_with(project, built, runtimes, out, &mut |_| {})
+}
+
+/// [`write`], saying each output as it is begun and each file as it is zipped: the zips
+/// of a large game take a while.
+pub fn write_with(
+    project: &Project,
+    built: &Built,
+    runtimes: &Runtimes,
+    out: &Path,
+    say: &mut dyn FnMut(String),
+) -> Result<Written, String> {
     let mut written = Written::default();
     let outputs = project.outputs;
     let name = &project.name;
@@ -225,7 +237,8 @@ pub fn write(
     if outputs.standalone {
         let what = "the single-player game";
         if runtimes.any(&players, PLAYER, what, &mut written.skipped) {
-            standalone(project, built, &players, out, &mut written)?;
+            say(format!("making {what}"));
+            standalone(project, built, &players, out, &mut written, say)?;
         }
     }
 
@@ -250,6 +263,7 @@ pub fn write(
             .as_deref()
             .ok_or_else(|| format!("{}: {CLIENT_NEEDS_COORDINATOR}", project.path.display()))?;
         if runtimes.any(&players, PLAYER, "the client", &mut written.skipped) {
+            say("making the client".to_owned());
             let folder = out.join("client");
             fresh_folder(&folder)?;
             game_programs(project, built, &players, &built.client, false, &folder)?;
@@ -262,7 +276,7 @@ pub fn write(
             ));
             let zip = out.join(format!("{name} client.zip"));
             let what = "the client's folder, zipped, for players";
-            zip_folder(&folder, name, zip, what, built.effort, &mut written)?;
+            zip_folder(&folder, name, zip, what, built.effort, &mut written, say)?;
         }
     }
 
@@ -276,14 +290,29 @@ pub fn write(
             }
             return Ok(written);
         }
+        say("making the server".to_owned());
         let key = key.as_ref().map(|(_, from)| from.as_path());
         match project.hosting {
-            Hosting::Run => {
-                run_folder(project, built, runtimes, &programs, key, out, &mut written)?
-            }
-            Hosting::Agents => {
-                agents_folders(project, built, runtimes, &programs, key, out, &mut written)?
-            }
+            Hosting::Run => run_folder(
+                project,
+                built,
+                runtimes,
+                &programs,
+                key,
+                out,
+                &mut written,
+                say,
+            )?,
+            Hosting::Agents => agents_folders(
+                project,
+                built,
+                runtimes,
+                &programs,
+                key,
+                out,
+                &mut written,
+                say,
+            )?,
         }
     }
     Ok(written)
@@ -369,6 +398,7 @@ fn browser_files(
 
 /// The server for one machine: `placewright-server` in its folder, double-clicked or
 /// run with no arguments, serves the game, as `run` with its server.toml.
+#[allow(clippy::too_many_arguments)]
 fn run_folder(
     project: &Project,
     built: &Built,
@@ -377,6 +407,7 @@ fn run_folder(
     key: Option<&Path>,
     out: &Path,
     written: &mut Written,
+    say: &mut dyn FnMut(String),
 ) -> Result<(), String> {
     let name = &project.name;
     let folder = out.join("server");
@@ -392,12 +423,13 @@ fn run_folder(
     let prefix = format!("{name} server");
     let zip = out.join(format!("{prefix}.zip"));
     let what = "the server's folder, zipped, for the host: it holds the game key";
-    zip_folder(&folder, &prefix, zip, what, built.effort, written)
+    zip_folder(&folder, &prefix, zip, what, built.effort, written, say)
 }
 
 /// The server for many machines: a folder for the coordinator's machine, which runs
 /// `placewright-server coordinator`, and one for each host machine, which runs
 /// `placewright-server agent`, holding the game key's public half alone.
+#[allow(clippy::too_many_arguments)]
 fn agents_folders(
     project: &Project,
     built: &Built,
@@ -406,6 +438,7 @@ fn agents_folders(
     key: Option<&Path>,
     out: &Path,
     written: &mut Written,
+    say: &mut dyn FnMut(String),
 ) -> Result<(), String> {
     if project.coordinator.is_none() {
         return Err(format!(
@@ -431,7 +464,7 @@ fn agents_folders(
     let prefix = format!("{name} coordinator");
     let zip = out.join(format!("{prefix}.zip"));
     let what = "the coordinator's folder, zipped, for its machine: it holds the game key";
-    zip_folder(&folder, &prefix, zip, what, built.effort, written)?;
+    zip_folder(&folder, &prefix, zip, what, built.effort, written, say)?;
 
     let folder = root.join(HOST_FOLDER);
     server_folder(&folder, programs, built, key, &[PUBLIC_FILE])?;
@@ -445,7 +478,7 @@ fn agents_folders(
     let prefix = format!("{name} host");
     let zip = out.join(format!("{prefix}.zip"));
     let what = "the host's folder, zipped, for each host machine: the game key's public half alone";
-    zip_folder(&folder, &prefix, zip, what, built.effort, written)
+    zip_folder(&folder, &prefix, zip, what, built.effort, written, say)
 }
 
 /// The single-player game: each player present, renamed, with its pack, and the
@@ -457,6 +490,7 @@ fn standalone(
     players: &Programs,
     out: &Path,
     written: &mut Written,
+    say: &mut dyn FnMut(String),
 ) -> Result<(), String> {
     let name = &project.name;
     let folder = out.join(STANDALONE_FOLDER);
@@ -485,7 +519,7 @@ fn standalone(
     ));
     let zip = out.join(format!("{name}.zip"));
     let what = "the single-player game's folder, zipped";
-    zip_folder(&folder, name, zip, what, built.effort, written)
+    zip_folder(&folder, name, zip, what, built.effort, written, say)
 }
 
 /// Each player present, renamed for the game, in `folder`, with `pack`; gives each
@@ -1026,8 +1060,19 @@ fn zip_folder(
     what: &str,
     effort: Effort,
     written: &mut Written,
+    say: &mut dyn FnMut(String),
 ) -> Result<(), String> {
-    let bytes = zip::write(&zip::entries(folder, prefix)?, effort)?;
+    let file = zip.file_name().unwrap_or_default().to_string_lossy();
+    let entries = zip::entries(folder, prefix)?;
+    let bytes = zip::write(&entries, effort, &mut |n, entry| {
+        say(format!(
+            "zipping {file}: file {} of {}, {}",
+            n + 1,
+            entries.len(),
+            entry.name
+        ));
+    })?;
+    say(format!("writing {file}"));
     disk::write(&zip, &bytes)?;
     written.made.push((zip, what.into()));
     Ok(())

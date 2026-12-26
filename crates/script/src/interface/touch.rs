@@ -13,7 +13,7 @@ use placewright_gui::{InputPhase, INSET};
 use super::devices::tell;
 use super::input::{screen, take_in};
 use super::report::{number, Report, Source};
-use crate::remote::carry::{self, Arguments};
+use crate::remote::carry::Arguments;
 use crate::runtime::Shared;
 
 pub(super) const SIGNALS: &[&str] = &[
@@ -202,8 +202,7 @@ fn made(shared: &Shared, gesture: &Gesture) {
             all.push(shared.to_lua(&lua, value)?);
         }
         all.extend(processed.map(LuaValue::Boolean));
-        let carried = carry::local(shared, &lua, &all)?;
-        Ok(Arguments::Local(carried).into_value())
+        Ok(Arguments::local(shared, &lua, &all)?.into_value())
     };
     let under = super::gui::with(shared, |gui, _, blocked| {
         gui.pressed_at(gesture.start, blocked)

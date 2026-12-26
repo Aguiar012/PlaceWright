@@ -24,11 +24,11 @@ One step, in order:
 4. Call what `BindToAnimation` bound before the animations move on, and what `BindToSimulation` bound just before the simulation, each at its own rate and by priority. Fire the per-step signals on `RunService`, in this order: `PreSimulation(dt)`, `Stepped(time, dt)`, `PostSimulation(dt)`, `Heartbeat(dt)`.
 5. Run the deferred queue and flush again until empty.
 
-In step 4 the runtime also does the engine's own work of the step: animation before `PreSimulation`, and after `Stepped` the host's simulation, the placing of jointed parts and then [the server's step](players.md#one-step-of-the-server); see [one step of animation](rig-and-animation.md#one-step-of-animation). Step 3 and step 5 are the resumption points. Input and the render signals are not part of a step: they belong to [one frame](input-and-camera.md#one-frame).
+In step 4 the runtime also does the engine's own work of the step: animation before `PreSimulation`, and after `Stepped` the host's simulation, the placing of jointed parts and then [the server's step](players.md#one-step-of-the-server); see [one step of animation](rig-and-animation.md#one-step-of-animation). Step 3 and step 5 are the resumption points, and [parallel phases](parallel-luau.md#phases) are part of them. Input and the render signals are not part of a step: they belong to [one frame](input-and-camera.md#one-frame).
 
 ## The Luau binding
 
-One Luau state per `DataModel`. Scripts see instances, values and signals, and nothing of the host: no files, sockets, processes, environment or wall clock.
+One Luau state per `DataModel`, in which each `Actor` has [an environment of its own](parallel-luau.md#actors). Scripts see instances, values and signals, and nothing of the host: no files, sockets, processes, environment or wall clock.
 
 - **Globals:** every one Roblox documents for a game's scripts, listed in [the features](../features/scripts.md#globals-and-libraries), and a constructor table for each [data type](../features/data-types.md). The arithmetic of vectors and frames is listed under [value arithmetic](input-and-camera.md#value-arithmetic).
 - **`require` and `loadstring`** are ours. `require` takes a ModuleScript or a path from the script that asks, runs the module once, and waits for one that yields; an asset id runs the `MainModule` of [the game's own model](game-models.md#in-a-running-game) of that id, on the server. `loadstring` is there when `ServerScriptService.LoadStringEnabled` is true, on the server alone.
@@ -37,9 +37,9 @@ One Luau state per `DataModel`. Scripts see instances, values and signals, and n
 - **`Clone`** leaves out what is not `Archivable` with everything under it, gives nil for an instance that is not itself, and points a reference from inside the copy at the copy. **Proposed:** a service and `game` raise `Workspace cannot be cloned`.
 - **The utility services** are in [web services](web-services.md).
 - **`RunService`:** `IsServer` is true unless the runtime follows a server, and `IsClient` is true when it does or when it has a local player. So a runtime that plays a whole game by itself is both (**Proposed**), and a shared module that asks `IsServer` first takes the server's way there. `IsStudio` is false and `IsRunning` true.
-- **Signals** are userdata with `Connect`, `Once` and `Wait`. A connection has `Disconnect` and `Connected`.
+- **Signals** are userdata with `Connect`, `ConnectParallel`, `Once` and `Wait`. A connection has `Disconnect` and `Connected`.
 - **Output** goes to a sink the host supplies, so the command prints it and tests capture it.
-- **Sandbox:** Luau's sandbox mode is on, so the built-in libraries and globals are read-only. Each script runs in its own environment that reads through to them; `_G` is the one shared, writable table. A script's `Source` held as text is compiled when it starts; held as bytes it is the bytecode [the packager](../packager.md#baking) made, and is loaded as it is. Script code can load no bytecode: `loadstring` takes text alone.
+- **Sandbox:** Luau's sandbox mode is on, so the built-in libraries and globals are read-only. Each script runs in its own environment that reads through to them; `_G` and `shared` are the writable tables that scripts share. A script's `Source` held as text is compiled when it starts; held as bytes it is the bytecode [the packager](../packager.md#baking) made, and is loaded as it is. Script code can load no bytecode: `loadstring` takes text alone.
 - **Time:** the host may give the runtime the machine's time of day and a random seed, as the player and the server do. Without them `os.time`, `tick` and `DateTime.now` read the scheduler's simulated time and the seed is fixed, so a run is repeatable, which tests and the headless command rely on.
 - **Nesting:** in immediate mode a listener that triggers another listener nests at most 16 deep; past that the call is deferred.
 - **Errors** in a script or listener are reported to the sink with a traceback and stop that thread only.

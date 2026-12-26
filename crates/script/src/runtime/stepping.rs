@@ -10,7 +10,7 @@ use placewright_core::{DataModel, Value};
 use crate::interface::input;
 use crate::runtime::simulating::{self, Phase};
 use crate::runtime::task::Task;
-use crate::runtime::{signal, OutputLevel, Runtime, Shared};
+use crate::runtime::{actors, parallel, signal, OutputLevel, Runtime, Shared};
 
 impl Runtime {
     /// Runs a resumption point: the deferred threads and the signals queued so far.
@@ -22,9 +22,7 @@ impl Runtime {
 
     /// Runs deferred threads and deferred signals until none are left.
     pub(crate) fn resumption_point(&self) {
-        let mut host = StepDriver {
-            shared: &self.shared,
-        };
+        let mut host = StepDriver::new(&self.shared);
         let mut report = StepReport::default();
         run_resumption_point(&self.shared.scheduler, &mut host, &mut report);
         self.report_limit(&report);
@@ -58,9 +56,8 @@ impl Runtime {
         crate::world::paths::step(&self.shared);
         crate::world::terrain::step(&self.shared);
         crate::world::streaming::poll(&self.shared, &self.lua);
-        let mut host = StepDriver {
-            shared: &self.shared,
-        };
+        crate::runtime::actors::sweep(&self.shared);
+        let mut host = StepDriver::new(&self.shared);
         let report = run_step(&self.shared.scheduler, &mut host, dt);
         self.report_limit(&report);
         report
@@ -129,7 +126,7 @@ impl Runtime {
     /// that waits only for a signal is not counted.
     pub fn scheduled_tasks(&self) -> usize {
         let scheduler = self.shared.scheduler.borrow();
-        scheduler.waiting_len() + scheduler.deferred_len()
+        scheduler.waiting_len() + scheduler.deferred_len() + self.shared.parallel.waiting_len()
     }
 
     /// True when no task is scheduled, no signal is queued and no tween plays: further
@@ -138,14 +135,41 @@ impl Runtime {
         self.shared.scheduler.borrow().is_idle()
             && !self.shared.model.borrow().has_pending()
             && !self.shared.tweens.is_active()
+            && self.shared.parallel.waiting_len() == 0
+            && !self.shared.actors.has_mail()
     }
 }
 
+/// How many parallel phases one resumption point may have. It is well under the
+/// scheduler's own limit of rounds, past which the events still queued would be dropped;
+/// what is left waits for the next resumption point.
+const PHASE_LIMIT: u32 = 16;
+
 struct StepDriver<'a> {
     shared: &'a Rc<Shared>,
+    /// The parallel phases this resumption point has had.
+    phases: u32,
 }
 
-impl StepDriver<'_> {
+impl<'a> StepDriver<'a> {
+    fn new(shared: &'a Rc<Shared>) -> Self {
+        StepDriver { shared, phases: 0 }
+    }
+
+    /// What comes once the serial work is done: the messages sent to actors, and then a
+    /// parallel phase. Returns whether anything ran.
+    fn run_parallel(&mut self) -> bool {
+        if self.phases >= PHASE_LIMIT || self.shared.scheduler.borrow().deferred_len() > 0 {
+            return false;
+        }
+        let Some(lua) = self.shared.lua.try_upgrade() else {
+            return false;
+        };
+        let ran = actors::deliver(self.shared, &lua) || parallel::run_phase(self.shared, &lua);
+        self.phases += u32::from(ran);
+        ran
+    }
+
     /// Calls what scripts bound to this moment of a step.
     fn call_fixed(&self, phase: Phase, seconds: f64) {
         if let Some(lua) = self.shared.lua.try_upgrade() {
@@ -170,7 +194,8 @@ impl StepHost<Task> for StepDriver<'_> {
     }
 
     fn flush_signals(&mut self) -> bool {
-        signal::flush_round(self.shared)
+        // In turn: the threads that went back to serial, the events, and what is parallel.
+        parallel::run_serial(self.shared) || signal::flush_round(self.shared) || self.run_parallel()
     }
 
     fn drop_signals(&mut self) -> bool {
@@ -178,6 +203,7 @@ impl StepHost<Task> for StepDriver<'_> {
     }
 
     fn fire_step_signals(&mut self, dt: f64) {
+        self.phases = 0;
         let run_service = self.shared.model.borrow().service("RunService");
         let now = self.shared.scheduler.borrow().time();
         let seconds = dt;

@@ -22,7 +22,7 @@ Everything here is Built unless its note says otherwise. What is a guess is in [
 |---|---|
 | Roblox's own | `game`, `Game`, `workspace`, `Workspace`, `script`, `shared`, `_G`, `Enum`, `print`, `warn`, `wait`, `spawn`, `delay`, `tick`, `time`, `elapsedTime`, `version`, `printidentity`, `typeof`, `stats`, `UserSettings`, `ypcall` |
 | Luau's own | `assert`, `error`, `gcinfo`, `collectgarbage("count")`, `getfenv`, `setfenv`, `getmetatable`, `setmetatable`, `ipairs`, `pairs`, `next`, `newproxy`, `pcall`, `xpcall`, `rawequal`, `rawget`, `rawlen`, `rawset`, `select`, `tonumber`, `tostring`, `type`, `unpack`, `_VERSION` |
-| `task` | `wait`, `spawn`, `defer`, `delay`, `cancel`. `synchronize` and `desynchronize` belong to parallel Luau |
+| `task` | `wait`, `spawn`, `defer`, `delay`, `cancel`, `synchronize`, `desynchronize` |
 | `math`, `string`, `table`, `bit32`, `buffer`, `vector`, `utf8`, `coroutine`, `os`, `debug` | Whole. `debug`'s memory categories and profile labels are taken and measure nothing |
 | `settings()` | Refused with Roblox's own error, as it is a plugin's |
 | `UserSettings()`, `stats()` | Enough for a game that asks. `UserGameSettings` keeps what is set for the run, `SavedQualityLevel` is the player's [graphics quality](../design/core-menu.md) and is only read, and `InFullScreen` and `FullscreenChanged` follow the player's window or page |
@@ -36,7 +36,21 @@ Everything here is Built unless its note says otherwise. What is a guess is in [
 | `RunService` | Every step and render signal, `IsServer`, `IsClient`, `IsStudio`, `IsRunning`, `IsEdit`, `IsRunMode`, `BindToRenderStep`, `UnbindFromRenderStep`, and [the rest](services.md#runservice-beyond-its-signals) |
 | `HttpService`, `ContentProvider`, `Debris`, `TextService`, `LocalizationService` | In [services](services.md) |
 
-Parallel Luau (`Actor`, `ConnectParallel`, `SharedTable`) is [a row of its own](index.md#niche).
+## Parallel Luau
+
+How it works is in [its design](../design/parallel-luau.md).
+
+| What | State | Notes |
+|---|---|---|
+| Actors | Built | The scripts of each have their own `_G`, `shared` and copy of each module |
+| `task.desynchronize`, `task.synchronize` | Built | Raise outside an actor. The other `task` functions resume in the kind of phase they were called in |
+| `ConnectParallel` | Built | On every signal |
+| `BindToAnimationParallel`, `BindToSimulationParallel` | Built | In [`RunService`](services.md#runservice-beyond-its-signals) |
+| `Actor`: `SendMessage`, `BindToMessage`, `BindToMessageParallel` | Built | A message with no taker is dropped |
+| Thread safety | Built | By the public API dump, with Roblox's errors |
+| `SharedTable` | Built | `new`, `clone`, `cloneAndFreeze`, `isFrozen`, `size`, `clear`, `increment`, `update`, indexing and iteration |
+| `SharedTableRegistry` | Built | `GetSharedTable`, `SetSharedTable` |
+| More than one core | Not built | The actors of a phase run one after another. **Proposed** as a later step |
 
 ## The classes behind them
 
@@ -44,5 +58,4 @@ Parallel Luau (`Actor`, `ConnectParallel`, `SharedTable`) is [a row of its own](
 |---|---|---|
 | `LuaSourceContainer`, `BaseScript` | Built | What every script is, for `IsA` |
 | `Logger` | Built | From `GetLogger`: `Name`, `FullPath`, `GetLogger`, `Output`, `Info`, `Warn`, `Error`, `Log` and `MessageOut`, which each logger above it hears too |
-| `Actor`: `SendMessage`, `BindToMessage`, `BindToMessageParallel` | Not built | With parallel Luau. An `Actor` is a `Model`, and scripts in it run |
-| `SharedTableRegistry` | Not built | With parallel Luau |
+| `Actor`, `SharedTableRegistry` | Built | See [parallel Luau](#parallel-luau). An `Actor` is a `Model` |

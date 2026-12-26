@@ -64,6 +64,7 @@ pub(super) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
                 thread: lua.current_thread(),
                 args: vec![LuaValue::Boolean(true)],
                 resume: ResumeWith::Args,
+                parallel: false,
             };
             s.schedule(task, |scheduler, task| scheduler.wait(0.0, task));
             Ok(())

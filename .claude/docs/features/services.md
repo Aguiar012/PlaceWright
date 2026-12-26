@@ -60,7 +60,7 @@ Every member. What it knows is [the table of the script API](../design/values-an
 |---|---|---|
 | `BindToRenderStep`, `UnbindFromRenderStep` | Built | |
 | `BindToAnimation`, `BindToSimulation`, by rate and priority | Built | |
-| `BindToAnimationParallel`, `BindToSimulationParallel` | Built | For a script under an `Actor`. They run after the others, one at a time: there is no parallel Luau |
+| `BindToAnimationParallel`, `BindToSimulationParallel` | Built | For a script of an `Actor`, or a module one required. They run in a [parallel phase](../design/parallel-luau.md#phases) after the others |
 | `GetPredictionStatus`, `SetPredictionMode`, `Misprediction`, `Rollback` | Built | As in a game without server authority: nothing is predicted |
 | `FrameNumber` | Built | |
 

@@ -221,7 +221,7 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
     let s = shared.clone();
     let fire = guard(lua, "Fire", move |lua, args| {
         let event = args.this_of(&s, BINDABLE_EVENT)?;
-        let args = Arguments::Local(carry::local(&s, lua, &args.rest(1))?);
+        let args = Arguments::local(&s, lua, &args.rest(1))?;
         let _ = s
             .model
             .borrow_mut()
@@ -238,8 +238,9 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
     ours.raw_set(
         "copy",
         guard(lua, "Invoke", move |lua, args| {
-            let copied = Arguments::Local(carry::local(&s, lua, args.all())?);
-            copied.to_lua(&s, lua).map(MultiValue::from_vec)
+            let copied = Arguments::local(&s, lua, args.all())?;
+            let to = s.running.current_actor();
+            copied.to_lua(&s, lua, to).map(MultiValue::from_vec)
         })?,
     )?;
     let s = shared.clone();
@@ -253,7 +254,17 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
                 let threads = unanswered.entry(function).or_default();
                 threads.push(lua.current_thread());
             }
-            Ok(callback)
+            let across = callback.as_ref().is_some_and(|callback| {
+                s.running.actor_of(s.running.of_function(callback)) != s.running.current_actor()
+            });
+            Ok((callback, across))
+        })?,
+    )?;
+    let s = shared.clone();
+    ours.raw_set(
+        "across",
+        guard(lua, "Invoke", move |lua, args| {
+            callback::invoke_across(&s, lua, args.function(0)?, &args.rest(1))
         })?,
     )?;
     let runner = lua
@@ -375,7 +386,7 @@ fn resume_asked(shared: &Rc<Shared>, thread: &Thread, result: Result<Arguments, 
         return;
     };
     let args = match result {
-        Ok(arguments) => arguments.to_lua(shared, &lua).map(|args| {
+        Ok(arguments) => arguments.to_lua(shared, &lua, None).map(|args| {
             let mut all = vec![LuaValue::Boolean(true)];
             all.extend(args);
             all

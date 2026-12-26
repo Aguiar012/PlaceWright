@@ -113,7 +113,18 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
                     save_project(wizard, dialogs);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if wizard.step() != Step::Build {
+                    if wizard.step() == Step::Build {
+                        // The last step's Build stands where every other step has Next.
+                        let building = wizard.is_building();
+                        let text = if building { "Building..." } else { "Build" };
+                        if style::primary_button(ui, text, !building).clicked() {
+                            save_project(wizard, dialogs);
+                            if wizard.saved_path().is_some() && !wizard.changed() {
+                                // A refusal is shown by the notice it sets.
+                                let _ = wizard.start_build();
+                            }
+                        }
+                    } else {
                         if style::primary_button(ui, "Next", wizard.can_next()).clicked() {
                             wizard.next();
                         }
@@ -1194,22 +1205,7 @@ fn build(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         }
     });
     style::space_group(ui);
-    let building = wizard.is_building();
-    if style::primary_button(
-        ui,
-        if building { "Building..." } else { "Build" },
-        !building,
-    )
-    .clicked()
-    {
-        save_project(wizard, dialogs);
-        if wizard.saved_path().is_some() && !wizard.changed() {
-            // A refusal is shown by the notice it sets.
-            let _ = wizard.start_build();
-        }
-    }
     if !wizard.build_log().is_empty() {
-        style::space_group(ui);
         style::card(ui, |ui| {
             style::card_title(ui, "Progress");
             for line in wizard.build_log() {

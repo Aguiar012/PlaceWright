@@ -5,7 +5,7 @@
 //! and what Studio's own `ReflectionService` was seen to say. It is read once, when first
 //! asked for.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
 const TABLE: &str = include_str!("../data/api.txt");
@@ -146,6 +146,8 @@ pub struct ApiProperty {
     pub needs: Option<u64>,
     pub read: Option<u64>,
     pub read_parallel: Option<u64>,
+    /// Whether it may not even be read in a parallel phase.
+    pub unsafe_in_parallel: bool,
     pub write: Option<u64>,
     pub message: Option<String>,
 }
@@ -195,6 +197,46 @@ pub struct ApiClass {
 #[derive(Debug)]
 pub struct Api {
     classes: BTreeMap<&'static str, ApiClass>,
+}
+
+/// What a member is, and whether its level of thread safety lets a parallel phase use it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Member {
+    /// None may be written in a parallel phase: the dump has no writable one that is `Safe`.
+    Property {
+        reads: bool,
+    },
+    Method {
+        calls: bool,
+    },
+    /// Every event is `Unsafe`.
+    Event,
+}
+
+/// The member an instance of `class` has by a name, with the class it is declared in.
+pub fn member(class: &str, name: &str) -> Option<(&'static str, Member)> {
+    type Members = HashMap<(&'static str, &'static str), Member>;
+    static MEMBERS: OnceLock<Members> = OnceLock::new();
+    let members = MEMBERS.get_or_init(|| {
+        let mut all = Members::new();
+        for class in api().classes() {
+            for property in &class.properties {
+                let reads = !property.unsafe_in_parallel;
+                all.insert((class.name, property.name), Member::Property { reads });
+            }
+            for method in class.methods.iter().chain(&class.waiting) {
+                let calls = method.call_parallel.is_some();
+                all.insert((class.name, method.name), Member::Method { calls });
+            }
+            for event in &class.events {
+                all.insert((class.name, event.name), Member::Event);
+            }
+        }
+        all
+    });
+    api()
+        .chain(class)
+        .find_map(|class| Some((class.name, *members.get(&(class.name, name))?)))
 }
 
 /// The script API, of the version the reflection database is of.
@@ -328,6 +370,7 @@ fn add_member(class: &mut ApiClass, cells: &[&'static str]) -> Option<()> {
                 needs,
                 read: needs.filter(|_| has('r')),
                 read_parallel: needs.filter(|_| has('p')),
+                unsafe_in_parallel: has('u'),
                 write: mask(write).filter(|_| has('w')),
                 message: message(said),
             });
@@ -381,6 +424,22 @@ mod tests {
                 .superclass
                 .is_none_or(|above| api.class(above).is_some()));
         }
+    }
+
+    #[test]
+    fn a_member_has_its_level_of_thread_safety() {
+        let property = |reads| Member::Property { reads };
+        let method = |calls| Member::Method { calls };
+        for (class, name, expected) in [
+            ("Part", "CFrame", ("BasePart", property(true))),
+            ("Frame", "AbsoluteSize", ("GuiBase2d", property(false))),
+            ("Workspace", "Raycast", ("WorldRoot", method(true))),
+            ("Part", "PivotTo", ("PVInstance", method(false))),
+            ("Part", "Touched", ("BasePart", Member::Event)),
+        ] {
+            assert_eq!(member(class, name), Some(expected), "{class}.{name}");
+        }
+        assert_eq!(member("Part", "Nope"), None);
     }
 
     #[test]

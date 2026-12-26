@@ -325,6 +325,7 @@ fn go_on(lua: &Lua, s: &Shared, value: LuaValue) {
         thread: lua.current_thread(),
         args: vec![LuaValue::Boolean(true), value],
         resume: ResumeWith::Args,
+        parallel: false,
     };
     s.schedule(task, |scheduler, task| scheduler.wait(0.0, task));
 }

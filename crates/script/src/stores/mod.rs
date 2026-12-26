@@ -184,6 +184,7 @@ pub(crate) fn call_later(
                 thread,
                 args,
                 resume: ResumeWith::Args,
+                parallel: false,
             };
             shared.schedule(task, |scheduler, task| scheduler.defer(task));
         }

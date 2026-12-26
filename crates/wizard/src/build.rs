@@ -45,7 +45,7 @@ pub fn run(
         say(progress.to_string());
     })?;
     say(format!("writing the outputs to {}", out.display()));
-    let written = outputs::write(project, &built, runtimes, out)?;
+    let written = outputs::write_with(project, &built, runtimes, out, say)?;
     Ok(Report {
         out: out.to_owned(),
         build: built.game.index.build.clone(),
