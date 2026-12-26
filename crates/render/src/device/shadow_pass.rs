@@ -22,19 +22,31 @@ impl WgpuRenderer {
         let Some((shadow_pipeline, clear_pipeline)) = self.shadow.get() else {
             return;
         };
-        let mut casts = shadow::casts(instances, INSTANCE_FLOATS, shadow_draws, maps, SHADOW_SIZE);
-        self.models.casts(maps, SHADOW_SIZE, &mut casts);
         let ground = self.terrain.ground_key();
-        for (((map, held), casts), drawn) in maps
+        let blocks = shadow::casters_key(instances, INSTANCE_FLOATS, shadow_draws);
+        let all = keys::key([blocks, self.models.shadows(), 0]);
+        for ((map, held), drawn) in maps
             .iter()
             .zip(&self.shadow_maps[first..])
-            .zip(casts)
             .zip(&mut self.drawn_maps[first..])
         {
             // A map is drawn again only where what it would show has changed.
-            let now = Drawn::new(map, ground, casts);
+            let mut now = Drawn::of(map, ground, all);
+            if now.asks_casts(drawn.as_ref()) {
+                let maps = std::slice::from_ref(map);
+                let mut casts =
+                    shadow::casts(instances, INSTANCE_FLOATS, shadow_draws, maps, SHADOW_SIZE);
+                self.models.casts(maps, SHADOW_SIZE, &mut casts);
+                now = now.with(casts.pop().unwrap_or_default());
+            }
             let part = match shadow::redraw(drawn.as_ref(), &now, SHADOW_SIZE) {
-                Redraw::Nothing => continue,
+                Redraw::Nothing => {
+                    // Known as of now, so that it is not looked into again.
+                    if now.knows_casts() {
+                        *drawn = Some(now);
+                    }
+                    continue;
+                }
                 Redraw::All => None,
                 Redraw::Part {
                     x,

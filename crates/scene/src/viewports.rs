@@ -60,7 +60,7 @@ pub fn viewports(model: &DataModel, shown: &[Shown]) -> Vec<Viewport> {
                     }),
                     ..Lighting::default()
                 },
-                blocks: Rc::new(blocks.collect()),
+                blocks: blocks.collect(),
                 highlights: Vec::new(),
                 terrain: None,
                 time: 0.0,

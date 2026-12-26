@@ -3,21 +3,25 @@
 
 use std::collections::hash_map::Entry;
 use std::hash::{Hash, Hasher};
-use std::ops::Range;
 use std::rc::Rc;
+
+use rustc_hash::FxHasher;
 
 use placewright_mesh::Mesh;
 
-use crate::device::make::{bind, bytes};
+use crate::device::make::bind;
 use crate::frame::plan::drawable;
+use crate::lighting::keys;
 use crate::lighting::shadow::{self, Cascade, Cast};
 use crate::math;
 use crate::models::bend::{pose_of, tell, BONE_FLOATS};
 use crate::models::held::hold_mesh;
+use crate::models::layout::{Item, Key, Laid, Reach};
 use crate::models::model_painter::{shows_pattern, wanted, Look, ModelPainter, Stand};
-use crate::models::model_pipelines::{instance_buffer, Pass, Variant, INSTANCE_FLOATS};
+use crate::models::model_pipelines::{Pass, INSTANCE_FLOATS};
 use crate::{
-    AlphaMode, Block, Color, Fidelity, Fit, Lay, MapKind, Material, Model, ModelMesh, Shade, Skin,
+    AlphaMode, Block, Blocks, Color, Fidelity, Fit, Lay, MapKind, Material, Model, ModelMesh,
+    Shade, Skin,
 };
 
 /// The flags told to the shader beside the material, which takes the low six bits.
@@ -79,46 +83,6 @@ pub(crate) fn shader_constants() -> String {
 
 /// For how many frames a bent mesh that no frame draws is kept.
 const KEPT_BENT: u64 = 120;
-
-/// One part's mesh in a frame, or an image on a face of it.
-#[derive(Clone)]
-pub(super) struct Item {
-    pub(super) variant: Variant,
-    /// 0 for the mesh itself, then the images on its faces from the lowest up.
-    pub(super) order: u32,
-    mesh: u32,
-    /// Which level of detail of it, 0 the fullest.
-    level: usize,
-    look: u32,
-    /// A key of where its bones are, or 0.
-    pose: u64,
-    /// Its place among the frame's blocks.
-    pub(super) block: usize,
-    /// The box round it in the world.
-    pub(super) low: [f32; 3],
-    pub(super) high: [f32; 3],
-    pub(super) casts: bool,
-    /// Whether it is in the shadow maps alone.
-    pub(super) unseen: bool,
-    /// The mark of the highlight it is in, or 0.
-    pub(super) mark: u32,
-    instance: [f32; INSTANCE_FLOATS],
-}
-
-/// One call to the device.
-pub(super) struct Draw {
-    pub(super) variant: Variant,
-    pub(super) mesh: u32,
-    pub(super) level: usize,
-    pub(super) look: u32,
-    pub(super) instances: Range<u32>,
-}
-
-fn hash(of: impl Hash) -> u64 {
-    let mut hasher = std::hash::DefaultHasher::new();
-    of.hash(&mut hasher);
-    hasher.finish()
-}
 
 /// How far a point is from the nearest of a box.
 fn off(at: [f32; 3], low: [f32; 3], high: [f32; 3]) -> f32 {
@@ -263,8 +227,16 @@ impl ModelPainter {
         let sampler = wgpu::BindingResource::Sampler(&self.sampler);
         let resources = [color, normal, rough, metal, sampler, glow];
         let group = bind(device, "model images", &self.map_layout, resources);
-        let number = self.groups.len() as u32;
-        self.groups.push(group);
+        let number = match self.free_groups.pop() {
+            Some(number) => {
+                self.groups[number as usize] = group;
+                number
+            }
+            None => {
+                self.groups.push(group);
+                self.groups.len() as u32 - 1
+            }
+        };
         self.looks.insert(look, number);
         (number, flags)
     }
@@ -274,64 +246,51 @@ impl ModelPainter {
         self.frame += 1;
     }
 
-    /// Lays out a frame's meshes, for the draws after it. `marks` has the mark of each
-    /// block's highlight, or is empty.
+    /// Lays out what changed of a frame's meshes since the last, for the draws after it.
+    /// `marks` has the mark of each block's highlight, or is empty.
     pub fn plan(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        blocks: &[Block],
+        blocks: &Blocks,
         eye: [f32; 3],
         marks: &[u32],
     ) {
-        let mut items = std::mem::take(&mut self.items);
-        items.clear();
+        self.follow(blocks);
         let mut bones = std::mem::take(&mut self.told);
         bones.clear();
-        for (index, block) in blocks.iter().enumerate() {
+        let level = |reach: &Reach| {
+            level_at(
+                reach.fidelity,
+                off(eye, reach.low, reach.high),
+                reach.levels,
+            )
+        };
+        let mut laid = std::mem::take(&mut self.scratch);
+        for index in self.layout.due(blocks.stamps(), marks, level) {
+            let block = &blocks[index];
+            laid.clear();
+            self.layout.keep(index, None, false);
             let sized = block
                 .size
                 .iter()
                 .all(|side| side.is_finite() && *side > 0.0);
-            if let (true, Some(model), Stand::Model) = (sized, &block.model, self.stand(block)) {
+            if let (true, Some(model), Stand::Model) = (sized, &block.model, self.stand(index)) {
                 let mark = marks.get(index).copied().unwrap_or(0);
-                self.lay_out(
-                    device,
-                    (index, mark, eye),
-                    block,
-                    model,
-                    &mut bones,
-                    &mut items,
-                );
+                let at = (index, mark, eye);
+                self.lay_out(device, at, block, model, &mut bones, &mut laid);
             }
+            self.layout.settle(index, &laid);
         }
-        items.sort_by_key(|item| {
-            let variant = item.variant;
-            (
-                variant.pass,
-                item.order,
-                variant,
-                item.mesh,
-                item.level,
-                item.look,
-            )
-        });
+        self.scratch = laid;
         let frame = self.frame;
         self.bent.retain(|_, (_, last)| *last + KEPT_BENT > frame);
-        if items.len() > self.room {
-            self.room = items.len().next_power_of_two();
-            self.instances = instance_buffer(device, self.room);
-        }
-        if !items.is_empty() {
-            let bytes = bytes(items.iter().flat_map(|item| &item.instance));
-            queue.write_buffer(&self.instances, 0, &bytes);
-        }
+        self.layout.send(device, queue);
         if let Some(held) = &mut self.bones {
             let meshes = self.meshes.values_mut().flatten();
             held.send(device, queue, &bones, meshes);
         }
         self.told = bones;
-        self.items = items;
     }
 
     /// Adds what draws a block's mesh, and each image on its faces.
@@ -342,7 +301,7 @@ impl ModelPainter {
         block: &Block,
         model: &Model,
         bones: &mut Vec<f32>,
-        items: &mut Vec<Item>,
+        out: &mut Vec<Laid>,
     ) {
         let Some(Some(held)) = self.meshes.get(&model.mesh) else {
             return;
@@ -411,20 +370,40 @@ impl ModelPainter {
         instance[35] = block.reflectance.clamp(0.0, 1.0);
         instance[37] = start as f32;
         instance[38] = 1.0;
-        let mut item = Item {
+        let level = level_at(model.fidelity, off(eye, world_low, world_high), levels);
+        let reach = Reach {
+            low: world_low,
+            high: world_high,
+            fidelity: model.fidelity,
+            levels,
+            level,
+        };
+        let choice = levels > 1 && model.fidelity != Fidelity::Precise;
+        self.layout.keep(index, choice.then_some(reach), pose != 0);
+        let mut key = Key {
             variant: self.variant(model, block),
             order: 0,
             mesh,
-            level: level_at(model.fidelity, off(eye, world_low, world_high), levels),
+            level,
             look: 0,
-            pose,
+        };
+        let item = Item {
             block: index,
             low: world_low,
             high: world_high,
-            casts: false,
+            casts: None,
             unseen: false,
             mark,
-            instance,
+        };
+        // What moves or reshapes the shadow; the look only where it cuts.
+        let shadow = |key: &Key| {
+            let cut = (key.variant.pass == Pass::Cut).then_some(key.look);
+            let mut hasher = FxHasher::default();
+            (key.mesh, key.level, pose, cut).hash(&mut hasher);
+            for number in &instance[..15] {
+                number.to_bits().hash(&mut hasher);
+            }
+            Some(hasher.finish())
         };
 
         let visible = 1.0 - block.transparency.clamp(0.0, 1.0);
@@ -441,41 +420,48 @@ impl ModelPainter {
             };
         let (look, flags) = self.look(device, wanted(model, block));
         if visible > 0.0 {
-            let mut own = Item {
-                look,
-                casts: block.cast_shadow && item.variant.pass != Pass::Clear,
-                ..item.clone()
-            };
+            let own = Key { look, ..key };
+            let casts = block.cast_shadow && own.variant.pass != Pass::Clear;
+            let mut told = instance;
             let packed = flags | pattern;
-            dress(&mut own.instance, block, model.skin.as_ref(), packed);
-            own.instance[16..19].copy_from_slice(&block.color.linear());
-            own.instance[19] = visible;
-            items.push(own);
+            dress(&mut told, block, model.skin.as_ref(), packed);
+            told[16..19].copy_from_slice(&block.color.linear());
+            told[19] = visible;
+            out.push(Laid {
+                key: own,
+                item: Item {
+                    casts: casts.then(|| shadow(&own)).flatten(),
+                    ..item
+                },
+                instance: told,
+            });
         }
-        if item.variant.pass == Pass::Clear && block.casts_faded() {
+        if key.variant.pass == Pass::Clear && block.casts_faded() {
             // What it is drawn as when solid, for its shadow.
             let solid = Block {
                 transparency: 0.0,
                 ..block.clone()
             };
             let (look, flags) = self.look(device, wanted(model, &solid));
-            let mut shade = Item {
+            let shade = Key {
                 variant: self.variant(model, &solid),
                 look,
-                casts: true,
-                unseen: true,
-                mark: 0,
-                ..item.clone()
+                ..key
             };
-            dress(
-                &mut shade.instance,
-                &solid,
-                model.skin.as_ref(),
-                flags | pattern,
-            );
-            shade.instance[19] = 1.0;
-            shade.instance[23] = 0.0;
-            items.push(shade);
+            let mut told = instance;
+            dress(&mut told, &solid, model.skin.as_ref(), flags | pattern);
+            told[19] = 1.0;
+            told[23] = 0.0;
+            out.push(Laid {
+                key: shade,
+                item: Item {
+                    casts: shadow(&shade),
+                    unseen: true,
+                    mark: 0,
+                    ..item
+                },
+                instance: told,
+            });
         }
 
         // The faces of the box round the mesh as it was made, which the images on them
@@ -489,8 +475,8 @@ impl ModelPainter {
             }
         });
         let off = [0, 1, 2].map(|i| own_middle[i] * stretch[i]);
-        let solid = item.variant.pass != Pass::Clear;
-        item.variant = self.variant_over(model, block);
+        let solid = key.variant.pass != Pass::Clear;
+        key.variant = self.variant_over(model, block);
         for (order, laid) in (1..).zip(drawable(block, faces, &|_| true)) {
             // On a solid mesh of one colour the lowest is mixed into that colour, as on a
             // block.
@@ -504,85 +490,63 @@ impl ModelPainter {
             if flags & HAS_COLOR == 0 {
                 continue;
             }
-            let mut over = Item {
-                look,
-                order,
-                ..item.clone()
-            };
+            let mut over = instance;
             let packed = flags | pattern | (LAY_FACE * LAY);
-            dress(&mut over.instance, block, Some(&skin), packed);
+            dress(&mut over, block, Some(&skin), packed);
             let color = if under { block.color } else { Color::WHITE };
-            over.instance[16..19].copy_from_slice(&color.linear());
-            over.instance[19] = if under { 1.0 } else { laid.alpha };
-            over.instance[38] = laid.alpha;
+            over[16..19].copy_from_slice(&color.linear());
+            over[19] = if under { 1.0 } else { laid.alpha };
+            over[38] = laid.alpha;
             for (row, uv) in laid.uv.iter().enumerate() {
                 let from = 24 + row * 4;
-                over.instance[from..from + 3].copy_from_slice(&uv[..3]);
-                over.instance[from + 3] = uv[3] - math::dot([uv[0], uv[1], uv[2]], off);
+                over[from..from + 3].copy_from_slice(&uv[..3]);
+                over[from + 3] = uv[3] - math::dot([uv[0], uv[1], uv[2]], off);
             }
-            over.instance[36] = laid.surface.face.index() as f32;
-            items.push(over);
+            over[36] = laid.surface.face.index() as f32;
+            out.push(Laid {
+                key: Key { look, order, ..key },
+                item,
+                instance: over,
+            });
         }
-    }
-
-    /// The draws of the planned meshes that `shown` takes, those of neighbours alike
-    /// made one.
-    pub(super) fn draws(&self, shown: impl Fn(&Item) -> bool) -> Vec<Draw> {
-        let mut draws: Vec<Draw> = Vec::new();
-        for (index, item) in self.items.iter().enumerate() {
-            if !shown(item) {
-                continue;
-            }
-            let index = index as u32;
-            match draws.last_mut() {
-                Some(last)
-                    if last.instances.end == index
-                        && (last.variant, last.mesh, last.level, last.look)
-                            == (item.variant, item.mesh, item.level, item.look) =>
-                {
-                    last.instances.end += 1;
-                }
-                _ => draws.push(Draw {
-                    variant: item.variant,
-                    mesh: item.mesh,
-                    level: item.level,
-                    look: item.look,
-                    instances: index..index + 1,
-                }),
-            }
-        }
-        draws
     }
 
     /// Whether any mesh planned casts a shadow.
     pub fn casts_any(&self) -> bool {
-        self.items.iter().any(|item| item.casts)
+        self.layout.casts_any()
+    }
+
+    /// A number that changes whenever the shadows the meshes cast do.
+    pub fn shadows(&self) -> u64 {
+        self.layout.shadows
     }
 
     /// Adds to each shadow map's casts the meshes that can cast into it.
     pub fn casts(&self, maps: &[Cascade], side: u32, casts: &mut [Vec<Cast>]) {
-        for item in self.items.iter().filter(|item| item.casts) {
+        for item in self.layout.casters() {
             let place = [0, 1, 2].map(|i| (item.low[i] + item.high[i]) / 2.0);
             let radius = 0.5 * math::away(item.high, item.low);
-            // What moves or reshapes the shadow; the look only where it cuts.
-            let cut = (item.variant.pass == Pass::Cut).then_some(item.look);
-            let placed = &item.instance[..15];
-            let bits: Vec<u32> = placed.iter().map(|n| n.to_bits()).collect();
-            let key = hash((item.mesh, item.level, item.pose, cut, bits));
+            let key = item.casts.unwrap_or_default();
             shadow::cast_into(maps, side, key, place, radius, casts);
         }
     }
 
     /// A key of the meshes that cast a shadow within `range` of `middle`: which they
     /// are and where.
-    pub fn cast_key(&self, middle: [f32; 3], range: f32) -> u64 {
-        let near = self
-            .items
-            .iter()
-            .filter(|item| item.casts && off(middle, item.low, item.high) <= range);
-        near.fold(0, |key, item| {
-            let bits: Vec<u32> = item.instance[..15].iter().map(|n| n.to_bits()).collect();
-            hash((key, item.mesh, item.level, item.pose, bits))
+    pub fn cast_key(&mut self, middle: [f32; 3], range: f32) -> u64 {
+        let (of, round) = &mut self.round;
+        if *of != self.layout.shadows {
+            *of = self.layout.shadows;
+            round.clear();
+        }
+        let light = [middle[0], middle[1], middle[2], range].map(f32::to_bits);
+        *round.entry(light).or_insert_with(|| {
+            let casters = self.layout.casters();
+            let near = casters.filter(|item| off(middle, item.low, item.high) <= range);
+            // Whatever order they are in.
+            near.fold(0, |key, item| {
+                key.wrapping_add(keys::stir(keys::KEY, item.casts.unwrap_or_default()))
+            })
         })
     }
 }

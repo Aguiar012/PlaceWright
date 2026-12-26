@@ -68,7 +68,7 @@ pub fn blocks(model: &DataModel) -> Vec<Block> {
 /// of one tree there is [`kept_blocks`].
 pub fn blocks_and_highlights(model: &DataModel) -> (Vec<Block>, Vec<Highlight>) {
     let (blocks, highlights) = kept::Kept::default().read(model, None);
-    (Rc::unwrap_or_clone(blocks), highlights)
+    (blocks.into_vec(), highlights)
 }
 
 /// What stands for a part this client does not have.

@@ -146,25 +146,53 @@ pub(crate) struct Cast {
 
 /// What a shadow map was drawn from: the map's place and the light's way, a number
 /// that changes whenever the terrain's ground does, and the blocks that can cast into
-/// it, in order of their keys.
+/// it, in order of their keys, where those were looked for.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Drawn {
     matrix: [[u32; 4]; 4],
     terrain: u64,
-    casts: Vec<Cast>,
+    /// A number that changes whenever what casts shadows anywhere does.
+    all: u64,
+    casts: Option<Vec<Cast>>,
 }
 
 impl Drawn {
     /// What `map` would be drawn from now, with `casts` the blocks that can cast into
     /// it (see [`casts`]) and `terrain` a number that changes whenever the ground drawn
     /// into the maps does.
-    pub(crate) fn new(map: &Cascade, terrain: u64, mut casts: Vec<Cast>) -> Drawn {
-        casts.sort_by_key(|cast| cast.key);
+    #[cfg(test)]
+    pub(crate) fn new(map: &Cascade, terrain: u64, casts: Vec<Cast>) -> Drawn {
+        Drawn::of(map, terrain, 0).with(casts)
+    }
+
+    /// What `map` would be drawn from now, before the blocks that can cast into it are
+    /// looked for: `all` is a number that changes whenever what casts shadows does.
+    pub(crate) fn of(map: &Cascade, terrain: u64, all: u64) -> Drawn {
         Drawn {
             matrix: map.matrix.map(|column| column.map(f32::to_bits)),
             terrain,
-            casts,
+            all,
+            casts: None,
         }
+    }
+
+    pub(crate) fn with(mut self, mut casts: Vec<Cast>) -> Drawn {
+        casts.sort_unstable_by_key(|cast| cast.key);
+        self.casts = Some(casts);
+        self
+    }
+
+    /// Whether the blocks that can cast into it were looked for.
+    pub(crate) fn knows_casts(&self) -> bool {
+        self.casts.is_some()
+    }
+
+    /// Whether which blocks cast into the map decides how much of it is drawn again. Where
+    /// it moved, or nothing that casts did, it does not.
+    pub(crate) fn asks_casts(&self, was: Option<&Drawn>) -> bool {
+        was.is_some_and(|was| {
+            (was.matrix, was.terrain) == (self.matrix, self.terrain) && was.all != self.all
+        })
     }
 }
 
@@ -203,6 +231,13 @@ pub(crate) fn redraw(was: Option<&Drawn>, now: &Drawn, side: u32) -> Redraw {
     if was.matrix != now.matrix || was.terrain != now.terrain {
         return Redraw::All;
     }
+    let (Some(old), Some(new)) = (&was.casts, &now.casts) else {
+        return if was.all == now.all {
+            Redraw::Nothing
+        } else {
+            Redraw::All
+        };
+    };
     // The blocks in one and not the other, both being in order of their keys.
     let mut low = [f32::INFINITY; 2];
     let mut high = [f32::NEG_INFINITY; 2];
@@ -212,7 +247,7 @@ pub(crate) fn redraw(was: Option<&Drawn>, now: &Drawn, side: u32) -> Redraw {
             high[axis] = high[axis].max(cast.high[axis]);
         }
     };
-    let (mut a, mut b) = (was.casts.iter().peekable(), now.casts.iter().peekable());
+    let (mut a, mut b) = (old.iter().peekable(), new.iter().peekable());
     loop {
         match (a.peek(), b.peek()) {
             (None, None) => break,
@@ -276,6 +311,27 @@ pub(crate) fn part_matrix(map: &Mat4, side: u32, part: [u32; 4]) -> Mat4 {
 /// Floats of an instance that place and shape what it casts: its axes and size, its
 /// centre, and the radius its edges are rounded with; see `plan::Plan::push`.
 const PLACING: [std::ops::Range<usize>; 2] = [0..15, 32..33];
+
+/// A key of the instances the shadow pass draws: where they are, and their shapes and sizes.
+pub(crate) fn casters_key(
+    instances: &[f32],
+    floats_each: usize,
+    draws: &[(std::ops::Range<u32>, std::ops::Range<u32>)],
+) -> u64 {
+    let mut key = KEY;
+    for (vertices, range) in draws {
+        key = stir(key, u64::from(vertices.start));
+        key = stir(key, u64::from(vertices.end));
+        let (from, to) = (range.start as usize, range.end as usize);
+        let told = instances.get(from * floats_each..to * floats_each);
+        for floats in told.unwrap_or_default().chunks_exact(floats_each) {
+            for value in PLACING.into_iter().flat_map(|range| &floats[range]) {
+                key = stir(key, u64::from(value.to_bits()));
+            }
+        }
+    }
+    key
+}
 
 /// For each map of `side` texels, the blocks that can cast into it: of each draw of
 /// the shadow pass, given as its corners of the mesh and its instances, every instance

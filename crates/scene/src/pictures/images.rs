@@ -6,7 +6,7 @@
 //! as they do on Roblox while textures load. A part that shows a mesh is not drawn until
 //! the mesh has come.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use placewright_core::made::{Made as GameFiles, DRAWN, SCHEME};
 use placewright_core::DataModel;
 use placewright_pack::{image, Loaded, Loader};
 use placewright_render::{
-    Block, Frame, Image, Lighting, MapKind, ModelMap, ModelMesh, Renderer, Runner, Terrain,
+    Block, Blocks, Frame, Image, Lighting, MapKind, ModelMap, ModelMesh, Renderer, Runner, Terrain,
 };
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
@@ -87,6 +87,30 @@ pub struct ImageFeed {
     videos: Videos,
     /// The width and height of each image that has come.
     sizes: HashMap<Rc<str>, [u32; 2]>,
+    /// The blocks of the last frame, then of each picture within it.
+    seen: Vec<Seen>,
+}
+
+/// The blocks of a picture whose images and meshes have been asked for.
+#[derive(Default)]
+struct Seen {
+    stamps: Vec<u64>,
+    /// The places of those that name something the running game makes.
+    made: BTreeSet<usize>,
+}
+
+/// The mesh a block shows, and the images over it.
+fn of_model(block: &Block) -> impl Iterator<Item = (&Rc<str>, Use)> {
+    block.model.iter().flat_map(|model| {
+        let maps = model
+            .skin
+            .iter()
+            .flat_map(|skin| skin.maps(block.transparency));
+        let over = block.surfaces.iter().flat_map(|surface| surface.maps());
+        let maps = maps.chain(over).flatten();
+        std::iter::once((&model.mesh, Use::Mesh))
+            .chain(maps.map(|(name, kind)| (name, Use::Map(kind))))
+    })
 }
 
 /// How many things that have come may wait to be decoded before no more are taken from
@@ -180,6 +204,7 @@ impl ImageFeed {
             drawn: Drawn::default(),
             videos: Videos::default(),
             sizes: HashMap::default(),
+            seen: Vec::new(),
         }
     }
 
@@ -298,10 +323,19 @@ impl ImageFeed {
     /// Asks for every image the blocks and the lighting name that has not been
     /// asked for before.
     pub fn want(&mut self, blocks: &[Block], lighting: &Lighting) {
-        let surfaces = blocks
-            .iter()
-            .flat_map(|block| &block.surfaces)
-            .map(|surface| &surface.image);
+        for block in blocks {
+            self.want_block(block);
+        }
+        self.want_sky(lighting);
+    }
+
+    fn want_block(&mut self, block: &Block) {
+        for surface in &block.surfaces {
+            self.ask(&surface.image, Use::Image);
+        }
+    }
+
+    fn want_sky(&mut self, lighting: &Lighting) {
         let sky = lighting.sky.iter().flat_map(|sky| {
             [
                 &sky.back, &sky.down, &sky.front, &sky.left, &sky.right, &sky.up, &sky.sun,
@@ -310,9 +344,6 @@ impl ImageFeed {
             .into_iter()
             .flatten()
         });
-        for name in surfaces {
-            self.ask(name, Use::Image);
-        }
         for name in sky {
             self.ask_whole(name);
         }
@@ -349,28 +380,58 @@ impl ImageFeed {
     /// not been asked for before.
     pub fn want_models(&mut self, blocks: &[Block]) {
         for block in blocks {
-            let Some(model) = &block.model else {
+            self.want_model(block);
+        }
+    }
+
+    fn want_model(&mut self, block: &Block) {
+        for (name, used) in of_model(block) {
+            self.ask(name, used);
+        }
+    }
+
+    /// As [`want`](Self::want) and [`want_models`](Self::want_models) of the blocks of the
+    /// `which`th picture of a frame: those that have changed since the last frame, and those
+    /// that name what the running game makes, which may be made anew.
+    fn want_changed(&mut self, which: usize, blocks: &Blocks) {
+        if self.seen.len() <= which {
+            self.seen.resize_with(which + 1, Seen::default);
+        }
+        let mut seen = std::mem::take(&mut self.seen[which]);
+        let count = blocks.len();
+        seen.stamps.resize(count, 0);
+        seen.made.split_off(&count);
+        for (at, (stamp, last)) in blocks.stamps().iter().zip(&mut seen.stamps).enumerate() {
+            if stamp == last {
                 continue;
-            };
-            self.ask(&model.mesh, Use::Mesh);
-            let maps = model
-                .skin
-                .iter()
-                .flat_map(|skin| skin.maps(block.transparency));
-            let over = block.surfaces.iter().flat_map(|surface| surface.maps());
-            for (name, kind) in maps.chain(over).flatten() {
-                self.ask(name, Use::Map(kind));
+            }
+            *last = *stamp;
+            let block = &blocks[at];
+            let images = block.surfaces.iter().map(|surface| &surface.image);
+            let mut names = images.chain(of_model(block).map(|(name, _)| name));
+            if names.any(|name| name.starts_with(SCHEME)) {
+                seen.made.insert(at);
+            } else {
+                seen.made.remove(&at);
+                self.want_block(block);
+                self.want_model(block);
             }
         }
+        for at in &seen.made {
+            self.want_block(&blocks[*at]);
+            self.want_model(&blocks[*at]);
+        }
+        self.seen[which] = seen;
     }
 
     /// Asks for everything a frame names: its blocks' images and meshes, its sky's
     /// images and its terrain's, and those of the pictures within it.
     pub fn want_frame(&mut self, frame: &Frame) {
         let within = frame.viewports.iter().map(|view| &*view.frame);
-        for frame in std::iter::once(frame).chain(within) {
-            self.want(&frame.blocks, &frame.lighting);
-            self.want_models(&frame.blocks);
+        self.seen.truncate(1 + frame.viewports.len());
+        for (which, frame) in std::iter::once(frame).chain(within).enumerate() {
+            self.want_changed(which, &frame.blocks);
+            self.want_sky(&frame.lighting);
         }
         self.want_terrain(frame.terrain.as_ref());
         let batches = frame.effects.iter().flat_map(|effects| &effects.batches);

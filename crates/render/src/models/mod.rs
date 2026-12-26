@@ -2,6 +2,7 @@
 
 mod bend;
 mod held;
+mod layout;
 pub(crate) mod model;
 pub(crate) mod model_map;
 pub(crate) mod model_painter;

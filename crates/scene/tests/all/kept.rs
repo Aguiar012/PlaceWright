@@ -121,7 +121,22 @@ fn what_nothing_changed_is_not_made_again() {
     for _ in 0..3 {
         tree::child(&mut model, "Part", workspace);
     }
-    let first = std::rc::Rc::as_ptr(&kept_blocks(&model).0);
-    let again = std::rc::Rc::as_ptr(&kept_blocks(&model).0);
+    let first = kept_blocks(&model).0.as_ptr();
+    let again = kept_blocks(&model).0.as_ptr();
     assert_eq!(first, again);
+}
+
+#[test]
+fn only_a_block_that_changed_has_a_new_stamp() {
+    let mut model = tree::model();
+    let workspace = model.create_service("Workspace").unwrap();
+    let [_, one, _] = [(); 3].map(|()| tree::child(&mut model, "Part", workspace));
+    // Drawn after the parts, and read for each picture.
+    tree::child(&mut model, "ForceField", one);
+    let of = |model: &DataModel| kept_blocks(model).0.stamps().to_vec();
+    let first = of(&model);
+    model.set(one, "Transparency", Value::Number(0.5)).unwrap();
+    let second = of(&model);
+    assert_ne!(first[1], second[1]);
+    assert_eq!((first[0], &first[2..]), (second[0], &second[2..]));
 }

@@ -290,16 +290,14 @@ pub(crate) fn drawable<'a>(
 
 /// Whether a frame has a block to draw with a pattern, which needs the patterned
 /// pipelines; `stand` as [`plan`] takes it.
-pub(crate) fn has_patterned(frame: &Frame, stand: &dyn Fn(&Block) -> Stand) -> bool {
-    frame
-        .blocks
-        .iter()
-        .any(|block| has_pattern(block.material) && stand(block) == Stand::Block)
+pub(crate) fn has_patterned(frame: &Frame, stand: &dyn Fn(usize) -> Stand) -> bool {
+    let mut blocks = frame.blocks.iter().enumerate();
+    blocks.any(|(at, block)| stand(at) == Stand::Block && has_pattern(block.material))
 }
 
 /// Plans a frame. `has_image` says whether the renderer holds an image of that name;
-/// a surface naming any other is left out. `stand` says which blocks a custom mesh is
-/// drawn in place of: of those only the ones that can be seen through are planned, in
+/// a surface naming any other is left out. `stand` says of which places' blocks a custom mesh
+/// is drawn in place of: of those only the ones that can be seen through are planned, in
 /// their place among the others that can.
 ///
 /// The blocks that cast shadows come first among the instances, as [`Plan::casters`]:
@@ -313,7 +311,7 @@ pub(crate) fn has_patterned(frame: &Frame, stand: &dyn Fn(&Block) -> Stand) -> b
 pub(crate) fn plan(
     frame: &Frame,
     has_image: &dyn Fn(&str) -> bool,
-    stand: &dyn Fn(&Block) -> Stand,
+    stand: &dyn Fn(usize) -> Stand,
 ) -> Plan {
     let mut plan = Plan::default();
     let sized = |block: &&Block| {
@@ -325,8 +323,10 @@ pub(crate) fn plan(
     let (mut solid, clear): (Vec<&Block>, Vec<&Block>) = frame
         .blocks
         .iter()
+        .enumerate()
+        .filter(|(at, _)| stand(*at) == Stand::Block)
+        .map(|(_, block)| block)
         .filter(sized)
-        .filter(|block| stand(block) == Stand::Block)
         .partition(|block| block.transparency <= 0.0 && block.material != Material::ForceField);
     let meshes = meshes();
     // Those that cast shadows first, and those of one shape together; otherwise in
@@ -399,10 +399,12 @@ pub(crate) fn plan(
     let mut clear: Vec<(f32, &Block, Option<usize>)> =
         clear.into_iter().map(|b| (distance(b), b, None)).collect();
     clear.extend(frame.blocks.iter().enumerate().filter_map(|(at, block)| {
+        if stand(at) != Stand::Model {
+            return None;
+        }
         let seen_through = block.transparency > 0.0 || block.material == Material::ForceField;
         let shown = alpha(block.transparency).is_some() || !block.surfaces.is_empty();
-        (seen_through && shown && stand(block) == Stand::Model)
-            .then(|| (distance(block), block, Some(at)))
+        (seen_through && shown).then(|| (distance(block), block, Some(at)))
     }));
     clear.sort_by(|a, b| b.0.total_cmp(&a.0));
     for (_, block, model) in clear {
@@ -905,8 +907,10 @@ mod tests {
             block(4.0, 0.0, vec![]),
         ];
         let frame = frame(blocks);
+        let blocks = frame.blocks.clone();
         let as_model = |z: f32| {
-            move |block: &Block| match block.transform.position[2] == z {
+            let blocks = blocks.clone();
+            move |at: usize| match blocks[at].transform.position[2] == z {
                 true => Stand::Model,
                 false => Stand::Block,
             }

@@ -16,7 +16,6 @@ use crate::device::targets::Targets;
 use crate::device::viewports::Viewports;
 use crate::effects::EffectPainter;
 use crate::frame::frame_timer::FrameTimer;
-use crate::frame::plan;
 use crate::frame::stamps::Stamps;
 use crate::gui::gui_painter::GuiPainter;
 use crate::gui::overlay::OverlayPainter;
@@ -339,9 +338,11 @@ impl Renderer for WgpuRenderer {
     ) -> Result<usize, RenderError> {
         self.host_prepares = true;
         self.effects.want(frame.effects.as_ref());
-        let mut drawn = std::iter::once(frame).chain(frame.viewports.iter().map(|v| &*v.frame));
-        self.patterned.wanted |=
-            drawn.any(|frame| plan::has_patterned(frame, &|block| self.models.stand(block)));
+        self.want_patterned(None, frame);
+        for view in &frame.viewports {
+            self.want_patterned(Some(&view.name), &view.frame);
+        }
+        self.models.turn_to(None);
         self.post.want(&frame.post, &self.detail);
         let terrain = frame.terrain.as_ref();
         self.start_pipelines(terrain.is_some());
@@ -352,11 +353,13 @@ impl Renderer for WgpuRenderer {
             .models
             .prepare(&self.device, &frame.blocks, self.away.as_ref(), more);
         for view in &frame.viewports {
+            self.models.turn_to(Some(&view.name));
             let blocks = &view.frame.blocks;
             models += self
                 .models
                 .prepare(&self.device, blocks, self.away.as_ref(), more);
         }
+        self.models.turn_to(None);
         let highlights = self.highlights.prepare(frame, self.away.as_ref(), more);
         let adorns = self.adorns.ready(&frame.adorns, self.away.as_ref(), more);
         let pipelines = self.pipelines_waiting(terrain.is_some()) + models + highlights + adorns;

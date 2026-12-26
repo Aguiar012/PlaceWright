@@ -82,8 +82,8 @@ impl WgpuRenderer {
             &view_projection,
             drawn,
         );
-        let planned = plan::plan(frame, &|name| self.images.contains_key(name), &|block| {
-            self.models.stand(block)
+        let planned = plan::plan(frame, &|name| self.images.contains_key(name), &|at| {
+            self.models.stand(at)
         });
         let shadow_draws: Vec<_> = planned.shadow_draws().collect();
         let Plan {

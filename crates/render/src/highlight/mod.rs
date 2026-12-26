@@ -232,9 +232,12 @@ impl HighlightPainter {
         let sides = Sides::new(view);
         let mut boxes = models.marked(&sides);
         let mut blocks: Vec<(&Block, u32)> = Vec::new();
-        for (block, mark) in frame.blocks.iter().zip(&self.marks) {
+        for (at, (block, mark)) in frame.blocks.iter().zip(&self.marks).enumerate() {
+            if *mark == 0 || models.stand(at) != Stand::Block {
+                continue;
+            }
             let sized = block.size.iter().all(|n| n.is_finite() && *n > 0.0);
-            if *mark == 0 || !sized || models.stand(block) != Stand::Block {
+            if !sized {
                 continue;
             }
             let (low, high) = bounds(block);

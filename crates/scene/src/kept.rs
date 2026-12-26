@@ -9,7 +9,7 @@ use std::rc::Rc;
 use placewright_core::humanoid::ROOT_VELOCITY;
 use placewright_core::streaming::Distant;
 use placewright_core::{material, DataModel, Follower, InstanceId, TreeChange};
-use placewright_render::{Block, Highlight};
+use placewright_render::{Block, Blocks, Highlight};
 
 use crate::parts::highlights::Highlights;
 use crate::parts::look::{self, Variants};
@@ -25,7 +25,7 @@ pub(crate) struct Kept {
     follower: Option<Follower>,
     workspace: Option<InstanceId>,
     /// A block for each of `ids`, then what the last picture had beside them.
-    blocks: Rc<Vec<Block>>,
+    blocks: Blocks,
     ids: Vec<InstanceId>,
     at: BTreeMap<InstanceId, usize>,
     /// The pins of the parts that have any.
@@ -67,7 +67,7 @@ fn is_worn(model: &DataModel, id: InstanceId) -> bool {
 /// The blocks and the highlights of the world as it now is, going on from the last time
 /// this was asked of the tree. What is given is best let go of before that is asked again:
 /// it is then changed where it is, and not copied.
-pub fn kept_blocks(model: &DataModel) -> (Rc<Vec<Block>>, Vec<Highlight>) {
+pub fn kept_blocks(model: &DataModel) -> (Blocks, Vec<Highlight>) {
     let Some(kept) = model.attached::<RefCell<Kept>>(model.root()).ok() else {
         return Default::default();
     };
@@ -88,7 +88,7 @@ impl Kept {
         &mut self,
         model: &DataModel,
         changes: Option<Vec<TreeChange>>,
-    ) -> (Rc<Vec<Block>>, Vec<Highlight>) {
+    ) -> (Blocks, Vec<Highlight>) {
         let workspace = model.service("Workspace");
         let worn = Worn::of(model);
         worn.refresh(model);
@@ -96,8 +96,8 @@ impl Kept {
         let known = changes.is_some();
         self.workspace = workspace;
         let mut blocks = std::mem::take(&mut self.blocks);
-        let all = Rc::make_mut(&mut blocks);
-        all.truncate(self.ids.len());
+        let all = &mut blocks;
+        let tail = all.split_off(self.ids.len());
 
         let mut dirty = Dirty::default();
         for change in changes.into_iter().flatten() {
@@ -156,7 +156,7 @@ impl Kept {
                 self.pins.insert(id, pins);
             }
             match self.at.get(&id) {
-                Some(at) => all[*at] = made,
+                Some(at) => all.set(*at, made),
                 None => {
                     self.at.insert(id, all.len());
                     self.ids.push(id);
@@ -166,32 +166,27 @@ impl Kept {
         }
 
         let highlights = Highlights::read(model).marking(model, &self.at);
-        all.extend(self.pins.values().flatten().cloned());
+        let mut more: Vec<Block> = self.pins.values().flatten().cloned().collect();
         for id in &self.fitted {
             if let Some(at) = self.at.get(id) {
                 let laid = look::laid(model, *id, &all[*at], &worn);
-                all.extend(laid);
+                more.extend(laid);
             }
         }
-        all.extend(self.fields.iter().filter_map(|id| force_field(model, *id)));
+        more.extend(self.fields.iter().filter_map(|id| force_field(model, *id)));
         if let Some(Ok(distant)) = workspace.map(|top| model.attached::<Distant>(top)) {
-            all.extend(distant.0.borrow().iter().map(stand_in));
+            more.extend(distant.0.borrow().iter().map(stand_in));
         }
         for id in &self.drawn {
-            constraints::draw(model, *id, all);
+            constraints::draw(model, *id, &mut more);
         }
-        self.blocks = Rc::clone(&blocks);
+        all.extend_as(&tail, more);
+        self.blocks = blocks.clone();
         (blocks, highlights)
     }
 
     /// Finds what one change is to have read again.
-    fn sort(
-        &mut self,
-        model: &DataModel,
-        change: TreeChange,
-        dirty: &mut Dirty,
-        all: &mut Vec<Block>,
-    ) {
+    fn sort(&mut self, model: &DataModel, change: TreeChange, dirty: &mut Dirty, all: &mut Blocks) {
         match change {
             TreeChange::Property { id, property } => {
                 if UNSEEN.contains(&&*property) {
@@ -288,13 +283,13 @@ impl Kept {
         }
     }
 
-    fn forget(&mut self, id: InstanceId, all: &mut Vec<Block>) {
+    fn forget(&mut self, id: InstanceId, all: &mut Blocks) {
         self.fields.remove(&id);
         self.drawn.remove(&id);
         self.remove(id, all);
     }
 
-    fn remove(&mut self, id: InstanceId, all: &mut Vec<Block>) {
+    fn remove(&mut self, id: InstanceId, all: &mut Blocks) {
         let Some(at) = self.at.remove(&id) else {
             return;
         };

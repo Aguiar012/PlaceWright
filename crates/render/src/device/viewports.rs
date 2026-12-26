@@ -78,6 +78,7 @@ impl WgpuRenderer {
             .collect();
         for name in gone {
             self.viewports.held.remove(&name);
+            self.models.forget_view(&name);
             self.gui.image_changed(&name);
         }
         let most = LARGEST.min(self.device.limits().max_texture_dimension_2d);
@@ -118,6 +119,7 @@ impl WgpuRenderer {
             }
             self.gui.pixels_changed(&view.name);
         }
+        self.models.turn_to(None);
         whole
     }
 
@@ -126,10 +128,11 @@ impl WgpuRenderer {
         let aspect = size[0] as f32 / size[1] as f32;
         let to_clip = math::view_projection(&frame.camera, aspect);
         let eye = frame.camera.transform.position;
+        self.models.turn_to(Some(&view.name));
         self.models
             .plan(&self.device, &self.queue, &frame.blocks, eye, &[]);
-        let planned = plan::plan(frame, &|name| self.images.contains_key(name), &|block| {
-            self.models.stand(block)
+        let planned = plan::plan(frame, &|name| self.images.contains_key(name), &|at| {
+            self.models.stand(at)
         });
         self.send_instances(&planned.instances);
 

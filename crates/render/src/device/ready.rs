@@ -1,7 +1,10 @@
 //! Readying what frames need: the pipelines on the host's runner or here, the
 //! terrain's chunks and the grass near the camera.
 
+use std::rc::Rc;
+
 use crate::device::wgpu_renderer::WgpuRenderer;
+use crate::frame::plan;
 use crate::terrain::grass::Reach;
 use crate::Frame;
 
@@ -114,6 +117,17 @@ impl WgpuRenderer {
         }
     }
 
+    /// Finds whether the blocks of a viewport, or of the world, need the pipelines that
+    /// draw materials' patterns.
+    pub(super) fn want_patterned(&mut self, view: Option<&Rc<str>>, frame: &Frame) {
+        if self.patterned.wanted {
+            return;
+        }
+        self.models.turn_to(view);
+        self.models.follow(&frame.blocks);
+        self.patterned.wanted = plan::has_patterned(frame, &|at| self.models.stand(at));
+    }
+
     /// Readies all `frame` needs, as a frame of a host that does not ready frames
     /// itself does before it is drawn: the grass near the camera a few chunks a
     /// frame, and all else at once.
@@ -122,10 +136,13 @@ impl WgpuRenderer {
         self.effects.want(frame.effects.as_ref());
         self.post.want(&frame.post, &self.detail);
         self.make_pipelines(terrain.is_some(), &mut || true);
+        self.models.turn_to(None);
         self.models.prepare_all(&self.device, &frame.blocks);
         for view in &frame.viewports {
+            self.models.turn_to(Some(&view.name));
             self.models.prepare_all(&self.device, &view.frame.blocks);
         }
+        self.models.turn_to(None);
         self.highlights.prepare_all(frame);
         self.adorns.ready_all(&frame.adorns);
         self.terrain

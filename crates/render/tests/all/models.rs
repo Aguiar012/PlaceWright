@@ -6,9 +6,9 @@ use std::rc::Rc;
 use crate::support::{close, near, renderer, rgb};
 use placewright_mesh::{Bone, FacePose, Frame as Rest, Mesh, Vertex};
 use placewright_render::{
-    Adorn, AdornCorner, AdornDepth, Block, Camera, Color, Face, Fidelity, Fit, Frame, Image,
-    Lighting, MapKind, Maps, Material, Model, ModelMap, ModelMesh, Placing, Renderer, Shade, Shape,
-    Surface, Tiling, Transform, WgpuRenderer,
+    Adorn, AdornCorner, AdornDepth, AlphaMode, Block, Blocks, Camera, Color, Face, Fidelity, Fit,
+    Frame, Image, Lay, Lighting, MapKind, Maps, Material, Model, ModelMap, ModelMesh, Placing,
+    Renderer, Shade, Shape, Skin, Surface, Tiling, Transform, WgpuRenderer,
 };
 
 const SIZE: u32 = 400;
@@ -141,6 +141,59 @@ fn models_are_drawn_as_they_are_asked_for() {
     a_parallel_camera_draws_what_is_far_as_large_as_what_is_near(&mut device);
     a_pixelated_image_keeps_its_pixels_and_a_glowing_one_gives_light(&mut device);
     what_is_hidden_from_this_player_alone_still_casts_its_shadow(&mut device);
+    what_is_kept_from_the_last_frame_is_drawn_as_if_laid_out_anew(&mut device);
+}
+
+fn what_is_kept_from_the_last_frame_is_drawn_as_if_laid_out_anew(renderer: &mut WgpuRenderer) {
+    let solid = |solid: placewright_mesh::Solid| Some(ModelMesh::new(solid.into_mesh()));
+    renderer.set_mesh("kept box", solid(placewright_mesh::Solid::block()));
+    let at = |mesh: &str, x: f32, y: f32| {
+        let mut block = block(mesh, [1.0; 3]);
+        block.transform.position = [x, y, -5.0];
+        block
+    };
+    let mut blocks: Blocks = (0..5)
+        .map(|n| at(["kept box", "late ball"][n % 2], n as f32 - 2.0, 0.0))
+        .collect();
+    let check = |renderer: &mut WgpuRenderer, blocks: &Blocks, what: &str| {
+        let mut shown = frame(Vec::new(), Vec::new());
+        shown.blocks = blocks.clone();
+        let kept = draw(renderer, &shown);
+        shown.blocks = blocks.to_vec().into();
+        assert_eq!(differs(&kept, &draw(renderer, &shown)), 0, "{what}");
+        let seen = |x: &u32| rgb(&kept, *x, 200) != [0; 3];
+        (0..SIZE).filter(seen).count()
+    };
+    let before = check(renderer, &blocks, "at first");
+    renderer.set_mesh("late ball", solid(placewright_mesh::Solid::ball()));
+    let came = check(renderer, &blocks, "a mesh that came");
+    assert!(came > before, "{came} {before}");
+    blocks.set(1, at("kept box", -1.0, 2.0));
+    check(renderer, &blocks, "another mesh");
+    blocks.set(4, at("kept box", 2.0, -2.0));
+    check(renderer, &blocks, "moved");
+    blocks.swap_remove(0);
+    check(renderer, &blocks, "one gone");
+    let mut covered = at("kept box", 0.0, -2.0);
+    covered.model.as_mut().unwrap().skin = Some(Skin {
+        color: Some("late image".into()),
+        maps: Maps::default(),
+        alpha: AlphaMode::Opaque,
+        tint: Color::WHITE,
+        shines_as_material: true,
+        lay: Lay::Own,
+        pixelated: false,
+    });
+    blocks.push(covered);
+    check(renderer, &blocks, "an image not there");
+    for color in [[255, 0, 0, 255], [0, 0, 255, 255]] {
+        let map = ModelMap::new(MapKind::Color, image_of(color));
+        renderer.set_map("late image", MapKind::Color, Some(map));
+        check(renderer, &blocks, "an image that came");
+    }
+    renderer.forget("late image");
+    renderer.set_mesh("kept box", None);
+    check(renderer, &blocks, "what was let go of");
 }
 
 fn a_mesh_bends_alike_on_the_device_and_on_the_processor(

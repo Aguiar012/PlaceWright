@@ -1,5 +1,6 @@
 //! The data that describes one picture.
 
+pub(crate) mod blocks;
 pub(crate) mod frame_timer;
 pub(crate) mod globals;
 pub(crate) mod plan;
@@ -8,6 +9,7 @@ pub(crate) mod stamps;
 
 use std::rc::Rc;
 
+pub use crate::frame::blocks::{Blocks, Tail};
 use crate::frame::plan::srgb_to_linear;
 use crate::math;
 use crate::{Adorn, Effects, GuiLayer, MapKind, Post, Terrain};
@@ -813,7 +815,7 @@ pub struct Frame {
     pub clear: Color,
     pub camera: Camera,
     pub lighting: Lighting,
-    pub blocks: Rc<Vec<Block>>,
+    pub blocks: Blocks,
     /// What marks some of the blocks out, at most 255 of them.
     pub highlights: Vec<Highlight>,
     /// The voxel terrain, if the place has any.
