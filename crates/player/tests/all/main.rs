@@ -4,3 +4,4 @@ mod core_menu;
 mod first_person;
 mod loading;
 mod packaged;
+mod recorded;

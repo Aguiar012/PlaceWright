@@ -70,6 +70,16 @@ impl Timings {
         }
     }
 
+    /// Writes words of the recorded input, whether the timeline is told or not, with its
+    /// time and the number of the frame going on.
+    pub fn say(&self, words: &str) {
+        eprintln!(
+            "placewright-player: recorded {:8.3} s  frame {}: {words}",
+            self.from.elapsed().as_secs_f64(),
+            self.frames + 1
+        );
+    }
+
     /// Tells of a step, unless it is the one told of last, as the loading screen's
     /// words are from frame to frame.
     pub fn step(&mut self, what: &str) {

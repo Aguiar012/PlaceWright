@@ -29,6 +29,7 @@ priority = 100
 [[profile.default.overrides]]
 filter = '''
 (package(=placewright-packager) & kind(=test))
+| (package(=placewright-player) & test(a_recording_works_the_mouse))
 | (package(=placewright-wizard) & kind(=test))
 | (package(=placewright-physics) & test(piles_and_a_pegboard))
 | (package(=placewright-starter) & test(a_character_of_any_rig_fades))
