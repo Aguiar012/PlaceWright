@@ -3,11 +3,11 @@
 use placewright_core::collision::CollisionGroups;
 use placewright_core::InstanceId;
 use rapier3d::math::{Pose, Vector};
-use rapier3d::parry::bounding_volume::{Aabb, BoundingVolume};
-use rapier3d::parry::partitioning::BvhNode;
-use rapier3d::parry::query::{self, Ray, RayCast, ShapeCastOptions};
+use rapier3d::parry::bounding_volume::BoundingVolume;
+use rapier3d::parry::query::{self, Ray, ShapeCastOptions};
 use rapier3d::parry::shape::{Cuboid, Shape, SharedShape};
 
+use super::boxes::Way;
 use super::{Solid, Solids};
 use crate::rapier::pose;
 
@@ -109,24 +109,21 @@ impl Solids {
         sieve: &Sieve,
     ) -> Option<Met> {
         let ray = Ray::new(origin, way);
-        let best = self.tree.find_best(
-            reach,
-            |node: &BvhNode, best| node.cast_ray(&ray, best),
-            |slot, best| {
-                let solid = self.slots.get(slot as usize)?.as_ref()?;
-                if !sieve.takes(solid, &self.groups) {
-                    return None;
-                }
-                let hit = solid
-                    .shape
-                    .cast_ray_and_get_normal(&solid.at, &ray, best, false)?;
-                // The far side of a part, met from within.
-                let within = hit.time_of_impact <= 0.0 || hit.normal.dot(way) > 0.0;
-                let within = within || solid.shape.contains_point(&solid.at, origin);
-                (!within).then_some((hit.time_of_impact, (solid.id, hit.normal)))
-            },
-        );
-        let (_, (distance, (part, normal))) = best?;
+        let along = Way { origin, way, reach };
+        let best = self.boxes.first_along(along, Vector::ZERO, |slot, best| {
+            let solid = self.slots.get(slot as usize)?.as_ref()?;
+            if !sieve.takes(solid, &self.groups) {
+                return None;
+            }
+            let hit = solid
+                .shape
+                .cast_ray_and_get_normal(&solid.at, &ray, best, false)?;
+            // The far side of a part, met from within.
+            let within = hit.time_of_impact <= 0.0 || hit.normal.dot(way) > 0.0;
+            let within = within || solid.shape.contains_point(&solid.at, origin);
+            (!within).then_some((hit.time_of_impact, (solid.id, hit.normal)))
+        });
+        let (distance, (part, normal)) = best?;
         Some(Met {
             part,
             distance,
@@ -139,24 +136,20 @@ impl Solids {
     pub(crate) fn cast_shape(&self, swept: &Swept, sieve: &Sieve) -> Option<Met> {
         let bounds = swept.shape.compute_aabb(&swept.at);
         let half = bounds.half_extents() + Vector::splat(swept.margin);
-        let ray = Ray::new(bounds.center(), swept.way);
-        let best = self.tree.find_best(
-            swept.reach,
-            |node: &BvhNode, best| {
-                let node = node.aabb();
-                let grown = Aabb::new(node.mins - half, node.maxs + half);
-                grown.cast_local_ray(&ray, best, true).unwrap_or(f32::MAX)
-            },
-            |slot, best| {
-                let solid = self.slots.get(slot as usize)?.as_ref()?;
-                if !sieve.takes(solid, &self.groups) {
-                    return None;
-                }
-                let met = sweep_onto(swept, &*solid.shape, &solid.at, best)?;
-                Some((met.0, (solid.id, met.1, met.2)))
-            },
-        );
-        let (_, (distance, (part, point, normal))) = best?;
+        let along = Way {
+            origin: bounds.center(),
+            way: swept.way,
+            reach: swept.reach,
+        };
+        let best = self.boxes.first_along(along, half, |slot, best| {
+            let solid = self.slots.get(slot as usize)?.as_ref()?;
+            if !sieve.takes(solid, &self.groups) {
+                return None;
+            }
+            let met = sweep_onto(swept, &*solid.shape, &solid.at, best)?;
+            Some((met.0, (solid.id, met.1, met.2)))
+        });
+        let (distance, (part, point, normal)) = best?;
         Some(Met {
             part,
             distance,
@@ -181,8 +174,8 @@ impl Solids {
             .merged(&first.compute_aabb(&place(1.0)))
             .loosened(swept.margin);
         let mut near: Vec<&Solid> = self
-            .tree
-            .leaves(|node: &BvhNode| node.aabb().intersects(&all))
+            .boxes
+            .near(&all)
             .filter_map(|slot| self.slots.get(slot as usize)?.as_ref())
             .filter(|solid| sieve.takes(solid, &self.groups))
             .collect();
@@ -223,9 +216,7 @@ impl Solids {
         if !(bounds.mins.is_finite() && bounds.maxs.is_finite()) {
             return Vec::new();
         }
-        let near = self
-            .tree
-            .leaves(|node: &BvhNode| node.aabb().intersects(&bounds));
+        let near = self.boxes.near(&bounds);
         near.filter_map(|slot| self.slots.get(slot as usize)?.as_ref())
             .filter(|solid| sieve.takes(solid, &self.groups))
             .filter(|solid| {
