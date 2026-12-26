@@ -218,7 +218,7 @@ A `MeshPart` collides by its `CollisionFidelity`: `Box` as its box, `Hull` as th
 
 **Mass** (`bulk.rs`). A `MeshPart` or a union weighs what its mesh encloses, the same at every `CollisionFidelity`, as measured in Studio: never more than its box, and a twentieth of it for a mesh that encloses nothing. Where the place file holds `UnscaledVolume` and the numbers beside it, those are used instead, as Studio does. Where neither makes a sound solid, it weighs what its hulls do.
 
-The physics reads no files. `Physics::wanted_meshes()` names the meshes parts need, and `give_mesh` takes one, or word that it cannot be had; until then the part is its box. `placewright_simulation::MeshFeed` fetches them from the pack for a host, one to a call since cutting takes a while. The client, the game server and `placewright-cli run` each run one, over their own pack, or over the `assets` folder beside a place file played with no pack and the unions of that place. Both sides' packs carry meshes for this.
+The physics reads no files. `Physics::wanted_meshes()` names the meshes parts need, and `give_mesh` takes one, or word that it cannot be had; until then the part is its box. `placewright_simulation::MeshFeed` fetches them from the pack for a host, one to a call since cutting takes a while. Where the pack has the [hulls](../packs.md#ready-forms), nothing is cut and up to four are given a call; a fit it lacks is cut from the mesh. The client, the game server and `placewright-cli run` each run one, over their own pack, or over the `assets` folder beside a place file played with no pack and the unions of that place. Both sides' packs carry meshes for this.
 
 ## Against Studio
 

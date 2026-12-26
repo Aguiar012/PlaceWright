@@ -47,7 +47,7 @@ A part of any other shape is drawn as a mesh made here (`scene/src/parts/made.rs
 
 ## Loading
 
-The `ImageFeed` asks for each mesh and image as a picture first names it, and has it read and decoded on the host's `Runner` where there is one, half the machine's threads at most, so the window's thread does not wait. A browser decodes on the page's thread, under its budget, so a place of many large images takes far longer there: the meshes place about 15 seconds, where the native player takes 3. An image wanted as two things is fetched once.
+The `ImageFeed` asks for each mesh and image as a picture first names it, and has it read and decoded on the host's `Runner` where there is one, half the machine's threads at most, so the window's thread does not wait. A browser decodes on the page's thread, under its budget, so a place of many large images takes far longer there: the meshes place about 15 seconds, where the native player takes 3. An image wanted as two things is fetched once. Where the pack has them, a mesh with its lesser levels made and an image in blocks are [read as they are](../packs.md#ready-forms).
 
 - A part is not drawn until its mesh has come, nor, where an image cuts it out, until that has. **Proposed.**
 - A mesh that cannot be had is warned of once and its part drawn as its box. **Proposed.** An image that cannot be had is left out.
