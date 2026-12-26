@@ -215,7 +215,7 @@ fn forget_others(folder: &Path, used: &BTreeSet<&str>) {
     let others = found
         .map(|file| file.path())
         .filter(|path| !(path.file_name()).is_some_and(|n| used.contains(&*n.to_string_lossy())));
-    for path in others.filter(|path| is_ours(path)) {
+    for path in others.filter(is_ours) {
         let _ = std::fs::remove_file(path);
     }
 }

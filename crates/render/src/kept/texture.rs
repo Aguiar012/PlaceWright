@@ -118,7 +118,7 @@ impl Texture {
     /// Packs an image for each of `uses`, by `encode`. `None` for one whose sides are no
     /// multiples of four, which no device takes in blocks.
     pub fn new(image: &Image, uses: &[Option<MapKind>], encode: &mut Encoder<'_>) -> Option<Self> {
-        if image.width() % 4 != 0 || image.height() % 4 != 0 {
+        if !image.width().is_multiple_of(4) || !image.height().is_multiple_of(4) {
             return None;
         }
         let whole = shown_levels(image);
