@@ -175,6 +175,14 @@ impl Frames<'_> {
 /// The joints the descriptions under a rig name, by which joint of a person each is. A
 /// rig with no description has none.
 pub(super) fn mapped(model: &DataModel, rig: InstanceId) -> BTreeMap<Label, Mapped> {
+    // Few places have any at all, and this is asked of every rig that moves at every step.
+    let has = |class| {
+        let mut all = model.instances_of(class);
+        all.any(|id| model.is_descendant_of(id, rig) == Ok(true))
+    };
+    if !has(BODY) && !has(HAND) {
+        return BTreeMap::new();
+    }
     let all = model.descendants(rig).unwrap_or_default();
     let is_hand = |id: &InstanceId| model.class_name(*id).is_ok_and(|name| &*name == HAND);
     let mut named = body_names(model, rig);

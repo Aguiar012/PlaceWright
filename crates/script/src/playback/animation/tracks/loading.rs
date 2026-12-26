@@ -50,6 +50,8 @@ pub(in crate::playback::animation) fn load(
         id: player.mixer.load(clip),
         instance,
         written_time: 0.0,
+        read: None,
+        settled: None,
         waits,
         idle: false,
         parameters: BTreeMap::new(),

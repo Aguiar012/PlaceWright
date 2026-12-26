@@ -371,6 +371,11 @@ impl Clip {
         channels.map(move |(part, channel)| (part, channel.at(time)))
     }
 
+    /// What the clip holds for each joint it moves, in the order of the parts' names.
+    pub(crate) fn channels(&self) -> impl Iterator<Item = (&Rc<str>, &Channel)> {
+        self.channels.iter()
+    }
+
     /// Every number of a face's controls the clip moves, at a time.
     pub fn numbers_at(&self, time: f64) -> impl Iterator<Item = (&Rc<str>, f64)> {
         let numbers = self.numbers.iter();
