@@ -172,8 +172,10 @@ impl App {
         for action in replay.due(self.login_time) {
             match action {
                 Action::Input(event) => hear(&mut view.ui, &event),
+                Action::Pointer { to, .. } => view.ui.pointer_moved(to),
                 Action::Text(text) => view.ui.text(&text),
                 Action::Screenshot(path) => shots.push(path),
+                Action::Print(words) => self.timings.say(&words),
                 Action::Close => close = true,
             }
         }

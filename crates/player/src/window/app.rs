@@ -69,7 +69,7 @@ pub struct Setup {
     pub size: Option<(u32, u32)>,
     /// The display's scale, if not what the system says.
     pub scale: Option<f64>,
-    /// Recorded input to deliver to the first game, if a file of it was given.
+    /// Recorded input to deliver to the next game shown, if a file of it was given.
     pub replay: Option<Replay>,
     pub screenshot: Option<String>,
     /// Where the loading screen is written as it last looked, once it goes.
@@ -125,8 +125,9 @@ pub struct App {
     /// picture's size, and whether it was open.
     pub menu: Option<Menu>,
     pub menu_drawn: Option<([u32; 2], bool, menu::Allowed)>,
-    /// The time the core menu was last drawn at, in seconds: see [`crate::dev::replay::FrameClock::over`].
-    pub menu_time: f64,
+    /// The time a screen or the core menu was last drawn over the picture at, in seconds,
+    /// which never goes back: see [`crate::dev::replay::FrameClock::over`].
+    pub over_time: f64,
     /// The game's client content, made on a thread of its own as the window opens.
     pub content: Coming,
     /// The gamepads, but in a hidden run, which takes only recorded input.

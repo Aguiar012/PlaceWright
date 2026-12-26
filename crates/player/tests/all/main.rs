@@ -5,3 +5,4 @@ mod first_person;
 mod loading;
 mod login;
 mod packaged;
+mod recorded;

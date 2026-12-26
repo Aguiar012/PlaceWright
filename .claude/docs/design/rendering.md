@@ -253,7 +253,7 @@ A frame runs each time the window's events have all been taken, and showing its 
 - `--animation` reads an [animation made in Studio](rig-and-animation.md#a-games-own-animations) and has the client play it wherever an animation with that id is loaded, as the command's flag of the same name does.
 - A folder named `animations` beside the place file replaces the default animations, each by the name its [bundled clip](rig-and-animation.md#bundled-content) has (`idle`, `walk` and so on), an [animation made in Studio](rig-and-animation.md#a-games-own-animations) saved as `.rbxm` or `.rbxmx`. One that is absent keeps the bundled clip. The default animation script sets each track's priority itself (idle `Idle`, walk `Movement`, jump and fall `Action`), so a replacement layers as the bundled clip does whatever priority it was saved with. It is for running a place from a file during development; an exported game names its replacements in its project file.
 - A folder named `assets` beside the place file gives the place its own assets: each file named for an asset id, as a [project's assets folder](../packager.md) is, of any type the packager takes, made into what a pack holds in the same way. The player puts them in the pack it makes in memory, so a fixture place plays from its file with no build.
-- `--frames` closes the window after N frames of the game, counted once the loading screen has gone, for checks. `--screenshot` writes the last frame to a PNG file and needs `--frames` or an `--input` file that closes the window; with `--hidden`, a run that ends at a fault writes the [fault screen](loading-screen.md#faults) there. `--loading-screenshot` writes the loading screen as it last looked once it goes. Recorded input is delivered from when the loading screen has gone.
+- `--frames` closes the window after N frames of the game, counted once the loading screen has gone, for checks; after a teleport the count goes on in the next place, its loading left out. `--screenshot` writes the last frame to a PNG file and needs `--frames` or an `--input` file that closes the window; with `--hidden`, a run that ends at a fault writes the [fault screen](loading-screen.md#faults) there. `--loading-screenshot` writes the loading screen as it last looked once it goes. Recorded input is delivered from when the loading screen has gone.
 - `--input` delivers [recorded input](#recorded-input).
 - `--host` also takes in friends on the local network: the player [runs a coordinator for them](roles.md#taking-in-friends) and prints `join code <code>` on standard output, and the window's title shows the code. `--host-address` is the address friends reach it at. `--join` takes a friend's [join code](http-api.md#join-codes) as well as a coordinator's address.
 - `--pack` reads the game's images and default clips from a client [pack](../packs.md): a folder, a `.pwpack` file, or an `http://` URL of either; with no place file, the game's place too. Without it the player looks for its own pack, and failing that makes the engine's own in memory. The clips are read on a thread of their own as the window opens, and the images a picture names are asked for as it is first drawn, and decoded and handed to the renderer a few a frame, under a budget of the player's clock; the [loading screen](loading-screen.md) waits, at most 15 seconds, for those of the first picture. A part whose image has not come is drawn plain.
@@ -278,7 +278,7 @@ The **free camera** is the player's `fly_camera` module: W, A, S and D fly along
 
 ## Recorded input
 
-A file for `--input` is one event a line: the simulated second it is due at, counted from when the world is shown, then what happens. The window delivers each at the first frame at or after its time, through `Runtime::push_input`, as it does what a person does; only the translation from the window's own key and button names is passed by. In a hidden run each frame shown is one simulation step after the one before, however long it took, so a busy machine plays a recording slowly and does not deliver in one frame events meant to be apart; `--unpaced` keeps the machine's clock.
+A file for `--input` is one event a line: the simulated second it is due at, counted from when the world is shown, then what happens. When the player is teleported, the count stands still under the loading screen and goes on once the next place's world is shown, so the lines still to come happen there; a `screenshot` or `close` due in the very frame that leaves happens in the next world's first. The window delivers each at the first frame at or after its time, through `Runtime::push_input`, as it does what a person does; only the translation from the window's own key and button names is passed by. In a hidden run each frame shown is one simulation step after the one before, however long it took, so a busy machine plays a recording slowly and does not deliver in one frame events meant to be apart; `--unpaced` keeps the machine's clock.
 
 ```text
 0.5 key down W
@@ -286,7 +286,10 @@ A file for `--input` is one event a line: the simulated second it is due at, cou
 1.5 button down Right
 1.6 move 200 -40
 1.7 button up Right
-2.0 wheel 3
+1.8 pointer 640 290
+1.9 click 640 290
+2.0 drag 200 300 500 300 0.5
+2.6 wheel 3
 2.2 text hello there
 2.3 touch began 1 200 550
 2.4 touch ended 1 200 420
@@ -294,7 +297,16 @@ A file for `--input` is one event a line: the simulated second it is due at, cou
 2.6 pad stick Thumbstick1 0 1
 2.7 pad button ButtonR2 0.5
 2.5 screenshot target/walk.png
+2.5 print walked
 3.0 close
 ```
 
-A key is named as its `KeyCode` item; a button is `Left`, `Right` or `Middle`. `move` is pixels to the right and down, `wheel` is notches away from the user, `text` types the rest of its line. `touch` is a finger by its number, `began`, `moved`, `ended` or `cancelled` at a pixel, and `touchscreen` says the game is played by touch. `pad` is the first gamepad: `connected` as `Plain`, `Xbox` or `PlayStation`, `disconnected`, a `stick` with how far right and up it is, or a `button` with how far it is down. `screenshot` writes the frame drawn then to a PNG file and `close` ends the run. `#` starts a comment.
+A key is named as its `KeyCode` item; a button is `Left`, `Right` or `Middle`. `move` is pixels to the right and down, `wheel` is notches away from the user, `text` types the rest of its line. `touch` is a finger by its number, `began`, `moved`, `ended` or `cancelled` at a pixel, and `touchscreen` says the game is played by touch. `pad` is the first gamepad: `connected` as `Plain`, `Xbox` or `PlayStation`, `disconnected`, a `stick` with how far right and up it is, or a `button` with how far it is down. `screenshot` writes the frame drawn then to a PNG file and `close` ends the run. `print` writes the rest of its line to standard error, with or without `--timings`, as `placewright-player: recorded <seconds> s  frame <number>: <text>`: the clock and the frame numbers are those of the timeline. `#` starts a comment.
+
+The mouse pointer is put at a pixel of the window, counted from its top left as a screenshot of it is, by three lines, and the game and the core menu hear of it as they do of a person's:
+
+- `pointer <x> <y>` moves it there. While a script holds the pointer it stays where it is held, and the game is told how far the mouse went from where the recording last had it.
+- `click <x> <y>` moves it there, presses the left button in the next frame, and lets go in the one after.
+- `drag <x1> <y1> <x2> <y2> <seconds>` moves it to the first pixel, presses the left button in the next frame, moves evenly to the second in that many seconds, and lets go there.
+
+A line that uses the mouse (these, `move`, `button` and `wheel`) waits until a click or drag before it is over; the others, such as `screenshot`, do not wait.

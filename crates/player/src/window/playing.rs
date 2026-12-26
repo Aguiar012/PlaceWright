@@ -39,7 +39,7 @@ impl App {
             }
         }
         let (mut shots, mut close) = if game.shown {
-            game.replay_due(&mut self.menu, &mut view.ui)
+            game.replay_due(&mut self.menu, &mut view.ui, view.display, &self.timings)
         } else {
             (Vec::new(), false)
         };
@@ -69,6 +69,7 @@ impl App {
             Err(words) => return self.failed(words, Some(game)),
         };
         if let Some(departure) = game.client.take_departure() {
+            self.setup.replay = game.take_replay(shots, close);
             return self.depart(*game, departure);
         }
         if !game.shown {

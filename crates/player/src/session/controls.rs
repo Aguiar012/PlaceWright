@@ -12,7 +12,8 @@ use winit::window::{CursorGrabMode, CursorIcon};
 
 use super::game::Game;
 use crate::dev::fly_camera::Control;
-use crate::dev::replay::Action;
+use crate::dev::replay::{self, Action, Replay};
+use crate::dev::timings::Timings;
 use crate::machine::input;
 use crate::screens::menu::Menu;
 use crate::screens::ui::Ui;
@@ -66,10 +67,16 @@ impl Game {
 
     /// Delivers the recorded input that is due. Returns the pictures to write of
     /// this frame and whether the recording ends the run.
-    pub fn replay_due(&mut self, menu: &mut Option<Menu>, ui: &mut Ui) -> (Vec<String>, bool) {
+    pub fn replay_due(
+        &mut self,
+        menu: &mut Option<Menu>,
+        ui: &mut Ui,
+        display: Display,
+        timings: &Timings,
+    ) -> (Vec<String>, bool) {
         let mut shots = Vec::new();
         let mut close = false;
-        let time = self.client.runtime.time() - self.shown_at;
+        let time = self.shown_for();
         let due = self.replay.as_mut().map(|replay| replay.due(time));
         for action in due.unwrap_or_default() {
             match action {
@@ -89,16 +96,38 @@ impl Game {
                     }
                     self.hear(menu, event);
                 }
+                Action::Pointer { to, from } => {
+                    ui.pointer_moved(to);
+                    let moved = replay::point(&mut self.mouse, display, to, from);
+                    self.hear(menu, moved);
+                }
                 Action::Text(text) => {
                     for letter in text.chars() {
                         self.hear(menu, InputEvent::Text(letter));
                     }
                 }
                 Action::Screenshot(path) => shots.push(path),
+                Action::Print(words) => timings.say(&words),
                 Action::Close => close = true,
             }
         }
         (shots, close)
+    }
+
+    /// How long the world has been shown, in seconds of its own time.
+    fn shown_for(&self) -> f64 {
+        self.client.runtime.time() - self.shown_at
+    }
+
+    /// Takes what is left of the recorded input out of a game being left, for the next
+    /// one: `shots` and `close` are what this frame, which is not drawn, was to do.
+    pub fn take_replay(&mut self, shots: Vec<String>, close: bool) -> Option<Replay> {
+        let time = if self.shown { self.shown_for() } else { 0.0 };
+        let mut replay = self.replay.take()?;
+        let mut undone: Vec<Action> = shots.into_iter().map(Action::Screenshot).collect();
+        undone.extend(close.then_some(Action::Close));
+        replay.leave(time, undone);
+        Some(replay)
     }
 
     /// Holds, frees, hides or shows the pointer as scripts last asked, and says what
