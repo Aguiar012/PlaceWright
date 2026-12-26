@@ -158,3 +158,40 @@ fn without_a_clock_there_is_no_limit() {
     );
     w.assert_no_errors();
 }
+
+#[test]
+fn a_function_that_runs_much_goes_on_as_it_did() {
+    // It is made into the processor's own code after some steps, and still yields where it
+    // is, fails with its line and stops when it runs for ever.
+    let w = World::new();
+    let reads = Cell::new(0.0);
+    w.runtime.set_clock(move || reads.replace(reads.get() + 0.001));
+    w.run(
+        r#"local function sum(n, wait)
+            local total = 0
+            for i = 1, n do
+                total += i % 7
+                if wait and i == n then task.wait() end
+            end
+            if n < 0 then error("below") end
+            return total
+        end
+        local first, same = sum(5000), true
+        for _ = 1, 60 do
+            same = same and sum(5000, true) == first
+        end
+        print(first, same)
+        print(select(2, pcall(sum, -1)))
+        local made = 0
+        for i = 1, 200 do made += sum(500) end
+        print(made)
+        print(pcall(sum, math.huge))"#,
+    );
+    w.steps(70);
+    assert!(w.errors()[0].starts_with(TIMEOUT), "{:?}", w.errors());
+    let lines = w.of(OutputLevel::Print);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert_eq!(lines[0], "14997 true");
+    assert!(lines[1].contains(":7: below"), "{lines:?}");
+    assert_eq!(lines[2], "299400");
+}

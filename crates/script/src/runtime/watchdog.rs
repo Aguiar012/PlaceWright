@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use crate::runtime::native::SAMPLE_INTERVAL;
 use crate::runtime::{Runtime, Shared};
 
 /// How deep the runtime may nest on the native stack: a thread that resumes a thread,
@@ -45,6 +46,8 @@ pub(super) struct Watchdog {
     /// so a script that catches the error is stopped again at once.
     expired: Cell<bool>,
     interrupts: Cell<u32>,
+    /// Counts all interrupts, whatever run they are of.
+    turns: Cell<u32>,
     /// The message and traceback of the latest stop, until it is reported.
     pub(super) trace: RefCell<Option<String>>,
 }
@@ -57,6 +60,7 @@ impl Watchdog {
             started: Cell::new(None),
             expired: Cell::new(false),
             interrupts: Cell::new(0),
+            turns: Cell::new(0),
             trace: RefCell::new(None),
         }
     }
@@ -77,6 +81,14 @@ impl Watchdog {
     fn end(&self) {
         self.started.set(None);
         self.expired.set(false);
+    }
+
+    /// Whether what is running at this interrupt is to be counted; see
+    /// [`native`](crate::runtime::native).
+    pub(super) fn samples(&self) -> bool {
+        let turns = self.turns.get().wrapping_add(1);
+        self.turns.set(turns);
+        turns.is_multiple_of(SAMPLE_INTERVAL)
     }
 
     /// Whether the current run is over the limit. Luau calls this very often, so

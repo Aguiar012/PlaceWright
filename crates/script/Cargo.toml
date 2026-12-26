@@ -41,5 +41,9 @@ sha1.workspace = true
 sha2.workspace = true
 zstd.workspace = true
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Runs scripts as the processor's own code, which a browser has no way to.
+mlua = { workspace = true, features = ["luau-jit"] }
+
 [lints]
 workspace = true

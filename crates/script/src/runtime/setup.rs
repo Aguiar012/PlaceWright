@@ -74,6 +74,7 @@ impl Runtime {
             native_depth: Cell::new(0),
             refusing: Cell::new(false),
             watchdog: Watchdog::new(),
+            hot: Default::default(),
             input: InputState::default(),
             devices: Default::default(),
             touch: Default::default(),
@@ -127,7 +128,13 @@ impl Runtime {
         });
         lua.set_app_data(shared.clone());
         let s = shared.clone();
+        // Only what runs much is made into the processor's code: see `native`.
+        #[cfg(not(target_arch = "wasm32"))]
+        lua.enable_jit(false);
         lua.set_interrupt(move |lua| {
+            if s.watchdog.samples() {
+                s.hot.count(lua);
+            }
             if s.watchdog.is_over() {
                 // The error itself is the bare message; the report adds where it hit.
                 let trace = lua.traceback(Some(TIMEOUT_MESSAGE), 0);

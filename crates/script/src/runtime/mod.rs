@@ -7,6 +7,7 @@ pub(crate) mod closing;
 pub(crate) mod given;
 mod hosting;
 pub(crate) mod log;
+mod native;
 mod output;
 pub(crate) mod parallel;
 mod players;

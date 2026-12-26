@@ -14,6 +14,7 @@ use crate::interface::input::InputState;
 use crate::runtime::output::OutputSink;
 use crate::runtime::running::{RunId, Running};
 use crate::runtime::task::Task;
+use crate::runtime::native::Hot;
 use crate::runtime::watchdog::Watchdog;
 use crate::runtime::{clock, closing, log, require, settings, starting};
 use crate::values;
@@ -53,6 +54,7 @@ pub(crate) struct Shared {
     /// script function then reports the drop instead of running.
     pub(crate) refusing: Cell<bool>,
     pub(super) watchdog: Watchdog,
+    pub(super) hot: Hot,
     /// The keyboard and the mouse, and the functions bound to the render step.
     pub(crate) input: InputState,
     /// What the player has to play with.
