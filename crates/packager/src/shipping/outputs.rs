@@ -769,6 +769,31 @@ fn joining_settings(text: &mut String, project: &Project, plain: bool, browser: 
             "web-root = \"{WEB_FOLDER}\"               # the browser client's files"
         );
     }
+    let logins = &project.logins;
+    if browser && logins.steam {
+        let origin = project.coordinator.as_deref().unwrap_or_default();
+        let origin = toml_edit::Value::from(origin.trim_end_matches('/'));
+        let _ = writeln!(
+            text,
+            "page-origin = {origin}   # where players open the page: a Steam login made for \
+             another is refused"
+        );
+    }
+    if logins.google {
+        let _ = match &logins.google_secret {
+            Some(secret) => writeln!(
+                text,
+                "google-client-secret = {}   # Google's, for the desktop client id; or \
+                 PLACEWRIGHT_GOOGLE_CLIENT_SECRET",
+                toml_edit::Value::from(secret.as_str())
+            ),
+            None => writeln!(
+                text,
+                "# google-client-secret = \"...\"   # Google's, for the desktop client id; or \
+                 PLACEWRIGHT_GOOGLE_CLIENT_SECRET"
+            ),
+        };
+    }
 }
 
 /// The address to listen on for every machine, or for this one alone.

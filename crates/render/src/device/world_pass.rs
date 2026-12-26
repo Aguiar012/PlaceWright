@@ -185,7 +185,8 @@ impl WgpuRenderer {
         };
         self.adorns.draw(pass, &image);
         mark(pass, "adornments");
-        self.gui.draw_world(pass, &world.frame.gui);
+        self.gui
+            .draw_world(pass, &world.frame.gui, &self.globals_group);
         mark(pass, "gui");
         let whole = self.draw_over(pass, world.frame, world.encodes, world.pointer);
         mark(pass, "vignette and pointer");

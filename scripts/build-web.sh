@@ -45,4 +45,7 @@ mkdir -p "$out"
 "$bindgen" --target web --no-typescript --out-dir "$out/pkg" \
     "$target/wasm32-unknown-unknown/$built/placewright_browser.wasm"
 cp crates/browser/page/* "$out/"
+# The sign-in buttons Steam and Google give out, for the login screen.
+mkdir -p "$out/signin"
+cp assets/signin/*.png "$out/signin/"
 echo "build-web: $out ($(wc -c < "$out/pkg/placewright_browser_bg.wasm") bytes of module)" >&2

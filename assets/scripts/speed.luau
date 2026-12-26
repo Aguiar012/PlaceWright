@@ -6,7 +6,6 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
 local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
 
 -- Sizes in pixels. The words are over a row of marks that light up from the left.
 local WORDS, PANEL = 23, 10
@@ -62,7 +61,7 @@ local function make()
 	marks(lit, function(along)
 		return if along < 0.5 then SLOW:Lerp(MIDDLE, along * 2) else MIDDLE:Lerp(FAST, along * 2 - 1)
 	end)
-	gui.Parent = playerGui
+	gui.Parent = kit.place
 end
 
 -- The seat the player drives from, if it wants its speed shown.

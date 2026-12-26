@@ -157,6 +157,14 @@ pub fn view_projection(camera: &Camera, aspect: f32) -> Mat4 {
     multiply(&projection(camera, aspect), &view(&camera.transform))
 }
 
+/// The same, from the eye's place: for what is told by how far it is off the eye, as the
+/// shaders take it, so that nothing is lost far from the middle of the world.
+pub fn view_projection_from_eye(camera: &Camera, aspect: f32) -> Mat4 {
+    let mut turn = camera.transform;
+    turn.position = [0.0; 3];
+    multiply(&projection(camera, aspect), &view(&turn))
+}
+
 /// The six sides of what a matrix maps into its clip space, x and y from -w to w and
 /// depth from 0 to w, each as a plane that is not below zero inside.
 pub(crate) struct Sides([[f32; 4]; 6]);

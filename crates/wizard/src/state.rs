@@ -14,7 +14,7 @@ use placewright_pack::image::Effort;
 use placewright_packager::assets::{id_of_file, Status};
 use placewright_packager::outputs::Runtimes;
 use placewright_packager::project::{
-    self, GameOptions, Hosting, PlaceEntry, Project, Saves, AGENTS_NEED_COORDINATOR,
+    self, GameOptions, Hosting, Logins, PlaceEntry, Project, Saves, AGENTS_NEED_COORDINATOR,
     CLIENT_NEEDS_COORDINATOR, FILE_NAME, MOST_PLAYERS,
 };
 use placewright_packager::{icon, ids, PlaceReport, Resolution};
@@ -665,6 +665,14 @@ impl Wizard {
         }
     }
 
+    /// The ways the game's players may log in. The last of them stays.
+    pub fn set_logins(&mut self, logins: Logins) {
+        if !logins.words().is_empty() && self.project.logins != logins {
+            self.project.logins = logins;
+            self.changed = true;
+        }
+    }
+
     /// Whether the game's players choose how they look.
     pub fn set_choose_look(&mut self, choose: bool) {
         if self.project.avatar.choose != choose {
@@ -1005,9 +1013,39 @@ impl Wizard {
                 .or_else(|| {
                     let version = self.project.version.as_deref()?;
                     project::check_version(version).err().map(capitalise)
-                }),
+                })
+                .or_else(|| self.login_problem()),
             _ => None,
         }
+    }
+
+    /// What stops players from logging in by the ways chosen.
+    fn login_problem(&self) -> Option<String> {
+        let logins = &self.project.logins;
+        if logins.google {
+            for (id, name) in [
+                (&logins.google_client, "The Google client id"),
+                (&logins.google_secret, "The Google client secret"),
+                (&logins.google_web_client, "The Google web client id"),
+            ] {
+                if id.as_deref().is_some_and(|id| !project::is_one_word(id)) {
+                    return Some(format!(
+                        "{name} must be one word, as Google Cloud shows it."
+                    ));
+                }
+            }
+        }
+        project::check_logins(logins, &self.project.outputs).err()?;
+        Some(
+            match logins.google_client {
+                None => "Google Login needs the game's OAuth client id from Google Cloud.",
+                Some(_) => {
+                    "Players in a browser need a way to log in: give the web client id, or choose \
+                 another way too."
+                }
+            }
+            .to_owned(),
+        )
     }
 
     /// Whether a step can be shown: every step before it has nothing stopping it.

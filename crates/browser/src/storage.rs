@@ -1,13 +1,14 @@
 //! The guest key kept in the page's `localStorage`, so that a guest who loads the
-//! page again is the same user, and beside it how the player chose to look.
+//! page again is the same user, and beside it the player's login and how the player chose
+//! to look.
 //!
 //! The item is the native key file's `plain` form: `placewright guest key 1 plain`, a
 //! line end, the seed in 64 lower-case hexadecimal digits and a line end. An item that
 //! is there but does not read is an error and is left as it is, since it stands for a
 //! user; a key is written only where none is.
 
-use placewright_login::{KeyStore, SEED_LEN};
-use placewright_roles::hex;
+use placewright_login::{from_text, to_text, KeyStore, LoginStore, SEED_LEN};
+use placewright_roles::{hex, EnterAs};
 use web_sys::Storage;
 
 /// The item's name in the origin's storage.
@@ -26,6 +27,70 @@ pub fn look() -> Option<String> {
 pub fn keep_look(look: &str) -> Result<(), String> {
     let kept = LocalKeyStore::open()?.storage.set_item(LOOK, look);
     kept.map_err(|error| format!("cannot keep your look: {error:?}"))
+}
+
+/// The item that keeps the player's login, followed by the coordinator's address where it
+/// is not the page's own.
+const LOGIN: &str = "placewright.login";
+
+/// The item of the tab's own storage that keeps a trip to a provider's page.
+const TRIP: &str = "placewright.trip";
+
+/// The player's login with one coordinator, in the page's storage. A page with none it may
+/// use keeps no login.
+#[derive(Clone)]
+pub struct LocalLoginStore {
+    item: String,
+}
+
+impl LocalLoginStore {
+    /// For the coordinator at `base`, or, for the empty string, the page's own.
+    pub fn new(base: &str) -> LocalLoginStore {
+        let base = base.trim_end_matches('/');
+        LocalLoginStore {
+            item: format!("{LOGIN} {base}").trim_end().to_owned(),
+        }
+    }
+}
+
+impl LoginStore for LocalLoginStore {
+    fn load(&mut self) -> Option<EnterAs> {
+        let storage = LocalKeyStore::open().ok()?.storage;
+        from_text(&storage.get_item(&self.item).ok()??)
+    }
+
+    fn keep(&mut self, entry: &EnterAs) -> Result<(), String> {
+        let storage = LocalKeyStore::open()?.storage;
+        storage
+            .set_item(&self.item, &to_text(entry))
+            .map_err(|error| format!("cannot keep the login: {error:?}"))
+    }
+
+    fn forget(&mut self) {
+        if let Ok(store) = LocalKeyStore::open() {
+            let _ = store.storage.remove_item(&self.item);
+        }
+    }
+}
+
+fn tab() -> Result<Storage, String> {
+    let window = web_sys::window().ok_or("the page has no window")?;
+    let storage = window.session_storage().ok().flatten();
+    storage.ok_or_else(|| "This page may keep nothing, so it cannot leave for another.".to_owned())
+}
+
+/// Keeps a trip until the page is back from it.
+pub fn keep_trip(text: &str) -> Result<(), String> {
+    let kept = tab()?.set_item(TRIP, text);
+    kept.map_err(|error| format!("cannot keep the way back: {error:?}"))
+}
+
+/// The trip that was kept, which is good once.
+pub fn take_trip() -> Option<String> {
+    let storage = tab().ok()?;
+    let trip = storage.get_item(TRIP).ok()?;
+    let _ = storage.remove_item(TRIP);
+    trip
 }
 
 /// The item's first line.

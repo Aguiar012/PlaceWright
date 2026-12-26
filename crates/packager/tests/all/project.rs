@@ -406,6 +406,37 @@ fn how_the_games_window_is_is_read_and_written() {
 }
 
 #[test]
+fn how_players_log_in_is_read_and_written_and_one_way_is_needed() {
+    let places = "[game]\nname = \"G\"\n\n[[places]]\nfile = \"G.rbxl\"\n";
+    let mut project = parse(places).unwrap();
+    assert_eq!(project.logins.words(), ["guest"]);
+    assert_eq!(project.to_toml(), places);
+    project.logins.guest = false;
+    project.logins.google = true;
+    project.logins.email = true;
+    project.logins.google_client = Some("id.example".to_owned());
+    let changed = project.to_toml();
+    assert!(
+        changed.contains(
+            "[login]\nguest = false\ngoogle = true\nemail = true\n\
+             google-client = \"id.example\"\n"
+        ),
+        "{changed}"
+    );
+    let back = parse(&changed).unwrap();
+    assert_eq!(back.logins, project.logins);
+    assert!(back.notes.is_empty(), "{:?}", back.notes);
+    assert_eq!(back.to_toml(), changed);
+    let wrong = |login: &str| error(&format!("{places}\n[login]\n{login}\n"));
+    assert!(wrong("guest = false").contains("players need a way to log in"));
+    assert!(wrong("google = true").contains("needs the game's OAuth client id"));
+    assert!(wrong("google-client = \"a b\"").contains("one word"));
+    let browser = "guest = false\ngoogle = true\ngoogle-client = \"a\"\n\n\
+                   [outputs]\nserver = true\nbrowser = true";
+    assert!(wrong(browser).contains("players in a browser would have no way"));
+}
+
+#[test]
 fn whether_the_game_has_a_chat_and_a_player_list_is_read_and_written() {
     let places = "[game]\nname = \"G\"\n\n[[places]]\nfile = \"G.rbxl\"\n";
     let mut project = parse(places).unwrap();

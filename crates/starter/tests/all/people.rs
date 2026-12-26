@@ -38,7 +38,7 @@ fn the_number_keys_the_mouse_and_backspace_work_the_tools() {
     };
     let slots = world.eval(
         r#"
-        local gui = game.Players.LocalPlayer.PlayerGui.DefaultTools
+        local gui = game.CoreGui.DefaultTools
         for _, slot in gui.Bar:GetChildren() do
             if slot.Visible then print(slot.Number.Text, slot.Title.Text) end
         end
@@ -85,7 +85,7 @@ fn a_place_in_the_row_keeps_its_number_and_the_panel_holds_the_rest() {
         world.frames(3);
         world
             .eval(&format!(
-                "local gui = game.Players.LocalPlayer.PlayerGui.DefaultTools
+                "local gui = game.CoreGui.DefaultTools
                 local texts = {{}}
                 for _, slot in gui.{of}:GetChildren() do
                     if slot.Visible then table.insert(texts, slot.Title.Text) end
@@ -101,7 +101,7 @@ fn a_place_in_the_row_keeps_its_number_and_the_panel_holds_the_rest() {
     // One is dragged over another, and the two change places.
     let middle = |of: &str| -> [f32; 2] {
         let at = world.eval(&format!(
-            "local slot = game.Players.LocalPlayer.PlayerGui.DefaultTools.{of}
+            "local slot = game.CoreGui.DefaultTools.{of}
             local at = slot.AbsolutePosition + slot.AbsoluteSize / 2
             print(at.X) print(at.Y + 58)"
         ));
@@ -126,7 +126,7 @@ fn a_place_in_the_row_keeps_its_number_and_the_panel_holds_the_rest() {
     let held = "print(game.Players.LocalPlayer.Character:FindFirstChildOfClass('Tool'))";
     assert_eq!(world.eval(held), ["nil"], "a drag is no click");
 
-    world.eval("game.Players.LocalPlayer.PlayerGui.DefaultTools.Panel.Search.Text = 't1'");
+    world.eval("game.CoreGui.DefaultTools.Panel.Search.Text = 't1'");
     assert_eq!(shown("Panel.List"), "true T11 T13");
     press(&world, Key::Backquote);
     for name in ["T2", "T11", "T4", "T13"] {
@@ -168,7 +168,7 @@ fn a_click_with_a_tool_in_the_hand_is_noted_and_its_tip_is_shown_under_the_mouse
         world.frames(2);
         world.eval(
             r#"
-            local slots = game.Players.LocalPlayer.PlayerGui.DefaultTools.Bar
+            local slots = game.CoreGui.DefaultTools.Bar
             print(slots["1"].Tip.Visible and slots["1"].Tip.Text, slots["2"].Tip.Visible)
             "#,
         )
@@ -195,7 +195,7 @@ fn the_speed_of_the_vehicle_it_drives_is_shown() {
         world.frames(5);
         world.eval(
             r#"
-            local gui = game.Players.LocalPlayer.PlayerGui:FindFirstChild("DefaultSpeed")
+            local gui = game.CoreGui:FindFirstChild("DefaultSpeed")
             print(gui and gui.Enabled, gui and gui.Back.Speed.Text, gui and gui.Back.Panel.Track.Lit.Size.X.Scale)
             "#,
         )
@@ -267,7 +267,7 @@ fn a_name_is_shown_over_another_character_within_its_distance() {
         world.frames(10);
         world.eval(
             r#"
-            local sign = game.Players.LocalPlayer.PlayerGui:FindFirstChild("DefaultName")
+            local sign = game.CoreGui:FindFirstChild("DefaultName")
             print(sign and sign.Enabled and sign.Label.Visible and sign.Label.Text, sign and sign.Health.Visible)
             "#,
         )

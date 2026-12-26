@@ -14,12 +14,26 @@ use windows_sys::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
 
-/// Mixed into every wrap and needed to unwrap, so a blob made for this purpose is
-/// good for no other, and another program's blob is not taken for a guest key.
-const ENTROPY: &[u8] = b"placewright guest key 1";
+/// What a blob is made for.
+pub(crate) struct Purpose {
+    /// Mixed into every wrap and needed to unwrap, so a blob made for this purpose is
+    /// good for no other, and another program's blob is not taken for one of ours.
+    entropy: &'static [u8],
+    /// The description Windows keeps, unencrypted, in the blob.
+    description: &'static str,
+}
 
-/// The description Windows keeps, unencrypted, in the blob.
-const DESCRIPTION: &str = "PlaceWright guest key";
+/// A guest's key.
+pub(crate) const GUEST_KEY: Purpose = Purpose {
+    entropy: b"placewright guest key 1",
+    description: "PlaceWright guest key",
+};
+
+/// A login kept between runs.
+pub(crate) const LOGIN: Purpose = Purpose {
+    entropy: b"placewright login 1",
+    description: "PlaceWright login",
+};
 
 fn blob(bytes: &[u8]) -> CRYPT_INTEGER_BLOB {
     CRYPT_INTEGER_BLOB {
@@ -49,16 +63,16 @@ fn take(output: CRYPT_INTEGER_BLOB, secret: bool) -> Vec<u8> {
 }
 
 /// `data` wrapped for the current Windows user on this machine.
-pub(crate) fn protect(data: &[u8]) -> io::Result<Vec<u8>> {
+pub(crate) fn protect(purpose: &Purpose, data: &[u8]) -> io::Result<Vec<u8>> {
     let input = blob(data);
-    let entropy = blob(ENTROPY);
-    let description: Vec<u16> = DESCRIPTION.encode_utf16().chain([0]).collect();
+    let entropy = blob(purpose.entropy);
+    let description: Vec<u16> = purpose.description.encode_utf16().chain([0]).collect();
     let mut output = CRYPT_INTEGER_BLOB {
         cbData: 0,
         pbData: ptr::null_mut(),
     };
     // SAFETY: every pointer is to a live local for the length of the call: the two
-    // input blobs point into `data` and `ENTROPY`, the description ends with a nul,
+    // input blobs point into `data` and the purpose, the description ends with a nul,
     // and `output` is written by Windows. The reserved and prompt arguments may be
     // null, and `CRYPTPROTECT_UI_FORBIDDEN` keeps it from ever showing a dialog.
     let done = unsafe {
@@ -80,9 +94,9 @@ pub(crate) fn protect(data: &[u8]) -> io::Result<Vec<u8>> {
 
 /// The bytes inside a blob [`protect`] made, if this user on this machine made it and
 /// it is whole.
-pub(crate) fn unprotect(wrapped: &[u8]) -> io::Result<Vec<u8>> {
+pub(crate) fn unprotect(purpose: &Purpose, wrapped: &[u8]) -> io::Result<Vec<u8>> {
     let input = blob(wrapped);
-    let entropy = blob(ENTROPY);
+    let entropy = blob(purpose.entropy);
     let mut output = CRYPT_INTEGER_BLOB {
         cbData: 0,
         pbData: ptr::null_mut(),
@@ -113,13 +127,14 @@ mod tests {
     #[test]
     fn wraps_and_unwraps_and_a_changed_blob_does_not() {
         let secret = [7u8; 32];
-        let wrapped = protect(&secret).unwrap();
+        let wrapped = protect(&GUEST_KEY, &secret).unwrap();
         assert!(!wrapped.windows(secret.len()).any(|run| run == secret));
-        assert_eq!(unprotect(&wrapped).unwrap(), secret);
+        assert_eq!(unprotect(&GUEST_KEY, &wrapped).unwrap(), secret);
+        assert!(unprotect(&LOGIN, &wrapped).is_err(), "for another purpose");
         let mut changed = wrapped.clone();
         let last = changed.len() - 1;
         changed[last] ^= 1;
-        assert!(unprotect(&changed).is_err());
-        assert!(unprotect(&[]).is_err());
+        assert!(unprotect(&GUEST_KEY, &changed).is_err());
+        assert!(unprotect(&GUEST_KEY, &[]).is_err());
     }
 }

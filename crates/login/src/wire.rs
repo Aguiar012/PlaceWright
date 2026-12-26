@@ -1,15 +1,18 @@
 //! The messages between a client and its coordinator, as frames of bytes that any
 //! carrier takes as they are: an HTTPS request's body and its answer's, or a call in
-//! the same process. The coordinator's side is [`serve`], one call from a request's
-//! bytes to the answer's.
+//! the same process. The coordinator's side is [`Desk`], from a request's bytes to the
+//! answer's.
 //!
 //! Every request starts with the client's build id, so that a coordinator of any
 //! build can read it and refuse another build with words the player understands.
 
+use std::net::IpAddr;
+
 use placewright_roles::{
-    admit, build, AdmitError, Challenge, ClientJoin, Coordinator, GameId, GuestProof,
-    GuestPublicKey, Identity, JoinAnswer, Login, PlaceId, ServerAddress, ServerId, Ticket, UserId,
-    UserRecord, CHALLENGE_LEN,
+    admit, build, AdmitError, Challenge, ClientJoin, Coordinator, EnterAs, GameId, GuestProof,
+    GuestPublicKey, Identity, JoinAnswer, Login, LoginAsk, LoginError, LoginRefusal, LoginReply,
+    PlaceId, RequestId, Secret, ServerAddress, ServerId, SessionToken, SignIn, SignedIn, Ticket,
+    UserId, UserRecord, CHALLENGE_LEN,
 };
 use placewright_transport::{decode, encode, FrameError, Message, Reader, Writer};
 
@@ -26,6 +29,8 @@ pub mod refusal {
     pub const LOGIN: u32 = 2;
     /// The login was good but no server could be given.
     pub const JOIN: u32 = 3;
+    /// The session the join was made with has ended: the player logs in again.
+    pub const SESSION: u32 = 4;
 }
 
 /// From a client to its coordinator.
@@ -33,13 +38,23 @@ pub mod refusal {
 pub enum ToCoordinator {
     /// Asks for a challenge to sign, to log in to `game`.
     Challenge { build: String, game: GameId },
-    /// Asks to play a place, as the guest the proof proves.
+    /// Asks to play a place, as the user the login proves: a guest's proof or a session.
     Join {
         build: String,
         game: GameId,
         place: PlaceId,
-        proof: GuestProof,
+        login: Login,
     },
+    /// Asks for a challenge to take to a provider's sign-in page.
+    PageChallenge { build: String },
+    /// Signs in at the login screen.
+    SignIn {
+        build: String,
+        game: GameId,
+        sign_in: SignIn,
+    },
+    /// Ends a session.
+    SignOff { build: String, token: SessionToken },
 }
 
 /// From a coordinator to a client: the answer to one [`ToCoordinator`].
@@ -51,6 +66,9 @@ pub enum FromCoordinator {
         answer: JoinAnswer,
         user: UserRecord,
     },
+    /// The session of a sign-in, and who it is of.
+    SignedIn(SignedIn),
+    SignedOff,
     /// No. `message` is for the player, as it is.
     Refused {
         code: u32,
@@ -60,10 +78,27 @@ pub enum FromCoordinator {
 
 const CHALLENGE: u8 = 1;
 const JOIN: u8 = 2;
+const PAGE_CHALLENGE: u8 = 3;
+const SIGN_IN: u8 = 4;
+const SIGN_OFF: u8 = 5;
+
+const BY_GUEST: u8 = 1;
+const BY_SESSION: u8 = 2;
+
+const WITH_EMAIL: u8 = 1;
+const REGISTER: u8 = 2;
+const WITH_STEAM: u8 = 3;
+const WITH_GOOGLE_CODE: u8 = 4;
+const WITH_GOOGLE_TOKEN: u8 = 5;
+
+/// The most fields of a provider's answer that are read.
+const MOST_FIELDS: u32 = 32;
 
 const ANSWER_CHALLENGE: u8 = 1;
 const JOINED: u8 = 2;
 const REFUSED: u8 = 3;
+const SIGNED_IN: u8 = 4;
+const SIGNED_OFF: u8 = 5;
 
 fn write_fixed(out: &mut Writer, bytes: &[u8]) {
     for &byte in bytes {
@@ -75,11 +110,117 @@ fn read_challenge_bytes(payload: &mut Reader<'_>) -> Result<Challenge, FrameErro
     Ok(Challenge(payload.fixed::<CHALLENGE_LEN>()?))
 }
 
+fn read_secret(payload: &mut Reader<'_>) -> Result<Secret, FrameError> {
+    Ok(Secret(payload.str()?.to_owned()))
+}
+
+fn write_user(out: &mut Writer, user: &UserRecord) {
+    out.u64(user.user.0 as u64);
+    out.str(&user.name);
+    out.str(&user.display_name);
+}
+
+fn read_user(payload: &mut Reader<'_>) -> Result<UserRecord, FrameError> {
+    Ok(UserRecord {
+        user: UserId(payload.u64()? as i64),
+        name: payload.str()?.to_owned(),
+        display_name: payload.str()?.to_owned(),
+    })
+}
+
+fn write_sign_in(out: &mut Writer, sign_in: &SignIn) {
+    match sign_in {
+        SignIn::Email { email, password } => {
+            out.u8(WITH_EMAIL);
+            out.str(email);
+            out.str(&password.0);
+        }
+        SignIn::Register {
+            email,
+            name,
+            password,
+        } => {
+            out.u8(REGISTER);
+            out.str(email);
+            out.str(name);
+            out.str(&password.0);
+        }
+        SignIn::Steam { challenge, fields } => {
+            out.u8(WITH_STEAM);
+            write_fixed(out, &challenge.0);
+            out.u32(fields.len() as u32);
+            for (name, value) in fields {
+                out.str(name);
+                out.str(value);
+            }
+        }
+        SignIn::GoogleCode {
+            challenge,
+            code,
+            verifier,
+            redirect,
+        } => {
+            out.u8(WITH_GOOGLE_CODE);
+            write_fixed(out, &challenge.0);
+            out.str(&code.0);
+            out.str(&verifier.0);
+            out.str(redirect);
+        }
+        SignIn::GoogleToken { challenge, token } => {
+            out.u8(WITH_GOOGLE_TOKEN);
+            write_fixed(out, &challenge.0);
+            out.str(&token.0);
+        }
+        // A way added to the roles and not here reads as nothing, and is refused.
+        _ => out.u8(0),
+    }
+}
+
+fn read_sign_in(payload: &mut Reader<'_>) -> Result<SignIn, FrameError> {
+    Ok(match payload.u8()? {
+        WITH_EMAIL => SignIn::Email {
+            email: payload.str()?.to_owned(),
+            password: read_secret(payload)?,
+        },
+        REGISTER => SignIn::Register {
+            email: payload.str()?.to_owned(),
+            name: payload.str()?.to_owned(),
+            password: read_secret(payload)?,
+        },
+        WITH_STEAM => {
+            let challenge = read_challenge_bytes(payload)?;
+            let count = payload.u32()?;
+            if count > MOST_FIELDS {
+                return Err(FrameError::Payload("too many fields".to_owned()));
+            }
+            let mut fields = Vec::new();
+            for _ in 0..count {
+                fields.push((payload.str()?.to_owned(), payload.str()?.to_owned()));
+            }
+            SignIn::Steam { challenge, fields }
+        }
+        WITH_GOOGLE_CODE => SignIn::GoogleCode {
+            challenge: read_challenge_bytes(payload)?,
+            code: read_secret(payload)?,
+            verifier: read_secret(payload)?,
+            redirect: payload.str()?.to_owned(),
+        },
+        WITH_GOOGLE_TOKEN => SignIn::GoogleToken {
+            challenge: read_challenge_bytes(payload)?,
+            token: read_secret(payload)?,
+        },
+        other => return Err(FrameError::UnknownKind(other)),
+    })
+}
+
 impl Message for ToCoordinator {
     fn kind(&self) -> u8 {
         match self {
             ToCoordinator::Challenge { .. } => CHALLENGE,
             ToCoordinator::Join { .. } => JOIN,
+            ToCoordinator::PageChallenge { .. } => PAGE_CHALLENGE,
+            ToCoordinator::SignIn { .. } => SIGN_IN,
+            ToCoordinator::SignOff { .. } => SIGN_OFF,
         }
     }
 
@@ -93,15 +234,40 @@ impl Message for ToCoordinator {
                 build,
                 game,
                 place,
-                proof,
+                login,
             } => {
                 out.str(build);
                 out.u64(game.0);
                 out.u64(place.0);
-                out.u64(proof.game.0);
-                write_fixed(out, &proof.key.0);
-                write_fixed(out, &proof.challenge.0);
-                write_fixed(out, &proof.signature);
+                match login {
+                    Login::Guest(proof) => {
+                        out.u8(BY_GUEST);
+                        out.u64(proof.game.0);
+                        write_fixed(out, &proof.key.0);
+                        write_fixed(out, &proof.challenge.0);
+                        write_fixed(out, &proof.signature);
+                    }
+                    Login::Session(token) => {
+                        out.u8(BY_SESSION);
+                        write_fixed(out, &token.0);
+                    }
+                    // No other login crosses: the other end refuses it.
+                    _ => out.u8(0),
+                }
+            }
+            ToCoordinator::PageChallenge { build } => out.str(build),
+            ToCoordinator::SignIn {
+                build,
+                game,
+                sign_in,
+            } => {
+                out.str(build);
+                out.u64(game.0);
+                write_sign_in(out, sign_in);
+            }
+            ToCoordinator::SignOff { build, token } => {
+                out.str(build);
+                write_fixed(out, &token.0);
             }
         }
     }
@@ -117,12 +283,26 @@ impl Message for ToCoordinator {
                 build,
                 game: GameId(payload.u64()?),
                 place: PlaceId(payload.u64()?),
-                proof: GuestProof {
-                    game: GameId(payload.u64()?),
-                    key: GuestPublicKey(payload.fixed()?),
-                    challenge: read_challenge_bytes(payload)?,
-                    signature: payload.fixed()?,
+                login: match payload.u8()? {
+                    BY_GUEST => Login::Guest(GuestProof {
+                        game: GameId(payload.u64()?),
+                        key: GuestPublicKey(payload.fixed()?),
+                        challenge: read_challenge_bytes(payload)?,
+                        signature: payload.fixed()?,
+                    }),
+                    BY_SESSION => Login::Session(SessionToken(payload.fixed()?)),
+                    other => return Err(FrameError::UnknownKind(other)),
                 },
+            },
+            PAGE_CHALLENGE => ToCoordinator::PageChallenge { build },
+            SIGN_IN => ToCoordinator::SignIn {
+                build,
+                game: GameId(payload.u64()?),
+                sign_in: read_sign_in(payload)?,
+            },
+            SIGN_OFF => ToCoordinator::SignOff {
+                build,
+                token: SessionToken(payload.fixed()?),
             },
             other => return Err(FrameError::UnknownKind(other)),
         })
@@ -135,6 +315,8 @@ impl Message for FromCoordinator {
             FromCoordinator::Challenge(_) => ANSWER_CHALLENGE,
             FromCoordinator::Joined { .. } => JOINED,
             FromCoordinator::Refused { .. } => REFUSED,
+            FromCoordinator::SignedIn(_) => SIGNED_IN,
+            FromCoordinator::SignedOff => SIGNED_OFF,
         }
     }
 
@@ -145,10 +327,13 @@ impl Message for FromCoordinator {
                 out.u64(answer.server.0);
                 out.str(&answer.address.0);
                 out.bytes(&answer.ticket.0);
-                out.u64(user.user.0 as u64);
-                out.str(&user.name);
-                out.str(&user.display_name);
+                write_user(out, user);
             }
+            FromCoordinator::SignedIn(SignedIn { token, user }) => {
+                write_fixed(out, &token.0);
+                write_user(out, user);
+            }
+            FromCoordinator::SignedOff => {}
             FromCoordinator::Refused { code, message } => {
                 out.u32(*code);
                 out.str(message);
@@ -165,12 +350,13 @@ impl Message for FromCoordinator {
                     address: ServerAddress(payload.str()?.to_owned()),
                     ticket: Ticket(payload.bytes()?.to_vec()),
                 },
-                user: UserRecord {
-                    user: UserId(payload.u64()? as i64),
-                    name: payload.str()?.to_owned(),
-                    display_name: payload.str()?.to_owned(),
-                },
+                user: read_user(payload)?,
             },
+            SIGNED_IN => FromCoordinator::SignedIn(SignedIn {
+                token: SessionToken(payload.fixed()?),
+                user: read_user(payload)?,
+            }),
+            SIGNED_OFF => FromCoordinator::SignedOff,
             REFUSED => FromCoordinator::Refused {
                 code: payload.u32()?,
                 message: payload.str()?.to_owned(),
@@ -193,53 +379,134 @@ fn wrong_build(client: &str) -> FromCoordinator {
     }
 }
 
-/// The coordinator's side: answers the bytes of one request from a client with the
-/// bytes of the answer. A request of another build, or one this build cannot read,
-/// is refused with [`refusal::WRONG_BUILD`] before anything else is done.
-pub fn serve(
+fn refused(code: u32, message: impl ToString) -> FromCoordinator {
+    FromCoordinator::Refused {
+        code,
+        message: message.to_string(),
+    }
+}
+
+/// The coordinator's side: answers clients' requests, each kept with a `T` that says
+/// where its answer goes. A sign-in is answered later than it is taken, since a
+/// provider or a password's hash is waited for elsewhere; everything else at once.
+pub struct Desk<T> {
+    waiting: Vec<(RequestId, T)>,
+}
+
+impl<T> Default for Desk<T> {
+    fn default() -> Self {
+        Desk {
+            waiting: Vec::new(),
+        }
+    }
+}
+
+impl<T> Desk<T> {
+    /// Takes the bytes of one request, from the network address `from` if there is one,
+    /// and gives the bytes of its answer, or nothing for one that
+    /// [`answered`](Desk::answered) gives later. A request of another build, or one this
+    /// build cannot read, is refused with [`refusal::WRONG_BUILD`] before anything else
+    /// is done.
+    pub fn take(
+        &mut self,
+        identity: &mut dyn Identity,
+        coordinator: &mut dyn Coordinator,
+        request: &[u8],
+        from: Option<IpAddr>,
+        to: T,
+    ) -> Option<(T, Vec<u8>)> {
+        let answer = match decode::<ToCoordinator>(request) {
+            Err(_) => refused(refusal::WRONG_BUILD, build::unreadable_build(build::id())),
+            Ok(request) if request.build() != build::id() => wrong_build(request.build()),
+            Ok(ToCoordinator::SignIn { sign_in, .. }) => match identity.sign_in(sign_in, from) {
+                Ok(id) => {
+                    self.waiting.push((id, to));
+                    return None;
+                }
+                Err(error) => refused(refusal::LOGIN, error.sentence()),
+            },
+            Ok(request) => answer(identity, coordinator, request),
+        };
+        Some((to, frame(&answer)))
+    }
+
+    /// The answers of the sign-ins that have been decided since the last call.
+    pub fn answered(&mut self, identity: &mut dyn Identity) -> Vec<(T, Vec<u8>)> {
+        let decided = identity.poll_sign_ins().into_iter();
+        decided
+            .filter_map(|(id, result)| {
+                let at = self
+                    .waiting
+                    .iter()
+                    .position(|(waiting, _)| *waiting == id)?;
+                let answer = match result {
+                    Ok(signed_in) => FromCoordinator::SignedIn(signed_in),
+                    Err(error) => refused(refusal::LOGIN, error.sentence()),
+                };
+                Some((self.waiting.swap_remove(at).1, frame(&answer)))
+            })
+            .collect()
+    }
+}
+
+impl ToCoordinator {
+    fn build(&self) -> &str {
+        match self {
+            ToCoordinator::Challenge { build, .. }
+            | ToCoordinator::Join { build, .. }
+            | ToCoordinator::PageChallenge { build }
+            | ToCoordinator::SignIn { build, .. }
+            | ToCoordinator::SignOff { build, .. } => build,
+        }
+    }
+}
+
+/// The answer to a request of this build that is answered at once.
+fn answer(
     identity: &mut dyn Identity,
     coordinator: &mut dyn Coordinator,
-    request: &[u8],
-) -> Vec<u8> {
-    let answer = match decode::<ToCoordinator>(request) {
-        Err(_) => FromCoordinator::Refused {
-            code: refusal::WRONG_BUILD,
-            message: build::unreadable_build(build::id()),
+    request: ToCoordinator,
+) -> FromCoordinator {
+    let challenge = |given: Result<Challenge, LoginError>| match given {
+        Ok(challenge) => FromCoordinator::Challenge(challenge),
+        Err(error) => refused(refusal::LOGIN, error),
+    };
+    match request {
+        ToCoordinator::Challenge { game, .. } => challenge(identity.challenge(game)),
+        ToCoordinator::PageChallenge { .. } => challenge(identity.page_challenge()),
+        ToCoordinator::SignOff { token, .. } => match identity.sign_off(&token) {
+            Ok(()) => FromCoordinator::SignedOff,
+            Err(error) => refused(refusal::LOGIN, error),
         },
-        Ok(ToCoordinator::Challenge { build, .. }) if build != build::id() => wrong_build(&build),
-        Ok(ToCoordinator::Challenge { game, .. }) => match identity.challenge(game) {
-            Ok(challenge) => FromCoordinator::Challenge(challenge),
-            Err(error) => FromCoordinator::Refused {
-                code: refusal::LOGIN,
-                message: error.to_string(),
-            },
-        },
-        Ok(ToCoordinator::Join {
+        ToCoordinator::SignIn { .. } => refused(refusal::LOGIN, LoginError::Unsupported),
+        ToCoordinator::Join {
             build,
             game,
             place,
-            proof,
-        }) => {
+            login,
+        } => {
             let request = ClientJoin {
                 build,
                 game,
                 place,
-                login: Login::Guest(proof),
+                login,
             };
             match admit(identity, coordinator, &request) {
                 Ok((answer, user)) => FromCoordinator::Joined { answer, user },
-                Err(error) => FromCoordinator::Refused {
-                    code: match error {
+                Err(error) => refused(
+                    match error {
                         AdmitError::WrongBuild { .. } => refusal::WRONG_BUILD,
+                        AdmitError::Login(LoginError::Refused(LoginRefusal::SessionEnded)) => {
+                            refusal::SESSION
+                        }
                         AdmitError::Login(_) => refusal::LOGIN,
                         _ => refusal::JOIN,
                     },
-                    message: error.to_string(),
-                },
+                    error,
+                ),
             }
         }
-    };
-    frame(&answer)
+    }
 }
 
 /// A client's request for a challenge to log in to `game`.
@@ -250,19 +517,88 @@ pub fn challenge_request(game: GameId) -> Vec<u8> {
     })
 }
 
-/// A client's request to play `place` of `game`, as the guest `key` is, answering the
-/// coordinator's `challenge`.
-pub fn join_request(
-    key: &GuestKey,
-    game: GameId,
-    place: PlaceId,
-    challenge: &Challenge,
-) -> Vec<u8> {
+/// A client's request to play `place` of `game`, as the user `login` proves.
+pub fn join_request(login: Login, game: GameId, place: PlaceId) -> Vec<u8> {
     frame(&ToCoordinator::Join {
         build: build::id().to_owned(),
         game,
         place,
-        proof: key.prove(game, challenge),
+        login,
+    })
+}
+
+/// A login screen's request.
+pub fn login_request(ask: LoginAsk) -> Vec<u8> {
+    let build = build::id().to_owned();
+    frame(&match ask {
+        LoginAsk::Challenge => ToCoordinator::PageChallenge { build },
+        LoginAsk::SignIn(game, sign_in) => ToCoordinator::SignIn {
+            build,
+            game,
+            sign_in,
+        },
+        LoginAsk::SignOff(token) => ToCoordinator::SignOff { build, token },
+    })
+}
+
+/// The coordinator's answer to a [`login_request`].
+pub fn read_login(answer: &[u8]) -> Result<LoginReply, String> {
+    match read_answer(answer)? {
+        FromCoordinator::Challenge(challenge) => Ok(LoginReply::Challenge(challenge)),
+        FromCoordinator::SignedIn(signed_in) => Ok(LoginReply::SignedIn(signed_in)),
+        FromCoordinator::SignedOff => Ok(LoginReply::SignedOff),
+        _ => Err("the coordinator answered a login with something else".to_owned()),
+    }
+}
+
+/// Whether the coordinator's answer refuses a join because its session has ended.
+pub fn is_session_ended(answer: &[u8]) -> bool {
+    matches!(
+        decode(answer),
+        Ok(FromCoordinator::Refused {
+            code: refusal::SESSION,
+            ..
+        })
+    )
+}
+
+/// A join that was not made: words for the player, and whether it was refused because
+/// the session has ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotJoined {
+    pub why: String,
+    pub session_ended: bool,
+}
+
+impl From<String> for NotJoined {
+    fn from(why: String) -> NotJoined {
+        NotJoined {
+            why,
+            session_ended: false,
+        }
+    }
+}
+
+/// Joins `place` of `game` as the guest `key` is or as a session's user, sending each
+/// request with `exchange`, which waits for its answer.
+pub fn join(
+    mut exchange: impl FnMut(&[u8]) -> Result<Vec<u8>, String>,
+    key: &GuestKey,
+    entry: &EnterAs,
+    game: GameId,
+    place: PlaceId,
+) -> Result<(JoinAnswer, UserRecord), NotJoined> {
+    let login = match entry {
+        EnterAs::Guest => {
+            let answer = exchange(&challenge_request(game))?;
+            key.login(game, &read_challenge(&answer)?)
+        }
+        EnterAs::Session(token) => Login::Session(token.clone()),
+    };
+    let answer = exchange(&join_request(login, game, place))?;
+    read_joined(&answer).map_err(|why| NotJoined {
+        why,
+        session_ended: is_session_ended(&answer),
     })
 }
 

@@ -155,6 +155,8 @@ pub struct Gui {
     pub fonts: Fonts,
     /// How much of the top bar, from its left, the host's own buttons take, in pixels.
     pub taken_of_bar: f32,
+    /// How much more of it the list of players' button takes, after those.
+    pub taken_by_list: f32,
     /// How many of the window's pixels a pixel of the interface is, across and down: the
     /// display's scale.
     pub scale: f32,
@@ -170,6 +172,8 @@ pub struct Gui {
     player: Option<InstanceId>,
     view: View,
     generation: u64,
+    /// The scale its words were last laid out for.
+    laid_at: f32,
     steps: HashMap<usize, Steps>,
     input: input::Input,
     typing: Option<typing::Session>,
@@ -189,6 +193,7 @@ impl Default for Gui {
         Gui {
             fonts: Fonts::new(),
             taken_of_bar: 0.0,
+            taken_by_list: 0.0,
             scale: 1.0,
             surroundings: Surroundings::default(),
             clipboard: Some(Box::new(entry::Kept::default())),
@@ -201,6 +206,7 @@ impl Default for Gui {
                 camera: None,
             },
             generation: 0,
+            laid_at: 1.0,
             steps: HashMap::new(),
             input: input::Input::default(),
             typing: None,
@@ -214,18 +220,22 @@ impl Default for Gui {
 }
 
 impl Gui {
+    /// How far from the left of the top bar what is the game's own begins.
+    pub fn start_of_bar(&self) -> f32 {
+        self.taken_of_bar + self.taken_by_list
+    }
+
     /// Shows a player's interfaces: those in its `PlayerGui`, those of the `Workspace`,
-    /// and what a teleport put in `CoreGui` to show on the way. From then on this reads the tree's journal, so nothing else may.
+    /// and the engine's own in `CoreGui`, which is made if it is not there. From then on
+    /// this reads the tree's journal, so nothing else may.
     pub fn attach(&mut self, model: &mut DataModel, player: InstanceId) {
         model.record_changes();
         model.take_changes();
         self.player = Some(player);
         let own = model.find_first_child_of_class(player, "PlayerGui");
-        let places = [
-            own.ok().flatten(),
-            model.service("Workspace"),
-            model.service("CoreGui"),
-        ];
+        let core = model.create_service("CoreGui").ok();
+        let places = [own.ok().flatten(), model.service("Workspace"), core];
+        self.tree.core = core;
         self.tree.places = places.into_iter().flatten().collect();
         for place in self.tree.places.clone() {
             self.tree.take_in(model, place);
@@ -334,13 +344,16 @@ impl Gui {
     fn arrange(&mut self, model: &mut DataModel, view: &View) {
         self.look_for_words(model);
         let hand = world::held_tool(model, self.player);
-        if self.generation != self.fonts.generation() {
+        if self.generation != self.fonts.generation() || self.laid_at != self.scale {
             self.generation = self.fonts.generation();
+            self.laid_at = self.scale;
             self.tree.fonts_came();
         }
+        let start_of_bar = self.start_of_bar();
         let mut solver = Solver {
             fonts: &mut self.fonts,
             pages: &mut self.pages,
+            pixels: self.scale,
             focus: self
                 .typing
                 .as_ref()
@@ -360,7 +373,7 @@ impl Gui {
                 LayerKind::Screen { insets: 2, .. } => [0.0; 2],
                 // Beside the bar's own buttons.
                 LayerKind::Screen { insets: 3, .. } => {
-                    let left = self.taken_of_bar.min(size[0]);
+                    let left = start_of_bar.min(size[0]);
                     size[0] -= left;
                     [left, -INSET]
                 }
@@ -408,7 +421,8 @@ impl Gui {
             node.place = place;
             solver.placed.push(index);
             let at = [origin[0] + edges[0], origin[1] + edges[1]];
-            solver.fill(index, at, solve::within(size, edges), place);
+            let space = solve::Space::closed(solve::within(size, edges));
+            solver.fill(index, at, space, place);
         }
         let placed = solver.placed;
         self.follow_caret();
@@ -548,9 +562,10 @@ impl Gui {
     }
 
     /// The interfaces to draw, in order: those in the world from the farthest, then
-    /// those over the picture by their `DisplayOrder`.
+    /// those over the picture by their `DisplayOrder`, the engine's own in `CoreGui` over
+    /// all of the game's.
     pub fn layers(&self) -> Vec<LayerLook> {
-        let mut found: Vec<(i64, f32, LayerLook)> = self
+        let mut found: Vec<((bool, i64), f32, LayerLook)> = self
             .tree
             .layers
             .iter()
@@ -560,8 +575,8 @@ impl Gui {
                     return None;
                 }
                 let order = match layer.kind {
-                    LayerKind::Screen { order, .. } => order.saturating_add(1 << 40),
-                    _ => i64::from(layer.on_top),
+                    LayerKind::Screen { order, .. } => (layer.core, order.saturating_add(1 << 40)),
+                    _ => (false, i64::from(layer.on_top)),
                 };
                 let look = LayerLook {
                     index,

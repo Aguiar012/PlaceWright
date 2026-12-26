@@ -4,6 +4,12 @@ The detail of the Players, Tools, and Teams and leaderboards rows of the [featur
 
 Each line is Built, Partial or Not built, as in the feature list. A game of its own has no platform behind it: no accounts, friends or groups. What a script asks of one gets the answer in the note, so that a game written for Roblox goes on; such a line is marked Platform.
 
+**Proposed:** the answer is what Roblox gives for a player who has no friends, no groups and nothing chosen: an empty page, an empty list, false or 0, in the documented shape. A call fails only where Roblox raises an error too, or where a script would count on something that did not happen. Those that fail are:
+
+- `GetNameFromUserIdAsync` and `GetUserIdFromNameAsync` for someone who is not here, and `GroupService:GetGroupInfoAsync`: Roblox raises an error for a user or a group that does not exist, and a made-up name would be shown as true.
+- `BanAsync`: a game told that it worked would leave the banned player free to come back.
+- [`AssetService:CreatePlaceAsync`, `SavePlaceAsync` and their kin](assets.md): what was to be kept would be lost. `TeleportService:PromptExperienceDetailsAsync`: there is no page to show.
+
 ## Players
 
 | Member | Status | Note |
@@ -19,8 +25,10 @@ Each line is Built, Partial or Not built, as in the feature list. A game of its 
 | `GetUserThumbnailAsync` | Platform | No picture, and not ready |
 | `MaxPlayers` | Built | What the server was started with (`--max-players`); one more is refused |
 | `PreferredPlayers` | Partial | Held; the coordinator fills a server up to `MaxPlayers` |
-| `GetFriendsAsync`, `GetProfileConfigurationFromUserIdAsync` | Platform | Fail, as when the platform is down |
-| `BanAsync`, `UnbanAsync`, `GetBanHistoryAsync` | Platform | Fail. A game can keep its own list in a data store and `Kick` |
+| `GetFriendsAsync` | Platform | `FriendPages` with nobody in them, for any user |
+| `GetProfileConfigurationFromUserIdAsync` | Platform | On the server: an empty dictionary, a player who chose no background and no frame |
+| `BanAsync` | Platform | Fails: nothing would keep the player out. A game can keep its own list in a data store and `Kick` |
+| `UnbanAsync`, `GetBanHistoryAsync` | Platform | On the server: does nothing, and `BanHistoryPages` with nothing in them, since nobody is banned |
 | `BubbleChat`, `ClassicChat` | Not built | Of the legacy [chat](chat.md) |
 
 ## Player

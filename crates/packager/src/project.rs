@@ -11,7 +11,7 @@ use std::fmt;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-pub use placewright_pack::{GameOptions, Saves};
+pub use placewright_pack::{GameOptions, Logins, Saves};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike};
 
 use crate::asset_refs::ids::{self, Sure};
@@ -126,6 +126,8 @@ pub struct Project {
     /// How the window of the single-player game and the client is: whether it has the
     /// core menu, and whether it starts filling the screen.
     pub options: GameOptions,
+    /// How players may log in.
+    pub logins: Logins,
     /// What players may choose of how they look, and what everyone wears.
     pub avatar: Avatar,
     /// What the file says that is not acted on: fields kept for a later version,
@@ -325,6 +327,15 @@ const OPTION_FIELDS: [(&str, bool); 4] = [
     ("chat", true),
     ("player-list", true),
 ];
+const LOGIN_FIELDS: [(&str, bool); 7] = [
+    ("guest", true),
+    ("steam", true),
+    ("google", true),
+    ("email", true),
+    ("google-client", true),
+    ("google-client-secret", true),
+    ("google-web-client", true),
+];
 const AVATAR_FIELDS: [(&str, bool); 10] = [
     ("choose", true),
     ("everyone", true),
@@ -337,12 +348,13 @@ const AVATAR_FIELDS: [(&str, bool); 10] = [
     ("pants", true),
     ("accessories", true),
 ];
-const TABLES: [(&str, bool); 6] = [
+const TABLES: [(&str, bool); 7] = [
     ("game", true),
     ("places", true),
     ("outputs", true),
     ("assets", true),
     ("options", true),
+    ("login", true),
     ("avatar", true),
 ];
 
@@ -630,6 +642,38 @@ fn parse_with(path: &Path, text: &str, needs_ids: bool) -> Result<Project, Proje
         }
     }
 
+    let mut logins = Logins::default();
+    if let Some(table) = checker.table(root, "login", false)? {
+        checker.note_fields(table, "login.", &LOGIN_FIELDS, &mut notes);
+        for (field, on) in [
+            ("guest", &mut logins.guest),
+            ("steam", &mut logins.steam),
+            ("google", &mut logins.google),
+            ("email", &mut logins.email),
+        ] {
+            *on = checker.boolean(table, "login", field)?.unwrap_or(*on);
+        }
+        for (field, given) in [
+            ("google-client", &mut logins.google_client),
+            ("google-client-secret", &mut logins.google_secret),
+            ("google-web-client", &mut logins.google_web_client),
+        ] {
+            let what = format!("the text Google Cloud shows, as {field} = \"...\"");
+            *given = checker.string(table, "login", field, &what)?;
+            if given.as_deref().is_some_and(|text| !is_one_word(text)) {
+                let why = format!("login.{field} must be one word: {what}");
+                return Err(checker.error(checker.value_line(table, field), &why));
+            }
+        }
+    }
+    if let Err((field, message)) = check_logins(&logins, &outputs) {
+        let line = match (field, checker.table(root, "login", false)?) {
+            (Some(field), Some(table)) => checker.value_line(table, field),
+            _ => checker.table_line(root, "login"),
+        };
+        return Err(checker.error(line, message));
+    }
+
     let mut avatar = Avatar::default();
     if let Some(table) = checker.table(root, "avatar", false)? {
         checker.note_fields(table, "avatar.", &AVATAR_FIELDS, &mut notes);
@@ -668,6 +712,7 @@ fn parse_with(path: &Path, text: &str, needs_ids: bool) -> Result<Project, Proje
         extra_ids,
         skipped_ids,
         options,
+        logins,
         avatar,
         notes,
         document,
@@ -699,6 +744,42 @@ pub fn check_outputs(outputs: &Outputs) -> Result<(), (Option<&'static str>, &'s
         ));
     }
     Ok(())
+}
+
+/// Why a game cannot have no way to log in.
+pub const NEEDS_A_LOGIN: &str = "players need a way to log in: set at least one of guest, \
+     steam, google and email to true in [login]";
+
+/// Whether players can log in by the ways chosen: why not, if they cannot, with the
+/// field to blame when there is one.
+pub fn check_logins(
+    logins: &Logins,
+    outputs: &Outputs,
+) -> Result<(), (Option<&'static str>, &'static str)> {
+    if logins.words().is_empty() {
+        return Err((None, NEEDS_A_LOGIN));
+    }
+    if logins.google && logins.google_client.is_none() {
+        return Err((
+            Some("google"),
+            "google = true needs the game's OAuth client id from Google Cloud: add \
+             google-client = \"<id>.apps.googleusercontent.com\" to [login]",
+        ));
+    }
+    if outputs.browser && logins.on_a_page().words().is_empty() {
+        return Err((
+            Some("google"),
+            "players in a browser would have no way to log in: Google knows a page by an \
+             OAuth client id of its own. Add google-web-client to [login], or another way \
+             to log in",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether a text is one word of printable characters, as an id or a secret is.
+pub fn is_one_word(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c.is_ascii_graphic())
 }
 
 /// Whether a coordinator address is one players can join at: `https://`, or
@@ -842,6 +923,7 @@ impl Project {
             extra_ids: Vec::new(),
             skipped_ids: Vec::new(),
             options: GameOptions::default(),
+            logins: Logins::default(),
             avatar: Avatar::default(),
             notes: Vec::new(),
             document: DocumentMut::new(),
@@ -1015,6 +1097,23 @@ impl Project {
                 ] {
                     put(table, field, on == default, on.into());
                 }
+            }
+        }
+        let (l, d) = (&self.logins, Logins::default());
+        if root.contains_key("login") || *l != d {
+            let table = root.entry("login").or_insert_with(toml_edit::table);
+            if let Some(table) = table.as_table_like_mut() {
+                for (field, on, default) in [
+                    ("guest", l.guest, d.guest),
+                    ("steam", l.steam, d.steam),
+                    ("google", l.google, d.google),
+                    ("email", l.email, d.email),
+                ] {
+                    put(table, field, on == default, on.into());
+                }
+                put_text(table, "google-client", l.google_client.as_deref());
+                put_text(table, "google-client-secret", l.google_secret.as_deref());
+                put_text(table, "google-web-client", l.google_web_client.as_deref());
             }
         }
         let (a, d) = (&self.avatar, Avatar::default());

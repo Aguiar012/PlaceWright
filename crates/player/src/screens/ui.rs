@@ -4,7 +4,8 @@
 
 use egui::{Event, Pos2, Rect, Vec2};
 use placewright_render::{Image, Overlay, OverlayMesh, OverlayVertex, Renderer};
-use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
+use winit::event::{ElementState, KeyEvent, MouseButton, TouchPhase, WindowEvent};
+use winit::keyboard::{Key, NamedKey};
 
 /// The layout and the pointer's events since the last frame.
 pub struct Ui {
@@ -16,6 +17,15 @@ pub struct Ui {
     pointer: Option<Pos2>,
     /// The finger that is the pointer, while one is down.
     finger: Option<u64>,
+    /// The keys held that change what another does.
+    modifiers: egui::Modifiers,
+    /// What a screen copied, for the clipboard.
+    copied: Option<String>,
+    /// Whether a finger was the last pointer.
+    touched: bool,
+    /// The caller's time at the last frame, and the layout's own.
+    given: f64,
+    time: f64,
 }
 
 impl Ui {
@@ -28,6 +38,11 @@ impl Ui {
             scale: scale.max(0.5),
             pointer: None,
             finger: None,
+            modifiers: egui::Modifiers::NONE,
+            copied: None,
+            touched: false,
+            given: 0.0,
+            time: 0.0,
         }
     }
 
@@ -48,6 +63,22 @@ impl Ui {
         self.events.push(Event::PointerMoved(at));
     }
 
+    /// The pointer moves this far, in points, from where it is, or from the corner.
+    pub fn pointer_moved_by(&mut self, by: [f32; 2]) {
+        let at = self.pointer.unwrap_or_default() / self.scale;
+        self.pointer_moved_to_point([at.x + by[0], at.y + by[1]]);
+    }
+
+    /// Whether a box of the screen last drawn is typed in.
+    pub fn is_typed_in(&self) -> bool {
+        self.context.egui_wants_keyboard_input()
+    }
+
+    /// Whether the player last pointed with a finger.
+    pub fn is_touched(&self) -> bool {
+        self.touched
+    }
+
     /// The pointer's first button went down or came up where the pointer is.
     pub fn pointer_button(&mut self, pressed: bool) {
         if let Some(pixels) = self.pointer {
@@ -57,6 +88,61 @@ impl Ui {
                 pressed,
                 modifiers: Default::default(),
             });
+        }
+    }
+
+    /// These characters are typed.
+    pub fn text(&mut self, text: &str) {
+        self.events.push(Event::Text(text.to_owned()));
+    }
+
+    /// These characters are put in from the clipboard.
+    pub fn paste(&mut self, text: String) {
+        self.events.push(Event::Paste(text));
+    }
+
+    /// A key that writes nothing of its own went down.
+    pub fn key(&mut self, key: egui::Key) {
+        self.events.push(Event::ModifiersChanged(self.modifiers));
+        self.events.push(Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: self.modifiers,
+        });
+    }
+
+    /// What a screen asked to have copied since it was last asked.
+    pub fn take_copied(&mut self) -> Option<String> {
+        self.copied.take()
+    }
+
+    /// Takes in a key for a screen that is typed in. `clipboard` gives what is to be put in.
+    pub fn key_event(&mut self, event: &KeyEvent, clipboard: impl FnOnce() -> Option<String>) {
+        if event.state != ElementState::Pressed {
+            return;
+        }
+        let commands = self.modifiers.command && !self.modifiers.alt;
+        match &event.logical_key {
+            Key::Named(named) => {
+                if let Some(key) = named_key(*named) {
+                    return self.key(key);
+                }
+            }
+            Key::Character(letter) if commands => match letter.to_lowercase().as_str() {
+                "a" => return self.key(egui::Key::A),
+                "z" => return self.key(egui::Key::Z),
+                "c" => return self.events.push(Event::Copy),
+                "x" => return self.events.push(Event::Cut),
+                "v" => return clipboard().into_iter().for_each(|text| self.paste(text)),
+                _ => return,
+            },
+            _ => {}
+        }
+        let typed = event.text.as_ref().filter(|_| !commands);
+        if let Some(text) = typed.filter(|text| !text.chars().any(char::is_control)) {
+            self.text(text);
         }
     }
 
@@ -79,11 +165,27 @@ impl Ui {
     pub fn window_event(&mut self, event: &WindowEvent) {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
+                self.touched = false;
                 self.pointer_moved([position.x as f32, position.y as f32]);
             }
             WindowEvent::CursorLeft { .. } => self.pointer_gone(),
+            WindowEvent::ModifiersChanged(now) => {
+                let now = now.state();
+                let command = match cfg!(target_os = "macos") {
+                    true => now.super_key(),
+                    false => now.control_key(),
+                };
+                self.modifiers = egui::Modifiers {
+                    alt: now.alt_key(),
+                    ctrl: now.control_key(),
+                    shift: now.shift_key(),
+                    mac_cmd: cfg!(target_os = "macos") && command,
+                    command,
+                };
+            }
             WindowEvent::Touch(touch) if self.finger.is_none_or(|id| id == touch.id) => {
                 // The first finger down is the pointer, its button down with it.
+                self.touched = true;
                 match touch.phase {
                     TouchPhase::Started | TouchPhase::Moved => {
                         self.pointer_moved([touch.location.x as f32, touch.location.y as f32]);
@@ -121,12 +223,15 @@ impl Ui {
         mut screen: impl FnMut(&mut egui::Ui) -> T,
     ) -> T {
         let scale = self.scale;
+        // Each screen has a clock of its own, and the layout's never goes back.
+        self.time += (time - self.given).max(0.0);
+        self.given = time;
         let mut input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(
                 Pos2::ZERO,
                 Vec2::new(size[0] as f32 / scale, size[1] as f32 / scale),
             )),
-            time: Some(time),
+            time: Some(self.time),
             events: std::mem::take(&mut self.events),
             focused: true,
             ..Default::default()
@@ -138,6 +243,11 @@ impl Ui {
             .native_pixels_per_point = Some(scale);
         let mut out = None;
         let mut full = self.context.run_ui(input, |ui| out = Some(screen(ui)));
+        for command in std::mem::take(&mut full.platform_output.commands) {
+            if let egui::OutputCommand::CopyText(text) = command {
+                self.copied = Some(text);
+            }
+        }
         let mut textures = std::mem::take(&mut full.textures_delta);
         for (id, deltas) in &textures.set {
             for delta in deltas {
@@ -162,6 +272,24 @@ impl Ui {
         renderer.set_overlay(overlay(primitives, ppp));
         out.expect("egui runs the screen at least once")
     }
+}
+
+/// A key as a screen knows it: those that move in a line of text, change it and leave it.
+fn named_key(key: NamedKey) -> Option<egui::Key> {
+    Some(match key {
+        NamedKey::Tab => egui::Key::Tab,
+        NamedKey::Enter => egui::Key::Enter,
+        NamedKey::Escape => egui::Key::Escape,
+        NamedKey::Backspace => egui::Key::Backspace,
+        NamedKey::Delete => egui::Key::Delete,
+        NamedKey::ArrowLeft => egui::Key::ArrowLeft,
+        NamedKey::ArrowRight => egui::Key::ArrowRight,
+        NamedKey::ArrowUp => egui::Key::ArrowUp,
+        NamedKey::ArrowDown => egui::Key::ArrowDown,
+        NamedKey::Home => egui::Key::Home,
+        NamedKey::End => egui::Key::End,
+        _ => return None,
+    })
 }
 
 /// The overlay image an `egui` texture is drawn from.

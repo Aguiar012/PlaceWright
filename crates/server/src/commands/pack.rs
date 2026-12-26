@@ -7,7 +7,9 @@ use std::rc::Rc;
 use placewright_core::{ClassDb, DataModel};
 use placewright_native::files;
 use placewright_pack::ids;
-use placewright_pack::{Fetch, FetchError, Index, Loader, Location, Reply, Side, Span, INDEX_PATH};
+use placewright_pack::{
+    Fetch, FetchError, Index, Loader, Location, Logins, Reply, Side, Span, INDEX_PATH,
+};
 use placewright_replication::snapshot;
 use placewright_roles::{GameId, PlaceId, BUILD_ID};
 
@@ -80,6 +82,8 @@ pub struct Places {
     pub all: Vec<(PlaceId, Option<usize>)>,
     /// Whether the game has the engine's list of players.
     pub player_list: bool,
+    /// The ways its players may log in.
+    pub logins: Logins,
 }
 
 /// The places of what is at `path`: those a server pack's index names, or for a place
@@ -104,6 +108,7 @@ pub fn places(
             start,
             all: vec![(start, None)],
             player_list: true,
+            logins: Logins::default(),
         });
     };
     if let Some(other) = game.filter(|game| game.0 != index.game_id) {
@@ -125,6 +130,7 @@ pub fn places(
         start: place.unwrap_or(PlaceId(start.id)),
         all,
         player_list: index.options.player_list,
+        logins: index.logins.clone(),
     })
 }
 

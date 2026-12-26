@@ -613,6 +613,40 @@ fn the_games_options_go_in_the_packs_and_its_window_not_in_the_servers() {
     assert!(!server.chat && !server.player_list && server.fullscreen);
 }
 
+#[test]
+fn how_players_log_in_goes_in_every_pack_and_googles_secret_to_the_server_alone() {
+    let dir = folder("logins");
+    let mut project = project(
+        &dir,
+        "standalone = true\nclient = true\nserver = true\nbrowser = true\n\
+         coordinator = \"https://play.example.com:50000\"",
+        "4288914085",
+    );
+    let config = |project: &placewright_packager::Project, built: &placewright_packager::Built| {
+        outputs::server_config(project, &built.server, true)
+    };
+    let built = bake(&project);
+    let plain = config(&project, &built);
+    assert!(!plain.contains("google") && !plain.contains("page-origin"));
+    project.logins.steam = true;
+    project.logins.google = true;
+    project.logins.google_client = Some("desktop.example".to_owned());
+    project.logins.google_secret = Some("sec\"ret".to_owned());
+    let built = bake(&project);
+    assert_eq!(built.game.index.logins, project.logins);
+    for alone in [&built.client, &built.server] {
+        assert!(alone.index.logins.steam && alone.index.logins.google);
+        assert_eq!(alone.index.logins.google_secret, None);
+    }
+    let text = config(&project, &built);
+    let read: toml_edit::DocumentMut = text.parse().unwrap();
+    assert_eq!(read["google-client-secret"].as_str(), Some("sec\"ret"));
+    assert_eq!(
+        read["page-origin"].as_str(),
+        Some("https://play.example.com:50000")
+    );
+}
+
 /// A server for many machines: a folder for the coordinator's machine and one for
 /// each host machine, each with a config for its command and words on how to start
 /// it; the host's holds the game key's public half alone, and no agents' secret.

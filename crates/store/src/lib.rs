@@ -1,5 +1,5 @@
 //! The data store in a SQLite file, through `sqlx`; the identity role's user records
-//! in another; and a native client's guest key in a file.
+//! in another; and a native client's guest key and its login, each in a file.
 //!
 //! This crate is native only: it uses files and threads, and the browser client
 //! links none of it. It touches the disk only at the database files and the key file
@@ -23,10 +23,12 @@ mod data;
 #[cfg(windows)]
 mod dpapi;
 mod key;
+mod login;
 mod sqlite;
 mod users;
 
 pub use key::{guest_key, GuestKeyFile, KEY_FILE_NAME};
+pub use login::LoginFile;
 pub use users::{SqliteUserRecords, USERS_FILE_NAME};
 
 use data::{Records, SCHEMA};

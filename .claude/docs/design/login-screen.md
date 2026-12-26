@@ -1,0 +1,73 @@
+# Logging in
+
+Part of the [headless core design](../core-design.md): the ways a player may log in to a game, the screen they do it on, the trip to Steam's or Google's page, the login kept between runs, and logging off. The identity role behind it, which decides who the player is, is in [identity](identity.md).
+
+## The ways
+
+A game's developer chooses one or more in [`[login]`](../packager.md#the-project-file), or on the [wizard's](../wizard.md) Game step. Guest Key alone is what a game has when nothing is said.
+
+| Way | The player | Is known by |
+|---|---|---|
+| Guest Key | Gives nothing | The [key](identity.md) kept on their machine |
+| Steam Login | Logs in on Steam's own page, in their browser | Their SteamID64 |
+| Google Login | Logs in on Google's own page, in their browser | The `sub` of Google's ID token |
+| Email/Password | Registers an email, a user name and a password with the game, then logs in with them | The email, in lower case |
+
+- Each way is a user of its own: one person who logs in by two of them is two players.
+- `Name` and `DisplayName` are Steam's name for them, Google's, or the user name they registered; they are not unique. A provider's name is asked for at each login and kept up with, cut at 50 characters. Without one the player is `Player<id>`. A guest is `Guest<id>`.
+- No email is ever sent, so nobody checks that an address is the player's, and a forgotten password cannot be reset.
+
+The pack's index carries the ways to the game in its [`login` line](../packs.md#the-index). A place file, or a run with no pack, has guests alone.
+
+## The screen
+
+A game with any way but Guest Key shows it once the loading screen has read the game's files; after it the loading screen comes back while the game is joined. With Guest Key alone there is no screen. It offers what the game has and nothing else, from the top: the email and the password, with **Login** and **Register**; Steam's button; Google's; and **Play as guest**. **Register** shows a box for the user name too, and **Back**. What went wrong is said above the boxes.
+
+It is the same in the single-player game, whose [roles](roles.md#the-players-wiring) hold the same identity role in the player's own process, with its records in the save folder. Every check is made there, so a player who changes the files of their own copy can be whoever they like in it.
+
+The native player draws it with `egui`, as the [loading screen](loading-screen.md#drawing) (`screens/login.rs`); Tab, Shift+Tab, Enter, copy, cut and paste work. `session/login.rs` is what it does and `window/login.rs` when. An input method (IME) does not compose in its boxes. In a hidden run it opens no browser, and recorded input lines that start `login ` are for it.
+
+**The providers' buttons** are the images Steam and Google give out for this, as they are, in `assets/signin`; [where each is from and its terms](../../../assets/signin/SOURCES.md). They are compiled into the player, and `scripts/build-web.sh` puts them beside the page. The rest is drawn in the engine's own style.
+
+## The trip to a provider
+
+`placewright_login::pages::Trip` makes the address of the provider's page and reads what comes back. Each trip carries a challenge of the identity role's, 32 random bytes that are good for one login within 10 minutes; an answer that does not carry it is not taken.
+
+**In the native player** the page opens in the player's own browser (`machine/pages.rs`), and comes back to a port the player listens on at `127.0.0.1` for this trip alone, which answers with words that say to go back to the game. The player waits 5 minutes, and can cancel.
+
+- **Steam** is OpenID 2.0. The fields that come back go to the identity role, which asks Steam to confirm them.
+- **Google** is OpenID Connect: an authorization code with a proof key (PKCE, S256), which the identity role gives to Google for the ID token.
+
+**In a browser** the page itself goes to the provider's and comes back, the trip waiting in the tab's `sessionStorage`. Google is asked for the ID token itself (`response_type=id_token`), since a page can keep no secret, under a client id of its own; without `google-web-client` the page has no Google button. A page shown inside another site's frame offers a link to itself in a tab of its own instead, since neither provider shows its page in a frame.
+
+## The kept login
+
+A login is kept so that the player logs in once. The next start uses it and shows no screen. For an account it is the session's token; for a guest only that Guest was chosen, since the guest key is kept already.
+
+| Where | As |
+|---|---|
+| Native, the game played here | `login.key` in the save folder, protected as [`guest.key`](identity.md) is: wrapped with DPAPI for the Windows user, or mode 600 elsewhere |
+| Native, a coordinator elsewhere | `login-<address or fingerprint>.key` there, one for each coordinator, so that none is sent another's token |
+| A browser | `localStorage`, an item for each coordinator |
+
+A kept login that cannot be read is no error: the player logs in again. One the coordinator says has ended is forgotten, and the screen shows. A guest's is taken only while the game still has Guest Key.
+
+## Logging off
+
+A game with a login screen has **Logoff** in the [core menu](core-menu.md). It forgets the kept login, ends the session with the identity role, leaves the game server and shows the login screen. It leaves the guest key, so a guest who logs off and chooses guest again is the same guest. A game that hides the core menu has no way to log off.
+
+## What a developer sets up
+
+**Steam:** nothing. No app id and no key is needed. A server whose browser page is opened at another address than the coordinator's needs that address as [`page-origin`](server-executable.md#the-run-command).
+
+**Google**, in the Google Cloud console:
+
+1. Make a project, and fill in Google Auth Platform's branding and audience. The scopes used are `openid` and `profile`. While the app is in testing only the test users listed can log in; publish it for everyone.
+2. Make a client of the type **Desktop app**. Its id is `google-client`, and its secret `google-client-secret`. Google asks a desktop app for its secret and does not count on it staying one. The hosted game keeps it in `server.toml` alone. The single-player game has to have it in its own files. Keep a project file that holds it out of a public repository.
+3. For the browser client, make a second client of the type **Web application**, with the address of the game's page, without its query, as an authorised redirect URI, as `https://play.example.com:50000/`. Its id is `google-web-client`. It needs no secret.
+
+## Tests
+
+`crates/identity/tests/accounts.rs` logs in by each way through the identity role with stand-ins for Steam and Google; `crates/server/tests/login.rs` registers, joins and logs off over HTTPS with a server process; and the player's `tests/all/login.rs` plays a packaged game hidden through registering, a kept login, Logoff, a wrong password and a guest. `crates/server/tests/browser/login.mjs`, which `scripts/browser-check.sh` runs, does the same in headless Chrome, with a trip to each provider that comes back unfinished. No test reaches Steam or Google or opens a browser, so neither has been tried against the real pages.
+
+**Proposed:** the kept login's files, one for each coordinator; the 5 and 10 minutes; the browser's implicit flow for Google and its own client id; no Google button without one; the button's words "Play as guest"; the 50 characters of a name; `Player<id>`.

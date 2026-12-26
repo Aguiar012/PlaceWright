@@ -1,6 +1,6 @@
 [package]
 name = "placewright-identity"
-description = "The identity role for guests: challenges, the check of a guest's proof, and the user records it keeps."
+description = "The identity role: guests' challenges and proofs, accounts by email, Steam and Google, their sessions, and the user records it keeps."
 version.workspace = true
 license.workspace = true
 edition.workspace = true
@@ -10,7 +10,17 @@ publish.workspace = true
 [dependencies]
 placewright-roles.workspace = true
 placewright-login.workspace = true
+placewright-pack.workspace = true
 getrandom.workspace = true
+argon2.workspace = true
+sha2.workspace = true
+base64.workspace = true
+# Checks the signature of Google's ID tokens.
+ring.workspace = true
+# Asks Steam and Google.
+ureq.workspace = true
+rustls.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 placewright-testkit.workspace = true

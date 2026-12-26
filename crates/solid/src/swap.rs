@@ -1,9 +1,10 @@
 //! Giving a part the mesh of another, and a mesh a part.
 
-use placewright_core::made::{mesh_of, Made as Store};
+use placewright_core::made::{mesh_of, off_centre, split, Made as Store, SCHEME};
 use placewright_core::{union, DataModel, InstanceId, Value};
 use placewright_mesh::Mesh;
 
+use crate::make::MIDDLE;
 use crate::{Options, Outcome};
 
 /// What a file says a mesh weighs, which goes where the mesh does.
@@ -88,17 +89,31 @@ pub fn read_mesh(model: &DataModel, content: &str) -> Outcome<Mesh> {
     mesh.map(Some).map_err(wrong)
 }
 
-/// `AssetService:CreateMeshPartAsync`: a part of a mesh, as large as the mesh is.
+/// The least a part made of a mesh is along an axis, in studs, as Studio makes one of a
+/// flat mesh.
+const THINNEST: f32 = 0.001;
+
+/// `AssetService:CreateMeshPartAsync`: a part of a mesh, as large as the mesh is. The
+/// origin of a mesh the running game made is the part's own middle, wherever the mesh
+/// lies about it. One of a file lies about the middle of its part.
 pub fn mesh_part(model: &mut DataModel, content: &str, options: &Options) -> Outcome<InstanceId> {
     let Some(mesh) = read_mesh(model, content)? else {
         return Ok(None);
     };
     let (low, high) = mesh.bounds();
-    let size = [0, 1, 2].map(|axis| high[axis] - low[axis]);
+    let size = [0, 1, 2].map(|axis| (high[axis] - low[axis]).max(THINNEST));
+    let content = if content.starts_with(SCHEME) && split(content).0 == content {
+        let middle = [0, 1, 2].map(|axis| (low[axis] + high[axis]) / 2.0);
+        let share = [0, 1, 2].map(|axis| middle[axis] / size[axis]);
+        let is_off = share.iter().any(|n| n.abs() > MIDDLE);
+        off_centre(content, if is_off { share } else { [0.0; 3] })
+    } else {
+        content.into()
+    };
     let failed = |why: placewright_core::Error| why.to_string();
     let part = model.create("MeshPart").map_err(failed)?;
     let mut set = |name: &str, value: Value| model.set_unchecked(part, name, value).map_err(failed);
-    set("MeshContent", Value::Content(Some(content.into())))?;
+    set("MeshContent", Value::Content(Some(content)))?;
     set("InitialSize", Value::Vector3(size))?;
     set("Size", Value::Vector3(size))?;
     options.give(&mut set)?;

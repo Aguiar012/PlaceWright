@@ -41,7 +41,7 @@ pub(crate) fn globals(
     let flag = |on: bool| if on { 1.0 } else { 0.0 };
     let mut out = Vec::with_capacity(GLOBALS_FLOATS);
     out.extend(
-        math::view_projection(&frame.camera, aspect)
+        math::view_projection_from_eye(&frame.camera, aspect)
             .iter()
             .flatten(),
     );

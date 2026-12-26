@@ -35,7 +35,7 @@ placewright-server run <place.rbxl> \
 - `--server-bind` is the address each game server's UDP socket is bound to, `127.0.0.1` by default; `0.0.0.0` takes every interface.
 - `--server-ports` is the range of UDP ports game servers listen on, one port each; a single port is written `N`. Without it each server takes a port the system chooses, a different one each time, which is fine on one machine or a trusted network and is the default for development; behind a firewall or a router's port forwarding, give a range.
 - `--server-host` is the host put in each game server's `quic://` address, which the coordinator hands to clients with their ticket. It must be the name or address players reach the machine by. Without it the address carries the bound address, which a client elsewhere cannot use.
-- `--save` holds the game's SQLite file, the user records and the game key. Keep it between runs: the same folder keeps every guest the same user and the game key the same.
+- `--save` holds the game's SQLite file, the user records and the game key. Keep it between runs: the same folder keeps every player the same user, with their passwords' hashes and their logins, and the game key the same.
 
 The log, on standard error, has a line for each game server started and stopped, each ticket given (`user <id> given a ticket to game server <id>`) and each user who leaves. Ctrl+C or a line `stop` on standard input stops it cleanly.
 
@@ -77,6 +77,16 @@ placewright-server agent <server pack> \
 - `server.toml` serves all three commands: each takes the fields that are its flags. An agent's fields are `coordinator`, `agent-secret` and `max-servers`, besides the game servers' `server-bind`, `server-ports`, `server-host`, `data-url`, `redis-url` and `save`.
 
 The coordinator's machine lets in TCP to the coordinator's port; each host machine lets in UDP to its `--server-ports` range, and needs only to reach out to the coordinator.
+
+## Players who log in
+
+A game with [more ways to log in](design/login-screen.md) than Guest Key needs little more of its host. What the developer sets up with Google is [there](design/login-screen.md#what-a-developer-sets-up).
+
+- **Reaching out.** With Steam or Google Login the coordinator's machine must reach `steamcommunity.com`, or `oauth2.googleapis.com` and `www.googleapis.com`, over HTTPS. Agents need not.
+- **Google's secret** is `google-client-secret` in `server.toml`, or `PLACEWRIGHT_GOOGLE_CLIENT_SECRET`. Keep it as you keep `game-key.pem`.
+- **The page's address.** With Steam Login and browser players, `page-origin` names where players open the page, when that is not the coordinator's own address.
+- **Behind a proxy** (`--plain-http`), have it set `X-Forwarded-For`: attempts at a password are counted by the player's address, and without it every player has the proxy's.
+- **`users.sqlite`** in the save folder, or the `--users-url` database, holds players' emails. Look after it, and its backups, as personal data. Passwords and logins are there only as hashes.
 
 ## Getting the game key to players
 

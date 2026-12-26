@@ -82,7 +82,13 @@ fn vertex(in: ModelIn, instance: ModelInstance, @builtin(vertex_index) corner: u
     let tipped = placed.normal / stretch;
     let along = placed.tangent * stretch;
     var out: ModelOut;
-    out.clip = globals.view_projection * vec4<f32>(world, 1.0);
+    out.clip = clip_from_eye(model_world(
+        placed.position,
+        instance.axis_x,
+        instance.axis_y,
+        instance.axis_z,
+        vec4<f32>(instance.position.xyz - globals.eye.xyz, 0.0),
+    ));
     out.world = world;
     out.uv = in.uv;
     out.normal = normalize(instance.axis_x.xyz * tipped.x

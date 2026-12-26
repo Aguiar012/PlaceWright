@@ -5,6 +5,9 @@
 
 local kit = {}
 
+-- Where the core interface is shown: over all the game shows on the screen.
+kit.place = game:GetService("CoreGui")
+
 -- The colours of the core interface, as `placewright_gui::build::palette` has them.
 kit.DARK = Color3.fromRGB(18, 18, 21)
 kit.PANEL = Color3.fromRGB(31, 32, 37)

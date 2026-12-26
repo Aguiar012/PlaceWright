@@ -30,6 +30,7 @@ placewright-view.workspace = true
 placewright-http.workspace = true
 placewright-login.workspace = true
 placewright-identity.workspace = true
+getrandom.workspace = true
 rustls.workspace = true
 placewright-quic.workspace = true
 placewright-pack.workspace = true

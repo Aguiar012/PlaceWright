@@ -18,7 +18,8 @@
 //!   until it expires; [`Messaging`] carries messages by topic between them.
 //! - [`Web`] makes a game server's requests to web services, and [`TextFilter`] says how
 //!   a text a player wrote may be shown.
-//! - [`Identity`] turns a login into a stable user id, keeping its [`UserRecords`].
+//! - [`Identity`] turns a login into a stable user id, keeping its [`UserRecords`]. A
+//!   [`SignIn`] at the login screen is answered with a [`SessionToken`].
 //! - [`admit`] takes a client's own [`ClientJoin`]: its build, then its login, then
 //!   the coordinator's join.
 //! - [`BUILD_ID`] is this build's id, which a client, its coordinator and its game
@@ -42,6 +43,7 @@ pub mod hex;
 mod identity;
 mod ids;
 mod outside;
+mod sign_in;
 mod stores;
 
 pub use build::BUILD_ID;
@@ -50,7 +52,7 @@ pub use coordinator::launcher::{
     Exit, InProcessLauncher, LaunchError, Launcher, ReportSink, RunningServer, ServerReport,
     ServerSpec, ServerState, ServerStatus, Unreachable,
 };
-pub use coordinator::link::{CoordinatorLink, InProcessLink, Joined};
+pub use coordinator::link::{has_left, CoordinatorLink, InProcessLink, Joined};
 pub use coordinator::teleport::{
     uuid, Arrival, Destination, Refused, Reservation, ServerAsk, ServerReply, Teleport,
     TeleportError, Teleported, MOST_TELEPORTED,
@@ -62,12 +64,16 @@ pub use coordinator::{
 };
 pub use identity::{
     Challenge, Credential, GuestProof, GuestPublicKey, Identity, LocalIdentity, Login, LoginError,
-    LoginRefusal, MemoryUserRecords, UserRecord, UserRecords, CHALLENGE_LEN,
+    LoginRefusal, MemoryUserRecords, SessionHash, UserAsk, UserRecord, UserRecords, UserReply,
+    CHALLENGE_LEN,
 };
 pub use ids::{GameId, PlaceId, ServerAddress, ServerId, UserId};
 pub use outside::filter::{FilterRequest, TextContext, TextFilter, WordFilter};
 pub use outside::web::{
     may_reach, Web, WebAnswer, WebError, WebHeader, WebMethod, WebRequest, WebSecret,
+};
+pub use sign_in::{
+    EnterAs, LoginAsk, LoginReply, Secret, SessionToken, SignIn, SignedIn, TOKEN_LEN,
 };
 pub use stores::data::{
     kept_until, Change, DataError, DataKey, DataReply, DataRequest, DataResult, DataStore, Entry,

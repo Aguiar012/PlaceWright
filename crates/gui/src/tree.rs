@@ -11,6 +11,7 @@ use placewright_text::TextLayout;
 
 use crate::ease::Moves;
 use crate::sheets::Dress;
+use crate::solve::{Measured, Offer};
 use crate::style::{kind_of, Kind, Layout, Object, Parts};
 use crate::wardrobe::Wardrobe;
 
@@ -109,6 +110,8 @@ pub(crate) enum LayerKind {
 #[derive(Clone, Debug)]
 pub(crate) struct Layer {
     pub kind: LayerKind,
+    /// Whether it is the engine's own, in `CoreGui`.
+    pub core: bool,
     pub enabled: bool,
     pub global: bool,
     pub adornee: Option<InstanceId>,
@@ -160,6 +163,7 @@ impl Layer {
         };
         let in_world = !matches!(kind, LayerKind::Screen { .. });
         Layer {
+            core: false,
             enabled: read.flag("Enabled", true),
             global: read.item("ZIndexBehavior", 0) == 0,
             adornee: read.instance("Adornee"),
@@ -236,7 +240,9 @@ pub(crate) struct Node {
     /// Whether it must be placed again, and whether something in it must.
     pub stale: bool,
     pub below: bool,
-    pub measured: Option<([f32; 2], f32, [f32; 2])>,
+    /// How large it is in what it was offered, at a scale, and the last answer given.
+    pub measured: Vec<(Offer, f32, Measured)>,
+    pub settled: Measured,
     /// Where it was last put: its box in its parent's space, turned and clipped as its
     /// parent said.
     pub inputs: Option<crate::solve::Inputs>,
@@ -275,6 +281,8 @@ pub(crate) struct Tree {
     pub layers: Vec<usize>,
     /// What layers may be in: the player's `PlayerGui`, the `Workspace` and `CoreGui`.
     pub places: Vec<InstanceId>,
+    /// The last of those, whose layers are over every other of the screen.
+    pub core: Option<InstanceId>,
     /// The last version given to a layer. No two are ever given the same.
     versions: u64,
     /// What may have another `GuiState` than scripts were told.
@@ -517,12 +525,12 @@ impl Tree {
         self.repaint(index);
         let node = self.get_mut(index);
         node.stale = true;
-        node.measured = None;
+        node.measured.clear();
         let mut at = node.parent;
         while let Some(up) = at {
             let node = self.get_mut(up);
             node.below = true;
-            node.measured = None;
+            node.measured.clear();
             at = node.parent;
         }
     }
@@ -566,7 +574,8 @@ impl Tree {
             dressed: false,
             stale: true,
             below: true,
-            measured: None,
+            measured: Vec::new(),
+            settled: Measured::default(),
             inputs: None,
             place: Placed::default(),
             canvas: Canvas::default(),
@@ -626,18 +635,23 @@ impl Tree {
     }
 
     fn is_placed(&self, model: &DataModel, id: InstanceId) -> bool {
+        self.place_of(model, id).is_some()
+    }
+
+    /// Which of the places of layers a layer is in, if it shows there.
+    fn place_of(&self, model: &DataModel, id: InstanceId) -> Option<InstanceId> {
         let mut at = model.parent(id).ok().flatten();
         while let Some(up) = at {
             if self.places.contains(&up) {
-                return true;
+                return Some(up);
             }
             // One in another shows nothing, nor does one in what a viewport shows.
             if model.is_a(up, "LayerCollector") == Ok(true) {
-                return false;
+                return None;
             }
             at = model.parent(up).ok().flatten();
         }
-        false
+        None
     }
 
     /// Takes in every layer at or under an instance that is where layers show.
@@ -646,8 +660,10 @@ impl Tree {
         let mut stack = vec![id];
         while let Some(id) = stack.pop() {
             if collects(id) {
-                if !self.by_id.contains_key(&id) && self.is_placed(model, id) {
+                let place = self.place_of(model, id);
+                if !self.by_id.contains_key(&id) && place.is_some() {
                     let layer = self.add(model, id, None);
+                    self.layer_mut(layer).core = place == self.core;
                     self.layers.push(layer);
                 }
                 continue;
@@ -775,6 +791,7 @@ impl Tree {
             What::Layer(layer) => {
                 let new = Layer::read(read);
                 **layer = Layer {
+                    core: layer.core,
                     size: layer.size,
                     place: layer.place,
                     distance: layer.distance,

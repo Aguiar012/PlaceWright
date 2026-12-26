@@ -17,6 +17,7 @@ use crate::runtime::signal::fire;
 use crate::runtime::Shared;
 
 const SERVICE: &str = "GuiService";
+const BAR_INSET: &str = "TopbarInset";
 
 pub(super) const METHODS: Methods = (
     SERVICE,
@@ -544,7 +545,7 @@ pub(super) fn worked_out(
             };
             Value::enum_item("DisplaySize", size)
         }
-        "TopbarInset" => {
+        BAR_INSET => {
             let [wide, _] = screen(model);
             Value::Rect(Rect {
                 min: [taken_of_bar(shared).min(wide), 0.0],
@@ -556,13 +557,24 @@ pub(super) fn worked_out(
     (model.is_a(id, SERVICE) == Ok(true)).then_some(value)
 }
 
-/// How much of the top bar, from its left, the host's own buttons take.
+/// Keeps `TopbarInset` as the bar's buttons are, so that a change of it is told.
+pub(super) fn begin_frame(shared: &Shared) {
+    let mut model = shared.model.borrow_mut();
+    let Some(service) = model.service(SERVICE) else {
+        return;
+    };
+    if let Some(inset) = worked_out(shared, &model, service, BAR_INSET) {
+        set_if_changed(&mut model, service, BAR_INSET, inset);
+    }
+}
+
+/// How much of the top bar, from its left, its own buttons take.
 fn taken_of_bar(shared: &Shared) -> f32 {
     shared
         .gui
         .gui
         .try_borrow()
-        .map_or(0.0, |gui| gui.taken_of_bar)
+        .map_or(0.0, |gui| gui.start_of_bar())
 }
 
 /// The host's own menu came over the game, or went.

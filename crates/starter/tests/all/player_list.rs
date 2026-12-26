@@ -22,7 +22,7 @@ local function stat(player, name, value, class)
     return made
 end
 local function lines()
-    local gui = Players.LocalPlayer.PlayerGui.DefaultPlayerList
+    local gui = game.CoreGui.DefaultPlayerList
     local function texts(line)
         local all = {}
         for _, label in line:GetChildren() do
@@ -60,7 +60,7 @@ fn lines(world: &World) -> Vec<String> {
 
 fn shows(world: &World) -> bool {
     world.frames(2);
-    let on = world.eval("print(game.Players.LocalPlayer.PlayerGui.DefaultPlayerList.Enabled)");
+    let on = world.eval("print(game.CoreGui.DefaultPlayerList.Enabled)");
     on == ["true"]
 }
 
@@ -209,7 +209,7 @@ fn teams_head_their_players_with_their_colour() {
     ];
     assert_eq!(lines(&world), grouped);
     let color = r#"
-        for _, row in Players.LocalPlayer.PlayerGui.DefaultPlayerList.Back.List:GetChildren() do
+        for _, row in game.CoreGui.DefaultPlayerList.Back.List:GetChildren() do
             if row.Name == "Team" and row.Title.Text == "Red" then
                 print(row.BackgroundColor3 == Teams.Red.TeamColor.Color)
             end
@@ -245,7 +245,7 @@ fn the_button_in_the_top_bar_opens_a_list_that_was_closed() {
     world.frames(12);
     assert!(shows(&world));
     let at = world.eval(
-        "local b = game.Players.LocalPlayer.PlayerGui.DefaultPlayerListButton.Button
+        "local b = game.CoreGui.DefaultPlayerListButton.Button
          local inset = game:GetService('GuiService'):GetGuiInset()
          print(b.AbsolutePosition.X + b.AbsoluteSize.X / 2 + inset.X)
          print(b.AbsolutePosition.Y + b.AbsoluteSize.Y / 2 + inset.Y)",
@@ -276,9 +276,34 @@ fn the_button_in_the_top_bar_opens_a_list_that_was_closed() {
         "game:GetService('StarterGui'):SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)",
     );
     world.frames(2);
-    let on =
-        world.eval("print(game.Players.LocalPlayer.PlayerGui.DefaultPlayerListButton.Enabled)");
+    let on = world.eval("print(game.CoreGui.DefaultPlayerListButton.Enabled)");
     assert_eq!(on, ["false"]);
+}
+
+#[test]
+fn what_the_bar_leaves_the_game_begins_after_the_button() {
+    let world = World::new();
+    let begins = || {
+        world.frames(2);
+        world.eval(
+            "local list = game.CoreGui.DefaultPlayerListButton
+             print(list.Button.AbsolutePosition.X, game:GetService('GuiService').TopbarInset.Min.X)",
+        )
+    };
+    let list = |on: bool| {
+        world.eval(&format!(
+            "game:GetService('StarterGui'):SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, {on})"
+        ));
+    };
+    world.frames(12);
+    assert_eq!(begins(), ["12 60"]);
+    // With the menu's button and the chat's before it, it is where Studio says.
+    world.runtime.take_of_bar(116.0);
+    assert_eq!(begins(), ["116 164"]);
+    list(false);
+    assert_eq!(begins()[0].split(' ').nth(1), Some("116"));
+    list(true);
+    assert_eq!(begins(), ["116 164"]);
 }
 
 #[test]
@@ -380,7 +405,7 @@ fn fifty_players_are_put_on_it_over_many_frames() {
         let count = world.eval(
             r#"
             local labels = 0
-            for _, one in game.Players.LocalPlayer.PlayerGui.DefaultPlayerList:GetDescendants() do
+            for _, one in game.CoreGui.DefaultPlayerList:GetDescendants() do
                 if one:IsA("TextLabel") then labels += 1 end
             end
             print(labels)
@@ -401,7 +426,7 @@ fn fifty_players_are_put_on_it_over_many_frames() {
     assert_eq!(shown.len(), 51);
     assert_eq!(shown[1], "P50y 50 50 50 50");
     // It is no taller than half the screen, and scrolls.
-    let fits = "local list = Players.Player.PlayerGui.DefaultPlayerList.Back.List
+    let fits = "local list = game.CoreGui.DefaultPlayerList.Back.List
         print(list.AbsoluteSize.Y <= 360, list.AbsoluteCanvasSize.Y > 1300)";
     assert_eq!(eval(&world, fits), ["true true"]);
 }

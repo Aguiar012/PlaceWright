@@ -8,6 +8,9 @@ use crate::families::FontRef;
 /// How far a made-up italic leans: the tangent of 12 degrees.
 const SLANT: f32 = 0.2126;
 
+/// How much thicker a made-up bold is, as a share of the em.
+const BOLD: f32 = 1.0 / 24.0;
+
 /// The parts of a pixel's width a glyph is drawn at.
 pub(crate) const STEPS: f32 = 4.0;
 
@@ -35,6 +38,7 @@ pub struct GlyphKey {
     pub(crate) weight: u16,
     pub(crate) width: u16,
     pub(crate) slant: bool,
+    pub(crate) bold: bool,
     /// The em, in 64ths of a pixel.
     pub(crate) em: u32,
     /// How far right of a whole pixel it is drawn, in quarters of one.
@@ -110,9 +114,16 @@ pub struct GlyphImage {
 pub(crate) fn draw(path: &[PathElement], units: f32, key: &GlyphKey) -> GlyphImage {
     let mut segments = flatten(path, units, key);
     segments.retain(|[a, b]| a != b);
-    let grown = f32::from(key.stroke) / 4.0;
-    let reach = if key.stroke == 0 { 0.0 } else { grown + 0.5 };
-    let turns = match key.join {
+    // A made-up bold is the letter grown, its corners as sharp as they were.
+    let thicker = thicker(key);
+    let join = if key.stroke == 0 && key.bold {
+        StrokeJoin::Mitre
+    } else {
+        key.join
+    };
+    let grown = f32::from(key.stroke) / 4.0 + thicker;
+    let reach = if grown == 0.0 { 0.0 } else { grown + 0.5 };
+    let turns = match join {
         StrokeJoin::Round => Vec::new(),
         join => turns(&segments, grown, join),
     };
@@ -153,8 +164,8 @@ pub(crate) fn draw(path: &[PathElement], units: f32, key: &GlyphKey) -> GlyphIma
     }
     let mut coverage = vec![0.0f32; width * height];
     fill.for_each_pixel(|at, covered| coverage[at] = covered);
-    if key.stroke != 0 {
-        let turned = key.join != StrokeJoin::Round;
+    if grown != 0.0 {
+        let turned = join != StrokeJoin::Round;
         grow(
             &segments,
             turned.then_some(&turns[..]),
@@ -396,12 +407,23 @@ fn cells(from: f32, to: f32, count: usize) -> std::ops::Range<usize> {
     first..last.min(count)
 }
 
-/// The outline as straight lines in pixels, y down.
+/// How far a made-up bold grows a letter on every side, in pixels.
+fn thicker(key: &GlyphKey) -> f32 {
+    if key.bold {
+        key.em as f32 / 64.0 * BOLD / 2.0
+    } else {
+        0.0
+    }
+}
+
+/// The outline as straight lines in pixels, y down. A made-up bold is moved so that it
+/// grows up and to the right alone, and stands where the letter did.
 fn flatten(path: &[PathElement], units: f32, key: &GlyphKey) -> Vec<[[f32; 2]; 2]> {
     let scale = key.em as f32 / 64.0 / units;
     let slant = if key.slant { SLANT } else { 0.0 };
-    let shift = f32::from(key.step) / STEPS;
-    let place = |x: f32, y: f32| [(x + y * slant) * scale + shift, -y * scale];
+    let raise = thicker(key);
+    let shift = f32::from(key.step) / STEPS + raise;
+    let place = |x: f32, y: f32| [(x + y * slant) * scale + shift, -y * scale - raise];
     let mut lines: Vec<[[f32; 2]; 2]> = Vec::with_capacity(path.len() * 4);
     let mut start = [0.0; 2];
     let mut pen = [0.0; 2];
@@ -503,6 +525,7 @@ mod tests {
             weight: 400,
             width: 100,
             slant: false,
+            bold: false,
             em: 4 * 64,
             step: 0,
             stroke: 0,
@@ -563,6 +586,26 @@ mod tests {
         assert!((all / 255.0 - 16.0).abs() < 0.3, "{all}");
         let middle = image.coverage[(image.width * 6 + 6) as usize];
         assert!(middle > 100 && middle < 220, "{middle}");
+    }
+
+    #[test]
+    fn a_made_up_bold_grows_up_and_to_the_right() {
+        let key = GlyphKey {
+            bold: true,
+            em: 48 * 64,
+            ..key()
+        };
+        let image = square(key);
+        let at = |x: i32, y: i32| {
+            let [x, y] = [x - image.left, y - image.top];
+            let inside = x >= 0 && y >= 0 && x < image.width as i32 && y < image.height as i32;
+            inside.then(|| image.coverage[(y * image.width as i32 + x) as usize])
+        };
+        // 48 pixels each way become 50.
+        assert_eq!((at(0, -1), at(49, -50)), (Some(255), Some(255)));
+        for (x, y) in [(-1, -1), (50, -1), (0, 0), (0, -51)] {
+            assert_eq!(at(x, y).unwrap_or(0), 0, "{x} {y}");
+        }
     }
 
     #[test]

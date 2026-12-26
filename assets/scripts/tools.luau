@@ -11,7 +11,6 @@ local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
 
 local KEYS = {
 	Enum.KeyCode.One,
@@ -268,7 +267,7 @@ local function make()
 		setOpen(not open)
 	end)
 	makePanel()
-	gui.Parent = playerGui
+	gui.Parent = kit.place
 end
 
 local function dress(slot, tool, held)

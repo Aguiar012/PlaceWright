@@ -11,7 +11,7 @@ use placewright_gui::{Gui, View};
 use placewright_pack::image::encode_png;
 use placewright_pack::{Kind, Loader, Location, MemoryFetch, PackBuilder, Sides};
 use placewright_render::{
-    GuiCast, GuiGradient, GuiGradientShape, GuiLayer, GuiPaint, GuiPlace, GuiQuad, Lighting,
+    GuiCast, GuiGradient, GuiGradientShape, GuiLayer, GuiPaint, GuiPlace, GuiQuad,
 };
 use placewright_scene::gui::GuiPainter;
 use placewright_scene::images::ImageFeed;
@@ -80,9 +80,7 @@ impl World {
             camera: None,
         };
         self.gui.refresh(&mut self.model, &view);
-        let lighting = Lighting::default();
-        self.painter
-            .paint(&mut self.gui, &mut self.images, &lighting)
+        self.painter.paint(&mut self.gui, &mut self.images)
     }
 
     /// Painted once every image has come.

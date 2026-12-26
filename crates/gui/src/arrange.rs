@@ -7,7 +7,7 @@ use placewright_core::easing::{ease, EasingDirection, EasingStyle};
 use placewright_core::value::{UDim, UDim2};
 use placewright_core::InstanceId;
 
-use crate::solve::{lengths, with_aspect, Solver};
+use crate::solve::{lengths, limits, with_aspect, Offer, Solver, Space};
 use crate::style::{Aspect, Layout, LayoutKind};
 use crate::tree::Item;
 
@@ -19,6 +19,8 @@ pub(crate) struct Arranged {
     pub extent: [f32; 2],
     /// Where a table's cells go in each of its rows.
     pub cells: Vec<(usize, Vec<Item>)>,
+    /// A grid's cell size and how many cells it has each way.
+    pub grid: Option<([f32; 2], [f32; 2])>,
 }
 
 /// Where a `UIPageLayout` is among its pages.
@@ -67,6 +69,59 @@ fn spread(flex: u32, left: f32, count: usize) -> Option<(f32, f32)> {
     }
 }
 
+/// Shares the room that is left along a line, or lacking, among its items by weight. Each
+/// is its length, its weight, and the least and the most it may be; what one cannot take
+/// goes to the others.
+fn share(items: &[(f32, f32, [f32; 2])], left: f32) -> Vec<f32> {
+    let mut out: Vec<f32> = items.iter().map(|item| item.0).collect();
+    let mut stuck = vec![false; items.len()];
+    for _ in 0..items.len() {
+        let free = |stuck: &[bool]| {
+            let free = items.iter().zip(stuck).filter(|(_, stuck)| !**stuck);
+            free.map(|(item, _)| item.1).sum::<f32>()
+        };
+        let taken: f32 = out
+            .iter()
+            .zip(items)
+            .zip(&stuck)
+            .filter(|(_, stuck)| **stuck)
+            .map(|((long, item), _)| long - item.0)
+            .sum();
+        let whole = free(&stuck);
+        if whole <= 0.0 {
+            break;
+        }
+        let each = (left - taken) / whole;
+        let wanted = |item: &(f32, f32, [f32; 2])| item.0 + each * item.1;
+        let kept =
+            |item: &(f32, f32, [f32; 2])| wanted(item).min(item.2[1]).max(item.2[0].max(0.0));
+        let over: f32 = items
+            .iter()
+            .zip(&stuck)
+            .filter(|(item, stuck)| !**stuck && item.1 > 0.0)
+            .map(|(item, _)| kept(item) - wanted(item))
+            .sum();
+        let mut settled = true;
+        for (at, item) in items.iter().enumerate() {
+            if stuck[at] || item.1 <= 0.0 {
+                continue;
+            }
+            let off = kept(item) - wanted(item);
+            out[at] = kept(item);
+            // Those held back on the side that is off the most stay there, and the rest
+            // share again.
+            if off.abs() > 1e-3 && off * over >= 0.0 {
+                stuck[at] = true;
+                settled = false;
+            }
+        }
+        if settled {
+            break;
+        }
+    }
+    out
+}
+
 struct ListRule {
     padding: UDim,
     flex: [u32; 2],
@@ -75,42 +130,35 @@ struct ListRule {
 }
 
 impl Solver<'_> {
-    /// Places the objects in a node in its `room`. A side that is `open` grows with
-    /// what is in it, so nothing is spread or broken into lines along it.
-    pub fn arrange(
-        &mut self,
-        index: usize,
-        room: [f32; 2],
-        open: [bool; 2],
-        scale: f32,
-    ) -> Arranged {
+    /// Places the objects in a node in its room.
+    pub fn arrange(&mut self, index: usize, space: Space, scale: f32) -> Arranged {
         let node = self.tree.get(index);
         if let Some(cells) = &node.cells {
             return Arranged {
                 extent: extent(cells),
                 items: cells.clone(),
-                cells: Vec::new(),
+                ..Arranged::default()
             };
         }
         let objects = self.tree.objects_in(index);
         let Some((id, layout)) = self.tree.get(index).parts.layout.clone() else {
-            let items: Vec<Item> = objects
-                .into_iter()
-                .map(|(child, _)| {
-                    let (at, size) = self.own_box(child, room, scale);
-                    (child, at, size)
-                })
-                .collect();
-            let shown: Vec<Item> = items
-                .iter()
-                .filter(|(child, _, _)| self.shows(*child) && !self.is_path(*child))
-                .copied()
-                .collect();
-            return Arranged {
-                extent: extent(&shown),
-                items,
-                cells: Vec::new(),
-            };
+            let mut arranged = Arranged::default();
+            for (child, _) in objects {
+                let (at, measured) = self.own_box(child, space, scale);
+                arranged.items.push((child, at, measured.size));
+                if self.shows(child) && !self.is_path(child) {
+                    let reach = if space.reach {
+                        measured.reach
+                    } else {
+                        measured.size
+                    };
+                    for axis in [0, 1] {
+                        let end = at[axis] + reach[axis];
+                        arranged.extent[axis] = arranged.extent[axis].max(end);
+                    }
+                }
+            }
+            return arranged;
         };
         // One that is hidden, or in a folder, is not the layout's to place.
         let (mut ours, others): (Vec<_>, Vec<_>) = objects
@@ -131,7 +179,7 @@ impl Solver<'_> {
                     line_align,
                     wraps,
                 };
-                self.list(&ours, &layout, &rule, room, open, scale)
+                self.list(&ours, &layout, &rule, space, scale)
             }
             LayoutKind::Grid {
                 cell,
@@ -141,7 +189,7 @@ impl Solver<'_> {
                 aspect,
             } => {
                 let rule = (cell, padding, most, from_end, aspect);
-                self.grid(id, &ours, &layout, rule, room, open, scale)
+                self.grid(&ours, &layout, rule, space, scale)
             }
             LayoutKind::Table {
                 padding,
@@ -151,19 +199,17 @@ impl Solver<'_> {
                 &ours,
                 (id, &layout),
                 (padding, fill, columns_first),
-                room,
-                open,
+                space,
                 scale,
             ),
             LayoutKind::Page {
                 padding, circular, ..
-            } => self.pages(id, &ours, &layout, padding, circular, room, scale),
+            } => self.pages(id, &ours, &layout, padding, circular, space, scale),
         };
         arranged.extent = content;
-        self.pages.contents.insert(id, content);
         for (child, _) in others {
-            let (at, size) = self.own_box(child, room, scale);
-            arranged.items.push((child, at, size));
+            let (at, measured) = self.own_box(child, space, scale);
+            arranged.items.push((child, at, measured.size));
         }
         arranged
     }
@@ -172,21 +218,64 @@ impl Solver<'_> {
         self.tree.object(index).is_some_and(|o| o.visible)
     }
 
+    /// Whether a list makes an item as thick as its line. One with an aspect ratio stays
+    /// as it is.
+    fn fills(&self, item: usize, rule: &ListRule, cross: usize) -> bool {
+        let parts = &self.tree.get(item).parts;
+        let own = parts.flex.map_or(0, |flex| flex.align);
+        let align = if own == 0 { rule.line_align } else { own };
+        parts.aspect.is_none() && (align == 4 || (align == 0 && rule.flex[cross] == 1))
+    }
+
+    /// The least and the most an item's `UISizeConstraint` lets a side of it be.
+    fn limits_of(&self, item: usize, axis: usize, scale: f32) -> [f32; 2] {
+        let parts = &self.tree.get(item).parts;
+        let (least, most) = limits(parts, scale * parts.scale);
+        [least[axis], most[axis]]
+    }
+
+    fn limited(&self, item: usize, axis: usize, long: f32, scale: f32) -> f32 {
+        let [least, most] = self.limits_of(item, axis, scale);
+        long.min(most).max(least)
+    }
+
+    /// The size of an item a flexible list made `long` along `main`: its other side
+    /// follows if it is automatic.
+    fn flexed(
+        &mut self,
+        item: usize,
+        space: Space,
+        main: usize,
+        long: f32,
+        scale: f32,
+    ) -> [f32; 2] {
+        let mut offer: Offer = space.offer();
+        offer.fixed[main] = Some(long);
+        let mut size = self.measure(item, offer, scale).size;
+        size[main] = long;
+        size
+    }
+
     fn list(
         &mut self,
         ours: &[usize],
         layout: &Layout,
         rule: &ListRule,
-        room: [f32; 2],
-        open: [bool; 2],
+        space: Space,
         scale: f32,
     ) -> (Arranged, [f32; 2]) {
+        let Space { room, open, .. } = space;
         let main = layout.axis;
         let cross = 1 - main;
         let gap = rule.padding.length(room[main], scale);
         let mut sizes: Vec<[f32; 2]> = Vec::with_capacity(ours.len());
         for &child in ours {
-            sizes.push(self.measure(child, room, scale));
+            let mut offer = space.offer();
+            // The one line there is fills the room across, so that is known first.
+            if !rule.wraps && !open[cross] && self.fills(child, rule, cross) {
+                offer.fixed[cross] = Some(self.limited(child, cross, room[cross], scale));
+            }
+            sizes.push(self.measure(child, offer, scale).size);
         }
         // Broken into lines.
         let mut lines: Vec<std::ops::Range<usize>> = Vec::new();
@@ -194,7 +283,7 @@ impl Solver<'_> {
         let mut along = 0.0;
         for (at, size) in sizes.iter().enumerate() {
             let more = if at == start { 0.0 } else { gap } + size[main];
-            let breaks = rule.wraps && !open[main] && at > start;
+            let breaks = rule.wraps && at > start;
             if breaks && along + more > room[main] + 0.01 {
                 lines.push(start..at);
                 start = at;
@@ -217,7 +306,8 @@ impl Solver<'_> {
                 sizes[line.clone()].iter().map(|s| s[main]).sum::<f32>() + gaps
             };
             let left = room[main] - used(&sizes);
-            if !open[main] && left.abs() > 0.01 {
+            // A list that grows with its items does not make them grow.
+            if left < -0.01 || (left > 0.01 && !open[main]) {
                 let weights: Vec<f32> = line
                     .clone()
                     .map(|at| {
@@ -234,11 +324,21 @@ impl Solver<'_> {
                         }
                     })
                     .collect();
-                let whole: f32 = weights.iter().sum();
-                if whole > 0.0 {
-                    for (at, weight) in line.clone().zip(&weights) {
-                        let size = sizes[at][main] + left * weight / whole;
-                        sizes[at][main] = size.max(0.0);
+                let ways: Vec<(f32, f32, [f32; 2])> = line
+                    .clone()
+                    .zip(weights)
+                    .map(|(at, weight)| {
+                        let limits = self.limits_of(ours[at], main, scale);
+                        (sizes[at][main], weight, limits)
+                    })
+                    .collect();
+                for (at, long) in line.clone().zip(share(&ways, left)) {
+                    if (long - sizes[at][main]).abs() > 1e-3 {
+                        let fixed = sizes[at][cross];
+                        sizes[at] = self.flexed(ours[at], space, main, long, scale);
+                        if !rule.wraps && !open[cross] && self.fills(ours[at], rule, cross) {
+                            sizes[at][cross] = fixed;
+                        }
                     }
                 }
             }
@@ -273,8 +373,9 @@ impl Solver<'_> {
             } else if let Some((first, more)) = spread(rule.flex[cross], left, lines.len()) {
                 at_cross = first;
                 between = more;
-            } else if rule.line_align == 4 && lines.len() == 1 && left > 0.0 {
+            } else if rule.flex[cross] == 1 && lines.len() == 1 {
                 thick[0] = room[cross];
+                total = room[cross];
                 at_cross = 0.0;
             }
         }
@@ -287,8 +388,8 @@ impl Solver<'_> {
             for at in line.clone() {
                 let own = self.tree.get(ours[at]).parts.flex.map_or(0, |f| f.align);
                 let align = if own == 0 { rule.line_align } else { own };
-                if align == 4 || (align == 0 && rule.flex[cross] == 1) {
-                    sizes[at][cross] = *thick;
+                if self.fills(ours[at], rule, cross) {
+                    sizes[at][cross] = self.limited(ours[at], cross, *thick, scale);
                 }
                 let align = match align {
                     1 | 4 => -1,
@@ -317,12 +418,10 @@ impl Solver<'_> {
     #[allow(clippy::too_many_arguments)]
     fn grid(
         &mut self,
-        id: InstanceId,
         ours: &[usize],
         layout: &Layout,
         (cell, padding, most, from_end, aspect): (UDim2, UDim2, i64, [bool; 2], Option<Aspect>),
-        room: [f32; 2],
-        open: [bool; 2],
+        Space { room, open, .. }: Space,
         scale: f32,
     ) -> (Arranged, [f32; 2]) {
         let main = layout.axis;
@@ -331,11 +430,7 @@ impl Solver<'_> {
         let cell = lengths(cell, room, scale).map(|n| n.max(0.0));
         let cell = with_aspect(aspect, cell, room);
         let fit = ((room[main] + gap[main] + 0.01) / (cell[main] + gap[main]).max(1.0)).floor();
-        let mut across = if open[main] {
-            usize::MAX
-        } else {
-            (fit as usize).max(1)
-        };
+        let mut across = (fit as usize).max(1);
         if let Some(most) = usize::try_from(most).ok().filter(|most| *most > 0) {
             across = across.min(most);
         }
@@ -373,11 +468,9 @@ impl Solver<'_> {
                 (child, position, cell)
             })
             .collect();
-        self.pages
-            .cells
-            .insert(id, (cell, counts.map(|count| count as f32)));
         let arranged = Arranged {
             items,
+            grid: Some((cell, counts.map(|count| count as f32))),
             ..Arranged::default()
         };
         (arranged, content)
@@ -388,10 +481,10 @@ impl Solver<'_> {
         ours: &[usize],
         (id, layout): (InstanceId, &Layout),
         (padding, fill, columns_first): (UDim2, [bool; 2], bool),
-        room: [f32; 2],
-        open: [bool; 2],
+        space: Space,
         scale: f32,
     ) -> (Arranged, [f32; 2]) {
+        let Space { room, open, .. } = space;
         // `line` is the axis the table's own children run along: they are stacked down
         // when they are rows.
         let (along, stacked) = if columns_first { (1, 0) } else { (0, 1) };
@@ -400,7 +493,7 @@ impl Solver<'_> {
         let mut heights: Vec<f32> = Vec::new();
         let mut rows: Vec<Vec<usize>> = Vec::new();
         for &row in ours {
-            let own = self.measure(row, room, scale);
+            let own = self.measure(row, space.offer(), scale).size;
             let mut cells: Vec<usize> = self
                 .tree
                 .objects_in(row)
@@ -411,7 +504,7 @@ impl Solver<'_> {
             cells.sort_by(|a, b| self.tree.in_order(id, layout, *a, *b));
             let mut height = if cells.is_empty() { own[stacked] } else { 0.0 };
             for (at, &cell) in cells.iter().enumerate() {
-                let size = self.measure(cell, room, scale);
+                let size = self.measure(cell, space.offer(), scale).size;
                 if at == widths.len() {
                     widths.push(0.0);
                 }
@@ -479,9 +572,10 @@ impl Solver<'_> {
         layout: &Layout,
         padding: UDim,
         circular: bool,
-        room: [f32; 2],
+        space: Space,
         scale: f32,
     ) -> (Arranged, [f32; 2]) {
+        let room = space.room;
         let main = layout.axis;
         let step = room[main] + padding.length(room[main], scale);
         let ids: Vec<InstanceId> = ours.iter().map(|page| self.tree.get(*page).id).collect();
@@ -506,7 +600,7 @@ impl Solver<'_> {
             .iter()
             .enumerate()
             .map(|(nth, &page)| {
-                let size = self.measure(page, room, scale);
+                let size = self.measure(page, space.offer(), scale).size;
                 let mut away = nth as f32 - shown;
                 if circular && count > 1.0 {
                     away = (away + count / 2.0).rem_euclid(count) - count / 2.0;

@@ -6,8 +6,8 @@ use placewright_pack::GameOptions;
 use super::*;
 
 const DT: f64 = 1.0 / 60.0;
-const LIST: &str = "Players.Ada.PlayerGui.DefaultPlayerList";
-const LIST_BUTTON: &str = "Players.Ada.PlayerGui.DefaultPlayerListButton.Button";
+const LIST: &str = "CoreGui.DefaultPlayerList";
+const LIST_BUTTON: &str = "CoreGui.DefaultPlayerListButton.Button";
 const CHAT_BUTTON: &str = "CoreGui.ChatButton.Button";
 
 /// Asks for all that a developer may leave out, in every way a script has.
@@ -121,8 +121,10 @@ fn a_game_without_a_chat_shows_nothing_of_it() {
         let model = pair.client.runtime.model().borrow();
         let core = model.service("CoreGui").unwrap();
         let names: Vec<_> = model.children(core).unwrap();
-        let names: Vec<_> = names.iter().map(|id| model.name(*id).unwrap()).collect();
-        assert!(names.is_empty(), "{names:?}");
+        let names = names.iter().map(|id| model.name(*id).unwrap());
+        // What is there is the default scripts' own.
+        let chats: Vec<_> = names.filter(|name| !name.starts_with("Default")).collect();
+        assert!(chats.is_empty(), "{chats:?}");
     }
     // The list's button is where the chat's would be.
     assert_eq!(taken(&pair), 64.0);
@@ -139,7 +141,7 @@ fn a_game_without_a_player_list_has_no_script_for_it_on_either_side() {
     press(&mut pair, Key::Tab);
     for path in [
         LIST,
-        "Players.Ada.PlayerGui.DefaultPlayerListButton",
+        "CoreGui.DefaultPlayerListButton",
         "Players.Ada.PlayerScripts.DefaultPlayerList",
         "StarterPlayer.StarterPlayerScripts.DefaultPlayerList",
     ] {

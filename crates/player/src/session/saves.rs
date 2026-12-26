@@ -22,6 +22,31 @@ pub fn keep_look(folder: &Path, look: &str) -> Result<(), String> {
     kept.map_err(|error| format!("cannot keep your look in {}: {error}", path.display()))
 }
 
+/// Where a player's login is kept between runs, in the game's save folder: one file for
+/// the coordinator of this process, and one for each coordinator elsewhere, named for what
+/// it is known by, so that none is ever sent the login of another.
+pub fn login_file(folder: &Path, coordinator: Option<&str>) -> PathBuf {
+    folder.join(match coordinator {
+        // A friend's game is known by the fingerprint in its join code, wherever it is.
+        Some(given) => {
+            let known_by = match given.split_once("://") {
+                Some((_, address)) => address.trim_end_matches('/'),
+                None => given.split_once('/').map_or(given, |(_, print)| print),
+            };
+            format!("login-{}.key", plain(known_by))
+        }
+        None => "login.key".to_owned(),
+    })
+}
+
+/// A name as a file may have it.
+fn plain(name: &str) -> String {
+    let fits = |c: char| c.is_ascii_alphanumeric() || c == '.' || c == '-';
+    name.chars()
+        .map(|c| if fits(c) { c } else { '_' })
+        .collect()
+}
+
 /// What the player is told when no folder can be found.
 pub const NOWHERE: &str = "there is no folder to save in: give one with `--save`";
 
@@ -34,25 +59,29 @@ pub fn in_user_data(folder: impl AsRef<Path>) -> Result<PathBuf, String> {
 /// given: the user's own application data, in `PlaceWright`, in a folder named for
 /// the coordinator's host and port.
 pub fn joined_folder(coordinator: &str) -> Result<PathBuf, String> {
-    let name: String = coordinator
-        .split("://")
-        .last()
-        .unwrap_or_default()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
+    let name = plain(coordinator.split("://").last().unwrap_or_default());
     in_user_data(Path::new("PlaceWright").join(name))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_coordinator_has_a_login_of_its_own() {
+        let name = |of: Option<&str>| {
+            let file = login_file(Path::new("save"), of);
+            file.file_name().unwrap().to_string_lossy().into_owned()
+        };
+        assert_eq!(name(None), "login.key");
+        let address = name(Some("https://play.example.com:50000/"));
+        assert_eq!(address, "login-play.example.com_50000.key");
+        let friend = "login-k3vq-9xme-2hdp-7wta.key";
+        for at in ["192.168.1.20:51234", "192.168.1.9:4"] {
+            let code = format!("{at}/k3vq-9xme-2hdp-7wta");
+            assert_eq!(name(Some(&code)), friend);
+        }
+    }
 
     #[test]
     fn a_look_is_kept_in_the_save_folder() {

@@ -34,15 +34,15 @@ A game server's replicator takes its tree's journal; the interface takes the cli
 
 ## Layers
 
-A layer is a `ScreenGui` in the local player's `PlayerGui`, or a `SurfaceGui` or `BillboardGui` there or in `Workspace`. A layer that is not `Enabled` is not laid out.
+A layer is a `ScreenGui` in the local player's `PlayerGui` or in `CoreGui`, or a `SurfaceGui` or `BillboardGui` in either or in `Workspace`. A layer that is not `Enabled` is not laid out.
 
-- **Order.** World layers come before screen ones, the farthest first and those `AlwaysOnTop` last. Screen layers go by `DisplayOrder` and then by their order in the tree.
-- **The top bar.** Pixels count from 58 below the window's top. `ScreenInsets` `CoreUISafeInsets` gives the room below that bar, `DeviceSafeInsets` and `None` the whole window with its top at -58, and `TopbarSafeInsets` the bar itself, right of the [core menu's](core-menu.md) button. `GuiService:GetGuiInset` gives 0, 58 and 0, 0.
+- **Order.** World layers come before screen ones, the farthest first and those `AlwaysOnTop` last. Screen layers go by `DisplayOrder` and then by their order in the tree, those in `CoreGui` over all of those in `PlayerGui` whatever either's `DisplayOrder`, as on Roblox. A press goes to the uppermost first. In `CoreGui` are the engine's own: the [chat](chat.md) and its button, what the [default scripts](client-scripts.md#the-default-scripts) show, the panel for a [player's look](appearance.md#a-players-own-look) and the words of a pause. The [core menu](core-menu.md) is over the whole picture. The touch controls and `ContextActionService`'s buttons are in `PlayerGui`, as on Roblox, and go by their `DisplayOrder`.
+- **The top bar.** Pixels count from 58 below the window's top. `ScreenInsets` `CoreUISafeInsets` gives the room below that bar, `DeviceSafeInsets` and `None` the whole window with its top at -58, and `TopbarSafeInsets` the bar itself, right of its buttons: the [core menu's](core-menu.md), the [chat's](chat.md) and the [player list's](client-scripts.md#the-list-of-players). With all three it begins at 164, as in Studio, and `GuiService.TopbarInset` says the same and tells of each change. `GuiService:GetGuiInset` gives 0, 58 and 0, 0.
 - **The display's scale.** A GUI's pixel is as many of the window's as the display is set to show things larger, 1.75 at 175%, as in Studio. All the game sees is in its own pixels: `ViewportSize`, rounded up to whole ones, the pointer and fingers. `Display` in `placewright-view` turns one into the other for both hosts, and the painter paints in the window's pixels, so edges and letters are sharp. A `SurfaceGui` keeps its own pixels.
 - **`SurfaceGui`.** On the face of its `Adornee`, or else its parent, 0.01 studs or so off it, and seen from the front only. `SizingMode` `FixedSize` stretches `CanvasSize` over the face; `PixelsPerStud` takes the size from the face.
 - **`BillboardGui`.** Its size's scale is in studs and its offset in pixels. It is put on whole pixels of the window, so its words stay sharp at every distance. `AlwaysOnTop` makes it a layer over the picture, under every `ScreenGui`.
 - A `MaxDistance` of 0 is no limit.
-- **Light.** `LightInfluence` mixes full light with the day's: the outdoor ambient plus the sun by its height, up to 1. `Brightness` multiplies the result. Shadows do not fall on a GUI.
+- **Light.** `LightInfluence` mixes the GUI's own colours, times `Brightness`, with the same colours in the light a part's face has there, shadows among it. Haze and the tone curve lie over both: see [layers in the world](rendering.md#layers-in-the-world).
 
 ## Layout
 
@@ -59,6 +59,25 @@ Each object is worked out from its parent's box:
 - **Clipping** is by upright boxes. A turned object clips nothing, as Roblox documents of `ClipsDescendants`.
 - Text is fitted by [the text crate](text.md); `TextScaled` picks the largest whole size that fits, up to 100 or the `UITextSizeConstraint`.
 - Where two components do the same job, the first counts. Every `UIStroke` is drawn.
+
+### Automatic sizes
+
+These follow what Studio does with the same objects; `crates/gui/tests/all/automatic.rs` holds the measurements.
+
+An object with `AutomaticSize` is measured twice on its open axes. First its children are given a room: all there is if a list, a grid or another layout that places in turn is among them, and its own `Size` if not. It takes the size they then need. Then they are given that size as their room, and it grows to what they need now, but does not shrink. It is not measured a third time, so a child of `{1, 0}` beside one of 100 in a row leaves the row 100 wider than its share.
+
+- **All the room there is** is what the parent has. An automatic parent has what its own parent has, and so on up. It is less where `Position` and `AnchorPoint` put the object, is limited by the `MaxSize` of each on the way, and is multiplied by its `UIScale`.
+- **`MaxSize`** limits `Size`, the room and the object's own words. What is in the object may still take it past the limit.
+- **With no layout,** a child counts as far as it reaches, and so does what sticks out of a child, but for what a `ScrollingFrame` scrolls. A child sized by scale on an open axis counts by what is in it.
+- **With a list,** only the items' own sizes count.
+- An object automatic both ways takes no notice of its `UIAspectRatioConstraint`.
+
+### Flexible lists
+
+- `Fill` and `UIFlexItem` keep to each item's `UISizeConstraint`, and what one item cannot take goes to the others. An automatic list shrinks its items to its room and does not grow them.
+- Across the list, `Fill` makes an item as wide as the room, wider or narrower. An item with a `UIAspectRatioConstraint` is left as it is. `ItemLineAlignment` `Stretch` makes it as thick as its line.
+- An item whose length changed is measured again across, so wrapped words are as tall as their new width needs.
+- A list that wraps, and a grid, break at all the room there is when their parent is automatic.
 
 ## Drawing order
 

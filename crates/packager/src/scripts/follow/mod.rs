@@ -38,6 +38,9 @@ const NEAR_STEPS: usize = 200;
 /// values, and following each again is most of the time a large place takes.
 const NEAR_KEPT: usize = NEAR_STEPS / 2;
 
+/// How many of a value's steps go to the key a table is read by.
+const KEY_STEPS: usize = 500;
+
 /// How many steps are followed one inside another: more would run out of stack.
 const DEEPEST: usize = 60;
 

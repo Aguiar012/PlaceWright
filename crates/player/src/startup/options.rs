@@ -51,7 +51,8 @@ pub const USAGE: &str = "usage: placewright-player <place> [--script <file.luau>
                        that takes over 50 ms, to standard error
   --device-timings     --timings, and what each part of a frame costs the
                        graphics device, where it can measure that
-  --input <file>       deliver the timed keyboard and mouse events in this file
+  --input <file>       deliver the timed keyboard and mouse events in this file, on
+                       through every place the player is teleported to
   --fly                for development: leave out the default control and camera
                        scripts and look through a free camera instead
   --hidden             do not show the window: for automated checks, which still

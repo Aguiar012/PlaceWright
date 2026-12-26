@@ -448,3 +448,39 @@ fn the_simulation_runs_between_stepped_and_post_simulation() {
     let after_stepped = (Value::Number(1.0), STEP);
     assert_eq!(*seen.borrow(), [after_stepped.clone(), after_stepped]);
 }
+
+#[test]
+fn what_a_failed_thread_made_keeps_its_locals() {
+    let w = World::new();
+    w.run(
+        r#"
+        local seen, threads = {}, {}
+        for n = 1, 10 do
+            task.spawn(function()
+                local count, name = n, "of " .. n
+                seen[n] = function() count += 1 return count, name end
+                threads[n] = coroutine.running()
+                task.wait()
+                local none
+                print(none.field)
+            end)
+        end
+        for _ = 1, 20 do
+            task.wait()
+            for _ = 1, 20 do local waste = {} for i = 1, 5000 do waste[i] = {i} end end
+        end
+        for n = 1, 10 do
+            local count, name = seen[n]()
+            if count ~= n + 1 or name ~= "of " .. n then print("lost", n, count, name) end
+        end
+        print("ended", coroutine.status(threads[1]))
+        "#,
+    );
+    w.steps(25);
+    let lines = w.lines();
+    let after: Vec<_> = lines
+        .iter()
+        .filter(|line| !line.starts_with("test:"))
+        .collect();
+    assert_eq!(after, ["ended dead"]);
+}

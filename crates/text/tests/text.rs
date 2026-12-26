@@ -212,10 +212,15 @@ fn every_family_has_a_line_as_tall_as_its_size_and_letters() {
                 italic,
             );
             let layout = layout(&mut fonts, &Request::new("Ag 12", &face, 32.0));
-            assert!((layout.size[1] - 32.0).abs() < 0.01, "{name}");
+            // The oldest font alone is drawn larger than it is asked for.
+            let tall = if name == "LegacyArial" { 48.0 } else { 32.0 };
+            assert_eq!(layout.size[1], tall, "{name}");
             assert_eq!(layout.glyphs.len(), 5, "{name}");
             let image = fonts.raster(&layout.glyphs[0].key);
-            assert!(image.height > 8 && image.height < 32, "{name}");
+            assert!(
+                image.height > 8 && (image.height as f32) < tall * 1.1,
+                "{name}"
+            );
         }
     }
 }
@@ -322,10 +327,57 @@ fn lines_break_at_spaces_which_take_no_room() {
     let limit = width(&mut fonts, "The quick");
     let text = layout(&mut fonts, &wrap("The quick   brown it", &face, limit));
     assert_eq!(lines(&text), ["The quick   ", "brown it"]);
-    assert!((text.lines[0].width - limit).abs() < 0.01);
+    assert!((text.lines[0].width - limit).abs() < 1.0);
     assert!(text.lines[0].wrapped && !text.lines[1].wrapped);
     assert_eq!(text.size[1], 40.0);
     assert!(text.fits);
+}
+
+#[test]
+fn spaces_count_but_where_a_line_was_broken_at_them() {
+    let mut fonts = Fonts::new();
+    let arial = Face::from_name("Arimo");
+    // As Studio measures them, on a display at 175%.
+    let mut width = |text: &str, face: &Face, size: f32| {
+        let request = Request {
+            pixels: 1.75,
+            ..Request::new(text, face, size)
+        };
+        layout(&mut fonts, &request).size[0]
+    };
+    for (text, wide) in [
+        (" ", 6.0),
+        ("a ", 15.0),
+        ("  a", 20.0),
+        ("l", 4.0),
+        ("llllllllll", 40.0),
+        ("hello", 38.0),
+        ("a\n b ", 20.0),
+    ] {
+        assert_eq!(width(text, &arial, 20.0), wide, "{text:?}");
+    }
+    let mut heading = Face::from_name("Fondamento");
+    for weight in [400, 700] {
+        heading.weight = weight;
+        for (text, wide) in [
+            ("P", 15.0),
+            ("l", 7.0),
+            (" ", 6.0),
+            ("  ", 12.0),
+            ("P P", 34.0),
+        ] {
+            assert_eq!(width(text, &heading, 32.0), wide, "{text:?} {weight}");
+        }
+    }
+    let ends = |fonts: &mut Fonts, text: &str| {
+        let request = Request {
+            pixels: 1.75,
+            ..wrap(text, &arial, 60.0)
+        };
+        layout(fonts, &request).size
+    };
+    assert_eq!(ends(&mut fonts, "hello    there"), [41.0, 40.0]);
+    assert_eq!(ends(&mut fonts, "a    "), [30.0, 20.0]);
 }
 
 #[test]
@@ -590,7 +642,7 @@ fn right_to_left_text_runs_from_the_right() {
     // The first letter's caret is at the right, and the Latin word is left of it and
     // runs to the right.
     let at = |offset: usize| text.caret(offset).x;
-    assert!((at(0) - text.size[0]).abs() < 0.01);
+    assert!((at(0) - text.lines[0].width).abs() < 0.01);
     assert!(at(2) < at(0) && at(7) < at(4) && at(8) > at(7));
     let forced = layout(
         &mut fonts,

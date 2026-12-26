@@ -159,7 +159,13 @@ export async function drive(name, chrome, workDir, play) {
       return path;
     };
 
-    await play({ page, evaluate, status, waitFor, key, mouse, screenshot, printed, errors, say, result });
+    // Hears one kind of event of the page's.
+    const on = (method, hear) =>
+      protocol.on((message) => {
+        if (message.sessionId === sessionId && message.method === method) hear(message.params);
+      });
+
+    await play({ page, on, evaluate, status, waitFor, key, mouse, screenshot, printed, errors, say, result });
     result.errors = errors;
     result.ok = errors.length === 0;
   } catch (error) {

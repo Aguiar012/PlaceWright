@@ -2,7 +2,8 @@
 //! `GetCore`, and the top bar's own members on `PlayerGui`.
 //!
 //! What a value does is done by who shows it: the default scripts read the switches and
-//! take the notifications with [`NOTIFICATIONS`], and the host's menu asks the runtime
+//! take the notifications with [`NOTIFICATIONS`], the list of players says how wide its
+//! button is with [`LIST_BUTTON`], and the host's menu asks the runtime
 //! whether it may show its button and let the player reset.
 
 use std::cell::{Cell, RefCell};
@@ -136,6 +137,10 @@ const ALL: u32 = 4;
 /// What `GetCore` gives the notifications under that no script has taken yet. It is ours:
 /// the default script that shows them asks for it, and so may a place's own.
 const NOTIFICATIONS: &str = "PlaceWrightNotifications";
+
+/// What the default list of players tells the pixels its button takes of the top bar with,
+/// which `GuiService.TopbarInset` leaves out. It is ours, as the one above.
+const LIST_BUTTON: &str = "PlaceWrightPlayerListButton";
 
 /// The most notifications kept for a script to take. One more drops the oldest.
 const MOST_WAITING: usize = 100;
@@ -293,6 +298,9 @@ fn set_core(_: &Lua, s: &Shared, _: InstanceId, args: &Args) -> mlua::Result<Mul
             _ => return nothing(),
         };
         state.reset.set(reset);
+    } else if name == LIST_BUTTON {
+        let takes = args.number(2)?.max(0.0) as f32;
+        s.gui.gui.borrow_mut().taken_by_list = takes;
     } else if name == "ChatMakeSystemMessage" {
         if let LuaValue::Table(about) = value {
             crate::chat::make_system_message(s, about)?;

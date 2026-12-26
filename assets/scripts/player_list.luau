@@ -6,13 +6,13 @@
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
 local Teams = game:GetService("Teams")
 local UserInputService = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
 -- What a place's scripts say of the list, and are told of it.
 local config = game:GetService("CoreGuiConfiguration").PlayerListConfiguration
-local playerGui = player:WaitForChild("PlayerGui")
 
 -- Sizes in pixels: a player's row and a team's, the space over the first row without and
 -- with the names of the stats, and under the last one.
@@ -50,6 +50,10 @@ local bar, button
 local BUTTON = 44
 -- How far the button is from the edge of the screen where nothing is before it.
 local FIRST = 12
+-- What the bar leaves free after the button, and how high the bar is.
+local AFTER, BAR = 4, 58
+-- How much of the bar the engine was told the button takes.
+local taken = 0
 -- Whether something shown may have changed, and how many labels this frame may still make.
 local dirty = true
 local budget = 0
@@ -395,7 +399,7 @@ local function make()
 	-- A gamepad's selection is for the place's own interface.
 	list.Selectable = false
 	list.Parent = back
-	gui.Parent = playerGui
+	gui.Parent = kit.place
 end
 
 local function screen()
@@ -561,7 +565,7 @@ local function makeButton()
 	bar = Instance.new("ScreenGui")
 	bar.Name = "DefaultPlayerListButton"
 	bar.ResetOnSpawn = false
-	bar.ScreenInsets = Enum.ScreenInsets.TopbarSafeInsets
+	bar.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
 	bar.DisplayOrder = 1
 	button = Instance.new("TextButton")
 	button.Name = "Button"
@@ -593,14 +597,22 @@ local function makeButton()
 		line.Parent = button
 	end
 	button.Parent = bar
-	bar.Parent = playerGui
+	bar.Parent = kit.place
 end
 
--- The bar's insets begin after the host's own buttons, wherever they end.
-local function placeButton()
-	local x = if GuiService.TopbarInset.Min.X > 0 then 0 else FIRST
-	if button.Position.X.Offset ~= x or button.Position.Y.Scale ~= 0.5 then
-		button.Position = UDim2.new(0, x, 0.5, 0)
+-- The button comes after the host's own, wherever they end. What the bar leaves the game
+-- begins after it while it is shown, so that a game that lays itself out beside the bar's
+-- buttons is not under it.
+local function placeButton(shown)
+	local before = GuiService.TopbarInset.Min.X - taken
+	local x = if before > 0 then before else FIRST
+	if button.Position.X.Offset ~= x or button.Position.Y.Offset ~= BAR / 2 then
+		button.Position = UDim2.fromOffset(x, BAR / 2)
+	end
+	local takes = if shown then x + BUTTON + AFTER - before else 0
+	if takes ~= taken then
+		taken = takes
+		StarterGui:SetCore("PlaceWrightPlayerListButton", takes)
 	end
 end
 
@@ -661,7 +673,7 @@ RunService.Heartbeat:Connect(function(dt)
 	if bar.Enabled ~= on then
 		bar.Enabled = on
 	end
-	placeButton()
+	placeButton(on)
 	if gui and gui.Enabled ~= show then
 		gui.Enabled = show
 	end

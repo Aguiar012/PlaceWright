@@ -3,8 +3,8 @@
 //! that is far away.
 
 use crate::{
-    admit, ClientJoin, Coordinator, GameId, Identity, JoinAnswer, Login, PlaceId, ServerId, UserId,
-    UserRecord,
+    admit, ClientJoin, Coordinator, EnterAs, GameId, Identity, JoinAnswer, Login, LoginAsk,
+    LoginReply, PlaceId, ServerId, UserId, UserRecord,
 };
 
 /// What a join is answered with: the server and its ticket, and who the login proved;
@@ -29,6 +29,46 @@ pub trait CoordinatorLink {
     /// The game server tells the coordinator of the leave itself; this is only how
     /// long the client waits for that before it goes.
     fn poll_left(&mut self, game: GameId, server: ServerId, user: UserId) -> bool;
+
+    /// Whom the joins asked from now on are as. A link whose user is fixed takes no
+    /// notice.
+    fn enter_as(&mut self, entry: EnterAs) {
+        let _ = entry;
+    }
+
+    /// Whether the last join answered was refused because its session has ended, so the
+    /// player has to log in again.
+    fn session_ended(&self) -> bool {
+        false
+    }
+
+    /// Asks what a login screen needs. The answer arrives through
+    /// [`poll_login`](CoordinatorLink::poll_login), in order.
+    fn ask_login(&mut self, ask: LoginAsk) {
+        let _ = ask;
+    }
+
+    /// The answer to the oldest [`LoginAsk`] not yet answered, once it has arrived; an
+    /// error is words for the player.
+    fn poll_login(&mut self) -> Option<Result<LoginReply, String>> {
+        None
+    }
+}
+
+/// Whether `coordinator` has heard that the user left and the server it was alone in,
+/// if that was asked to stop, has stopped and been reported.
+pub fn has_left(
+    coordinator: &mut dyn Coordinator,
+    game: GameId,
+    server: ServerId,
+    user: UserId,
+) -> bool {
+    coordinator.poll();
+    let mut records = coordinator.servers(game).into_iter();
+    match records.find(|record| record.server == server) {
+        None => true,
+        Some(record) => !record.players.contains(&user) && !record.closing,
+    }
 }
 
 /// The link to a coordinator and an identity role in the client's own process,
@@ -81,19 +121,8 @@ impl CoordinatorLink for InProcessLink {
         self.answers.pop_front()
     }
 
-    /// True once the coordinator has heard that the user left and the server it
-    /// was alone in, if that was asked to stop, has stopped and been reported.
     fn poll_left(&mut self, game: GameId, server: ServerId, user: UserId) -> bool {
-        self.coordinator.poll();
-        let record = self
-            .coordinator
-            .servers(game)
-            .into_iter()
-            .find(|record| record.server == server);
-        match record {
-            None => true,
-            Some(record) => !record.players.contains(&user) && !record.closing,
-        }
+        has_left(&mut *self.coordinator, game, server, user)
     }
 }
 

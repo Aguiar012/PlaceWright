@@ -26,7 +26,7 @@ fn an_error_in_a_default_script_names_the_line_of_its_file() {
     // expect.
     world.eval(r#"game:GetService("GamepadService"):EnableGamepadCursor()"#);
     world.frames(2);
-    world.eval("game.Players.LocalPlayer.PlayerGui.DefaultCursor.Ring:Destroy()");
+    world.eval("game.CoreGui.DefaultCursor.Ring:Destroy()");
     world.runtime.step(STEP);
     world.runtime.render_step(STEP);
     let at = SELECTION_FILE
@@ -57,7 +57,7 @@ fn a_selection_image_that_may_not_be_copied_leaves_the_usual_outline() {
     );
     world.frames(2);
     let shown = r#"
-        local selection = game.Players.LocalPlayer.PlayerGui.DefaultSelection.Selection
+        local selection = game.CoreGui.DefaultSelection.Selection
         print(selection.Outline.Visible, selection:FindFirstChild("Own") ~= nil)
     "#;
     assert_eq!(world.eval(shown), ["false true"]);

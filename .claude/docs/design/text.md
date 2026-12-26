@@ -9,7 +9,7 @@ Part of the [headless core design](../core-design.md): `crates/text`, which hold
 | Part | Does |
 |---|---|
 | `Face` | A family's address, a weight and whether it is italic, as a place's `Font` value has them. `Face::from_legacy` gives the face an `Enum.Font` item stands for, `Face::from_name` a family's by its name |
-| `Fonts::layout(&Request)` | Lays out text and gives a `TextLayout`: its size (`TextBounds`), the text size used, whether it fits, the content without tags, the lines, glyphs and rectangles |
+| `Fonts::layout(&Request)` | Lays out text, for a display with `pixels` window pixels to a pixel of the interface, and gives a `TextLayout`: its size (`TextBounds`), the text size used, whether it fits, the content without tags, the lines, glyphs and rectangles |
 | `Fonts::raster(&GlyphKey)` | One glyph as coverage. It keeps nothing: the caller keeps pictures by their key |
 | `GlyphKey::stroked(width)`, `joined(join)`, `blurred(deviation)` | The same glyph grown outwards with round, bevelled or mitred corners, or blurred, to be drawn beneath it |
 | `TextLayout::caret(offset)`, `offset_at(x, y)` | Where a caret stands before a byte of the content, and the place nearest to a point |
@@ -19,9 +19,11 @@ Places are in pixels from the box's top left, with the alignment applied. A glyp
 
 ## Lines
 
-- **Size.** A text size is a line's height in pixels, as Roblox documents `TextSize`. The font is scaled so that its ascent and descent together are that height.
+- **Size.** A text size is a line's height in pixels, as Roblox documents `TextSize`. The font is scaled so that its ascent, descent and line gap together are that height, in window pixels: the letters are drawn at the whole window pixel above the size, `floor(size × scale) + 1`, while the line stays as tall as the size. Text is therefore a little narrower or wider at another display scale, as in Studio.
+- **`TextBounds`** is in whole pixels, rounded up. Each letter's advance is a whole 64th of a window pixel, rounded down.
+- **`LegacyArial`**, `Enum.Font.Legacy`, is drawn one and a half times its size, but for `TextScaled` text.
 - **Line height** scales the distance between lines: the first line is as tall as the text size whatever it is.
-- **Wrapping** breaks at spaces, and between Chinese, Japanese and Korean characters but for the marks that stay with one. A word longer than a line is split. Spaces at a line's end take no room. As documented, a line that would be below the box is left out; the first line always shows.
+- **Wrapping** breaks at spaces, and between Chinese, Japanese and Korean characters but for the marks that stay with one. A word longer than a line is split. Spaces count in a line's width at its start and end, but not where the line was broken at them. As documented, a line that would be below the box is left out; the first line always shows.
 - **`TextScaled`** wraps, and takes the largest whole size at which the text is within the box with no word split; the least size when none is.
 - **Truncation** puts three dots after the last whole word that fits (`AtEnd`), or the last character (`SplitWord`, and `AtEnd` when not one word fits). In wrapped text they end the last line that shows.
 - **`MaxVisibleGraphemes`** hides glyphs and moves nothing.
@@ -69,7 +71,7 @@ Every family of Roblox's public reference for `Font`, with the weights its sampl
 
 "Exact" is the font of that name from its public source. A substitute stands for a font that is under neither the OFL nor the Apache licence, or whose licence could not be found, and was chosen by comparing Roblox's published sample with open fonts for width and shape. Each substitute is **Proposed**.
 
-Weights are the lightest to the heaviest of a file with every weight between, or a list of single ones. A face takes the nearest. An italic of a family with no italic file is slanted by 12 degrees.
+Weights are the lightest to the heaviest of a file with every weight between, or a list of single ones. A face takes the nearest. An italic of a family with no italic file is slanted by 12 degrees. A weight of 600 or more in a family whose heaviest file is lighter than 600 is made up: the outline is grown by a 24th of the letters' size in all, up and to the right, and no letter takes more room.
 
 | Family | `Enum.Font` items | Roblox lists | Drawn with | Licence | Match |
 |---|---|---|---|---|---|
@@ -138,7 +140,6 @@ face 700 italic rbxassetid://125
 ## Not built
 
 - Chinese, Japanese, Korean, Arabic, Thai and emoji: no font held has them.
-- A bold made up for a family with one weight.
 
 ## Looking at it
 

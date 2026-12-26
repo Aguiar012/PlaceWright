@@ -26,7 +26,7 @@ const HEADER: &str = "placewright guest key 1";
 
 /// How a kept seed is protected.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Protection {
+pub(crate) enum Protection {
     /// The seed itself, protected only by who may read the file.
     Plain,
     /// The seed wrapped with Windows' DPAPI for the account that wrote it.
@@ -34,14 +34,14 @@ enum Protection {
 }
 
 impl Protection {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Protection::Plain => "plain",
             Protection::DpapiUser => "dpapi-user",
         }
     }
 
-    fn named(name: &str) -> Option<Protection> {
+    pub(crate) fn named(name: &str) -> Option<Protection> {
         [Protection::Plain, Protection::DpapiUser]
             .into_iter()
             .find(|protection| protection.name() == name)
@@ -50,9 +50,9 @@ impl Protection {
 
 /// The protection a key is written with on this platform.
 #[cfg(windows)]
-const WRITTEN: Protection = Protection::DpapiUser;
+pub(crate) const WRITTEN: Protection = Protection::DpapiUser;
 #[cfg(not(windows))]
-const WRITTEN: Protection = Protection::Plain;
+pub(crate) const WRITTEN: Protection = Protection::Plain;
 
 /// The form a key file was found in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -125,7 +125,7 @@ impl GuestKeyFile {
 
     #[cfg(windows)]
     fn unwrap_dpapi(&self, payload: &[u8]) -> Result<Vec<u8>, String> {
-        crate::dpapi::unprotect(payload).map_err(|error| {
+        crate::dpapi::unprotect(&crate::dpapi::GUEST_KEY, payload).map_err(|error| {
             format!(
                 "the guest key in `{}` cannot be read: Windows protects it for the account \
                  and the computer that made it, and this is another, or the file is damaged \
@@ -160,7 +160,7 @@ impl GuestKeyFile {
 
     #[cfg(windows)]
     fn wrap_dpapi(&self, seed: &[u8; SEED_LEN]) -> Result<Vec<u8>, String> {
-        crate::dpapi::protect(seed).map_err(|error| {
+        crate::dpapi::protect(&crate::dpapi::GUEST_KEY, seed).map_err(|error| {
             format!(
                 "cannot protect the guest key for `{}` with Windows' data protection: {error}",
                 self.path.display()
@@ -176,34 +176,30 @@ impl GuestKeyFile {
     /// Rewrites the file with `seed` in the form this platform writes: a new file beside
     /// it, then renamed over it, so that there is a whole key on disk at every moment.
     fn rewrite(&self, seed: &[u8; SEED_LEN]) -> Result<(), String> {
-        let bytes = self.encode(seed)?;
-        let name = self
-            .path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| KEY_FILE_NAME.to_owned());
-        let temp = self
-            .path
-            .with_file_name(format!("{name}.{}.new", std::process::id()));
-        let written = (|| {
-            let _ = std::fs::remove_file(&temp);
-            write_secret(&temp, &bytes)?;
-            std::fs::rename(&temp, &self.path)?;
-            #[cfg(unix)]
-            if let Some(folder) = self.path.parent() {
-                let _ = std::fs::File::open(folder).and_then(|folder| folder.sync_all());
-            }
-            Ok(())
-        })();
-        written.map_err(|error: std::io::Error| {
-            let _ = std::fs::remove_file(&temp);
-            format!("cannot rewrite `{}`: {error}", self.path.display())
-        })
+        replace_secret(&self.path, &self.encode(seed)?)
+            .map_err(|error| format!("cannot rewrite `{}`: {error}", self.path.display()))
     }
 }
 
+/// Writes a secret file whole over the one there, if there is one: a new file beside it,
+/// then renamed over it.
+pub(crate) fn replace_secret(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let temp = path.with_file_name(format!("{name}.{}.new", std::process::id()));
+    let _ = std::fs::remove_file(&temp);
+    let written = write_secret(&temp, bytes).and_then(|()| std::fs::rename(&temp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    #[cfg(unix)]
+    if let Some(folder) = path.parent().filter(|_| written.is_ok()) {
+        let _ = std::fs::File::open(folder).and_then(|folder| folder.sync_all());
+    }
+    written
+}
+
 /// A line without its line end.
-fn line(text: &str) -> &str {
+pub(crate) fn line(text: &str) -> &str {
     let text = text.strip_suffix('\n').unwrap_or(text);
     text.strip_suffix('\r').unwrap_or(text)
 }

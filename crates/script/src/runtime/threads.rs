@@ -59,6 +59,9 @@ impl Shared {
             let refusing = self.refusing.replace(false);
             let result = thread.resume::<MultiValue>(MultiValue::from_vec(args));
             self.refusing.set(refusing);
+            if result.is_err() {
+                self.keep_locals(thread);
+            }
             if let Err(error) = &result {
                 self.report(error);
             }
@@ -80,6 +83,15 @@ impl Shared {
         };
         require::thread_ran(self, thread, result.ok());
         outcome
+    }
+
+    /// Hands the locals of a thread that has failed to the functions made in it, which go
+    /// on using them. `mlua` leaves the thread as if it had none, so the next collection
+    /// of garbage would clear them. It has to come before anything else is made.
+    fn keep_locals(&self, thread: &Thread) {
+        if thread.status() == ThreadStatus::Error {
+            let _ = self.close.call::<MultiValue>(thread);
+        }
     }
 
     /// Calls what `coroutine.finally` registered on a thread that has ended, in a thread

@@ -13,10 +13,18 @@ use crate::session::game::Game;
 use crate::session::join::Fault;
 
 impl App {
+    /// The time to draw a screen that covers the picture at: the window's own clock's,
+    /// or that of the core menu before it, where a recording's even frames took that
+    /// further.
+    fn screen_time(&mut self) -> f64 {
+        self.over_time = self.over_time.max(self.opened.elapsed().as_secs_f64());
+        self.over_time
+    }
+
     /// Draws the loading screen on `step`, `share` of the way along if that is
     /// known, over `frame`.
     pub fn draw_loading(&mut self, step: Step, share: Option<f32>, frame: &Frame) {
-        let time = self.opened.elapsed().as_secs_f64();
+        let time = self.screen_time();
         let Some(view) = self.view.as_mut() else {
             return;
         };
@@ -34,7 +42,7 @@ impl App {
     /// Draws the fault screen, over the game if there is one. Returns the player's
     /// choice, if one was made.
     pub fn draw_failure(&mut self, fault: &Fault, game: Option<&mut Game>) -> Option<Choice> {
-        let time = self.opened.elapsed().as_secs_f64();
+        let time = self.screen_time();
         let view = self.view.as_mut()?;
         let size = view.size();
         let name = &self.setup.name;
@@ -58,8 +66,8 @@ impl App {
     /// when it was last drawn. Returns what the player chose in it.
     pub fn draw_menu(&mut self, clock: &FrameClock) -> Option<menu::Choice> {
         let real = self.opened.elapsed().as_secs_f64();
-        self.menu_time = clock.over(self.menu_time, real);
-        let time = self.menu_time;
+        self.over_time = clock.over(self.over_time, real);
+        let time = self.over_time;
         let view = self.view.as_mut()?;
         let Some(menu) = &mut self.menu else {
             view.ui.forget();

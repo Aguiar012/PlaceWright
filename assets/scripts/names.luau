@@ -6,7 +6,6 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
 local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
 
 -- How often who is near is looked at, in seconds.
 local EVERY = 0.1
@@ -88,7 +87,7 @@ local function makeSign(head)
 	line(health, END, TALL - 1, BAR, 1)
 	local bar = line(middle, 0, 2, 0, 2)
 	bar.Name = "Bar"
-	sign.Parent = playerGui
+	sign.Parent = kit.place
 	return { gui = sign, label = label, health = health, bar = bar, lines = lines }
 end
 

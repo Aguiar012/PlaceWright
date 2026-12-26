@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 
 use placewright_http::agent::{self as agent_wire, AgentClient, AgentSecret};
 use placewright_http::{trust, CoordinatorUrl, GameKey, GamePublicKey, HttpsClient};
-use placewright_identity::GuestIdentity;
+use placewright_identity::{AccountIdentity, Https};
+use placewright_login::Desk;
 use placewright_native::files::{make_folder, read_text};
 use placewright_netstore::PostgresUserRecords;
 use placewright_roles::{
@@ -94,6 +95,8 @@ impl Command {
             | "--ready-server"
             | "--allow-origin"
             | "--users-url"
+            | "--page-origin"
+            | "--google-client-secret"
             | "--web-root" => self != Command::Agent,
             // The game servers' side.
             "--server-bind"
@@ -128,6 +131,10 @@ const POLL_EVERY: Duration = Duration::from_millis(20);
 /// `--users-url`.
 const USERS_URL_VAR: &str = "PLACEWRIGHT_USERS_URL";
 
+/// The environment variable Google's client secret may be given in instead of
+/// `--google-client-secret`.
+const GOOGLE_SECRET_VAR: &str = "PLACEWRIGHT_GOOGLE_CLIENT_SECRET";
+
 /// The server output's config file, beside the executable, which `run` reads when
 /// it is given no place.
 pub const CONFIG_FILE: &str = "server.toml";
@@ -148,6 +155,9 @@ pub struct Options {
     keep_empty: bool,
     ready_server: bool,
     allowed_origins: Vec<String>,
+    /// Where the browser client's page is, when a proxy or another site serves it.
+    page_origins: Vec<String>,
+    google_secret: Option<String>,
     server_bind: IpAddr,
     server_ports: Option<PortRange>,
     server_host: Option<String>,
@@ -240,8 +250,15 @@ fn config_args(command: Command, path: &Path) -> Result<Vec<String>, String> {
             | "secrets" => {
                 args.extend([flag, file()?]);
             }
-            "listen" | "server-bind" | "server-ports" | "server-host" | "coordinator"
-            | "data-url" | "users-url" | "redis-url" => {
+            "listen"
+            | "server-bind"
+            | "server-ports"
+            | "server-host"
+            | "coordinator"
+            | "data-url"
+            | "users-url"
+            | "redis-url"
+            | "google-client-secret" => {
                 args.extend([flag, text()?]);
             }
             // A service's address, or a file of words.
@@ -254,7 +271,7 @@ fn config_args(command: Command, path: &Path) -> Result<Vec<String>, String> {
                 let n = item.as_integer().ok_or_else(|| wrong("a whole number"))?;
                 args.extend([flag, n.to_string()]);
             }
-            "allow-origin" => {
+            "allow-origin" | "page-origin" => {
                 // One origin, or a list of them.
                 let origins: Option<Vec<String>> = match (item.as_str(), item.as_array()) {
                     (Some(one), _) => Some(vec![one.to_owned()]),
@@ -309,6 +326,8 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
     let mut keep_empty = false;
     let mut ready_server = false;
     let mut allowed_origins = Vec::new();
+    let mut page_origins = Vec::new();
+    let mut google_secret = None;
     let mut server_bind = "127.0.0.1".to_owned();
     let mut server_ports = None;
     let mut server_host = None;
@@ -359,6 +378,10 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
             "--allow-origin" => {
                 allowed_origins.push(placewright_http::cors::origin(&value("an origin")?)?);
             }
+            "--page-origin" => {
+                page_origins.push(placewright_http::cors::origin(&value("an origin")?)?);
+            }
+            "--google-client-secret" => google_secret = Some(value("a secret")?),
             "--server-bind" => server_bind = value("an address")?,
             "--server-ports" => server_ports = Some(PortRange::parse(&value("ports")?)?),
             "--server-host" => server_host = Some(value("a host")?),
@@ -416,6 +439,8 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
         keep_empty,
         ready_server,
         allowed_origins,
+        page_origins,
+        google_secret: google_secret.or_else(|| from_env(GOOGLE_SECRET_VAR)),
         server_bind,
         server_ports,
         server_host,
@@ -461,13 +486,13 @@ fn take_place(place: &str) -> Result<String, String> {
 }
 
 /// The coordinator's side of the options: where its API listens and how, and its
-/// guests' identity, as `run` and `coordinator` share them.
+/// players' identity, as `run` and `coordinator` share them.
 struct CoordinatorSide {
     listener: std::net::TcpListener,
     url: String,
     tls: Option<std::sync::Arc<rustls::ServerConfig>>,
     web_root: Option<PathBuf>,
-    identity: GuestIdentity,
+    identity: AccountIdentity,
     places: Places,
 }
 
@@ -526,14 +551,12 @@ fn coordinator_side(
             coordinator.set_when_empty(places.game, *place, WhenEmpty::KeepOne);
         }
     }
-    // Guests log in beside the coordinator, their records in the save folder,
+    // Players log in beside the coordinator, their records in the save folder,
     // or in a database shared with coordinators on other machines.
     let records: Box<dyn UserRecords> = match &options.users_url {
         Some(url) => Box::new(PostgresUserRecords::connect(url)?),
         None => Box::new(SqliteUserRecords::open_in(save)?),
     };
-    let identity = GuestIdentity::new(records, wall_clock());
-
     let web_root = match &options.web_root {
         Some(folder) if Path::new(folder).is_dir() => Some(PathBuf::from(folder)),
         Some(folder) => return Err(format!("`--web-root` needs a folder, not `{folder}`")),
@@ -545,9 +568,25 @@ fn coordinator_side(
         .local_addr()
         .map_err(|error| format!("cannot listen on {listen}: {error}"))?;
     let scheme = if tls.is_some() { "https" } else { "http" };
+    let url = format!("{scheme}://{bound}");
+    // The pages a player may come back to from a provider's: ours, by either name of
+    // this machine, and those told of.
+    let mut pages = [
+        options.page_origins.clone(),
+        options.allowed_origins.clone(),
+    ]
+    .concat();
+    pages.push(url.clone());
+    if bound.ip().is_loopback() {
+        pages.push(format!("{scheme}://localhost:{}", bound.port()));
+    }
+    let mut logins = places.logins.clone();
+    logins.google_secret = options.google_secret.clone();
+    let outside = Arc::new(Https::default());
+    let identity = AccountIdentity::new(logins, pages, records, wall_clock(), outside);
     let side = CoordinatorSide {
         listener,
-        url: format!("{scheme}://{bound}"),
+        url,
         tls,
         web_root,
         identity,
@@ -602,12 +641,16 @@ fn answer_until_stopped<C: Coordinator>(
         eprintln!("placewright-server: pages from {origin} may use the API");
     }
     crate::commands::start::serving(&url);
+    let mut desk = Desk::default();
     each_turn(coordinator);
     while !stop.asked() {
         match asks.recv_timeout(POLL_EVERY) {
-            Ok(Asked::Client(request, answer)) => {
-                let bytes = placewright_login::wire::serve(&mut identity, coordinator, &request);
-                let _ = answer.send(bytes);
+            Ok(Asked::Client(request, from, answer)) => {
+                // A sign-in is answered on a later turn.
+                let answered = desk.take(&mut identity, coordinator, &request, from, answer);
+                if let Some((answer, bytes)) = answered {
+                    let _ = answer.send(bytes);
+                }
             }
             Ok(Asked::Servers(answer)) => {
                 coordinator.poll();
@@ -615,6 +658,9 @@ fn answer_until_stopped<C: Coordinator>(
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        for (answer, bytes) in desk.answered(&mut identity) {
+            let _ = answer.send(bytes);
         }
         each_turn(coordinator);
         coordinator.poll();
@@ -882,7 +928,8 @@ mod tests {
             &config,
             "pack = \"server-pack\"\ngame-key = \"game-key\"\nlisten = \"0.0.0.0:50000\"\n\
              max-players = 8\nkeep-empty-servers = true\nplain-http = false\n\
-             ready-server = true\nallow-origin = [\"https://a.example\"]\n",
+             ready-server = true\nallow-origin = [\"https://a.example\"]\n\
+             page-origin = \"https://b.example\"\ngoogle-client-secret = \"s\"\n",
         )
         .unwrap();
         let given = |more: &str| {
@@ -903,6 +950,8 @@ mod tests {
         assert_eq!(options.max_players, Some(8));
         assert!(options.keep_empty && !options.plain_http && options.ready_server);
         assert_eq!(options.allowed_origins.len(), 1);
+        assert_eq!(options.page_origins, ["https://b.example"]);
+        assert_eq!(options.google_secret.as_deref(), Some("s"));
         assert_eq!(given("--listen 127.0.0.1:9").unwrap().listen, "127.0.0.1:9");
         std::fs::write(&config, "pack = \"server-pack\"\nlistn = \"x\"\n").unwrap();
         assert!(given("")

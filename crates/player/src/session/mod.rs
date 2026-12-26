@@ -5,6 +5,7 @@ mod controls;
 pub(crate) mod game;
 pub(crate) mod join;
 pub(crate) mod leave;
+pub(crate) mod login;
 pub(crate) mod pack;
 pub(crate) mod roles;
 pub(crate) mod saves;

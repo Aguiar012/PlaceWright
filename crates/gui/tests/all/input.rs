@@ -459,3 +459,24 @@ fn a_held_tool_takes_the_clicks_on_a_gui_too_far_away() {
     w.set(gui, "ToolPunchThroughDistance", Value::Number(25.0));
     assert!(clicked(&mut w));
 }
+
+#[test]
+fn the_engines_own_interface_is_over_the_games_whatever_its_order() {
+    let mut w = World::new();
+    let screen = w.screen;
+    w.set(screen, "DisplayOrder", Value::Int(2_000_000_000));
+    let game = button(&mut w, "Game", screen, 0, 0);
+    let core = w.model.service("CoreGui").expect("made for the interface");
+    let own = w.put(core, "ScreenGui", &[]);
+    let ours = button(&mut w, "Ours", own, 0, 0);
+    let low = w.put(core, "ScreenGui", &[("DisplayOrder", Value::Int(-1))]);
+    w.refresh();
+    let order: Vec<_> = w.gui.layers().iter().map(|layer| layer.id).collect();
+    assert_eq!(order, [screen, low, own]);
+    // What is drawn over it takes the press too, and still does once its order changed.
+    w.set(own, "DisplayOrder", Value::Int(-5));
+    w.refresh();
+    let order: Vec<_> = w.gui.layers().iter().map(|layer| layer.id).collect();
+    assert_eq!(order, [screen, own, low]);
+    assert_eq!(w.gui.at([5.0, 5.0]), [ours, game]);
+}

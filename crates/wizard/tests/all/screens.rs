@@ -360,6 +360,33 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
     labelled(&harness, Role::CheckBox, "Players choose their look").click();
     harness.run();
     assert!(!harness.state().0.project().avatar.choose);
+    // Guest Key is chosen, and cannot be cleared while it is the only one.
+    let logins = |harness: &Harness<'_, State>| harness.state().0.project().logins.clone();
+    assert_eq!(logins(&harness).words(), ["guest"]);
+    labelled(&harness, Role::CheckBox, "Guest Key").click();
+    harness.run();
+    assert_eq!(logins(&harness).words(), ["guest"]);
+    for (way, now) in [
+        ("Steam Login", &["guest", "steam"][..]),
+        ("Email/Password", &["guest", "steam", "email"]),
+        ("Guest Key", &["steam", "email"]),
+        ("Google Login", &["steam", "google", "email"]),
+    ] {
+        labelled(&harness, Role::CheckBox, way).click();
+        harness.run();
+        assert_eq!(logins(&harness).words(), now);
+    }
+    // Google is chosen with an id, asked for in the same card.
+    let why = harness.state().0.problem(Step::Game).unwrap();
+    assert!(why.contains("needs the game's OAuth client id"), "{why}");
+    let id = labelled(&harness, Role::TextInput, "Google client id");
+    id.focus();
+    id.type_text("1.apps.googleusercontent.com");
+    harness.run();
+    let client = logins(&harness).google_client;
+    assert_eq!(client.as_deref(), Some("1.apps.googleusercontent.com"));
+    assert_eq!(harness.state().0.problem(Step::Game), None);
+    labelled(&harness, Role::TextInput, "Google web client id");
     let name = labelled(&harness, Role::TextInput, "Name");
     name.focus();
     name.type_text(" Game");
@@ -381,6 +408,9 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
     let version = labelled(&harness, Role::TextInput, "Version");
     version.focus();
     version.type_text("1.2");
+    harness.run();
+    // Google's settings make the step longer than the window.
+    labelled(&harness, Role::RadioButton, "Beside the exe").scroll_to_me();
     harness.run();
     labelled(&harness, Role::RadioButton, "Beside the exe").click();
     harness.run();

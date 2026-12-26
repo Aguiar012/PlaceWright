@@ -116,6 +116,13 @@ impl TextEntry {
         (!self.quiet).then(|| Box::new(SystemClipboard::default()) as Box<dyn Clipboard>)
     }
 
+    /// Asks for the on-screen keyboard to come up or to go, for a screen of our own.
+    pub fn ask_keyboard(&mut self, window: &Window, up: bool) {
+        if !self.quiet {
+            self.keyboard.ask(window, up);
+        }
+    }
+
     pub fn modifiers(&mut self, now: ModifiersState) {
         self.modifiers = now;
     }

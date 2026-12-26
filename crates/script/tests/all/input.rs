@@ -95,6 +95,22 @@ fn the_top_bar_begins_after_the_hosts_buttons(world: World) {
     world.runtime.take_of_bar(64.0);
     world.run(ask);
     assert_eq!(world.lines(), ["64, 0 800, 58", "64, -58", "0, 0"]);
+    // A script that listens is told of it, and of what the list of players' button takes.
+    world.run(
+        r#"
+        local Gui = game:GetService("GuiService")
+        Gui:GetPropertyChangedSignal("TopbarInset"):Connect(function()
+            print("now", Gui.TopbarInset.Min.X)
+        end)
+        "#,
+    );
+    frame(&world, &[]);
+    world.clear();
+    frame(&world, &[]);
+    assert!(world.lines().is_empty());
+    world.run("game:GetService('StarterGui'):SetCore('PlaceWrightPlayerListButton', 48)");
+    frame(&world, &[]);
+    assert_eq!(world.lines(), ["now 112"]);
 }
 
 fn frame(world: &World, events: &[InputEvent]) {

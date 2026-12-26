@@ -21,15 +21,16 @@ use placewright_replication::{
 };
 use placewright_roles::build::WIRE_REVISION;
 use placewright_roles::{
-    Arrival, Challenge, Destination, GameId, JoinAnswer, PlaceId, Seat, ServerAddress, ServerAsk,
-    ServerId, ServerReply, Teleport, Teleported, Ticket, TicketIssuer, UserId, UserRecord,
+    Arrival, Challenge, Destination, GameId, JoinAnswer, Login, PlaceId, Seat, Secret,
+    ServerAddress, ServerAsk, ServerId, ServerReply, SessionToken, SignIn, SignedIn, Teleport,
+    Teleported, Ticket, TicketIssuer, UserId, UserRecord,
 };
 use placewright_terrain::{Grid, Material, Voxel};
 use placewright_ticket::TicketSigner;
 use placewright_transport::{encode, Control, Message};
 
 /// The revision and the sum of the samples at that revision.
-const RECORDED: (&str, u32) = ("13", 3_206_191_133);
+const RECORDED: (&str, u32) = ("14", 2_764_071_104);
 
 /// The gist of a chunk of flat ground, as a server sends it.
 fn far_chunks() -> Vec<u8> {
@@ -135,6 +136,37 @@ fn remotes() -> Vec<WireRemote> {
     .iter()
     .map(|message| WireRemote::from_message(message, &|_| Some(NetId(5)), None).unwrap())
     .collect()
+}
+
+/// Each way to sign in.
+fn sign_ins(challenge: Challenge) -> impl Iterator<Item = SignIn> {
+    let secret = |text: &str| Secret(text.to_owned());
+    [
+        SignIn::Email {
+            email: "a@example.com".to_owned(),
+            password: secret("password"),
+        },
+        SignIn::Register {
+            email: "a@example.com".to_owned(),
+            name: "Ada".to_owned(),
+            password: secret("password"),
+        },
+        SignIn::Steam {
+            challenge,
+            fields: vec![("openid.mode".to_owned(), "id_res".to_owned())],
+        },
+        SignIn::GoogleCode {
+            challenge,
+            code: secret("code"),
+            verifier: secret("verifier"),
+            redirect: "http://127.0.0.1:1/".to_owned(),
+        },
+        SignIn::GoogleToken {
+            challenge,
+            token: secret("token"),
+        },
+    ]
+    .into_iter()
 }
 
 fn frames() -> Vec<Vec<u8>> {
@@ -353,8 +385,42 @@ fn frames() -> Vec<Vec<u8>> {
             build: "build".to_owned(),
             game: GameId(1),
             place: PlaceId(2),
-            proof: key.prove(GameId(1), &challenge),
+            login: key.login(GameId(1), &challenge),
         },
+        ToCoordinator::Join {
+            build: "build".to_owned(),
+            game: GameId(1),
+            place: PlaceId(2),
+            login: Login::Session(SessionToken([7; 32])),
+        },
+        ToCoordinator::PageChallenge {
+            build: "build".to_owned(),
+        },
+        ToCoordinator::SignOff {
+            build: "build".to_owned(),
+            token: SessionToken([7; 32]),
+        },
+    ]
+    .into_iter()
+    .chain(sign_ins(challenge).map(|sign_in| ToCoordinator::SignIn {
+        build: "build".to_owned(),
+        game: GameId(1),
+        sign_in,
+    })) {
+        let bytes = frame(&message);
+        assert_eq!(placewright_transport::decode(&bytes), Ok(message));
+        frames.push(bytes);
+    }
+    for message in [
+        FromCoordinator::SignedIn(SignedIn {
+            token: SessionToken([7; 32]),
+            user: UserRecord {
+                user: UserId(6),
+                name: "Ada".to_owned(),
+                display_name: "Ada".to_owned(),
+            },
+        }),
+        FromCoordinator::SignedOff,
     ] {
         frames.push(frame(&message));
     }

@@ -52,6 +52,9 @@
 //!   in and out of fullscreen, leaves and joins again; then plays the game with the menu
 //!   hidden and a window to start in, as its developer may choose.
 //!
+//! - In the twelfth, `tests/browser/login.mjs` logs in to a packaged game with every way to
+//!   log in, stays logged in over a reload and logs off; the providers' pages are its own.
+//!
 //! The server's log must show each user given a ticket, joining and leaving. They need
 //! Chrome, so they are ignored by default: `bash scripts/browser-check.sh` runs them.
 //! `PLACEWRIGHT_CHROME` names the browser if it is not where it usually is.
@@ -835,6 +838,34 @@ out.OnServerEvent:Connect(function(player) player:Kick("Enough") end)"#;
         stop(running, 1);
         assert!(done.contains(r#""ok":true"#), "the page failed: {done}");
     }
+}
+
+#[test]
+#[ignore = "opens headless Chrome: run scripts/browser-check.sh"]
+fn a_browsers_player_registers_stays_logged_in_and_logs_off() {
+    let dir = folder("browser", "login");
+    std::fs::write(dir.join("login.rbxlx"), remotes::scripted("", "")).unwrap();
+    let project = dir.join("placewright.toml");
+    std::fs::write(
+        &project,
+        "[game]\nname = \"Login\"\n\n[login]\nsteam = true\ngoogle = true\nemail = true\n\
+         google-client = \"desktop.example\"\ngoogle-web-client = \"web.example\"\n\n\
+         [[places]]\nid = 1\nfile = \"login.rbxlx\"\nstart = true\n",
+    )
+    .unwrap();
+    let running = run_packaged(&dir, &bake(&placewright_packager::read(&project).unwrap()));
+    let done = drive("login", &running.url, &dir.join("page"), &[]);
+    let url = running.url.clone();
+    stop(running, 3);
+    assert!(done.contains(r#""ok":true"#), "the page failed: {done}");
+    let field = |name: &str| {
+        let (_, rest) = done.split_once(&format!("\"{name}\":")).unwrap();
+        rest.split([',', '}']).next().unwrap().to_owned()
+    };
+    assert_eq!(field("registered"), field("reloaded"), "{done}");
+    assert_ne!(field("registered"), field("guest"), "{done}");
+    assert_eq!(field("google"), "\"web.example\"");
+    assert!(done.contains(&format!("\"steam\":\"{url}\"")), "{done}");
 }
 
 #[test]

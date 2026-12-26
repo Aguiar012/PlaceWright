@@ -26,7 +26,7 @@ fn vertex(in: VertexIn, instance: InstanceIn) -> VertexOut {
         + instance.axis_z.xyz * tipped.z);
 
     var out: VertexOut;
-    out.clip = globals.view_projection * vec4<f32>(world, 1.0);
+    out.clip = clip_from_eye(instance.position.xyz - globals.eye.xyz + block_turned(local, instance));
     out.color = instance.color;
     out.uv = vec2<f32>(
         dot(instance.uv_u.xyz, local) + instance.uv_u.w,

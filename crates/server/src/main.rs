@@ -40,7 +40,8 @@ commands:
         [--server-host <host>] [--save <folder>] [--server-script <file.luau>]...
         [--data-url <url>] [--redis-url <url>] [--users-url <url>]
         [--secrets <file>] [--text-filter <url | file>] [--http-allow-private]
-        [--web-root <folder>]
+        [--web-root <folder>] [--page-origin <origin>]...
+        [--google-client-secret <secret>]
                        a coordinator that clients join, starting a game server
                        process for them, until stopped (Ctrl+C, or a line `stop`
                        on its input)
@@ -51,6 +52,7 @@ commands:
         <file.pem>] [--game-id N] [--place-id N] [--max-players N]
         [--keep-empty-servers] [--ready-server] [--allow-origin <origin>]...
         [--save <folder>] [--users-url <url>] [--web-root <folder>]
+        [--page-origin <origin>]... [--google-client-secret <secret>]
                        the coordinator alone: clients join it, and their game
                        servers run on the agents that join it, until stopped
                        (Ctrl+C, or a line `stop` on its input)
@@ -152,6 +154,15 @@ run:
                        let pages served from this origin, such as
                        https://games.example.com, use the API (repeatable; none
                        by default)
+  --page-origin <origin>
+                       where players open the game's page, when a proxy serves
+                       it: a Steam login made for any other page is refused.
+                       Origins of --allow-origin and the address of --listen
+                       need no naming (repeatable)
+  --google-client-secret <secret>
+                       the secret Google shows with the game's desktop client
+                       id, for Google Login; or PLACEWRIGHT_GOOGLE_CLIENT_SECRET,
+                       which keeps it out of the list of processes
   --server-bind <ip>   the address game servers listen on (default 127.0.0.1)
   --server-ports <first>-<last>
                        the UDP ports game servers listen on, one each, lowest
@@ -167,7 +178,7 @@ run:
                        MemoryStoreService through this Redis server, handed to
                        them in the environment; or PLACEWRIGHT_REDIS_URL.
                        Without it each game server reaches only itself
-  --users-url <url>    keep guests' user records in this Postgres database,
+  --users-url <url>    keep players' user records in this Postgres database,
                        shared with coordinators on other machines, instead of
                        the save folder; or PLACEWRIGHT_USERS_URL
   --secrets <file>, --text-filter <url | file>, --http-allow-private

@@ -19,10 +19,11 @@ struct Marked {
     @location(2) @interpolate(flat) mark: vec2<u32>,
 }
 
-fn marked(world: vec3<f32>, mark: u32) -> Marked {
+// A corner this many studs from the eye, taken as `model.wgsl` and `block.wgsl` take it.
+fn marked(from_eye: vec3<f32>, mark: u32) -> Marked {
     var out: Marked;
-    out.clip = globals.view_projection * vec4<f32>(world, 1.0);
-    out.away = ahead_of_eye(world);
+    out.clip = clip_from_eye(from_eye);
+    out.away = dot(from_eye, globals.eye_look.xyz);
     // What shows through everything has the nearer half of the depths to itself, so it
     // shows through the other highlighted things too.
     out.clip.z *= 0.5;
@@ -35,8 +36,9 @@ fn marked(world: vec3<f32>, mark: u32) -> Marked {
 
 @vertex
 fn block(in: VertexIn, instance: InstanceIn) -> Marked {
-    let world = block_world(block_local(in, instance), instance);
-    return marked(world, u32(instance.round.y + 0.5));
+    let from_eye = instance.position.xyz - globals.eye.xyz
+        + block_turned(block_local(in, instance), instance);
+    return marked(from_eye, u32(instance.round.y + 0.5));
 }
 
 struct ModelIn {
@@ -56,8 +58,9 @@ struct ModelIn {
 fn model(in: ModelIn, @builtin(vertex_index) corner: u32) -> Marked {
     let none = vec3<f32>(0.0);
     let at = bent(in.position, none, none, corner, in.more.y).position;
-    let world = model_world(at, in.axis_x, in.axis_y, in.axis_z, in.place);
-    var out = marked(world, u32(in.tint.w + 0.5));
+    let middle = vec4<f32>(in.place.xyz - globals.eye.xyz, 0.0);
+    let from_eye = model_world(at, in.axis_x, in.axis_y, in.axis_z, middle);
+    var out = marked(from_eye, u32(in.tint.w + 0.5));
     out.uv = in.uv;
     let look = u32(in.place.w + 0.5);
     // An alpha mode of 1 is `Transparency`.

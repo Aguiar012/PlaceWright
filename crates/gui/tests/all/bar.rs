@@ -16,6 +16,7 @@ fn the_page_and_the_default_scripts_have_the_bars_numbers() {
     for line in [
         format!("local BUTTON = {BUTTON}"),
         format!("local FIRST = {EDGE}"),
+        format!("local AFTER, BAR = 4, {HEIGHT}"),
     ] {
         assert!(PLAYER_LIST.lines().any(|own| own == line), "{line}");
     }

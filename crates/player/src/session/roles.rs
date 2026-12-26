@@ -12,16 +12,20 @@
 //! server's word that a user has left comes back to the coordinator on a channel,
 //! which the coordinator hears whenever it is called.
 //!
+//! A game with a login screen has the identity role a coordinator elsewhere has, here in
+//! this process, with its records in the save folder; any other has the fixed local user.
+//!
 //! A player joining a coordinator elsewhere has only a client's roles: the
 //! coordinator's API over HTTPS, trusted by the game key or a join code's
 //! fingerprint, and QUIC to the game server it answers with.
 //!
 //! A player taking in friends on the local network runs what the server
 //! executable's `run` command does, in its own process: a coordinator, its API over
-//! HTTPS and guest logins on a thread of their own, and each game server on a thread
+//! HTTPS and its players' logins on a thread of their own, and each game server on a thread
 //! listening for QUIC on the network. It then joins that coordinator as any friend
 //! does.
 
+use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -34,15 +38,16 @@ use crate::client::AnimationFeed;
 use placewright_http::{
     trust, CoordinatorUrl, GameKey, GamePublicKey, HttpsClient, HttpsCoordinator, JoinCode, KeyPin,
 };
-use placewright_identity::GuestIdentity;
+use placewright_identity::{AccountIdentity, Https};
+use placewright_login::{Desk, DeskLink};
 use placewright_native::loose;
-use placewright_pack::{Index, Side};
+use placewright_pack::{Index, Logins, Side};
 use placewright_quic::{QuicConfig, QuicConnector, QuicListener, ServerIdentity};
 use placewright_roles::{
-    Coordinator, CoordinatorLink, GameId, InProcessCoordinator, InProcessLauncher, InProcessLink,
-    InProcessMemoryHub, InProcessMessageHub, Joined, LaunchError, LocalIdentity, Login, PlaceId,
-    RunningServer, ServerAddress, ServerId, ServerNotice, ServerReply, ServerSpec, UserId,
-    BUILD_ID,
+    Coordinator, CoordinatorLink, EnterAs, GameId, InProcessCoordinator, InProcessLauncher,
+    InProcessLink, InProcessMemoryHub, InProcessMessageHub, Joined, LaunchError, LocalIdentity,
+    Login, LoginAsk, LoginReply, PlaceId, RunningServer, ServerAddress, ServerId, ServerNotice,
+    ServerReply, ServerSpec, UserId, BUILD_ID,
 };
 use placewright_script::{terminal_output, Outside, Stores};
 use placewright_simulation::{
@@ -96,6 +101,8 @@ pub struct Places {
     pub all: Vec<(PlaceId, Option<usize>)>,
     /// Whether the game has the engine's list of players.
     pub player_list: bool,
+    /// The ways its players may log in.
+    pub logins: Logins,
 }
 
 impl Places {
@@ -114,6 +121,7 @@ impl Places {
             target,
             all,
             player_list: index.is_none_or(|index| index.options.player_list),
+            logins: index.map_or_else(Logins::default, |index| index.logins.clone()),
         }
     }
 
@@ -216,6 +224,13 @@ fn single_player_link(
     coordinator.add_launcher(Box::new(launcher));
     places.tell(&mut coordinator, 1);
     let coordinator = Hearing::new(Box::new(coordinator), notices);
+    if places.logins.has_screen() {
+        return Ok(Box::new(DeskLink::new(
+            Box::new(coordinator),
+            Box::new(accounts(&places.logins, save)?),
+            placewright_store::guest_key(save)?,
+        )));
+    }
     // Alone, the player is the fixed local user.
     let identity = Box::new(LocalIdentity::default());
     Ok(Box::new(InProcessLink::new(
@@ -223,6 +238,21 @@ fn single_player_link(
         identity,
         Login::Local,
     )))
+}
+
+/// The identity role of a game's players, their records in the save folder. A provider's
+/// page sends them back to this machine alone.
+fn accounts(logins: &Logins, save: &Path) -> Result<AccountIdentity, String> {
+    let records = Box::new(SqliteUserRecords::open_in(save)?);
+    let outside = Arc::new(Https::default());
+    let logins = logins.clone();
+    Ok(AccountIdentity::new(
+        logins,
+        Vec::new(),
+        records,
+        wall_clock(),
+        outside,
+    ))
 }
 
 impl Roles {
@@ -319,10 +349,22 @@ impl Roles {
 /// asked nothing.
 const LINK_POLL: Duration = Duration::from_millis(5);
 
+/// What is answered for a thread that has ended.
+const STOPPED: &str = "the game's coordinator has stopped";
+
 /// What the window's thread asks of a [`LinkThread`].
 enum Ask {
     Join(GameId, PlaceId),
     Left(GameId, ServerId, UserId, mpsc::Sender<bool>),
+    EnterAs(EnterAs),
+    Login(LoginAsk),
+}
+
+/// What a [`LinkThread`]'s link answered.
+enum Answered {
+    /// A join, and whether it was refused because the session has ended.
+    Join(Joined, bool),
+    Login(Result<LoginReply, String>),
 }
 
 /// A link to a coordinator that runs, with whatever it starts, on a thread of its
@@ -332,7 +374,10 @@ enum Ask {
 /// and waits for that.
 pub struct LinkThread {
     asks: Option<mpsc::Sender<Ask>>,
-    answers: mpsc::Receiver<Joined>,
+    answers: mpsc::Receiver<Answered>,
+    joins: VecDeque<Joined>,
+    logins: VecDeque<Result<LoginReply, String>>,
+    session_ended: bool,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -361,11 +406,19 @@ impl LinkThread {
                         Ok(Ask::Left(game, server, user, reply)) => {
                             let _ = reply.send(link.poll_left(game, server, user));
                         }
+                        Ok(Ask::EnterAs(entry)) => link.enter_as(entry),
+                        Ok(Ask::Login(ask)) => link.ask_login(ask),
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     }
                     while let Some(joined) = link.poll_join() {
-                        if answer.send(joined).is_err() {
+                        let ended = link.session_ended();
+                        if answer.send(Answered::Join(joined, ended)).is_err() {
+                            return;
+                        }
+                    }
+                    while let Some(login) = link.poll_login() {
+                        if answer.send(Answered::Login(login)).is_err() {
                             return;
                         }
                     }
@@ -378,8 +431,23 @@ impl LinkThread {
         Ok(LinkThread {
             asks: Some(asks),
             answers,
+            joins: VecDeque::new(),
+            logins: VecDeque::new(),
+            session_ended: false,
             thread: Some(thread),
         })
+    }
+
+    fn take_answers(&mut self) {
+        for answered in self.answers.try_iter() {
+            match answered {
+                Answered::Join(joined, ended) => {
+                    self.session_ended = ended;
+                    self.joins.push_back(joined);
+                }
+                Answered::Login(login) => self.logins.push_back(login),
+            }
+        }
     }
 
     fn ask(&self, ask: Ask) -> bool {
@@ -393,14 +461,32 @@ impl CoordinatorLink for LinkThread {
     fn ask_join(&mut self, game: GameId, place: PlaceId) {
         if !self.ask(Ask::Join(game, place)) {
             // The thread is gone; the join is answered that it cannot be made.
-            let (answer, answers) = mpsc::channel();
-            let _ = answer.send(Err("the game's coordinator has stopped".to_owned()));
-            self.answers = answers;
+            self.joins.push_back(Err(STOPPED.to_owned()));
         }
     }
 
     fn poll_join(&mut self) -> Option<Joined> {
-        self.answers.try_recv().ok()
+        self.take_answers();
+        self.joins.pop_front()
+    }
+
+    fn enter_as(&mut self, entry: EnterAs) {
+        self.ask(Ask::EnterAs(entry));
+    }
+
+    fn session_ended(&self) -> bool {
+        self.session_ended
+    }
+
+    fn ask_login(&mut self, ask: LoginAsk) {
+        if !self.ask(Ask::Login(ask)) {
+            self.logins.push_back(Err(STOPPED.to_owned()));
+        }
+    }
+
+    fn poll_login(&mut self) -> Option<Result<LoginReply, String>> {
+        self.take_answers();
+        self.logins.pop_front()
     }
 
     fn poll_left(&mut self, game: GameId, server: ServerId, user: UserId) -> bool {
@@ -475,17 +561,19 @@ fn coordinate(
     coordinator.add_launcher(Box::new(launcher));
     places.tell(&mut coordinator, FRIENDS_TO_A_SERVER);
     let mut coordinator = Hearing::new(Box::new(coordinator), notices);
-    let records = SqliteUserRecords::open_in(save)?;
-    let mut identity = GuestIdentity::new(Box::new(records), wall_clock());
+    let mut identity = accounts(&places.logins, save)?;
+    let mut desk = Desk::default();
     let (ask, asks) = mpsc::channel();
     let mut face = Face::start(listener, Some(tls), ask, None)?;
     let _ = ready.send(Ok(()));
     while !stop.load(Ordering::Relaxed) {
         match asks.recv_timeout(POLL_EVERY) {
-            Ok(Asked::Client(request, answer)) => {
-                let bytes =
-                    placewright_login::wire::serve(&mut identity, &mut coordinator, &request);
-                let _ = answer.send(bytes);
+            Ok(Asked::Client(request, from, answer)) => {
+                // A sign-in is answered on a later turn.
+                let taken = desk.take(&mut identity, &mut coordinator, &request, from, answer);
+                if let Some((answer, bytes)) = taken {
+                    let _ = answer.send(bytes);
+                }
             }
             Ok(Asked::Servers(answer)) => {
                 coordinator.poll();
@@ -493,6 +581,9 @@ fn coordinate(
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        for (answer, bytes) in desk.answered(&mut identity) {
+            let _ = answer.send(bytes);
         }
         coordinator.poll();
     }

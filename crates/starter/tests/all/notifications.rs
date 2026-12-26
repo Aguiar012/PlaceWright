@@ -7,7 +7,7 @@ use placewright_script::{InputEvent, MouseButton};
 const SEND: &str = r#"
 local function send(note) game:GetService("StarterGui"):SetCore("SendNotification", note) end
 local function cards()
-    local gui = game.Players.LocalPlayer.PlayerGui:FindFirstChild("DefaultNotifications")
+    local gui = game.CoreGui:FindFirstChild("DefaultNotifications")
     local all = if gui then gui:GetChildren() else {}
     table.sort(all, function(a, b) return a.Position.Y.Offset < b.Position.Y.Offset end)
     return all

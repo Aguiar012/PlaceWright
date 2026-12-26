@@ -32,8 +32,8 @@ pub use fetches::{FetchState, Fetches};
 pub use file_type::FileType;
 pub use hash::Hash;
 pub use index::{
-    Asset, Encoding, GameOptions, Index, IndexError, Kind, Piece, Place, Saves, Side, Sides,
-    VERSION,
+    Asset, Encoding, GameOptions, Index, IndexError, Kind, Logins, Piece, Place, Saves, Side,
+    Sides, VERSION,
 };
 pub use loader::{
     LoadError, Loaded, Loader, Location, ATTEMPT_TIMEOUT, MAX_ATTEMPTS, MAX_IN_FLIGHT, RETRY_DELAYS,

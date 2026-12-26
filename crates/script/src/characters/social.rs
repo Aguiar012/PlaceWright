@@ -1,11 +1,14 @@
 //! What Roblox's own platform answers about people, answered by a game that has none.
 //!
 //! The players in the place are known by name and by id, and nobody else is. Nobody has
-//! friends, groups or a membership. A question about someone who is not here fails, as
-//! it does on the platform when its service is down, so that a script written with
-//! `pcall` goes on.
+//! friends, groups or a membership, and nobody is banned, so a question about those is
+//! answered as Roblox answers it for such a player, with nothing in it. What Roblox itself
+//! raises an error for, a user or a group that does not exist, is an error here, and so is
+//! a ban, which nothing here would keep to.
 
-use mlua::{IntoLuaMulti, Lua, MultiValue};
+use std::rc::Rc;
+
+use mlua::{IntoLuaMulti, Lua, MultiValue, Thread, Value as LuaValue};
 use placewright_core::{InstanceId, Value};
 
 use placewright_players::Ping;
@@ -15,7 +18,9 @@ use super::Methods;
 use crate::remote::decides;
 use crate::remote::session::local_player;
 use crate::runtime::call::{cannot_cast, fail, or_fail, Args};
+use crate::runtime::services::{settle, Does, ServiceMethod};
 use crate::runtime::Shared;
+use crate::stores::pages::{show, Page, Target};
 use crate::values::from_lua;
 
 pub(super) const PLAYERS_METHODS: Methods = (
@@ -24,13 +29,30 @@ pub(super) const PLAYERS_METHODS: Methods = (
         ("GetNameFromUserIdAsync", name_of),
         ("GetUserIdFromNameAsync", id_of),
         ("GetUserThumbnailAsync", no_picture),
-        ("GetFriendsAsync", not_here),
-        ("GetProfileConfigurationFromUserIdAsync", not_here),
-        ("BanAsync", not_here),
-        ("UnbanAsync", not_here),
-        ("GetBanHistoryAsync", not_here),
     ],
 );
+
+const PLAYERS: &str = "Players";
+const GROUPS: &str = "GroupService";
+
+/// Those that yield, as each does that asks the platform.
+pub(crate) const ASKING: &[ServiceMethod] = &[
+    (PLAYERS, "GetFriendsAsync", Does::Waits(friends)),
+    (
+        PLAYERS,
+        "GetProfileConfigurationFromUserIdAsync",
+        Does::Waits(profile),
+    ),
+    (PLAYERS, "BanAsync", Does::Waits(ban)),
+    (PLAYERS, "UnbanAsync", Does::Waits(unban)),
+    (PLAYERS, "GetBanHistoryAsync", Does::Waits(ban_history)),
+    (GROUPS, "GetGroupsAsync", Does::Waits(groups_of)),
+    (GROUPS, "GetRolesInGroupAsync", Does::Waits(roles)),
+    (GROUPS, "GetGroupInfoAsync", Does::Waits(group_info)),
+    (GROUPS, "GetAlliesAsync", Does::Waits(related_groups)),
+    (GROUPS, "GetEnemiesAsync", Does::Waits(related_groups)),
+    (GROUPS, "PromptJoinAsync", Does::Waits(prompt_join)),
+];
 
 pub(super) const PLAYER_METHODS: Methods = (
     "Player",
@@ -70,8 +92,148 @@ const LAYERED: &str = "LoadCharacterLayeredClothing";
 
 type Answer = mlua::Result<MultiValue>;
 
-fn not_here(_: &Lua, _: &Shared, _: InstanceId, _: &Args) -> Answer {
-    fail("this game has no platform to ask")
+/// Pages of a class with nothing in them.
+fn no_pages(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    thread: Thread,
+    class: &'static str,
+) -> mlua::Result<()> {
+    let page = Page {
+        items: lua.create_table()?,
+        cursor: String::new(),
+        next: None,
+    };
+    show(shared, lua, thread, Target::New(class), Ok(page));
+    Ok(())
+}
+
+fn servers_alone(shared: &Shared, name: &str) -> mlua::Result<()> {
+    if decides(shared) {
+        return Ok(());
+    }
+    fail(format!("{name} can only be called from the server"))
+}
+
+fn friends(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    _: InstanceId,
+    args: &Args,
+    thread: Thread,
+) -> mlua::Result<()> {
+    args.cast_number(1)?;
+    no_pages(lua, shared, thread, "FriendPages")
+}
+
+/// Nobody has chosen a background or a frame, and each may be missing, as documented.
+fn profile(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    _: InstanceId,
+    args: &Args,
+    thread: Thread,
+) -> mlua::Result<()> {
+    servers_alone(shared, "GetProfileConfigurationFromUserIdAsync")?;
+    args.cast_number(1)?;
+    let nothing = LuaValue::Table(lua.create_table()?);
+    settle(shared, lua, thread, Ok(vec![nothing]));
+    Ok(())
+}
+
+/// A game told that a player is banned would count on their staying out, which nothing
+/// here sees to.
+fn ban(_: &Lua, shared: &Rc<Shared>, _: InstanceId, _: &Args, _: Thread) -> mlua::Result<()> {
+    servers_alone(shared, "BanAsync")?;
+    fail("this game has no platform to keep a player out: keep a list of its own, and Kick")
+}
+
+/// Nobody is banned, so whoever is named is not from here on either.
+fn unban(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    _: InstanceId,
+    args: &Args,
+    thread: Thread,
+) -> mlua::Result<()> {
+    servers_alone(shared, "UnbanAsync")?;
+    if !args.get(1).is_table() {
+        return cannot_cast(args.get(1), "Dictionary");
+    }
+    settle(shared, lua, thread, Ok(Vec::new()));
+    Ok(())
+}
+
+fn ban_history(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    _: InstanceId,
+    args: &Args,
+    thread: Thread,
+) -> mlua::Result<()> {
+    servers_alone(shared, "GetBanHistoryAsync")?;
+    args.cast_number(1)?;
+    no_pages(lua, shared, thread, "BanHistoryPages")
+}
+
+fn groups_of(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    _: InstanceId,
+    args: &Args,
+    thread: Thread,
+) -> mlua::Result<()> {
+    args.cast_number(1)?;
+    let none = LuaValue::Table(lua.create_table()?);
+    settle(shared, lua, thread, Ok(vec![none]));
+    Ok(())
+}
+
+fn roles(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    _: InstanceId,
+    args: &Args,
+    thread: Thread,
+) -> mlua::Result<()> {
+    args.cast_number(1)?;
+    args.cast_number(2)?;
+    let told = lua.create_table()?;
+    told.raw_set("IsMember", false)?;
+    told.raw_set("Roles", lua.create_table()?)?;
+    settle(shared, lua, thread, Ok(vec![LuaValue::Table(told)]));
+    Ok(())
+}
+
+/// There is no group to tell of.
+fn group_info(_: &Lua, _: &Rc<Shared>, _: InstanceId, args: &Args, _: Thread) -> mlua::Result<()> {
+    let group = args.cast_number(1)? as i64;
+    fail(format!("there is no group with the id {group}"))
+}
+
+fn related_groups(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    _: InstanceId,
+    args: &Args,
+    thread: Thread,
+) -> mlua::Result<()> {
+    args.cast_number(1)?;
+    no_pages(lua, shared, thread, "StandardPages")
+}
+
+/// Nothing is shown, and the player has not joined: what Roblox gives for one who may not.
+fn prompt_join(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    _: InstanceId,
+    args: &Args,
+    thread: Thread,
+) -> mlua::Result<()> {
+    args.cast_number(1)?;
+    let none = shared.to_lua(lua, &Value::enum_item("GroupMembershipStatus", 0))?;
+    settle(shared, lua, thread, Ok(vec![none]));
+    Ok(())
 }
 
 fn no(lua: &Lua, _: &Shared, _: InstanceId, _: &Args) -> Answer {

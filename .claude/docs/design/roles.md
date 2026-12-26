@@ -54,11 +54,18 @@ trait CoordinatorLink {
     fn ask_join(&mut self, game: GameId, place: PlaceId);
     fn poll_join(&mut self) -> Option<Joined>; // Result<(JoinAnswer, UserRecord), String>
     fn poll_left(&mut self, game: GameId, server: ServerId, user: UserId) -> bool;
+    // For a game with a login screen; each does nothing by default.
+    fn enter_as(&mut self, entry: EnterAs); // Guest, or Session(token)
+    fn session_ended(&self) -> bool;
+    fn ask_login(&mut self, ask: LoginAsk); // Challenge, SignIn or SignOff
+    fn poll_login(&mut self) -> Option<Result<LoginReply, String>>;
 }
 ```
 
 - `ask_join` hands over a join, with this build's id and the link's login, and returns at once; `poll_join` returns the answers in the order asked, once each has arrived: the server and its ticket and who the login proved, or words for the player.
 - `poll_left` is asked once the client's connection to its server has closed: whether the coordinator is done with the user's seat as far as the client can see. The game server tells the coordinator of the leave itself; this is only how long the client waits before it goes.
+- `enter_as` says whom the joins from then on are as; `session_ended` whether the last one was refused because its session has ended. `ask_login` and `poll_login` are what the [login screen](login-screen.md) asks, answered in order.
+- `DeskLink::new(coordinator, identity, guest key)`, in `placewright-login`, is the link in the client's own process for a game with a login screen: it speaks the [login wire's](identity.md) frames to an `AccountIdentity` there, so a login is the same as with a coordinator elsewhere.
 - `InProcessLink::new(coordinator, identity, login)` holds a coordinator and an identity role in the client's own process. An ask is [`admit`](identity.md)ted at once and its answer kept for the next poll; `poll_left` is true once the server has gone from the coordinator's list, or the user has left it and it is not closing.
 - `HttpsCoordinator::new(client, guest key)`, in `placewright-http`, asks a coordinator elsewhere through [its API](http-api.md) on a thread of its own, `placewright-coordinator`: a challenge, then the join with the guest's proof. Its `poll_left` is true at once.
 
@@ -106,7 +113,7 @@ The launcher starts each game server on a thread of its own:
 
 `host::serve` is that loop, and the [server executable](server-executable.md#the-server-executable) runs it in its main thread.
 
-A server reaches the coordinator through the `NoticeSink` in its [`Door`](client-and-server.md#joining-a-server): a `ServerNotice` such as `Left { game, server, user }`. Here the sink puts the notice on a channel to the coordinator's thread, and `hearing::Hearing`, in `placewright-server`, wraps the `InProcessCoordinator` and hears the channel at the start of every call that can change anything, `poll` among them, as `leave`. The roles hand the client an `InProcessLink` over it, with the `LocalIdentity` and `Login::Local`. The [`run` command](server-executable.md#the-run-command) hears its child processes the same way, and the [`coordinator` command](server-executable.md#the-coordinator-command) its agents' word. `Hearing` holds its coordinator as it was given, a box or the coordinator itself, and `inner` reaches it, so the wiring can give it a launcher later.
+A server reaches the coordinator through the `NoticeSink` in its [`Door`](client-and-server.md#joining-a-server): a `ServerNotice` such as `Left { game, server, user }`. Here the sink puts the notice on a channel to the coordinator's thread, and `hearing::Hearing`, in `placewright-server`, wraps the `InProcessCoordinator` and hears the channel at the start of every call that can change anything, `poll` among them, as `leave`. The roles hand the client an `InProcessLink` over it, with the `LocalIdentity` and `Login::Local`, or in a game with a [login screen](login-screen.md) a `DeskLink`, with an `AccountIdentity` whose records are in the save folder. The [`run` command](server-executable.md#the-run-command) hears its child processes the same way, and the [`coordinator` command](server-executable.md#the-coordinator-command) its agents' word. `Hearing` holds its coordinator as it was given, a box or the coordinator itself, and `inner` reaches it, so the wiring can give it a launcher later.
 
 `Roles::joining(coordinator, game key, save folder)` is the wiring of a client that joins a coordinator elsewhere, chosen by `--join`, and `Roles::joining_code(code, save folder)` the same for a [join code](http-api.md#join-codes), trusting the key the code's fingerprint names: an `HttpsCoordinator` that trusts the [game key](http-api.md#the-game-key) and logs in as the guest whose key `placewright_store::guest_key` keeps in the save folder, and a `QuicConnector`. No place file is read and no server runs in the process. The save folder is `--save`, or a packaged game's [own folder](../packs.md#how-a-packaged-game-finds-its-pack), or `PlaceWright/<host>_<port>` of the coordinator in the user's application data. **Proposed:** the flags `--join` and `--game-key`, and that default folder until the packager names the game.
 
@@ -114,10 +121,10 @@ A server reaches the coordinator through the `NoticeSink` in its [`Door`](client
 
 `Roles::hosting(setup, save folder, ip)` is the wiring of a player that also takes in friends on the local network, chosen by `--host`. It is what the [`run` command](server-executable.md#the-run-command) wires, in the player's process, with each game server on a thread instead of a child process:
 
-- A thread named `coordinator` holds an `InProcessCoordinator` that knows every place of the game, with room for 8 players to a server (`FRIENDS_TO_A_SERVER`) or as many as the place takes, if fewer, wrapped in `Hearing`; a `GuestIdentity` whose records are a `SqliteUserRecords` in the save folder; and the [API](http-api.md), served by `face::Face` (in `placewright-server`'s library, shared with `run`) over HTTPS at `ip` on a port the system chooses. Its loop is `run`'s: answer each request, poll the coordinator every 20 milliseconds.
+- A thread named `coordinator` holds an `InProcessCoordinator` that knows every place of the game, with room for 8 players to a server (`FRIENDS_TO_A_SERVER`) or as many as the place takes, if fewer, wrapped in `Hearing`; an `AccountIdentity` with the game's ways to log in, whose records are a `SqliteUserRecords` in the save folder; and the [API](http-api.md), served by `face::Face` (in `placewright-server`'s library, shared with `run`) over HTTPS at `ip` on a port the system chooses. Its loop is `run`'s: answer each request, poll the coordinator every 20 milliseconds.
 - Its HTTPS key is a [game key](http-api.md#the-game-key) the player makes and keeps in its save folder, `game-key.pem`, the first time it takes in friends. A player has no game's private key to serve with, and must not: the friends trust this one by the [join code](http-api.md#join-codes).
 - Its `InProcessLauncher` starts each game server on a thread as above, listening with a `QuicListener` at `ip` on a port the system chooses, with a certificate made then, and answers joins with `quic://` and that address.
-- The player itself then joins through `Roles::joining` as any friend does, logging in as the guest whose key is in its save folder, its `HttpsClient` pinned to the whole key.
+- The player itself then joins through `Roles::joining` as any friend does, logging in as they do, its `HttpsClient` pinned to the whole key.
 
 `Hosting`, which the player holds, carries the join code; dropping it, once the player's own client has left, stops the API, then the coordinator, whose launcher stops each server, and each [tells its clients](client-and-server.md#joining-a-server) `SHUT_DOWN` with words for the player.
 

@@ -70,7 +70,7 @@ impl App {
                 self.timings.mark("let in");
                 self.entering(joined)
             }
-            Progress::Failed(words) => self.failed(words, None),
+            Progress::Failed(words) => self.join_failed(words),
         }
     }
 
@@ -101,7 +101,7 @@ impl App {
 
     /// Whether the game's content has come; takes it once it has, and gives the
     /// window the game's icon.
-    fn content(&mut self) -> Result<bool, String> {
+    pub fn content(&mut self) -> Result<bool, String> {
         let Coming::Thread(thread) = &mut self.content else {
             return Ok(true);
         };

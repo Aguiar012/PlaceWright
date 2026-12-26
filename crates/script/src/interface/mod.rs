@@ -119,6 +119,7 @@ pub(crate) fn was_set(shared: &Shared, id: InstanceId, property: &str) {
 pub(crate) fn begin_frame(shared: &Shared, seconds: f64) {
     mouse::begin_frame(shared);
     core_gui::begin_frame(shared);
+    navigation::begin_frame(shared);
     bindings::begin_frame(shared, seconds);
 }
 

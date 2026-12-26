@@ -5,10 +5,10 @@ use std::rc::Rc;
 
 use crate::support::{close, renderer, rgb};
 use placewright_render::{
-    Block, Camera, Color, Frame, GuiCast, GuiGradient, GuiGradientShape, GuiGradientTile, GuiGroup,
-    GuiJoin, GuiLayer, GuiPaint, GuiPlace, GuiQuad, GuiShadow, GuiShape, GuiShapes, Image,
-    Lighting, Material, PlainLight, Pointer, Renderer, Shape, Sky, Transform, Viewport,
-    WgpuRenderer,
+    Atmosphere, Block, Camera, Color, Frame, GuiCast, GuiGradient, GuiGradientShape,
+    GuiGradientTile, GuiGroup, GuiJoin, GuiLayer, GuiPaint, GuiPlace, GuiQuad, GuiShadow, GuiShape,
+    GuiShapes, Image, Lighting, Material, PlainLight, Pointer, Renderer, Shape, Sky, Transform,
+    Viewport, WgpuRenderer,
 };
 
 const WHITE: [f32; 4] = [1.0; 4];
@@ -76,7 +76,7 @@ type Check = fn(&mut WgpuRenderer);
 /// every shader there is.
 #[test]
 fn interfaces_are_drawn_as_they_are_asked_for() {
-    let checks: [(&str, Check); 22] = [
+    let checks: [(&str, Check); 23] = [
         (
             "a shadow is as dark in all as what casts it",
             a_shadow_is_as_dark_in_all_as_what_casts_it,
@@ -128,6 +128,10 @@ fn interfaces_are_drawn_as_they_are_asked_for() {
         (
             "a layer in the world is lit and seen from behind",
             a_layer_in_the_world_is_lit_and_seen_from_behind,
+        ),
+        (
+            "a layer in the world takes its light and its haze as a block does",
+            a_layer_in_the_world_takes_its_light_and_its_haze_as_a_block_does,
         ),
         (
             "the pointer stays above an interface",
@@ -492,12 +496,29 @@ fn ahead(distance: f32, on_top: bool, light: [f32; 3], colour: [f32; 4]) -> GuiL
             down: [0.0, -0.02, 0.0],
             on_top,
             light,
+            influence: 0.0,
         },
         shapes: Rc::new(shapes(vec![GuiQuad::filled(
             [0.0, 0.0, 100.0, 100.0],
             colour,
         )])),
     }
+}
+
+/// What a colour of a layer in the world that takes no light shows as: near itself, bent
+/// by the tone curve every lit thing goes through.
+fn toned(colour: [f32; 3]) -> [u8; 3] {
+    colour.map(|channel| {
+        let light = if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        };
+        let held = (light * 1.55).powf(1.332);
+        let shown = held / (1.0 + held.powf(1.293)).powf(1.0 / 1.293);
+        ((1.055 * shown.powf(1.0 / 2.4) - 0.055).max(shown.min(0.0031308) * 12.92) * 255.0).round()
+            as u8
+    })
 }
 
 fn block(distance: f32) -> Block {
@@ -521,44 +542,96 @@ fn block(distance: f32) -> Block {
 fn a_layer_in_the_world_is_hidden_by_what_is_before_it_unless_on_top(renderer: &mut WgpuRenderer) {
     renderer.resize(100, 100);
     // Four studs away, a stud is 12.5 pixels: the square is 25 wide, from 37.5.
-    let mut shot = |on_top, blocks| {
+    let mut shot = |on_top, blocks: Vec<Block>| {
         let layer = ahead(4.0, on_top, [1.0; 3], [0.2, 0.4, 0.6, 1.0]);
         let wanted = Frame {
-            blocks,
+            blocks: blocks.into(),
             ..frame(vec![layer])
         };
         renderer.capture(&wanted).unwrap()
     };
-    let open = shot(false, Vec::new().into());
-    close(rgb(&open, 50, 50), [51, 102, 153], 1);
-    close(rgb(&open, 38, 50), [51, 102, 153], 1);
-    close(rgb(&open, 61, 61), [51, 102, 153], 1);
+    let own = toned([0.2, 0.4, 0.6]);
+    let open = shot(false, Vec::new());
+    close(rgb(&open, 50, 50), own, 1);
+    close(rgb(&open, 38, 50), own, 1);
+    close(rgb(&open, 61, 61), own, 1);
     assert_eq!(rgb(&open, 36, 50), [255; 3]);
     // Half of the pixel its edge crosses.
     assert!((60..240).contains(&rgb(&open, 37, 50)[0]));
     // A block in front hides its middle and not its sides.
-    let behind = shot(false, vec![block(3.0)].into());
-    assert_ne!(rgb(&behind, 50, 50), [51, 102, 153]);
-    close(rgb(&behind, 39, 50), [51, 102, 153], 1);
-    let over = shot(true, vec![block(3.0)].into());
+    let behind = shot(false, vec![block(3.0)]);
+    assert_ne!(rgb(&behind, 50, 50), own);
+    close(rgb(&behind, 39, 50), own, 1);
+    let over = shot(true, vec![block(3.0)]);
     close(rgb(&over, 50, 50), [51, 102, 153], 1);
     // Lying on a block's face it is not hidden by it.
-    let on = shot(false, vec![block(4.5)].into());
-    close(rgb(&on, 50, 50), [51, 102, 153], 1);
-    close(rgb(&on, 45, 42), [51, 102, 153], 1);
+    let on = shot(false, vec![block(4.5)]);
+    close(rgb(&on, 50, 50), own, 1);
+    close(rgb(&on, 45, 42), own, 1);
 }
 
 fn a_layer_in_the_world_is_lit_and_seen_from_behind(renderer: &mut WgpuRenderer) {
     renderer.resize(100, 100);
     let mut layer = ahead(4.0, false, [0.5, 0.0, 1.0], WHITE);
+    // Half the light is the sRGB number 188.
+    let half_red = toned([0.7354, 0.0, 1.0]);
     let image = renderer.capture(&frame(vec![layer.clone()])).unwrap();
-    close(rgb(&image, 50, 50), [188, 0, 255], 1);
+    close(rgb(&image, 50, 50), half_red, 1);
     // Turned about, its first pixel is at the right.
     if let GuiPlace::World { origin, right, .. } = &mut layer.place {
         (*origin, *right) = ([1.0, 1.0, -4.0], [-0.02, 0.0, 0.0]);
     }
     let image = renderer.capture(&frame(vec![layer])).unwrap();
-    close(rgb(&image, 50, 50), [188, 0, 255], 1);
+    close(rgb(&image, 50, 50), half_red, 1);
+}
+
+fn a_layer_in_the_world_takes_its_light_and_its_haze_as_a_block_does(renderer: &mut WgpuRenderer) {
+    renderer.resize(100, 100);
+    let colour = [0.4, 0.5, 0.3];
+    let mut shot = |distance: f32, influence: f32, hazy: bool| {
+        let mut layer = ahead(
+            distance,
+            false,
+            [1.0; 3],
+            [colour[0], colour[1], colour[2], 1.0],
+        );
+        let GuiPlace::World {
+            influence: takes, ..
+        } = &mut layer.place
+        else {
+            unreachable!()
+        };
+        *takes = influence;
+        let mut wanted = frame(vec![layer]);
+        wanted.camera.field_of_view = 2.0 * (4.0 / distance).atan().to_degrees();
+        let mut beside = block(distance + 0.5);
+        beside.color = Color::new(colour[0], colour[1], colour[2]);
+        beside.transform = Transform::at([2.0, 0.0, -distance - 0.5]);
+        wanted.blocks = vec![beside].into();
+        wanted.lighting.sun_direction = [0.0, 0.6, 0.8];
+        wanted.lighting.atmosphere = hazy.then(|| Atmosphere {
+            density: 0.5,
+            offset: 0.0,
+            color: Color::new(0.78, 0.78, 0.78),
+            decay: Color::new(0.4, 0.4, 0.5),
+            glare: 0.0,
+            haze: 0.0,
+            start_distance: 0.0,
+        });
+        let image = renderer.capture(&wanted).unwrap();
+        (rgb(&image, 50, 50), rgb(&image, 75, 50))
+    };
+    // Lit as the block beside it, which has a little shine besides.
+    let (lit, block) = shot(8.0, 1.0, false);
+    close(lit, block, 12);
+    // Its own colour where it takes none.
+    let (own, _) = shot(8.0, 0.0, false);
+    close(own, toned(colour), 1);
+    // Off in the haze it goes the way the block does, whether or not it is lit.
+    let (lit, block) = shot(400.0, 1.0, true);
+    close(lit, block, 3);
+    let (far, _) = shot(400.0, 0.0, true);
+    assert!(far.iter().zip(own).all(|(far, near)| *far > near + 40));
 }
 
 fn the_pointer_stays_above_an_interface(renderer: &mut WgpuRenderer) {
@@ -768,6 +841,7 @@ fn a_sheet_to_look_at() {
             down,
             on_top: false,
             light: [1.0; 3],
+            influence: 0.0,
         },
         shapes: Rc::clone(&shapes),
     };

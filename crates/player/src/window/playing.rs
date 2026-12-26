@@ -39,7 +39,7 @@ impl App {
             }
         }
         let (mut shots, mut close) = if game.shown {
-            game.replay_due(&mut self.menu, &mut view.ui)
+            game.replay_due(&mut self.menu, &mut view.ui, view.display, &self.timings)
         } else {
             (Vec::new(), false)
         };
@@ -69,6 +69,7 @@ impl App {
             Err(words) => return self.failed(words, Some(game)),
         };
         if let Some(departure) = game.client.take_departure() {
+            self.setup.replay = game.take_replay(shots, close);
             return self.depart(*game, departure);
         }
         if !game.shown {
@@ -113,6 +114,7 @@ impl App {
                 button: runtime.has_top_bar(),
                 reset: runtime.can_reset(),
                 look: game.client.offers_look(),
+                logoff: self.login.is_some(),
             });
         }
         match self.draw_menu(&game.clock) {
@@ -145,6 +147,7 @@ impl App {
                 }
                 game.client.choose_look();
             }
+            Some(Choice::Logoff) => return self.log_off(*game),
             // As closing the window does.
             Some(Choice::Leave) => close = true,
         }

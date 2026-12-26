@@ -127,14 +127,13 @@ Part of the [headless core design](../core-design.md): behaviour still to check 
 159. How far a notch of the wheel scrolls, whether it moves smoothly, and what it does on a frame that scrolls only across. The design moves 100 pixels at once, and scrolls across.
 160. How the bars of a `ScrollingFrame` look with the default images, how short a thumb gets, and when the insets take room.
 161. What `UIScale` does to offsets, words, corners and strokes inside, what `AbsoluteSize` reads under it, and what one directly in a `ScreenGui` does. The design scales all of them, and not the `ScreenGui`'s own size.
-162. The order `AutomaticSize`, `UISizeConstraint` and `UIAspectRatioConstraint` apply in, and how `AutomaticSize` treats a child sized by scale.
 163. Whether a layout leaves out a hidden object, and one inside a folder. The design leaves out both.
 164. The room between the pages of a `UIPageLayout`, what `CurrentPage` reads during a turn, and when `PageEnter`, `PageLeave` and `Stopped` fire.
 165. How `UITableLayout` shares out what is left with its two fills, and how `UIFlexItem` ratios divide a line.
 166. How much a button with `AutoButtonColor` darkens under the pointer and pressed, and whether its image and words do too. The design keeps 0.8 and 0.65 of the background and the image.
 167. Whether a `UICorner` hides the border of `BorderSizePixel`, whether that border fades with `BackgroundTransparency`, and how wide the outline of `TextStrokeTransparency` is. The design says yes, yes and 1 pixel.
 168. How a `UIGradient` at an angle spans its object, and which way `Offset` goes when it is turned.
-169. How a GUI in the world is lit: by day and night, in shadow, and with each `LightInfluence` and `Brightness`.
+169. How a GUI in the world is lit by night, in shadow, with a `LightInfluence` between 0 and 1 and with each `Brightness`, and whether haze and the tone curve lie over one that is `AlwaysOnTop`. The design is held to Studio by day, at a `LightInfluence` of 0 and 1, from 20 to 500 studs away.
 170. What a `MaxDistance` of 0 means, whether a `SurfaceGui` shows from behind its face, and what `ZOffset` adds in studs. The design says no limit, no, and 0.01 each.
 171. Which pixels `DistanceLowerLimit` and `DistanceUpperLimit` hold a `BillboardGui` at, and which of two that overlap is in front. The design puts the nearer one in front.
 172. Whether an interface with `ResetOnSpawn` on is there before `CharacterAdded` fires on the client, and whether one is copied to a player with no character (`CharacterAutoLoads` off). The design copies with the character and not before.
@@ -403,7 +402,6 @@ Part of the [headless core design](../core-design.md): behaviour still to check 
 437. Whether Firefox and Safari give an audio worklet a WebAssembly module, as Chrome does. The browser client's sound was tried in Chrome alone.
 438. Which parts beyond those with `AudioCanCollide` off a sound goes through, such as those near the source.
 439. How far terrain that is not streamed in looks in Studio, and how soon it shows. The design draws it in voxels 32 studs wide, told nearest first at 4 KiB a turn.
-440. Whether a `MaterialVariant`'s `ColorMap` on terrain is tinted by `MaterialColors` and by its slot's colour. The design tints it by the colour over the base's default, as the base's own image is.
 441. What terrain shows whose variant has maps but no `ColorMap`, and whose variant has no image at all. The design shows the slot's colour under the maps, and the base material as it is.
 442. How `MaterialPattern.Organic` looks on terrain and at what scale. The design mixes copies of the image turned aside, in patches of about a tile and a half, as on parts.
 443. Which `TerrainDetail` counts where two name one face. The design takes the first child.
@@ -508,3 +506,5 @@ Part of the [headless core design](../core-design.md): behaviour still to check 
 542. Whether a script moved from one actor to another while it runs may go on calling `task.desynchronize`. The design keeps it with the actor it started in.
 543. How often a thread may go between parallel and serial within one resumption point. The design has 16 parallel phases in one.
 544. The words of a `SharedTable`'s errors, what `tostring` gives for one, the order its elements are gone through in, and whether it takes a buffer, an instance or a table that holds itself.
+545. How `GuiService.TopbarInset` moves when `SetCoreGuiEnabled` takes the chat or the list of players away. The design closes the bar up; Studio was only seen with both on, where it begins at 164.
+546. What `GetAlliesAsync`, `GetEnemiesAsync` and `GetGroupInfoAsync` do for a group that does not exist, and what `PromptJoinAsync` does when a server calls it. The design gives empty pages, an error, and `None`.

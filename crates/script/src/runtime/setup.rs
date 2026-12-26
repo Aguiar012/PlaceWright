@@ -204,6 +204,7 @@ impl Runtime {
         let mut lists = [&crate::stores::METHODS[..], &crate::services::METHODS].concat();
         lists.extend(crate::assets::METHODS);
         lists.push(crate::characters::dressing::METHODS);
+        lists.push(crate::characters::social::ASKING);
         lists.push(&crate::runtime::simulating::METHODS);
         lists.push(&crate::runtime::actors::METHODS);
         lists.push(&crate::values::shared_table::METHODS);

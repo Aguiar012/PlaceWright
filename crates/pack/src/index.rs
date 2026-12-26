@@ -10,6 +10,10 @@
 //! place <place id> <most players> [start]
 //! saves data|beside <folder>
 //! options [hide-core-menu] [windowed] [no-chat] [no-player-list]
+//! login [guest] [steam] [google] [email]
+//! google-client <client id>
+//! google-client-secret <secret>
+//! google-web-client <client id>
 //! piece <hash> <stored size> <encoding> <size> [at <offset>]
 //! asset <kind> <hash> <content id>
 //! alias <content id> <reference>
@@ -259,6 +263,106 @@ impl Default for GameOptions {
     }
 }
 
+/// The ways a player may log in to the game, as its developer chose, and what Google
+/// knows the game by.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Logins {
+    /// As a guest, by a key made on the player's machine.
+    pub guest: bool,
+    /// With a Steam account.
+    pub steam: bool,
+    /// With a Google account.
+    pub google: bool,
+    /// With an email and a password.
+    pub email: bool,
+    /// The Google OAuth client id of the game's programs, of the desktop kind.
+    pub google_client: Option<String>,
+    /// The secret Google gives with that client id. No client's pack holds it.
+    pub google_secret: Option<String>,
+    /// The Google OAuth client id of the game's page, of the web kind.
+    pub google_web_client: Option<String>,
+}
+
+impl Default for Logins {
+    /// Guests alone.
+    fn default() -> Self {
+        Logins {
+            guest: true,
+            steam: false,
+            google: false,
+            email: false,
+            google_client: None,
+            google_secret: None,
+            google_web_client: None,
+        }
+    }
+}
+
+impl fmt::Debug for Logins {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Logins({})", self.words().join(" "))
+    }
+}
+
+impl Logins {
+    /// The ways chosen, by name.
+    pub fn words(&self) -> Vec<&'static str> {
+        [
+            (self.guest, "guest"),
+            (self.steam, "steam"),
+            (self.google, "google"),
+            (self.email, "email"),
+        ]
+        .into_iter()
+        .filter_map(|(chosen, word)| chosen.then_some(word))
+        .collect()
+    }
+
+    /// Whether the player is asked how to log in: when there is any way but as a guest.
+    pub fn has_screen(&self) -> bool {
+        self.steam || self.google || self.email
+    }
+
+    /// These as a page offers them: with Google only if it knows the page.
+    pub fn on_a_page(&self) -> Logins {
+        Logins {
+            google: self.google && self.google_web_client.is_some(),
+            ..self.clone()
+        }
+    }
+
+    /// These with no secret, for a pack that leaves the developer's hands on its own.
+    fn told(&self) -> Logins {
+        Logins {
+            google_secret: None,
+            ..self.clone()
+        }
+    }
+
+    fn take_words(&mut self, words: &str) -> Option<()> {
+        self.guest = false;
+        for word in words.split(' ') {
+            match word {
+                "guest" => self.guest = true,
+                "steam" => self.steam = true,
+                "google" => self.google = true,
+                "email" => self.email = true,
+                _ => return None,
+            }
+        }
+        Some(())
+    }
+
+    /// What Google knows the game by, each with the word its line starts with.
+    fn google_lines(&self) -> [(&'static str, &Option<String>); 3] {
+        [
+            ("google-client", &self.google_client),
+            ("google-client-secret", &self.google_secret),
+            ("google-web-client", &self.google_web_client),
+        ]
+    }
+}
+
 const HIDE_CORE_MENU: &str = "hide-core-menu";
 const WINDOWED: &str = "windowed";
 const NO_CHAT: &str = "no-chat";
@@ -374,6 +478,8 @@ pub struct Index {
     pub saves: Option<Saves>,
     /// How the game's window is, as its developer chose. A server pack says nothing of it.
     pub options: GameOptions,
+    /// The ways a player may log in. A pack for one side alone holds no secret.
+    pub logins: Logins,
     pub pieces: BTreeMap<Hash, Piece>,
     /// Each content id and its asset.
     pub assets: BTreeMap<String, Asset>,
@@ -480,6 +586,14 @@ impl Index {
         if !options.is_empty() {
             let _ = writeln!(out, "options {}", options.join(" "));
         }
+        if self.logins != Logins::default() {
+            let _ = writeln!(out, "login {}", self.logins.words().join(" "));
+            for (word, given) in self.logins.google_lines() {
+                if let Some(given) = given {
+                    let _ = writeln!(out, "{word} {given}");
+                }
+            }
+        }
         for piece in self.pieces.values() {
             let _ = write!(
                 out,
@@ -545,6 +659,7 @@ impl Index {
         let mut places: Vec<Place> = Vec::new();
         let mut saves = None;
         let mut options = GameOptions::default();
+        let mut logins = Logins::default();
         let mut pieces = BTreeMap::new();
         let mut assets = BTreeMap::new();
         let mut aliases = BTreeMap::new();
@@ -591,6 +706,21 @@ impl Index {
                              [no-player-list]`",
                         )
                     })?;
+                }
+                "login" => logins.take_words(rest).ok_or_else(|| {
+                    malformed(
+                        number,
+                        "logins are `login [guest] [steam] [google] [email]`",
+                    )
+                })?,
+                "google-client" if !rest.is_empty() => {
+                    logins.google_client = Some(rest.to_owned());
+                }
+                "google-client-secret" if !rest.is_empty() => {
+                    logins.google_secret = Some(rest.to_owned());
+                }
+                "google-web-client" if !rest.is_empty() => {
+                    logins.google_web_client = Some(rest.to_owned());
                 }
                 "sides" => {
                     let mut found = Sides {
@@ -654,6 +784,7 @@ impl Index {
             places,
             saves,
             options,
+            logins,
             pieces,
             assets,
             aliases,
@@ -684,6 +815,7 @@ impl Index {
                 Side::Client => self.options,
                 Side::Server => self.options.of_server(),
             },
+            logins: self.logins.told(),
             pieces: self
                 .pieces
                 .iter()
