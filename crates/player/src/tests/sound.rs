@@ -2,7 +2,7 @@
 //! plays is heard by its clients, which each keep their own time.
 
 use placewright_pack::{Kind, Loader, Location, MemoryFetch, PackBuilder, Sides};
-use placewright_sound::{Clip, Recording, CHARACTER_SOUNDS, DEATH};
+use placewright_sound::{Clip, Command, Recording, CHARACTER_SOUNDS, DEATH};
 
 use super::*;
 use crate::client::Sounds;
@@ -291,4 +291,29 @@ fn characters_may_be_heard_through_the_newer_instances() {
     kill(&pair);
     pair.frames(5);
     assert_eq!(times(&recording, DEATH), 1);
+}
+
+#[test]
+fn a_clip_read_away_from_the_frames_is_the_same() {
+    let loaded = |mut sounds: Sounds| {
+        let load = Command::Load {
+            content: CHARACTER_SOUNDS[0].0.to_owned(),
+        };
+        let mut turn = sounds.run(vec![load], 0.0);
+        for _ in 0..100 {
+            if !turn.loaded.is_empty() {
+                break;
+            }
+            assert!(sounds.pending() > 0 && turn.warnings.is_empty());
+            turn = sounds.run(Vec::new(), 0.0);
+        }
+        assert_eq!(sounds.pending(), 0);
+        turn.loaded
+    };
+    let recording = Recording::new();
+    let here = loaded(sounds(&recording));
+    let mut away = sounds(&recording);
+    away.set_runner(Box::new(|job| job()));
+    assert_eq!(here.len(), 1);
+    assert_eq!(loaded(away), here);
 }

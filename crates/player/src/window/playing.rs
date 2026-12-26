@@ -154,19 +154,14 @@ impl App {
         let Some(view) = self.view.as_mut() else {
             return Phase::Playing(game);
         };
-        // When the timeline is told, the draw waits for the device to finish it, so
-        // what it costs is the device's work too and not only handing it over.
+        // When the timeline is told, the frame waits for the device to finish drawing it,
+        // so what it costs is the device's work too and not only handing it over.
         // Drawing waits for the display, so what the frame did before it is what counts.
         let worked = began.elapsed();
         let measured = self.timings.on();
-        let presented = self.timings.part("draw", || {
-            let presented = view.renderer.render(&frame);
-            if measured {
-                view.renderer.finish();
-            }
-            presented
-        });
+        let presented = (self.timings).part("draw", || view.renderer.render(&frame));
         if measured {
+            self.timings.part("device", || view.renderer.finish());
             self.timings.device(view.renderer.pass_times());
         }
         if let Some(left) = self.frames_left.as_mut() {

@@ -2,14 +2,18 @@
 //! from the game's pack as they are first named, and the host's output they and the mix
 //! are handed to.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 
-use placewright_pack::Loader;
+use placewright_pack::{Loaded, Loader};
 use placewright_sound::mix::{Kind, Link, Mix, Node, NodeId};
 use placewright_sound::{Clip, Command, Output, Reader, Reading};
 
-use crate::video::Heard;
+use crate::video::{Heard, Runner};
+
+/// The most clips read at once by a [`Runner`].
+const AT_ONCE: usize = 4;
 
 /// A waveform asked for before its clip had come.
 struct Asked {
@@ -30,6 +34,11 @@ pub struct Sounds {
     asked: HashSet<String>,
     /// The clips that have come and are being read, a stretch of each to a turn.
     reading: Vec<(String, Reader)>,
+    /// What reads them away from the frames, if the host has something that can.
+    runner: Option<Runner>,
+    /// The clips that have come and wait to be read there, and those being read.
+    waiting: VecDeque<Loaded>,
+    away: Vec<(String, Receiver<Result<Clip, String>>)>,
     waveforms: Vec<Asked>,
     /// The mix the runtime last gave, and what is heard of videos beside it.
     mix: Mix,
@@ -92,10 +101,71 @@ impl Sounds {
             failed: HashSet::new(),
             asked: HashSet::new(),
             reading: Vec::new(),
+            runner: None,
+            waiting: VecDeque::new(),
+            away: Vec::new(),
             waveforms: Vec::new(),
             mix: Mix::default(),
             videos: Vec::new(),
         }
+    }
+
+    /// Has clips read by `runner`: minutes of music take far longer than a frame. With
+    /// none they are read a stretch to a turn.
+    pub fn set_runner(&mut self, runner: Runner) {
+        self.runner = Some(runner);
+    }
+
+    /// Reads on in the clips that have come, and gives each that is read whole.
+    fn read(&mut self, come: Vec<Loaded>) -> Vec<(String, Result<Clip, String>)> {
+        let mut read = Vec::new();
+        self.waiting.extend(come);
+        if let Some(runner) = &self.runner {
+            self.away.retain_mut(|(content, coming)| {
+                let clip = match coming.try_recv() {
+                    Ok(clip) => clip,
+                    Err(TryRecvError::Empty) => return true,
+                    Err(TryRecvError::Disconnected) => Err("it cannot be read".to_owned()),
+                };
+                read.push((std::mem::take(content), clip));
+                false
+            });
+            while self.away.len() < AT_ONCE {
+                let Some(Loaded { id, result }) = self.waiting.pop_front() else {
+                    break;
+                };
+                let bytes = match result {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        read.push((id, Err(error.to_string())));
+                        continue;
+                    }
+                };
+                let (sender, coming) = channel();
+                runner(Box::new(move || {
+                    // Sounds that are gone want nothing.
+                    let _ = sender.send(placewright_sound::read(&bytes));
+                }));
+                self.away.push((id, coming));
+            }
+            return read;
+        }
+        for loaded in self.waiting.drain(..) {
+            let bytes = loaded.result.map_err(|error| error.to_string());
+            match bytes.and_then(|bytes| Reader::open(bytes.to_vec())) {
+                Ok(reader) => self.reading.push((loaded.id, reader)),
+                Err(why) => read.push((loaded.id, Err(why))),
+            }
+        }
+        self.reading
+            .retain_mut(|(content, reader)| match reader.step().transpose() {
+                None => true,
+                Some(clip) => {
+                    read.push((std::mem::take(content), clip));
+                    false
+                }
+            });
+        read
     }
 
     /// Hands the output the sounds of the videos that have come, and has it play what is
@@ -146,23 +216,8 @@ impl Sounds {
         }
 
         let mut turn = Turn::default();
-        let mut read = Vec::new();
-        for loaded in self.loader.poll(now) {
-            let bytes = loaded.result.map_err(|error| error.to_string());
-            match bytes.and_then(|bytes| Reader::open(bytes.to_vec())) {
-                Ok(reader) => self.reading.push((loaded.id, reader)),
-                Err(why) => read.push((loaded.id, Err(why))),
-            }
-        }
-        self.reading
-            .retain_mut(|(content, reader)| match reader.step().transpose() {
-                None => true,
-                Some(clip) => {
-                    read.push((std::mem::take(content), clip));
-                    false
-                }
-            });
-        for (content, clip) in read {
+        let come = self.loader.poll(now);
+        for (content, clip) in self.read(come) {
             match clip {
                 Ok(clip) => {
                     let clip = Arc::new(clip);
@@ -198,6 +253,6 @@ impl Sounds {
 
     /// How many clips are asked for and are not yet ready.
     pub fn pending(&self) -> usize {
-        self.loader.pending() + self.reading.len()
+        self.loader.pending() + self.reading.len() + self.waiting.len() + self.away.len()
     }
 }

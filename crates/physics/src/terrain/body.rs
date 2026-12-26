@@ -7,6 +7,7 @@ use std::rc::Rc;
 use placewright_core::{DataModel, InstanceId};
 use placewright_terrain::{Live, Material, SLOTS};
 
+use super::making::{Runner, CHUNKS_A_JOB};
 use super::water::{TerrainWater, WaterChunks};
 use super::{slot_surfaces, SlotSurfaces, TerrainMaterials};
 use crate::solids::TERRAIN_CLASS;
@@ -95,7 +96,14 @@ impl<W: PhysicsWorld> Physics<W> {
     pub fn terrain_chunks_waiting(&self) -> usize {
         self.terrain
             .as_ref()
-            .map_or(0, |terrain| terrain.waiting.len())
+            .map_or(0, |terrain| terrain.waiting.len() + self.making.len())
+    }
+
+    /// Has the chunks of a terrain [left to the host](Self::leave_terrain_to_host) made
+    /// by `runner`, so that [`build_terrain`](Self::build_terrain) only hands them out
+    /// and puts those that are made into the world.
+    pub fn make_terrain_with(&mut self, runner: Runner) {
+        self.making.make_with(runner);
     }
 
     /// Leaves the building of the terrain's body to the host, which calls
@@ -131,11 +139,13 @@ impl<W: PhysicsWorld> Physics<W> {
             if let Some(gone) = self.terrain.take() {
                 self.world.remove(gone.id.into());
             }
+            self.making.clear();
             return;
         };
         if let Some(last) = &self.terrain {
             if last.id != id || !Rc::ptr_eq(&last.live, &live) {
                 self.world.remove(last.id.into());
+                self.making.clear();
                 self.terrain = None;
             }
         }
@@ -218,7 +228,36 @@ impl<W: PhysicsWorld> Physics<W> {
             self.world.remove(body);
             terrain.waiting.clear();
             terrain.waiting_set.clear();
+            self.making.clear();
             terrain.water.clear();
+            return;
+        }
+        if self.host_builds_terrain && self.making.is_given_a_runner() {
+            let mut more = || build(0);
+            while self.making.has_made() && more() {
+                let Some((chunk, piece)) = self.making.take() else {
+                    break;
+                };
+                self.world.put_piece(body, chunk, piece);
+                self.terrain_chunk_builds += 1;
+            }
+            while self.making.has_room() && !terrain.waiting.is_empty() && more() {
+                let mut chunks = Vec::new();
+                // One that is being made is made again once that is in the world.
+                terrain.waiting.retain(|&chunk| {
+                    let take = chunks.len() < CHUNKS_A_JOB && !self.making.holds(chunk);
+                    if take {
+                        terrain.waiting_set.remove(&chunk);
+                        chunks.push(chunk);
+                    }
+                    !take
+                });
+                if chunks.is_empty() {
+                    break;
+                }
+                self.making
+                    .start(grid, chunks, *made_of, self.world.piece_maker());
+            }
             return;
         }
         let mut built = 0;
@@ -228,11 +267,7 @@ impl<W: PhysicsWorld> Physics<W> {
                 break;
             };
             terrain.waiting_set.remove(&chunk);
-            let surfaces = if terrain::may_have_ground(grid, chunk) {
-                terrain::surfaces(&self.mesher.mesh(grid, chunk).solid, made_of)
-            } else {
-                Vec::new()
-            };
+            let surfaces = terrain::ground(&mut self.mesher, grid, chunk, made_of);
             self.world.set_piece(body, chunk, surfaces);
             self.terrain_chunk_builds += 1;
         }

@@ -23,11 +23,17 @@ const LARGEST: u32 = 2048;
 #[derive(Default)]
 pub(super) struct Viewports {
     held: HashMap<Rc<str>, HeldView>,
-    /// What they are drawn into before they are brought down to one sample a pixel: their
-    /// size, colour and depth.
-    targets: Option<([u32; 2], wgpu::TextureView, wgpu::TextureView)>,
+    /// What they are drawn into before they are brought down to one sample a pixel, by
+    /// size: colour and depth, and whether any was drawn into them this time.
+    targets: HashMap<[u32; 2], Targets>,
     /// The sky one of them last mirrored, kept apart from the world's.
     sky: Option<BoundSky>,
+}
+
+struct Targets {
+    color: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    used: bool,
 }
 
 struct HeldView {
@@ -83,6 +89,7 @@ impl WgpuRenderer {
         }
         let most = LARGEST.min(self.device.limits().max_texture_dimension_2d);
         let mut whole = true;
+        let mut drew = false;
         for view in asked {
             let size = fitted(view.size, most);
             let held = self.viewports.held.get(&view.name);
@@ -114,12 +121,18 @@ impl WgpuRenderer {
             let done = self.draw_viewport(view, size);
             self.viewports.sky = std::mem::replace(&mut self.sky_group, world_sky);
             whole &= done;
+            drew = true;
             if let Some(held) = self.viewports.held.get_mut(&view.name) {
                 held.drawn = done.then(|| (Rc::clone(&view.frame), self.given));
             }
             self.gui.pixels_changed(&view.name);
         }
         self.models.turn_to(None);
+        if drew {
+            // Those of a size no longer drawn go; the rest are there for the next frame.
+            let targets = &mut self.viewports.targets;
+            targets.retain(|_, held| std::mem::take(&mut held.used));
+        }
         whole
     }
 
@@ -179,12 +192,7 @@ impl WgpuRenderer {
             false,
         );
 
-        if self
-            .viewports
-            .targets
-            .as_ref()
-            .is_none_or(|(held, ..)| *held != size)
-        {
+        if !self.viewports.targets.contains_key(&size) {
             let make = |label, format| {
                 self.device
                     .create_texture(&wgpu::TextureDescriptor {
@@ -204,21 +212,24 @@ impl WgpuRenderer {
                     })
                     .create_view(&Default::default())
             };
-            let color = make("viewport colour", self.config.format);
-            let depth = make("viewport depth", DEPTH_FORMAT);
-            self.viewports.targets = Some((size, color, depth));
+            let made = Targets {
+                color: make("viewport colour", self.config.format),
+                depth: make("viewport depth", DEPTH_FORMAT),
+                used: false,
+            };
+            self.viewports.targets.insert(size, made);
         }
-        let (Some((_, color, depth)), Some(held)) =
-            (&self.viewports.targets, self.viewports.held.get(&view.name))
-        else {
+        let Viewports { targets, held, .. } = &mut self.viewports;
+        let (Some(into), Some(held)) = (targets.get_mut(&size), held.get(&view.name)) else {
             return false;
         };
+        into.used = true;
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("viewport"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: color,
+                view: &into.color,
                 depth_slice: None,
                 resolve_target: Some(&held.picture),
                 ops: wgpu::Operations {
@@ -227,7 +238,7 @@ impl WgpuRenderer {
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
+                view: &into.depth,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(0.0),
                     store: wgpu::StoreOp::Discard,

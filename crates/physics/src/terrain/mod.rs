@@ -3,6 +3,7 @@
 //! triangles.
 
 pub(crate) mod body;
+pub(crate) mod making;
 pub(crate) mod water;
 
 use std::cell::RefCell;
@@ -11,7 +12,9 @@ use std::rc::Rc;
 
 use placewright_core::material::override_of;
 use placewright_core::{DataModel, InstanceId};
-use placewright_terrain::{Grid, Live, Material, Mesh, Slots, FIRST_CUSTOM, SLOTS, VOXEL_STUDS};
+use placewright_terrain::{
+    Grid, Live, Material, Mesh, Mesher, Slots, FIRST_CUSTOM, SLOTS, VOXEL_STUDS,
+};
 
 use crate::material;
 use crate::solids::of_variant;
@@ -63,6 +66,20 @@ pub(crate) fn may_have_ground(grid: &Grid, chunk: [i32; 3]) -> bool {
             next[axis] += 1;
             solid(next)
         })
+}
+
+/// The surfaces of one chunk's solid ground, meshed from its voxels.
+pub(crate) fn ground(
+    mesher: &mut Mesher,
+    grid: &Grid,
+    chunk: [i32; 3],
+    made_of: &SlotSurfaces,
+) -> Vec<MeshDesc> {
+    if may_have_ground(grid, chunk) {
+        surfaces(&mesher.mesh(grid, chunk).solid, made_of)
+    } else {
+        Vec::new()
+    }
 }
 
 /// The surfaces of one chunk's solid ground, from its mesh: one for each material.

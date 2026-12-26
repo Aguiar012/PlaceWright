@@ -33,7 +33,7 @@ use crate::shape::{solid, Hulls, MIN_HALF_EXTENT};
 use crate::solids::query::{shares_space, sweep_onto, Swept};
 use crate::world::{
     BodyId, BoxDesc, CapsuleDesc, Contact, Form, GroundHit, JointAxis, JointDesc, JointId,
-    LimbDesc, MemberDesc, MeshDesc, Motion, PhysicsWorld, RayHit, Rider, Surface,
+    LimbDesc, MadePiece, MemberDesc, MeshDesc, Motion, PhysicsWorld, RayHit, Rider, Surface,
 };
 
 /// Studs in a metre, from the published size of a stud (0.28 m). The engine's

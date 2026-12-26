@@ -477,6 +477,28 @@ impl Grid {
         Grid::default()
     }
 
+    /// A grid of the voxels that decide the meshes of `chunks`, and no others: what a
+    /// [`Mesher`](crate::Mesher) on another thread needs to mesh them.
+    pub fn around(&self, chunks: &[[i32; 3]]) -> Grid {
+        let mut near = Grid {
+            bases: self.bases,
+            ..Grid::default()
+        };
+        for at in chunks {
+            for slot in 0..27 {
+                let by = [slot % 3 - 1, slot / 9 - 1, (slot / 3) % 3 - 1];
+                let place: [i32; 3] = std::array::from_fn(|axis| at[axis] + by[axis]);
+                if near.chunks.contains_key(&place) {
+                    continue;
+                }
+                if let Some(chunk) = self.chunks.get(&place) {
+                    near.chunks.insert(place, chunk.clone());
+                }
+            }
+        }
+        near
+    }
+
     /// Whether the grid holds nothing.
     pub fn is_empty(&self) -> bool {
         self.chunks.is_empty()

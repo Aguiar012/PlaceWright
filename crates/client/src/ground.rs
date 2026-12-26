@@ -21,7 +21,8 @@ impl Client {
     /// has no ground yet.
     ///
     /// A large terrain takes seconds to build, so a host spreads it over its frames
-    /// under a budget of its own clock, calling this before each
+    /// under a budget of its own clock, with its chunks made on other threads if
+    /// [`set_pack`](Self::set_pack) was given a runner, calling this before each
     /// [`frame`](Self::frame). From its first call the building is the host's, and
     /// until the terrain has first been built whole a frame runs no steps: the world
     /// stands still, under the loading screen, rather than a character falling

@@ -4,6 +4,7 @@
 #![allow(clippy::disallowed_types)] // It times the build with the wall clock.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -517,4 +518,41 @@ fn a_part_whose_variant_says_nothing_is_as_the_override_says() {
     let physics = physics_of(&mut model);
     let made_of = physics.surface_of(&model, block);
     assert!((made_of.friction - 0.05).abs() < 1e-6, "{made_of:?}");
+}
+
+#[test]
+fn a_terrain_made_on_other_threads_is_the_same_ground() {
+    let (mut model, terrain) = terrain_place();
+    let mut physics = Physics::new();
+    physics.leave_terrain_to_host();
+    let jobs = Rc::new(RefCell::new(VecDeque::new()));
+    let given = Rc::clone(&jobs);
+    physics.make_terrain_with(Box::new(move |job| given.borrow_mut().push_back(job)));
+    physics.sync(&model);
+    let all = physics.terrain_chunks_waiting();
+    // Handing the work out builds nothing, and what is being made still waits.
+    assert_eq!(physics.build_terrain(&model, &mut || true), all);
+    assert!(!jobs.borrow().is_empty());
+    assert_eq!(physics.terrain_chunk_builds(), 0);
+    // Ground dug while its chunk is being made is made again after.
+    live(&model, terrain).borrow_mut().grid_mut().fill(
+        [-300, -4, -300],
+        [300, 0, 300],
+        Voxel::EMPTY,
+    );
+    loop {
+        // The last given is done first, as threads may.
+        let job = jobs.borrow_mut().pop_back();
+        let Some(job) = job else { break };
+        job();
+        physics.build_terrain(&model, &mut || true);
+    }
+    assert_eq!(physics.build_terrain(&model, &mut || false), 0);
+    assert!(physics.terrain_chunk_builds() as usize > all);
+    let whole = physics_of(&mut model);
+    physics.step(&mut model, DT);
+    assert_eq!(ground(&physics, 0.0, 0.0), ground(&whole, 0.0, 0.0));
+    for TerrainRay { x, z, .. } in terrain_rays().into_iter().step_by(7) {
+        assert_eq!(ground(&physics, x, z), ground(&whole, x, z), "at {x}, {z}");
+    }
 }

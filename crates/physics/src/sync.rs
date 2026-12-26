@@ -20,6 +20,7 @@ use crate::rapier::RapierWorld;
 use crate::solids::touch::Touches;
 use crate::solids::{Fresh, Solids};
 use crate::terrain::body::{terrain_of, TerrainBody, TERRAIN_CHUNKS_PER_SYNC};
+use crate::terrain::making::Making;
 use crate::vehicles::Wheels;
 use crate::welds::{Changed, Welds};
 use crate::world::{BodyId, BoxDesc, PhysicsWorld, Rider};
@@ -162,6 +163,8 @@ pub struct Physics<W: PhysicsWorld = RapierWorld> {
     pub(crate) follows: Followed,
     /// Whether the terrain's body is built only by [`Physics::build_terrain`].
     pub(crate) host_builds_terrain: bool,
+    /// The chunks of the terrain's body made away from the steps.
+    pub(crate) making: Making,
     pub(crate) pass: u64,
     /// The pushes of the next step.
     pub(crate) loads: Vec<Load>,
@@ -227,6 +230,7 @@ impl<W: PhysicsWorld> Physics<W> {
             seen_contacts: Vec::new(),
             follows: Followed::None,
             host_builds_terrain: false,
+            making: Making::default(),
             pass: 0,
             loads: Vec::new(),
             riders: Vec::new(),

@@ -47,9 +47,10 @@ pub use shape::{CutMesh, Fit, HullId, Hulls, MeshShape};
 pub use solids::joints::Held;
 pub use sync::{Physics, SUBSTEPS};
 pub use terrain::body::TERRAIN_CHUNKS_PER_SYNC;
+pub use terrain::making::Runner;
 pub use terrain::water::TerrainWater;
 pub use terrain::TerrainMaterials;
 pub use world::{
     BodyId, BoxDesc, CapsuleDesc, Contact, Form, GroundHit, JointAxis, JointDesc, JointId,
-    LimbDesc, MemberDesc, MeshDesc, Motion, PhysicsWorld, RayHit, Rider, Surface,
+    LimbDesc, MadePiece, MemberDesc, MeshDesc, Motion, PhysicsWorld, RayHit, Rider, Surface,
 };

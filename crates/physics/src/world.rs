@@ -290,6 +290,11 @@ pub struct GroundHit {
     pub normal: [f32; 3],
 }
 
+/// The surfaces of one piece of a body, made ready by a [`PhysicsWorld`]'s
+/// [maker](PhysicsWorld::piece_maker), in a form of its own.
+#[derive(Debug)]
+pub struct MadePiece(pub Box<dyn std::any::Any + Send>);
+
 /// A simulated world of bodies. Lengths are studs, times are seconds, up is +Y.
 ///
 /// Queries ([`cast_ray`](Self::cast_ray), [`ground`](Self::ground)) see bodies where
@@ -386,7 +391,19 @@ pub trait PhysicsWorld {
     /// whose body is one piece. A body of that id that is not made of pieces is
     /// replaced, and one with no surface left in any piece is removed. Bodies resting
     /// on what is replaced are woken.
-    fn set_piece(&mut self, id: BodyId, piece: [i32; 3], meshes: Vec<MeshDesc>);
+    fn set_piece(&mut self, id: BodyId, piece: [i32; 3], meshes: Vec<MeshDesc>) {
+        let made = self.piece_maker()(meshes);
+        self.put_piece(id, piece, made);
+    }
+
+    /// What makes the surfaces of a piece ready for [`put_piece`](Self::put_piece). That
+    /// is most of the work of [`set_piece`](Self::set_piece) and needs no world, so it
+    /// may be done on another thread.
+    fn piece_maker(&self) -> fn(Vec<MeshDesc>) -> MadePiece;
+
+    /// As [`set_piece`](Self::set_piece), with surfaces made ready by this kind of
+    /// world's own [maker](Self::piece_maker). Any other piece has no surface.
+    fn put_piece(&mut self, id: BodyId, piece: [i32; 3], made: MadePiece);
 
     /// Removes a body. False if there was none of that id.
     fn remove(&mut self, id: BodyId) -> bool;

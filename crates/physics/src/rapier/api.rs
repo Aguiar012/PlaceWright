@@ -1,5 +1,6 @@
 //! [`RapierWorld`] as a [`PhysicsWorld`]: most of it is in the files beside this one.
 
+use super::body::made_piece;
 use super::*;
 
 impl PhysicsWorld for RapierWorld {
@@ -148,8 +149,12 @@ impl PhysicsWorld for RapierWorld {
         self.set_piece(id, [0; 3], meshes);
     }
 
-    fn set_piece(&mut self, id: BodyId, piece: [i32; 3], meshes: Vec<MeshDesc>) {
-        self.set_piece(id, piece, meshes);
+    fn piece_maker(&self) -> fn(Vec<MeshDesc>) -> MadePiece {
+        made_piece
+    }
+
+    fn put_piece(&mut self, id: BodyId, piece: [i32; 3], made: MadePiece) {
+        self.put_piece(id, piece, made);
     }
 
     fn remove(&mut self, id: BodyId) -> bool {

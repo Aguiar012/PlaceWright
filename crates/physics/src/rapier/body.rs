@@ -2,6 +2,38 @@
 
 use super::*;
 
+/// Makes the colliders of one piece's surfaces, not yet in a world.
+pub(super) fn made_piece(meshes: Vec<MeshDesc>) -> MadePiece {
+    let colliders: Vec<Collider> = meshes
+        .into_iter()
+        .filter_map(|mesh| {
+            let count = mesh.positions.len();
+            if mesh.triangles.is_empty()
+                || !mesh.positions.iter().all(|p| finite(*p))
+                || mesh
+                    .triangles
+                    .iter()
+                    .flatten()
+                    .any(|&corner| corner as usize >= count)
+            {
+                return None;
+            }
+            let positions = mesh.positions.into_iter().map(vector).collect();
+            let shape = ColliderBuilder::trimesh(positions, mesh.triangles).ok()?;
+            // A body of pieces is fixed, so its mass is never used; given none,
+            // its colliders' masses are not worked out again from every triangle
+            // of every piece each time a piece is added.
+            let massless = MassProperties::new(Vector::ZERO, 0.0, Vector::ZERO);
+            Some(
+                with_surface(shape, &mesh.surface)
+                    .mass_properties(massless)
+                    .build(),
+            )
+        })
+        .collect();
+    MadePiece(Box::new(colliders))
+}
+
 impl RapierWorld {
     /// Moves a body whose parts are the ones asked for and differ in where they are
     /// alone, in place of making it again. False if they differ in more.
@@ -228,34 +260,11 @@ impl RapierWorld {
         self.insert(id, body, collider);
     }
 
-    pub(super) fn set_piece(&mut self, id: BodyId, piece: [i32; 3], meshes: Vec<MeshDesc>) {
-        let colliders: Vec<Collider> = meshes
-            .into_iter()
-            .filter_map(|mesh| {
-                let count = mesh.positions.len();
-                if mesh.triangles.is_empty()
-                    || !mesh.positions.iter().all(|p| finite(*p))
-                    || mesh
-                        .triangles
-                        .iter()
-                        .flatten()
-                        .any(|&corner| corner as usize >= count)
-                {
-                    return None;
-                }
-                let positions = mesh.positions.into_iter().map(vector).collect();
-                let shape = ColliderBuilder::trimesh(positions, mesh.triangles).ok()?;
-                // A body of pieces is fixed, so its mass is never used; given none,
-                // its colliders' masses are not worked out again from every triangle
-                // of every piece each time a piece is added.
-                let massless = MassProperties::new(Vector::ZERO, 0.0, Vector::ZERO);
-                Some(
-                    with_surface(shape, &mesh.surface)
-                        .mass_properties(massless)
-                        .build(),
-                )
-            })
-            .collect();
+    pub(super) fn put_piece(&mut self, id: BodyId, piece: [i32; 3], made: MadePiece) {
+        let colliders = made
+            .0
+            .downcast::<Vec<Collider>>()
+            .map_or_else(|_| Vec::new(), |c| *c);
         // A body of one shape is replaced.
         if self
             .bodies
