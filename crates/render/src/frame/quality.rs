@@ -316,8 +316,8 @@ const WINDOW: f64 = 1.0;
 const WINDOW_FRAMES: usize = 8;
 /// Frames come late when they are this many budgets apart.
 const LATE: f64 = 1.05;
-/// Late frames are the device's doing when it is at work for more than this share of
-/// the budget, and for longer than the host.
+/// Late frames are the device's doing when it is at work for longer than the host, and the two
+/// together for more than this share of the budget: one may have to wait for the other.
 const SLOW: f64 = 0.9;
 /// The level is lowered by one for each of this share of the budget the device is over
 /// [`SLOW`], or part of one, since a level less seldom saves more. So a slow device is not
@@ -489,7 +489,7 @@ impl Automatic {
             // Less detail helps only where it is the device that is behind, not where
             // scripts or physics hold frames up.
             let device = rank(&window, 0.5, |frame| frame.device.unwrap_or_default());
-            let behind = device > SLOW * self.budget && device > work;
+            let behind = device + work > SLOW * self.budget && device > work;
             (device, behind && apart > LATE * self.budget)
         } else {
             // Nothing says what the device took, only that frames came late, a quarter
@@ -775,6 +775,29 @@ mod tests {
         run(&mut auto, 60.0, cost);
         assert!(run(&mut auto, 1000.0, cost).len() <= 10);
         assert!(auto.level().number() <= 8);
+    }
+
+    #[test]
+    fn a_device_that_waits_for_the_host_is_given_what_is_left_of_the_frame() {
+        let mut auto = Automatic::new();
+        let cost = |level: Level| {
+            let device = f64::from(level.number()) * 1.5 * MS;
+            FrameTimes {
+                interval: BUDGET.max(8.0 * MS + device),
+                work: 8.0 * MS,
+                device: Some(device),
+            }
+        };
+        run(&mut auto, 25.0, cost);
+        assert_eq!(auto.level().number(), 6);
+        // As late with less for the device to do than for the host, it would not help.
+        let mut auto = Automatic::new();
+        let other = |_: Level| FrameTimes {
+            interval: 18.0 * MS,
+            work: 10.0 * MS,
+            device: Some(8.0 * MS),
+        };
+        assert_eq!(run(&mut auto, 25.0, other), []);
     }
 
     #[test]
