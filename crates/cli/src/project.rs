@@ -275,7 +275,10 @@ pub(crate) fn build(args: &[String]) -> Result<(), CliError> {
         eprintln!("{progress}");
     })
     .map_err(CliError::failed)?;
-    let written = outputs::write(&project, &built, &runtimes, &out).map_err(CliError::failed)?;
+    let written = outputs::write_with(&project, &built, &runtimes, &out, &mut |line| {
+        eprintln!("{line}");
+    })
+    .map_err(CliError::failed)?;
     let mut text = String::new();
     for line in outputs::report(&built, &written) {
         let _ = writeln!(text, "{line}");
