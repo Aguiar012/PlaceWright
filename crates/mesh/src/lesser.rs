@@ -20,7 +20,7 @@ use crate::{Mesh, Vertex};
 pub const MOST_LESSER: usize = 3;
 
 /// A mesh with fewer triangles than this is given none: drawing it whole costs little more.
-const FEWEST: usize = 400;
+const FEWEST: usize = 100;
 
 /// How far a level may stray, as a share of the longest side of the box round the mesh.
 const FURTHEST: f64 = 0.1;
