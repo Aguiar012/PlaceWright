@@ -41,22 +41,22 @@ struct Making {
     recipe: Rc<Recipe>,
     is_due: bool,
     /// The meshes of the running game it was made of, and which putting of each.
-    of_game: Vec<(Rc<str>, Option<u64>)>,
+    of_game: Vec<(Arc<str>, Option<u64>)>,
 }
 
 #[derive(Default)]
 pub(crate) struct Fitting {
     worn: Rc<Worn>,
     revision: Option<u64>,
-    recipes: HashMap<Rc<str>, Rc<Recipe>>,
-    pieces: HashMap<Rc<str>, Piece>,
-    making: HashMap<Rc<str>, Making>,
+    recipes: HashMap<Arc<str>, Rc<Recipe>>,
+    pieces: HashMap<Arc<str>, Piece>,
+    making: HashMap<Arc<str>, Making>,
 }
 
 impl Fitting {
     /// Takes what is fitted now from the tree. Gives the names of the meshes nothing
     /// shows any more, or `None` if all is as it was.
-    pub fn follow(&mut self, worn: Rc<Worn>) -> Option<Vec<Rc<str>>> {
+    pub fn follow(&mut self, worn: Rc<Worn>) -> Option<Vec<Arc<str>>> {
         if Rc::ptr_eq(&worn, &self.worn) && self.revision == Some(worn.revision()) {
             return None;
         }
@@ -72,7 +72,7 @@ impl Fitting {
             }
             stays
         });
-        let needed: std::collections::HashSet<&Rc<str>> = recipes
+        let needed: std::collections::HashSet<&Arc<str>> = recipes
             .values()
             .flat_map(|recipe| recipe.meshes().into_iter().chain(recipe.images()))
             .collect();
@@ -81,13 +81,13 @@ impl Fitting {
     }
 
     /// Whether a piece has come and is still of use.
-    pub fn has(&self, piece: &Rc<str>) -> bool {
+    pub fn has(&self, piece: &Arc<str>) -> bool {
         self.pieces.contains_key(piece)
     }
 
     /// Begins on the meshes that are new since it was last asked, whether or not a
     /// picture shows them yet. Gives what has to be fetched for them.
-    pub fn begin(&mut self) -> Vec<(Rc<str>, Fetch)> {
+    pub fn begin(&mut self) -> Vec<(Arc<str>, Fetch)> {
         let mut wanted = Vec::new();
         for (name, recipe) in &self.recipes {
             if self.making.contains_key(name) {
@@ -133,20 +133,20 @@ impl Fitting {
 
     /// The next mesh to make: one whose pieces are all here, or one of a mesh that a
     /// script has edited since.
-    pub fn next(&mut self, game: &GameMeshes) -> Option<(Rc<str>, Work)> {
+    pub fn next(&mut self, game: &GameMeshes) -> Option<(Arc<str>, Work)> {
         for (name, making) in &mut self.making {
-            let edited = |(mesh, serial): &(Rc<str>, Option<u64>)| game.serial(mesh) != *serial;
+            let edited = |(mesh, serial): &(Arc<str>, Option<u64>)| game.serial(mesh) != *serial;
             making.is_due |= making.of_game.iter().any(edited);
             if !making.is_due {
                 continue;
             }
             let of_game = making.recipe.meshes().into_iter();
-            let of_game: Vec<Rc<str>> = of_game
+            let of_game: Vec<Arc<str>> = of_game
                 .filter(|mesh| mesh.starts_with(SCHEME))
                 .cloned()
                 .collect();
             let pieces = &self.pieces;
-            let find = |piece: &Rc<str>| match pieces.get(piece) {
+            let find = |piece: &Arc<str>| match pieces.get(piece) {
                 Some(piece) => Some(piece.clone()),
                 None if piece.starts_with(SCHEME) => {
                     let read = |bytes: Rc<[u8]>| placewright_mesh::read(&bytes).ok();
@@ -178,10 +178,10 @@ fn frame(at: &CFrame) -> Frame {
 }
 
 /// Finds a piece. `None` while it has still to come.
-type Find<'a> = &'a dyn Fn(&Rc<str>) -> Option<Piece>;
+type Find<'a> = &'a dyn Fn(&Arc<str>) -> Option<Piece>;
 
 /// A mesh, or `None` inside for one that cannot be had.
-fn mesh(find: Find<'_>, name: &Rc<str>) -> Option<Option<Arc<Mesh>>> {
+fn mesh(find: Find<'_>, name: &Arc<str>) -> Option<Option<Arc<Mesh>>> {
     Some(match find(name)? {
         Piece::Mesh(mesh) => Some(mesh),
         _ => None,

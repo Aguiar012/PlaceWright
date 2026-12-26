@@ -27,21 +27,35 @@ pub(crate) struct Sight {
     pub(crate) eye: [f32; 3],
     /// How far off a mesh has to be, in studs, for each stud a level strays.
     pub(crate) sharp: f32,
+    /// How many pixels a stud takes on the picture where it is one stud off, or anywhere
+    /// where nothing is smaller for being far.
+    pub(crate) stud: f32,
+    /// How many pixels across the least is that is drawn.
+    pub(crate) least: f32,
     /// Whether nothing is smaller for being far.
     pub(crate) parallel: bool,
 }
 
 impl Sight {
     /// That of a camera whose picture is so many pixels, on which what `strays` that many
-    /// pixels shows no more than it may.
-    pub(crate) fn new(camera: &Camera, pixels: [u32; 2], strays: f32) -> Sight {
+    /// pixels shows no more than it may, and what is under `least` pixels across is not drawn.
+    pub(crate) fn new(camera: &Camera, pixels: [u32; 2], strays: f32, least: f32) -> Sight {
         let [wide, high] = pixels.map(|side| side.max(1) as f32);
         let half = camera.half_size(wide / high)[1];
         Sight {
             eye: camera.transform.position,
             sharp: high / (2.0 * half * strays.max(0.01)),
+            stud: high / (2.0 * half),
+            least,
             parallel: camera.parallel.is_some(),
         }
+    }
+
+    /// How far off a box is, and how many pixels across it is at the most.
+    pub(super) fn of(&self, low: [f32; 3], high: [f32; 3]) -> (f32, f32) {
+        let away = off(self.eye, low, high);
+        let shrinks = if self.parallel { 1.0 } else { away.max(0.01) };
+        (away, math::away(low, high) * self.stud / shrinks)
     }
 }
 
@@ -132,6 +146,11 @@ impl Going {
         }
     }
 
+    /// The sight it last moved on to.
+    pub(super) fn seen(&self) -> Option<Sight> {
+        self.seen
+    }
+
     /// How far it will have gone once it has gone `spare` more.
     pub(super) fn after(&self, spare: f32) -> f64 {
         self.gone + f64::from(spare)
@@ -147,6 +166,8 @@ mod tests {
         let sight = Sight {
             eye: [0.0, 0.0, away],
             sharp,
+            stud: 0.0,
+            least: 0.0,
             parallel,
         };
         steps.map_or(0, |steps| steps.level(&sight, [0.0; 3], [0.0; 3]).0)
@@ -187,6 +208,8 @@ mod tests {
         let sight = |away| Sight {
             eye: [0.0, 0.0, away],
             sharp: 1000.0,
+            stud: 0.0,
+            least: 0.0,
             parallel: false,
         };
         let mut going = Going::default();

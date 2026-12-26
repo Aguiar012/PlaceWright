@@ -1,7 +1,7 @@
 //! Custom meshes and their images on the device.
 
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use wgpu::util::DeviceExt;
 
@@ -14,7 +14,7 @@ pub(super) struct HeldMesh {
     pub(super) vertices: wgpu::Buffer,
     pub(super) indices: wgpu::Buffer,
     pub(super) levels: Vec<Range<u32>>,
-    pub(super) strays: Rc<[f32]>,
+    pub(super) strays: Arc<[f32]>,
     pub(super) low: [f32; 3],
     pub(super) high: [f32; 3],
     pub(super) bends: Option<Box<placewright_mesh::Mesh>>,

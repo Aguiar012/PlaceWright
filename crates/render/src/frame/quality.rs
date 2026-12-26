@@ -35,6 +35,8 @@ pub struct Detail {
     /// How many pixels the surface of a mesh drawn with fewer triangles may be from where
     /// all of them would have it.
     pub mesh_strays: f32,
+    /// How many pixels across the smallest mesh is that is drawn.
+    pub mesh_least: f32,
     /// The most particles that live at once.
     pub particles: usize,
     /// What share of the particles an emitter asks for are given off by its `Rate`.
@@ -64,6 +66,7 @@ impl Detail {
         waves: true,
         coarse_terrain: [384.0, 768.0, 1536.0],
         mesh_strays: 0.5,
+        mesh_least: 1.0,
         particles: 60_000,
         particle_rate: 1.0,
         effects_reach: 1000.0,
@@ -117,6 +120,7 @@ impl Level {
         match self.0 {
             1 => Detail {
                 mesh_strays: 4.0,
+                mesh_least: 12.0,
                 resolution: 0.5,
                 shadow_reach: [20.0, 45.0, 80.0],
                 shadow_edges: false,
@@ -136,6 +140,7 @@ impl Level {
             },
             2 => Detail {
                 mesh_strays: 3.0,
+                mesh_least: 9.0,
                 resolution: 0.6,
                 particles: 8_000,
                 particle_rate: 0.4,
@@ -147,6 +152,7 @@ impl Level {
             },
             3 => Detail {
                 mesh_strays: 2.5,
+                mesh_least: 7.0,
                 resolution: 0.7,
                 particles: 12_000,
                 particle_rate: 0.5,
@@ -160,6 +166,7 @@ impl Level {
             },
             4 => Detail {
                 mesh_strays: 2.0,
+                mesh_least: 5.0,
                 resolution: 0.8,
                 post: true,
                 cloud_steps: 5,
@@ -174,6 +181,7 @@ impl Level {
             },
             5 => Detail {
                 mesh_strays: 1.5,
+                mesh_least: 4.0,
                 resolution: 0.9,
                 particles: 24_000,
                 particle_rate: 0.7,
@@ -189,6 +197,7 @@ impl Level {
             },
             6 => Detail {
                 mesh_strays: 1.25,
+                mesh_least: 3.0,
                 resolution: 1.0,
                 shadow_reach: [26.0, 90.0, 210.0],
                 shadow_edges: false,
@@ -208,6 +217,7 @@ impl Level {
             },
             7 => Detail {
                 mesh_strays: 1.0,
+                mesh_least: 2.5,
                 shadow_reach: [28.0, 110.0, 260.0],
                 shadow_edges: true,
                 relief: Detail::FULL.relief,
@@ -219,6 +229,7 @@ impl Level {
             },
             8 => Detail {
                 mesh_strays: 0.75,
+                mesh_least: 2.0,
                 shadow_reach: [28.0, 120.0, 330.0],
                 grass_reach: 240.0,
                 coarse_terrain: coarse(224.0),
@@ -226,6 +237,7 @@ impl Level {
             },
             9 => Detail {
                 mesh_strays: 0.6,
+                mesh_least: 1.5,
                 shadow_reach: [28.0, 120.0, 420.0],
                 grass_reach: 300.0,
                 coarse_terrain: coarse(288.0),
@@ -304,11 +316,18 @@ const WINDOW: f64 = 1.0;
 const WINDOW_FRAMES: usize = 8;
 /// Frames come late when they are this many budgets apart.
 const LATE: f64 = 1.05;
-/// Late frames are the device's doing when it is at work for more than this share of
-/// the budget, and for longer than the host.
+/// Late frames are the device's doing when it is at work for longer than the host, and the two
+/// together for more than this share of the budget: one may have to wait for the other.
 const SLOW: f64 = 0.9;
-/// The level is lowered by two at once when the middle frame took more than this share,
-/// unless the level was found too slow before.
+/// A device at work for no more than this share of the budget is given no less to do, however late
+/// the frames are: little would be saved.
+const LITTLE: f64 = 0.5;
+/// The level is lowered by one for each of this share of the budget the device is over
+/// [`SLOW`], or part of one, since a level less seldom saves more. So a slow device is not
+/// slow for longer than it takes to find out.
+const A_LEVEL: f64 = 0.25;
+/// Where the device does not tell, a frame just late seems to take twice as long, and the
+/// level is lowered by no more than two at once, when a frame took more than this share.
 const VERY_SLOW: f64 = 1.5;
 /// There is clear room for a level more when the middle frame took less than this share,
 /// in so many windows in turn.
@@ -365,6 +384,8 @@ pub struct Automatic {
     fast: u32,
     in_time: u32,
     too_slow: Option<TooSlow>,
+    /// Whether the level was come to from the one below, which was not too slow.
+    raised: bool,
 }
 
 impl Default for Automatic {
@@ -396,6 +417,7 @@ impl Automatic {
             fast: 0,
             in_time: 0,
             too_slow: None,
+            raised: false,
         }
     }
 
@@ -465,11 +487,13 @@ impl Automatic {
         let apart = std::mem::take(&mut self.lasted) / window.len() as f64;
         // Middle ones, which a stall or two does not move.
         let work = rank(&window, 0.5, |frame| frame.work);
-        let (took, slow) = if window.iter().all(|frame| frame.device.is_some()) {
+        let told = window.iter().all(|frame| frame.device.is_some());
+        let (took, slow) = if told {
             // Less detail helps only where it is the device that is behind, not where
             // scripts or physics hold frames up.
             let device = rank(&window, 0.5, |frame| frame.device.unwrap_or_default());
-            let behind = device > SLOW * self.budget && device > work;
+            let behind =
+                device + work > SLOW * self.budget && device > work.max(LITTLE * self.budget);
             (device, behind && apart > LATE * self.budget)
         } else {
             // Nothing says what the device took, only that frames came late, a quarter
@@ -492,10 +516,16 @@ impl Automatic {
             // A level found too slow before was tried from the one below, which was not.
             let (by, hold) = match self.too_slow {
                 Some(slow) if slow.level == from => (1, (slow.hold * 2.0).min(HOLD_MOST)),
+                _ if self.raised => (1, HOLD),
+                _ if told => {
+                    let over = (took / self.budget - SLOW) / A_LEVEL;
+                    (over.ceil().clamp(1.0, 9.0) as u8, HOLD)
+                }
                 _ if took > VERY_SLOW * self.budget => (2, HOLD),
                 _ => (1, HOLD),
             };
             self.level = from.lower(by);
+            self.raised = false;
             if self.level != from {
                 self.too_slow = Some(TooSlow {
                     level: from,
@@ -507,6 +537,7 @@ impl Automatic {
             let to = from.higher();
             if !matches!(self.too_slow, Some(slow) if to >= slow.level && slow.left > 0.0) {
                 self.level = to;
+                self.raised = true;
             }
         }
         if self.level == from {
@@ -607,10 +638,13 @@ mod tests {
         let mut auto = Automatic::new();
         let steps = run(&mut auto, 60.0, |_| paced(18.0 * MS));
         assert_eq!(steps, [9, 8, 7, 6, 5, 4, 3, 2, 1]);
-        // Very slow ones two at a time.
+        // Slower ones by more at a time.
+        let mut auto = Automatic::new();
+        let steps = run(&mut auto, 60.0, |_| paced(22.0 * MS));
+        assert_eq!(steps, [8, 6, 4, 2, 1]);
         let mut auto = Automatic::new();
         let steps = run(&mut auto, 60.0, |_| paced(40.0 * MS));
-        assert_eq!(steps, [8, 6, 4, 2, 1]);
+        assert_eq!(steps, [4, 1]);
     }
 
     #[test]
@@ -745,6 +779,32 @@ mod tests {
         run(&mut auto, 60.0, cost);
         assert!(run(&mut auto, 1000.0, cost).len() <= 10);
         assert!(auto.level().number() <= 8);
+    }
+
+    #[test]
+    fn a_device_that_waits_for_the_host_is_given_what_is_left_of_the_frame() {
+        let mut auto = Automatic::new();
+        let cost = |level: Level| {
+            let device = f64::from(level.number()) * 1.5 * MS;
+            FrameTimes {
+                interval: BUDGET.max(8.0 * MS + device),
+                work: 8.0 * MS,
+                device: Some(device),
+            }
+        };
+        run(&mut auto, 25.0, cost);
+        assert_eq!(auto.level().number(), 6);
+        // As late with less for the device to do than for the host, or little, it would not
+        // help.
+        for work in [10.0, 7.8] {
+            let mut auto = Automatic::new();
+            let other = |_: Level| FrameTimes {
+                interval: 18.0 * MS,
+                work: work * MS,
+                device: Some(8.0 * MS),
+            };
+            assert_eq!(run(&mut auto, 25.0, other), []);
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The images on the device by name, and the sky's bound together.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::device::make::{bind, bind_image, layers_of, texture_of_levels, write_patch};
 use crate::device::wgpu_renderer::WgpuRenderer;
@@ -11,7 +11,7 @@ use crate::{Image, LiveImage, MapKind, Patch, Sky};
 /// The sky images now bound: their names, the bind group, the sky's light and the turn
 /// it was worked out for.
 pub(super) type BoundSky = (
-    Vec<Option<Rc<str>>>,
+    Vec<Option<Arc<str>>>,
     wgpu::BindGroup,
     [[f32; 3]; 6],
     [[f32; 3]; 3],
@@ -39,7 +39,7 @@ impl WgpuRenderer {
     /// image the sky does not name, or one never given, is bound as plain white and
     /// the shader is told to leave it out. `turn` is that from the world to them.
     /// Bound again only when those are others.
-    pub(super) fn bind_sky(&mut self, names: &[Option<Rc<str>>], turn: &[[f32; 3]; 3]) {
+    pub(super) fn bind_sky(&mut self, names: &[Option<Arc<str>>], turn: &[[f32; 3]; 3]) {
         let held = self.sky_group.take();
         if matches!(&held, Some((bound, .., turned)) if bound == names && turned == turn) {
             self.sky_group = held;
@@ -67,7 +67,7 @@ pub(super) const SKY_IMAGES: usize = 8;
 
 /// The names of the sky's images in the order the shader binds them: +X, +Y, +Z, -X,
 /// -Y, -Z, the sun, the moon.
-pub(super) fn sky_names(sky: Option<&Sky>) -> Vec<Option<Rc<str>>> {
+pub(super) fn sky_names(sky: Option<&Sky>) -> Vec<Option<Arc<str>>> {
     match sky {
         Some(sky) => vec![
             sky.right.clone(),

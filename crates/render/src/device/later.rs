@@ -21,6 +21,10 @@ pub type Job = Box<dyn FnOnce() + Send>;
 pub type Job = Box<dyn FnOnce()>;
 
 /// What a host runs a renderer's [`Job`]s with.
+#[cfg(not(target_arch = "wasm32"))]
+pub type Runner = Box<dyn Fn(Job) + Send>;
+/// What a host runs a renderer's [`Job`]s with.
+#[cfg(target_arch = "wasm32")]
 pub type Runner = Box<dyn Fn(Job)>;
 
 /// Where work is done away from the frames: the host's runner, or in a browser the
@@ -222,8 +226,7 @@ impl<T> Coming<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::Mutex;
 
     #[test]
     fn work_with_no_runner_is_done_where_it_is_first_needed() {
@@ -237,35 +240,35 @@ mod tests {
     #[test]
     fn work_given_to_a_runner_is_taken_in_once_done() {
         // A runner that keeps the work to run when the test says.
-        let kept: Rc<RefCell<Vec<Job>>> = Rc::default();
+        let kept: Arc<Mutex<Vec<Job>>> = Arc::default();
         let runner: Runner = {
-            let kept = Rc::clone(&kept);
-            Box::new(move |job| kept.borrow_mut().push(job))
+            let kept = Arc::clone(&kept);
+            Box::new(move |job| kept.lock().unwrap().push(job))
         };
         let mut later = Later::new(Box::new(|| "made"));
         later.start(&runner);
         assert!(!later.idle());
         assert!(!later.poll(), "not run yet");
-        for job in kept.borrow_mut().drain(..) {
+        for job in std::mem::take(&mut *kept.lock().unwrap()) {
             job();
         }
         assert!(later.poll());
         assert_eq!(later.get(), Some(&"made"));
         // Started once only.
         later.start(&runner);
-        assert!(kept.borrow().is_empty());
+        assert!(kept.lock().unwrap().is_empty());
     }
 
     #[test]
     fn work_that_panics_is_a_failure_not_a_wait() {
-        let kept: Rc<RefCell<Vec<Job>>> = Rc::default();
+        let kept: Arc<Mutex<Vec<Job>>> = Arc::default();
         let runner: Runner = {
-            let kept = Rc::clone(&kept);
-            Box::new(move |job| kept.borrow_mut().push(job))
+            let kept = Arc::clone(&kept);
+            Box::new(move |job| kept.lock().unwrap().push(job))
         };
         let mut later: Later<u8> = Later::new(Box::new(|| panic!("the shader is wrong")));
         later.start(&runner);
-        for job in kept.borrow_mut().drain(..) {
+        for job in std::mem::take(&mut *kept.lock().unwrap()) {
             job();
         }
         assert!(!later.poll() && !later.waits());

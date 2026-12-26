@@ -107,6 +107,13 @@ pub(crate) fn samples_entry(
     )
 }
 
+/// The entry of a depth picture a pixel's shader reads texel by texel.
+pub(crate) fn depth_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    let flat = wgpu::TextureViewDimension::D2;
+    let depth = wgpu::TextureSampleType::Depth;
+    texture_entry(binding, wgpu::ShaderStages::FRAGMENT, depth, flat, false)
+}
+
 /// The entry of what a pixel's shader reads images with.
 pub(crate) fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {

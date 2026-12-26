@@ -15,6 +15,7 @@ use super::look::{
     alpha, corners, dimmed, edges_of, gradient_over, own_clip, shade, shorter, shown, slices,
     thickness, Preset,
 };
+use crate::names::shared;
 use crate::pictures::images::ImageFeed;
 use crate::viewports::{name_of, Shown};
 
@@ -433,7 +434,7 @@ impl<'a> Brush<'a> {
         if object.kind == Kind::Video {
             // Nothing is drawn while there is no picture of it.
             let paint = GuiPaint::Image {
-                name: video::name_of(look.id),
+                name: shared(video::name_of(look.id)),
                 uv: [0.0, 0.0, 1.0, 1.0],
                 tile: [1.0; 2],
                 pixelated: false,
@@ -546,7 +547,7 @@ impl<'a> Brush<'a> {
         let round = corners(look);
         let mut show = |edges: [f32; 4], part: [f32; 4], tile: [f32; 2], round: [f32; 4]| {
             let paint = GuiPaint::Image {
-                name: name.clone(),
+                name: shared(name),
                 uv: [
                     part[0] / whole[0],
                     part[1] / whole[1],
@@ -839,7 +840,7 @@ impl Brush<'_> {
                         continue;
                     }
                     GuiPaint::Image {
-                        name: name.clone(),
+                        name: shared(name),
                         uv: [0.0, 0.0, 1.0, 1.0],
                         tile: [1.0; 2],
                         pixelated: false,

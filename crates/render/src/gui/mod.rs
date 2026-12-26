@@ -4,7 +4,7 @@
 //!
 //! Every quad is one instance of one strip, and its shader works out the corners, the
 //! outline, the clip and the fading edges, so quads that read the same image are one
-//! draw. A layer whose shapes are the same `Rc` as the last frame's sends nothing but
+//! draw. A layer whose shapes are the same `Arc` as the last frame's sends nothing but
 //! where it is.
 
 pub(crate) mod gui_painter;

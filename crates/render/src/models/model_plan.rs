@@ -3,7 +3,7 @@
 
 use std::collections::hash_map::Entry;
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use rustc_hash::FxHasher;
 
@@ -12,13 +12,13 @@ use placewright_mesh::Mesh;
 use crate::device::make::bind;
 use crate::frame::plan::drawable;
 use crate::lighting::keys;
-use crate::lighting::shadow::{self, Cascade, Cast};
+use crate::lighting::shadow::{Moved, Moves};
 use crate::math;
 use crate::models::bend::{pose_of, tell, BONE_FLOATS};
 use crate::models::held::hold_mesh;
-use crate::models::layout::{Item, Key, Laid, Reach};
+use crate::models::layout::{Item, Key, Laid, Reach, Shadow};
 use crate::models::level::{off, Sight, Steps};
-use crate::models::model_painter::{shows_pattern, wanted, Look, ModelPainter, Stand};
+use crate::models::model_painter::{shows_pattern, wanted, Look, ModelPainter, Numbered, Stand};
 use crate::models::model_pipelines::{Pass, INSTANCE_FLOATS};
 use crate::{
     AlphaMode, Block, Blocks, Color, Fit, Lay, MapKind, Material, Model, ModelMesh, Shade, Skin,
@@ -84,14 +84,17 @@ pub(crate) fn shader_constants() -> String {
 /// For how many frames a bent mesh that no frame draws is kept.
 const KEPT_BENT: u64 = 120;
 
+/// How many places of lights are remembered.
+const MOST_ROUND: usize = 512;
+
 /// A key of where a model's bones are.
 fn pose_key(model: &Model, stretch: [f32; 3]) -> u64 {
-    let mut hasher = std::hash::DefaultHasher::new();
+    let mut hasher = FxHasher::default();
     stretch.map(f32::to_bits).hash(&mut hasher);
     for (control, share) in &model.face {
         (control, share.to_bits()).hash(&mut hasher);
     }
-    for (name, bone) in &model.pose {
+    for (name, bone) in model.pose.iter().chain(&model.limbs) {
         name.hash(&mut hasher);
         bone.position.map(f32::to_bits).hash(&mut hasher);
         for row in bone.rotation {
@@ -144,7 +147,7 @@ impl ModelPainter {
         held: u32,
         model: &Model,
         pose: u64,
-        stretch: [f32; 3],
+        (stretch, middle): ([f32; 3], [f32; 3]),
     ) -> Option<(u32, [[f32; 3]; 2])> {
         let mesh = self.meshes.get(&model.mesh)?.as_ref()?.bends.as_ref()?;
         match self.bent.entry((held, pose)) {
@@ -154,12 +157,13 @@ impl ModelPainter {
                 Some((held.id, [held.low, held.high]))
             }
             Entry::Vacant(room) => {
-                let mut bent = mesh.posed(&pose_of(model, stretch));
+                let mut bent = mesh.posed(&pose_of(model, stretch, middle));
                 // Bent once and drawn so, it is not bent again.
                 bent.bones.clear();
                 self.next_mesh += 1;
                 let made = hold_mesh(device, self.next_mesh, ModelMesh::new(bent), false)?;
                 let shown = (made.id, [made.low, made.high]);
+                self.numbered.insert(made.id, Numbered::Bent((held, pose)));
                 room.insert((made, self.frame));
                 Some(shown)
             }
@@ -171,7 +175,7 @@ impl ModelPainter {
     fn look(
         &mut self,
         device: &wgpu::Device,
-        maps: [Option<(&Rc<str>, MapKind)>; 5],
+        maps: [Option<(&Arc<str>, MapKind)>; 5],
     ) -> (u32, u32) {
         let mut flags = 0;
         let mut look: Look = [None, None, None, None, None];
@@ -229,20 +233,18 @@ impl ModelPainter {
         marks: &[u32],
     ) {
         self.follow(blocks);
+        self.layout.begin();
         let mut bones = std::mem::take(&mut self.told);
         bones.clear();
         let gone = self.layout.going.on(sight);
         let going = self.layout.going;
         let another = |reach: &mut Reach| {
-            if gone < reach.until {
-                return false;
-            }
             let (level, spare) = reach.steps.level(&sight, reach.low, reach.high);
             reach.until = going.after(spare);
             level != reach.level
         };
         let mut laid = std::mem::take(&mut self.scratch);
-        for index in self.layout.due(blocks.stamps(), marks, another) {
+        for index in self.layout.due(blocks.stamps(), marks, gone, another) {
             let block = &blocks[index];
             laid.clear();
             self.layout.keep(index, None, false);
@@ -260,7 +262,14 @@ impl ModelPainter {
         }
         self.scratch = laid;
         let frame = self.frame;
-        self.bent.retain(|_, (_, last)| *last + KEPT_BENT > frame);
+        let numbered = &mut self.numbered;
+        self.bent.retain(|_, (held, last)| {
+            let keeps = *last + KEPT_BENT > frame;
+            if !keeps {
+                numbered.remove(&held.id);
+            }
+            keeps
+        });
         self.layout.send(device, queue);
         if let Some(held) = &mut self.bones {
             let meshes = self.meshes.values_mut().flatten();
@@ -283,7 +292,7 @@ impl ModelPainter {
             return;
         };
         let (id, low, high) = (held.id, held.low, held.high);
-        let (mut levels, strays) = (held.levels.len(), Rc::clone(&held.strays));
+        let (mut levels, strays) = (held.levels.len(), Arc::clone(&held.strays));
         let whole = math::minus(high, low);
         let own_middle = [0, 1, 2].map(|i| (low[i] + high[i]) / 2.0);
         let (stretch, middle) = match model.fit {
@@ -307,19 +316,22 @@ impl ModelPainter {
         let (mut box_low, mut box_high) = (low, high);
         let bends = held.bends.as_ref();
         let is_posed = |mesh: &Mesh| {
-            !model.pose.is_empty() || !(model.face.is_empty() || mesh.face.is_empty())
+            let moved = !(model.pose.is_empty() && model.limbs.is_empty());
+            moved || !(model.face.is_empty() || mesh.face.is_empty())
         };
         if bends.is_some_and(|mesh| is_posed(mesh)) {
             pose = pose_key(model, stretch);
             let on_device = held.bend.as_ref().zip(held.bends.as_ref());
             if let Some((bend, bones_of)) = on_device {
-                let moved = bones_of.moved(&pose_of(model, stretch));
+                let moved = bones_of.moved(&pose_of(model, stretch, middle));
                 start = bones.len() / BONE_FLOATS + 1;
                 tell(bones, &moved);
                 if let Some(round) = bend.bend.bounds(&moved) {
                     (box_low, box_high) = round;
                 }
-            } else if let Some((bent, round)) = self.bend(device, id, model, pose, stretch) {
+            } else if let Some((bent, round)) =
+                self.bend(device, id, model, pose, (stretch, middle))
+            {
                 // Only the full level is bent.
                 (mesh, levels) = (bent, 1);
                 [box_low, box_high] = round;
@@ -378,15 +390,22 @@ impl ModelPainter {
             scale,
             mark,
         };
+        // How far the level strays from the full mesh, for those made here.
+        let strayed = level.checked_sub(1).and_then(|at| strays.get(at));
+        let strayed = strayed.map_or(0.0, |strays| strays * scale);
         // What moves or reshapes the shadow; the look only where it cuts.
         let shadow = |key: &Key| {
             let cut = (key.variant.pass == Pass::Cut).then_some(key.look);
             let mut hasher = FxHasher::default();
-            (key.mesh, key.level, pose, cut).hash(&mut hasher);
+            let level = if strays.is_empty() { key.level } else { 0 };
+            (key.mesh, level, pose, cut).hash(&mut hasher);
             for number in &instance[..15] {
                 number.to_bits().hash(&mut hasher);
             }
-            Some(hasher.finish())
+            Some(Shadow {
+                key: hasher.finish(),
+                strays: strayed,
+            })
         };
 
         let visible = 1.0 - block.transparency.clamp(0.0, 1.0);
@@ -499,37 +518,30 @@ impl ModelPainter {
         self.layout.casts_any()
     }
 
-    /// A number that changes whenever the shadows the meshes cast do.
-    pub fn shadows(&self) -> u64 {
-        self.layout.shadows
+    /// The changes of the shadows the meshes cast.
+    pub fn moves(&self) -> &Moves {
+        self.layout.moves()
     }
 
-    /// Adds to each shadow map's casts the meshes that can cast into it.
-    pub fn casts(&self, maps: &[Cascade], side: u32, casts: &mut [Vec<Cast>]) {
-        for item in self.layout.casters() {
-            let place = [0, 1, 2].map(|i| (item.low[i] + item.high[i]) / 2.0);
-            let radius = 0.5 * math::away(item.high, item.low);
-            let key = item.casts.unwrap_or_default();
-            shadow::cast_into(maps, side, key, place, radius, casts);
-        }
-    }
-
-    /// A key of the meshes that cast a shadow within `range` of `middle`: which they
-    /// are and where.
+    /// A number that changes whenever the shadows do that meshes within `range` of `middle` cast.
     pub fn cast_key(&mut self, middle: [f32; 3], range: f32) -> u64 {
-        let (of, round) = &mut self.round;
-        if *of != self.layout.shadows {
-            *of = self.layout.shadows;
-            round.clear();
-        }
         let light = [middle[0], middle[1], middle[2], range].map(f32::to_bits);
-        *round.entry(light).or_insert_with(|| {
-            let casters = self.layout.casters();
-            let near = casters.filter(|item| off(middle, item.low, item.high) <= range);
-            // Whatever order they are in.
-            near.fold(0, |key, item| {
-                key.wrapping_add(keys::stir(keys::KEY, item.casts.unwrap_or_default()))
-            })
-        })
+        let moves = self.layout.moves();
+        if self.round.len() > MOST_ROUND {
+            // Mostly of where lights were.
+            self.round.clear();
+        }
+        let mut hasher = FxHasher::default();
+        light.hash(&mut hasher);
+        let (seen, key) = self.round.entry(light).or_insert((0, hasher.finish()));
+        let near = |moved: &Moved| off(middle, moved.low, moved.high) <= range;
+        if moves
+            .since(*seen)
+            .is_none_or(|since| since.iter().any(near))
+        {
+            *key = keys::stir(*key, moves.now());
+        }
+        *seen = moves.now();
+        *key
     }
 }

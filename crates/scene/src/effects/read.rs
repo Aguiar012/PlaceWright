@@ -1,5 +1,6 @@
 //! Effects' properties, read from the tree into settings.
 
+use crate::names::Named;
 use placewright_core::value::ColorSequenceKeypoint;
 use placewright_core::{Reader, Value};
 use placewright_render::{Color, LightShape, LocalLight, Transform};
@@ -44,7 +45,7 @@ pub fn emitter(of: Reader<'_>) -> Settings {
         _ => (1, 1),
     };
     Settings {
-        image: of.content("TextureContent"),
+        image: of.asset("TextureContent"),
         enabled: of.flag("Enabled", true),
         rate: of.number("Rate", 20.0),
         lifetime: of.range("Lifetime", [5.0, 10.0]),
@@ -109,7 +110,7 @@ pub fn emitter(of: Reader<'_>) -> Settings {
 
 fn look(of: Reader<'_>) -> Look {
     Look {
-        image: of.content("TextureContent"),
+        image: of.asset("TextureContent"),
         enabled: of.flag("Enabled", true),
         color: colors(of, "Color"),
         transparency: curve(of, "Transparency", 0.5),

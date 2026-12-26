@@ -7,7 +7,7 @@
 //! nothing and are drawn among what can be seen through, the farthest first.
 
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::device::faults::{shader, Faults};
 use crate::device::later::{Away, Later};
@@ -79,7 +79,7 @@ pub struct EffectBatch {
     pub range: Range<u32>,
     /// The image it shows, or `None` for plain white. One not yet given to the
     /// renderer is not drawn.
-    pub image: Option<Rc<str>>,
+    pub image: Option<Arc<str>>,
     /// Where it is, for its turn among what can be seen through, and how much nearer
     /// the eye it counts as.
     pub middle: [f32; 3],
@@ -280,7 +280,7 @@ impl EffectPainter {
     }
 
     /// Says that a frame has these effects, so its pipelines are wanted.
-    pub fn want(&mut self, effects: Option<&Rc<Effects>>) {
+    pub fn want(&mut self, effects: Option<&Arc<Effects>>) {
         self.wanted |= effects.is_some_and(|effects| !effects.batches.is_empty());
     }
 
@@ -290,7 +290,7 @@ impl EffectPainter {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        effects: Option<&Rc<Effects>>,
+        effects: Option<&Arc<Effects>>,
         eye: [f32; 3],
     ) -> bool {
         self.order.clear();

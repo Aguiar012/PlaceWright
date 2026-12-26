@@ -8,7 +8,7 @@
 //! the processor in a frame.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::math::{cross, length, minus};
 use crate::terrain::vertices::TERRAIN_CHUNK_STUDS;
@@ -299,7 +299,7 @@ fn chunk_box(at: [i32; 3]) -> ([f32; 3], [f32; 3]) {
 /// What is kept of one chunk's grass: the chunk it was made from, the ranks made, and
 /// what was made, if it has any grass.
 struct Patch<T> {
-    from: Rc<TerrainChunk>,
+    from: Arc<TerrainChunk>,
     kept: u16,
     made: Option<T>,
 }
@@ -357,7 +357,7 @@ impl<T> Lawn<T> {
             mesh.chunk(*at).is_some_and(|now| now.level == 0)
                 && box_distance(low, high, eye) < reach.most + 64.0
         });
-        let mut wanted: Vec<(f32, [i32; 3], &Rc<TerrainChunk>)> = Vec::new();
+        let mut wanted: Vec<(f32, [i32; 3], &Arc<TerrainChunk>)> = Vec::new();
         for (at, chunk) in mesh.chunks() {
             if chunk.level != 0 {
                 continue;
@@ -368,7 +368,7 @@ impl<T> Lawn<T> {
                 continue;
             }
             let ranks = ranks_wanted(distance, reach).max(1);
-            if !matches!(self.patches.get(&at), Some(patch) if Rc::ptr_eq(&patch.from, chunk) && patch.kept >= ranks)
+            if !matches!(self.patches.get(&at), Some(patch) if Arc::ptr_eq(&patch.from, chunk) && patch.kept >= ranks)
             {
                 wanted.push((distance, at, chunk));
             }
@@ -385,7 +385,7 @@ impl<T> Lawn<T> {
             self.patches.insert(
                 at,
                 Patch {
-                    from: Rc::clone(chunk),
+                    from: Arc::clone(chunk),
                     kept,
                     made,
                 },

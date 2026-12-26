@@ -12,6 +12,7 @@ pub mod effects;
 pub mod gui;
 mod kept;
 mod lighting;
+mod names;
 mod parts;
 mod pictures;
 pub mod terrain;
@@ -28,7 +29,8 @@ pub use placewright_core::lighting::{moon_direction, sun_direction};
 pub use terrain::TerrainCache;
 pub use viewports::{viewports, Shown};
 
-use std::rc::Rc;
+use crate::names::{shared, Named};
+use std::sync::Arc;
 
 use placewright_core::part::PartShape;
 use placewright_core::streaming::DistantPart;
@@ -39,6 +41,7 @@ use placewright_render::{
     Block, Camera, Color, Finish, Highlight, Material, Shape, Surface, Transform, Vignette,
 };
 
+use parts::jointed::Jointed;
 use parts::look::{self, Variants};
 pub use parts::look::{face_of, finish_named};
 use parts::{clothing, made, models, worn};
@@ -174,19 +177,46 @@ pub fn camera(model: &DataModel) -> Option<Camera> {
     })
 }
 
+/// How a part's block lies on it, and what bends it.
+#[derive(Clone, Copy, Debug, Default)]
+struct Lies {
+    /// How far the block's middle is from the part's, in the part's space.
+    offset: [f32; 3],
+    /// Whether it is stood on its end.
+    upright: bool,
+    /// Whether it is a `MeshPart`'s mesh, which its `Bone`s and the parts joined to it bend.
+    bends: bool,
+}
+
+impl Lies {
+    /// Where the block is, of a part that is there.
+    fn on(&self, part: Transform) -> Transform {
+        let mut at = part;
+        if self.offset != [0.0; 3] {
+            at.position = part.point_to_world(self.offset);
+        }
+        if self.upright {
+            at.rotation = at.rotation.map(|[x, y, z]| [y, -x, z]);
+        }
+        at
+    }
+}
+
 fn block(
     model: &DataModel,
     id: InstanceId,
     variants: &Variants,
     worn: &worn::Worn,
-) -> Option<Block> {
+    jointed: &Jointed,
+) -> Option<(Block, Lies)> {
     let is = |class: &str| model.is_a(id, class).unwrap_or(false);
     if !is("BasePart") || is("Terrain") {
         return None;
     }
     let whole = model.read(id).vector("Size")?;
     let material = material(model, id);
-    let mut transform = transform(model, id)?;
+    let transform = transform(model, id)?;
+    let mut lies = Lies::default();
     let part = PartShape::of(model, id);
     let mut size = part.extent(whole);
     let mut shape = shape_of(part);
@@ -207,7 +237,11 @@ fn block(
     let mut own_color = true;
     if is("MeshPart") {
         custom = models::of_mesh_part(model, id);
-        let content = model.read(id).content("MeshContent");
+        if let Some(custom) = &mut custom {
+            custom.limbs = jointed.moved(model, id);
+            lies.bends = true;
+        }
+        let content = model.read(id).asset("MeshContent");
         let edited = content.as_deref().and_then(placewright_core::made::edited);
         if let (Some(edited), Some(custom)) = (edited, &mut custom) {
             // It keeps the scale and the place it had when the part was made of it.
@@ -224,6 +258,7 @@ fn block(
             custom.fit = placewright_render::Fit::Times;
             custom.mesh = look.mesh;
             custom.pose.extend(look.limbs);
+            custom.limbs.clear();
             (size, offset) = ([1.0; 3], [0.0; 3]);
         }
     } else if let Some((mesh, one_color)) = models::of_union(model, id) {
@@ -257,18 +292,14 @@ fn block(
             // As wide as its narrower side, and stood on its end.
             let wide = whole[0].min(whole[2]);
             (size, scale) = ([whole[1], wide, wide], [scale[1], scale[0], scale[2]]);
-            transform.position = transform.point_to_world(offset);
-            offset = [0.0; 3];
-            transform.rotation = transform.rotation.map(|[x, y, z]| [y, -x, z]);
+            lies.upright = true;
         }
     }
     size = [size[0] * scale[0], size[1] * scale[1], size[2] * scale[2]];
     // What solid modelling made may lie off the middle of its part.
     let middle = placewright_core::made::middle_of(model.read(id));
     offset = [0, 1, 2].map(|axis| offset[axis] + middle[axis]);
-    if offset != [0.0; 3] {
-        transform.position = transform.point_to_world(offset);
-    }
+    lies.offset = offset;
     if shape == Shape::Bevelled {
         let shortest = size.iter().fold(f32::INFINITY, |a, b| a.min(b.abs()));
         bevel = BEVEL.min(shortest * BEVEL_SHARE);
@@ -294,8 +325,8 @@ fn block(
         // An image of the mesh's own stays over its material.
         custom.skin.get_or_insert(variant);
     }
-    Some(Block {
-        transform,
+    let block = Block {
+        transform: lies.on(transform),
         size,
         shape,
         bevel,
@@ -316,7 +347,8 @@ fn block(
         },
         surfaces,
         model: custom,
-    })
+    };
+    Some((block, lies))
 }
 
 /// The radius the edges of a bevelled part are rounded with, in studs, and the most
@@ -335,10 +367,10 @@ fn data_mesh(model: &DataModel, id: InstanceId) -> Option<InstanceId> {
 const UPRIGHT: &str = "Upright";
 
 /// The name of a mesh's `MeshType`, or of what its class has it be.
-fn mesh_type(model: &DataModel, mesh: InstanceId) -> Option<Rc<str>> {
+fn mesh_type(model: &DataModel, mesh: InstanceId) -> Option<Arc<str>> {
     let of = model.read(mesh);
     if of.is("SpecialMesh") {
-        return of.item_name("MeshType");
+        return of.item_name("MeshType").map(shared);
     }
     let kinds = [
         ("BlockMesh", "Brick"),

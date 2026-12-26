@@ -3,8 +3,8 @@
 use crate::device::faults::{shader, Faults};
 use crate::device::make::vertex_buffer;
 use crate::device::pipeline::{
-    each_corner, each_instance, picture_samples, shadow_depth, target, triangles, world_depth,
-    Recipe,
+    depth, each_corner, each_instance, picture_samples, shadow_depth, target, triangles,
+    world_depth, Recipe,
 };
 use crate::models::model::MODEL_VERTEX_BYTES;
 
@@ -70,18 +70,30 @@ pub(crate) fn mark_buffers() -> [Option<wgpu::VertexBufferLayout<'static>>; 2] {
     buffers(2)
 }
 
+/// What draws the meshes of one variant.
+#[derive(Clone)]
+pub(super) struct Drawing {
+    pub(super) lit: wgpu::RenderPipeline,
+    /// What is cut out and large: its depth alone, then its light.
+    pub(super) twice: Option<[wgpu::RenderPipeline; 2]>,
+}
+
 impl Maker {
+    /// The pipelines of a variant. What an image cuts out, as leaves, is drawn twice where it is
+    /// large: its depth first, and then the light of what is nearest alone. Leaves lie many deep,
+    /// and the light of one costs far more than its depth.
     pub(super) fn make(
         &self,
         device: &wgpu::Device,
         variant: Variant,
         shader: &wgpu::ShaderModule,
-    ) -> wgpu::RenderPipeline {
+    ) -> Drawing {
         let clear = matches!(variant.pass, Pass::Clear | Pass::Over);
         let cut = variant.pass == Pass::Cut;
-        Recipe {
-            fragment: Some(if cut { "fragment_cut" } else { "fragment" }),
-            buffers: &buffers(CORNER.len()),
+        let buffers = buffers(CORNER.len());
+        let one = |label, fragment| Recipe {
+            fragment: Some(fragment),
+            buffers: &buffers,
             primitive: triangles(variant.double_sided),
             depth: world_depth(!clear),
             multisample: wgpu::MultisampleState {
@@ -93,9 +105,28 @@ impl Maker {
                 self.format,
                 clear.then_some(wgpu::BlendState::ALPHA_BLENDING),
             ),
-            ..Recipe::new("model", &self.layout, shader)
+            ..Recipe::new(label, &self.layout, shader)
+        };
+        let twice = || {
+            let first = Recipe {
+                target: Some(wgpu::ColorTargetState {
+                    format: self.format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::empty(),
+                }),
+                ..one("model depth", "depth_cut")
+            };
+            let then = Recipe {
+                depth: Some(depth(false, wgpu::CompareFunction::Equal)),
+                multisample: picture_samples(),
+                ..one("model light", "fragment_left")
+            };
+            [first.make(device), then.make(device)]
+        };
+        Drawing {
+            lit: one("model", if cut { "fragment_cut" } else { "fragment" }).make(device),
+            twice: cut.then(twice),
         }
-        .make(device)
     }
 }
 

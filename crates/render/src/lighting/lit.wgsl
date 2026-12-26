@@ -135,7 +135,9 @@ fn open_above(world: vec3<f32>, normal: vec3<f32>) -> f32 {
     if globals.from_behind.w < 0.5 {
         return 1.0;
     }
-    let off = normal * mix(ROOF_ROUND, ROOF_OFF, abs(normal.y));
+    // Never down: near the ground a face that leans over it would be looked up from under it.
+    var off = normal * mix(ROOF_ROUND, ROOF_OFF, abs(normal.y));
+    off.y = max(off.y, 0.0);
     let at = globals.roof_map * vec4<f32>(world + off + vec3<f32>(0.0, 0.2, 0.0), 1.0);
     let far = max(abs(at.x), abs(at.y));
     if far >= 1.0 || at.z >= 1.0 {

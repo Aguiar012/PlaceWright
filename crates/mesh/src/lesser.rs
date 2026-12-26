@@ -3,7 +3,8 @@
 //!
 //! Vertices are drawn in to a neighbour one after another, those that change the surface
 //! least first, by the quadrics of Garland and Heckbert's "Surface Simplification Using
-//! Quadric Error Metrics". A vertex on an edge of the surface moves only along the edge.
+//! Quadric Error Metrics". A vertex on an edge of the surface moves only along the edge, and
+//! not at all in a mesh with bones, which may meet another there.
 //! One where the images or the normals part moves along the parting for no more than that;
 //! moved across it, the images of one side are carried on past their end, so the way it
 //! went counts as straying too. A mesh whose images are in many small pieces would
@@ -19,7 +20,7 @@ use crate::{Mesh, Vertex};
 pub const MOST_LESSER: usize = 3;
 
 /// A mesh with fewer triangles than this is given none: drawing it whole costs little more.
-const FEWEST: usize = 400;
+const FEWEST: usize = 100;
 
 /// How far a level may stray, as a share of the longest side of the box round the mesh.
 const FURTHEST: f64 = 0.1;
@@ -119,6 +120,9 @@ struct Work {
     carried: Vec<f64>,
     triangles: Vec<[u32; 3]>,
     quadrics: Vec<Quadric>,
+    /// Whether the edges of the surface stay as they are. A mesh with bones may be one part of
+    /// a body, whose edges lie on those of the parts beside it.
+    holds_edges: bool,
     /// The triangles round each point: where each one's begin in `round`.
     begins: Vec<u32>,
     round: Vec<u32>,
@@ -152,6 +156,7 @@ impl Work {
             at,
             point,
             triangles: mesh.triangles.clone(),
+            holds_edges: !mesh.bones.is_empty(),
             begins: Vec::new(),
             round: Vec::new(),
         };
@@ -388,7 +393,8 @@ impl Work {
             near.dedup();
             let mut best: Option<(f64, u32)> = None;
             for &to in near.iter().filter(|to| **to != from) {
-                if edge[from as usize] && self.shared(from, to) != 1 {
+                let may = || !self.holds_edges && self.shared(from, to) == 1;
+                if edge[from as usize] && !may() {
                     continue;
                 }
                 let cost = self.cost(from, to, parts[from as usize], &mut pairs);

@@ -369,14 +369,37 @@ fn fragment(in: ModelOut, @builtin(front_facing) front: bool) -> @location(0) ve
     return drawn(in, front, at, texel, false, 1.0);
 }
 
-// Only what the colour image's alpha is over a half of, its edge as wide as a pixel.
+// How much of a pixel is left of what the colour image cuts out: what its alpha is over a
+// half of, its edge as wide as a pixel.
+fn left_of(alpha: f32) -> f32 {
+    return clamp((alpha - 0.5) / max(fwidth(alpha), 0.0001) + 0.5, 0.0, 1.0);
+}
+
 @fragment
 fn fragment_cut(in: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let at = laid(in);
     let texel = image_at(color_map, at);
-    let left = clamp((texel.a - 0.5) / max(fwidth(texel.a), 0.0001) + 0.5, 0.0, 1.0);
+    let left = left_of(texel.a);
     if left <= 0.0 {
         discard;
     }
     return drawn(in, front, at, texel, true, left);
+}
+
+// The depth alone of what is cut out: the samples its edge covers are chosen here, and
+// `fragment_left` lights those of them that nothing nearer took.
+@fragment
+fn depth_cut(in: ModelOut) -> @location(0) vec4<f32> {
+    let left = left_of(image_at(color_map, laid(in)).a);
+    if left <= 0.0 {
+        discard;
+    }
+    return vec4<f32>(0.0, 0.0, 0.0, left);
+}
+
+@fragment
+fn fragment_left(in: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let at = laid(in);
+    let texel = image_at(color_map, at);
+    return drawn(in, front, at, texel, true, left_of(texel.a));
 }

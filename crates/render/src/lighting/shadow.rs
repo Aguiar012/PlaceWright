@@ -30,6 +30,97 @@ pub struct Cascade {
     pub far: f32,
     /// How many studs one texel of the map covers.
     pub texel: f32,
+    /// The ball it holds, in the world.
+    middle: [f32; 3],
+    radius: f32,
+    /// The way to the light it is seen from.
+    back: [f32; 3],
+}
+
+/// How much wider than its slice of the view a map is that is to be [kept](keep), so that
+/// the camera may move a little before the map must be drawn again.
+const SPARE: f32 = 1.0 / 16.0;
+
+/// The most a map kept may be wider than it would be made now.
+const WIDEST_KEPT: f32 = 1.2;
+
+/// How tall a thing is, in studs, whose shadow moves by no more than half a texel before
+/// the map is drawn again for the light having turned.
+const CASTER: f32 = 40.0;
+
+/// For each of the maps `now` wants, the one drawn `last` if it still holds all of its slice and the light
+/// has hardly turned since, else the new one, made a little wider so that it may be kept in its turn.
+/// Where the sun moves with the time of day every map would else be drawn every frame.
+pub fn keep(
+    last: &[Option<Cascade>; CASCADES],
+    now: [Cascade; CASCADES],
+    resolution: u32,
+) -> [Cascade; CASCADES] {
+    std::array::from_fn(|which| match last[which] {
+        Some(last) if last.serves(&now[which]) => last,
+        _ => now[which].widened(resolution),
+    })
+}
+
+/// The map of the roofs `now` wants, or the `last` if it still holds all of that, as [`keep`] says.
+pub fn keep_roofs(last: Option<&Cascade>, camera: &Camera, resolution: u32) -> Cascade {
+    let now = roofs(camera, ROOF_REACH, resolution);
+    match last {
+        Some(last) if last.serves(&now) => *last,
+        _ => roofs(camera, ROOF_REACH * (1.0 + SPARE), resolution),
+    }
+}
+
+impl Cascade {
+    /// A map of the ball of `radius` about `middle`, seen from the way `back`.
+    fn of(middle: [f32; 3], radius: f32, back: [f32; 3], far: f32, resolution: u32) -> Cascade {
+        // The light's own axes: it looks along its -Z, as a camera does.
+        let hint = if back[1].abs() > 0.99 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let right = unit(cross(hint, back));
+        let up = cross(back, right);
+        let texel = 2.0 * radius / resolution as f32;
+        let snap = |along: f32| (along / texel).round() * texel;
+        let (x, y, z) = (
+            snap(dot(middle, right)),
+            snap(dot(middle, up)),
+            dot(middle, back),
+        );
+        let (nearest, farthest) = (z + radius + BEHIND, z - radius);
+        let deep = 1.0 / (nearest - farthest);
+        Cascade {
+            matrix: [
+                [right[0] / radius, up[0] / radius, -back[0] * deep, 0.0],
+                [right[1] / radius, up[1] / radius, -back[1] * deep, 0.0],
+                [right[2] / radius, up[2] / radius, -back[2] * deep, 0.0],
+                [-x / radius, -y / radius, nearest * deep, 1.0],
+            ],
+            far,
+            texel,
+            middle,
+            radius,
+            back,
+        }
+    }
+
+    fn widened(&self, resolution: u32) -> Cascade {
+        let radius = self.radius * (1.0 + SPARE);
+        Cascade::of(self.middle, radius, self.back, self.far, resolution)
+    }
+
+    /// Whether this map can be looked in where `now` is wanted.
+    fn serves(&self, now: &Cascade) -> bool {
+        let turned = math::away(self.back, now.back);
+        // A texel of slack, as the map moves in whole ones.
+        let holds = math::away(self.middle, now.middle) + now.radius + self.texel <= self.radius;
+        self.far == now.far
+            && turned * CASTER <= 0.5 * self.texel
+            && holds
+            && self.radius <= now.radius * WIDEST_KEPT
+    }
 }
 
 /// The sphere round the part of the view between two distances: how far along the look
@@ -70,16 +161,7 @@ pub fn cascades(
     reach: [f32; CASCADES],
 ) -> [Cascade; CASCADES] {
     let aspect = math::shape(aspect);
-    // The light's own axes: it looks along its -Z, as a camera does.
     let back = unit(towards_light);
-    let hint = if back[1].abs() > 0.99 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let right = unit(cross(hint, back));
-    let up = cross(back, right);
-
     let eye = camera.transform.position;
     let look = camera.transform.look();
     let mut near = math::NEAR;
@@ -91,47 +173,33 @@ pub fn cascades(
             eye[1] + look[1] * ahead,
             eye[2] + look[2] * ahead,
         ];
-        let texel = 2.0 * radius / resolution as f32;
-        let snap = |along: f32| (along / texel).round() * texel;
-        let (x, y, z) = (
-            snap(dot(centre, right)),
-            snap(dot(centre, up)),
-            dot(centre, back),
-        );
-        let (nearest, farthest) = (z + radius + BEHIND, z - radius);
-        let deep = 1.0 / (nearest - farthest);
-        Cascade {
-            matrix: [
-                [right[0] / radius, up[0] / radius, -back[0] * deep, 0.0],
-                [right[1] / radius, up[1] / radius, -back[1] * deep, 0.0],
-                [right[2] / radius, up[2] / radius, -back[2] * deep, 0.0],
-                [-x / radius, -y / radius, nearest * deep, 1.0],
-            ],
-            far,
-            texel,
-        }
+        Cascade::of(centre, radius, back, far, resolution)
     })
 }
 
 /// The map of what stands under a roof: the world seen from straight overhead, square
-/// about the eye, moving in whole texels as the sun's maps do.
-pub fn roofs(camera: &Camera, resolution: u32) -> Cascade {
+/// about the eye and reaching so far to each side of it, moving in whole texels as the sun's maps
+/// do.
+fn roofs(camera: &Camera, reach: f32, resolution: u32) -> Cascade {
     let eye = camera.transform.position;
-    let texel = 2.0 * ROOF_REACH / resolution as f32;
+    let texel = 2.0 * reach / resolution as f32;
     let snap = |along: f32| (along / texel).round() * texel;
     let (x, z) = (snap(eye[0]), snap(eye[2]));
-    let (nearest, farthest) = (eye[1] + ROOF_REACH + BEHIND, eye[1] - ROOF_REACH);
+    let (nearest, farthest) = (eye[1] + reach + BEHIND, eye[1] - reach);
     let deep = 1.0 / (nearest - farthest);
     Cascade {
         // Right is +X and up the map is -Z.
         matrix: [
-            [1.0 / ROOF_REACH, 0.0, 0.0, 0.0],
+            [1.0 / reach, 0.0, 0.0, 0.0],
             [0.0, 0.0, -deep, 0.0],
-            [0.0, -1.0 / ROOF_REACH, 0.0, 0.0],
-            [-x / ROOF_REACH, z / ROOF_REACH, nearest * deep, 1.0],
+            [0.0, -1.0 / reach, 0.0, 0.0],
+            [-x / reach, z / reach, nearest * deep, 1.0],
         ],
         far: ROOF_REACH,
         texel,
+        middle: eye,
+        radius: reach,
+        back: [0.0, 1.0, 0.0],
     }
 }
 
@@ -144,109 +212,219 @@ pub(crate) struct Cast {
     high: [f32; 2],
 }
 
-/// What a shadow map was drawn from: the map's place and the light's way, a number
-/// that changes whenever the terrain's ground does, and the blocks that can cast into
-/// it, in order of their keys, where those were looked for.
+/// A change of the shadows cast: a box round what came, went or moved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Moved {
+    pub(crate) low: [f32; 3],
+    pub(crate) high: [f32; 3],
+    /// The most that what was drawn there and what is stray from the full mesh, where a level of
+    /// detail is all that changed, else endless. A map drawn no finer than this shows both alike.
+    pub(crate) strays: f32,
+    /// Whether what stands still changed, rather than what is restless alone.
+    pub(crate) still: bool,
+}
+
+/// Some of the meshes that cast shadows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Those {
+    All,
+    /// Those that have not moved for a while.
+    Still,
+    /// Those that have.
+    Restless,
+}
+
+/// The last changes of the shadows cast, numbered from the first there ever was.
+#[derive(Default)]
+pub(crate) struct Moves {
+    from: u64,
+    list: Vec<Moved>,
+}
+
+/// How many changes of the shadows are remembered.
+const MOST_MOVES: usize = 8192;
+
+impl Moves {
+    pub(crate) fn push(&mut self, moved: Moved) {
+        if self.list.len() == MOST_MOVES {
+            self.from = self.now();
+            self.list.clear();
+        }
+        self.list.push(moved);
+    }
+
+    /// How many there have been.
+    pub(crate) fn now(&self) -> u64 {
+        self.from + self.list.len() as u64
+    }
+
+    /// Those since there had been `count`, if that is not too long ago.
+    pub(crate) fn since(&self, count: u64) -> Option<&[Moved]> {
+        self.list.get(count.checked_sub(self.from)? as usize..)
+    }
+}
+
+/// What a shadow map was drawn from: the map's place and the light's way, the blocks that can
+/// cast into it, and how many times the shadows of the ground and of the meshes had changed.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Drawn {
     matrix: [[u32; 4]; 4],
-    terrain: u64,
-    /// A number that changes whenever what casts shadows anywhere does.
+    /// A key of the ground's being there, and how many times it had changed.
+    ground: (bool, u64),
+    meshes: u64,
+    /// A number that changes whenever a block that casts a shadow anywhere does.
     all: u64,
-    casts: Option<Vec<Cast>>,
+    /// The blocks that can cast into it, in order of their keys.
+    casts: Vec<Cast>,
+}
+
+/// What casts shadows in a frame.
+pub(crate) struct Casters<'a> {
+    /// The changes of the ground's shadows, where there is ground.
+    pub ground: Option<&'a Moves>,
+    pub meshes: &'a Moves,
+    /// A number that changes whenever a block that casts a shadow does.
+    pub all: u64,
+    /// Looks for the blocks that can cast into a map; see [`casts`].
+    pub blocks: &'a dyn Fn(&Cascade) -> Vec<Cast>,
 }
 
 impl Drawn {
-    /// What `map` would be drawn from now, with `casts` the blocks that can cast into
-    /// it (see [`casts`]) and `terrain` a number that changes whenever the ground drawn
-    /// into the maps does.
-    #[cfg(test)]
-    pub(crate) fn new(map: &Cascade, terrain: u64, casts: Vec<Cast>) -> Drawn {
-        Drawn::of(map, terrain, 0).with(casts)
-    }
-
-    /// What `map` would be drawn from now, before the blocks that can cast into it are
-    /// looked for: `all` is a number that changes whenever what casts shadows does.
-    pub(crate) fn of(map: &Cascade, terrain: u64, all: u64) -> Drawn {
-        Drawn {
+    /// How much of `map`, which was drawn from `was`, if from anything, must be drawn again to
+    /// show what casts shadows now, and what it is then drawn from. Where what casts them alone
+    /// has changed, that is where something came, went or moved. A map of `those` that stand still
+    /// is as it was where only the restless changed.
+    pub(crate) fn follow(
+        was: Option<&Drawn>,
+        map: &Cascade,
+        of: &Casters<'_>,
+        side: u32,
+        those: Those,
+    ) -> (Redraw, Drawn) {
+        let mut now = Drawn {
             matrix: map.matrix.map(|column| column.map(f32::to_bits)),
-            terrain,
-            all,
-            casts: None,
+            ground: (of.ground.is_some(), of.ground.map_or(0, Moves::now)),
+            meshes: of.meshes.now(),
+            all: of.all,
+            casts: Vec::new(),
+        };
+        let look = || {
+            let mut casts = (of.blocks)(map);
+            casts.sort_unstable_by_key(|cast| cast.key);
+            casts
+        };
+        let same = |was: &&Drawn| was.matrix == now.matrix && was.ground.0 == now.ground.0;
+        let kept = was.filter(same).and_then(|was| {
+            let ground = match of.ground {
+                Some(ground) => ground.since(was.ground.1)?,
+                None => &[],
+            };
+            Some((was, ground, of.meshes.since(was.meshes)?))
+        });
+        let Some((was, ground, meshes)) = kept else {
+            now.casts = look();
+            return (Redraw::All, now);
+        };
+        let mut parts = Parts::default();
+        for moved in ground.iter().chain(meshes) {
+            // The same is drawn into the map for either level of detail.
+            let told = moved.still || those != Those::Still;
+            if told && moved.strays > map.texel / 2.0 {
+                parts.take(cast_of(map, side, moved.low, moved.high));
+            }
         }
-    }
-
-    pub(crate) fn with(mut self, mut casts: Vec<Cast>) -> Drawn {
-        casts.sort_unstable_by_key(|cast| cast.key);
-        self.casts = Some(casts);
-        self
-    }
-
-    /// Whether the blocks that can cast into it were looked for.
-    pub(crate) fn knows_casts(&self) -> bool {
-        self.casts.is_some()
-    }
-
-    /// Whether which blocks cast into the map decides how much of it is drawn again. Where
-    /// it moved, or nothing that casts did, it does not.
-    pub(crate) fn asks_casts(&self, was: Option<&Drawn>) -> bool {
-        was.is_some_and(|was| {
-            (was.matrix, was.terrain) == (self.matrix, self.terrain) && was.all != self.all
-        })
+        if was.all == now.all {
+            now.casts.clone_from(&was.casts);
+        } else {
+            now.casts = look();
+            differ(&was.casts, &now.casts, &mut |cast| {
+                parts.take((cast.low, cast.high))
+            });
+        }
+        (parts.redraw(side), now)
     }
 }
 
 /// How much of a shadow map must be drawn again.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Redraw {
     /// None: it would be drawn as it is.
     Nothing,
-    /// All of it: it moved, the light turned, the terrain changed, or much moved.
+    /// All of it: it is another map, or it is not known what changed.
     All,
-    /// Only the texels from `x` and `y` across and down, `width` and `height` of them,
-    /// where blocks moved, came or went.
-    Part {
-        x: u32,
-        y: u32,
-        width: u32,
-        height: u32,
-    },
+    /// All of it, as what changed reaches over much of it.
+    Most,
+    /// Only these texels, each a square from so far across and down, so wide and so high, where
+    /// something moved, came or went.
+    Parts(Vec<[u32; 4]>),
 }
 
 /// How many texels round what moved are drawn again too: a tap reads a texel past
 /// where it falls, and a block's box is turned to the map's texels.
 const REDRAW_MARGIN: f32 = 2.0;
 
-/// How much of a map of `side` texels a square must, at the least, be drawn again
+/// The most squares of a map that are drawn again one by one.
+const MOST_PARTS: usize = 8;
+
+/// How much of a map of `side` texels the squares must, at the least, be drawn again
 /// for the whole map to be: drawing it all costs little more.
 const MOST_PART: f32 = 0.25;
 
-/// How much of a shadow map that was drawn from `was`, if anything, must be drawn
-/// again for it to show `now`. Only where a block that can cast into it moved, came
-/// or went, where it was and where it is, when nothing else changed.
-pub(crate) fn redraw(was: Option<&Drawn>, now: &Drawn, side: u32) -> Redraw {
-    let Some(was) = was else {
-        return Redraw::All;
-    };
-    if was.matrix != now.matrix || was.terrain != now.terrain {
-        return Redraw::All;
+/// The low and the high corner of a square of a map, in texels.
+type Square = ([f32; 2], [f32; 2]);
+
+/// The squares of a map to draw again. Those near each other are made one.
+#[derive(Default)]
+struct Parts(Vec<Square>);
+
+impl Parts {
+    fn take(&mut self, square: Square) {
+        // A small one costs draws of its own, however small it is.
+        let area = |(low, high): Square| (high[0] - low[0] + 32.0) * (high[1] - low[1] + 32.0);
+        let round = |a: Square, b: Square| {
+            (
+                [0, 1].map(|axis| a.0[axis].min(b.0[axis])),
+                [0, 1].map(|axis| a.1[axis].max(b.1[axis])),
+            )
+        };
+        // How much more is drawn if the two are one.
+        let grown = |held: Square| area(round(held, square)) - area(held);
+        let growths = self.0.iter().map(|held| grown(*held)).enumerate();
+        let nearest = growths.min_by(|a, b| a.1.total_cmp(&b.1));
+        match nearest {
+            Some((at, grown)) if self.0.len() == MOST_PARTS || grown <= 2.0 * area(square) => {
+                self.0[at] = round(self.0[at], square);
+            }
+            _ => self.0.push(square),
+        }
     }
-    let (Some(old), Some(new)) = (&was.casts, &now.casts) else {
-        return if was.all == now.all {
+
+    fn redraw(self, side: u32) -> Redraw {
+        let side = side as f32;
+        let mut parts = Vec::new();
+        let mut whole = 0.0;
+        for (low, high) in self.0 {
+            let from = low.map(|at| (at - REDRAW_MARGIN).floor().clamp(0.0, side));
+            let to = high.map(|at| (at + REDRAW_MARGIN).ceil().clamp(0.0, side));
+            let (width, height) = (to[0] - from[0], to[1] - from[1]);
+            if width > 0.0 && height > 0.0 {
+                whole += width * height;
+                parts.push([from[0], from[1], width, height].map(|n| n as u32));
+            }
+        }
+        if whole > MOST_PART * side * side {
+            Redraw::Most
+        } else if parts.is_empty() {
             Redraw::Nothing
         } else {
-            Redraw::All
-        };
-    };
-    // The blocks in one and not the other, both being in order of their keys.
-    let mut low = [f32::INFINITY; 2];
-    let mut high = [f32::NEG_INFINITY; 2];
-    let mut take = |cast: &Cast| {
-        for axis in 0..2 {
-            low[axis] = low[axis].min(cast.low[axis]);
-            high[axis] = high[axis].max(cast.high[axis]);
+            Redraw::Parts(parts)
         }
-    };
+    }
+}
+
+/// Gives the blocks that are in one of two lists and not in the other, both being in order of
+/// their keys.
+fn differ(old: &[Cast], new: &[Cast], take: &mut dyn FnMut(&Cast)) {
     let (mut a, mut b) = (old.iter().peekable(), new.iter().peekable());
     loop {
         match (a.peek(), b.peek()) {
@@ -269,25 +447,23 @@ pub(crate) fn redraw(was: Option<&Drawn>, now: &Drawn, side: u32) -> Redraw {
             }
         }
     }
-    if low[0] > high[0] {
-        return Redraw::Nothing;
-    }
-    let side = side as f32;
-    let from = low.map(|at| (at - REDRAW_MARGIN).floor().clamp(0.0, side));
-    let to = high.map(|at| (at + REDRAW_MARGIN).ceil().clamp(0.0, side));
-    let (width, height) = (to[0] - from[0], to[1] - from[1]);
-    if width <= 0.0 || height <= 0.0 {
-        return Redraw::Nothing;
-    }
-    if width * height > MOST_PART * side * side {
-        return Redraw::All;
-    }
-    Redraw::Part {
-        x: from[0] as u32,
-        y: from[1] as u32,
-        width: width as u32,
-        height: height as u32,
-    }
+}
+
+/// The square of a map of `side` texels that what is in a box can cast into.
+fn cast_of(map: &Cascade, side: u32, low: [f32; 3], high: [f32; 3]) -> Square {
+    let m = map.matrix;
+    let half = side as f32 / 2.0;
+    let middle = [0, 1, 2].map(|i| (low[i] + high[i]) / 2.0);
+    let at = math::transform_point(&m, middle);
+    let at = [(at[0] + 1.0) * half, (1.0 - at[1]) * half];
+    let reach = [0, 1].map(|row| {
+        let along = |i: usize| m[i][row].abs() * (high[i] - low[i]) / 2.0;
+        (along(0) + along(1) + along(2)) * half
+    });
+    (
+        [at[0] - reach[0], at[1] - reach[1]],
+        [at[0] + reach[0], at[1] + reach[1]],
+    )
 }
 
 /// A matrix that takes what `map` takes to the texels of `part`, of a map of `side`
@@ -532,14 +708,48 @@ mod tests {
         floats
     }
 
-    /// What each map would be drawn from, for blocks in `instances`.
-    fn drawn(maps: &[Cascade; CASCADES], instances: &[f32], terrain: u64) -> Vec<Drawn> {
+    /// How much of each map is drawn again for blocks in `instances`, after it was drawn from
+    /// `was`, and what it is then drawn from.
+    fn follow(
+        was: Option<&[Drawn]>,
+        maps: &[Cascade; CASCADES],
+        instances: &[f32],
+        (ground, meshes): (&Moves, &Moves),
+    ) -> (Vec<Redraw>, Vec<Drawn>) {
+        follow_those(Those::All, was, maps, instances, (ground, meshes))
+    }
+
+    fn follow_those(
+        those: Those,
+        was: Option<&[Drawn]>,
+        maps: &[Cascade; CASCADES],
+        instances: &[f32],
+        (ground, meshes): (&Moves, &Moves),
+    ) -> (Vec<Redraw>, Vec<Drawn>) {
         let draws = [(0..36, 0..(instances.len() / 36) as u32)];
-        let casts = casts(instances, 36, &draws, maps, 2048);
-        maps.iter()
-            .zip(casts)
-            .map(|(map, casts)| Drawn::new(map, terrain, casts))
-            .collect()
+        let blocks = |map: &Cascade| {
+            let maps = std::slice::from_ref(map);
+            let mut found = casts(instances, 36, &draws, maps, 2048);
+            found.pop().unwrap_or_default()
+        };
+        let of = Casters {
+            ground: Some(ground),
+            meshes,
+            all: casters_key(instances, 36, &draws),
+            blocks: &blocks,
+        };
+        let each = maps.iter().enumerate();
+        each.map(|(at, map)| Drawn::follow(was.map(|was| &was[at]), map, &of, 2048, those))
+            .unzip()
+    }
+
+    fn moved(at: [f32; 3], strays: f32) -> Moved {
+        Moved {
+            low: at.map(|n| n - 1.0),
+            high: at.map(|n| n + 1.0),
+            strays,
+            still: true,
+        }
     }
 
     #[test]
@@ -552,87 +762,150 @@ mod tests {
         let far = camera.transform.point_to_world([0.0, 0.0, -400.0]);
         let mut instances = block(near, 2.0);
         instances.extend(block(far, 2.0));
-        let before = drawn(&maps, &instances, 7);
+        let (mut ground, mut meshes) = (Moves::default(), Moves::default());
+        // A map never drawn is drawn whole.
+        let (all, before) = follow(None, &maps, &instances, (&ground, &meshes));
+        assert_eq!(all, [Redraw::All, Redraw::All, Redraw::All]);
+        let again =
+            |maps: &[Cascade; CASCADES], instances: &[f32], ground: &Moves, meshes: &Moves| {
+                follow(Some(&before), maps, instances, (ground, meshes)).0
+            };
 
         // Nothing changed: no map is drawn.
-        let same = drawn(&maps, &instances, 7);
-        for (was, now) in before.iter().zip(&same) {
-            assert_eq!(redraw(Some(was), now, 2048), Redraw::Nothing);
-        }
-        // A map never drawn is drawn whole.
-        assert_eq!(redraw(None, &same[0], 2048), Redraw::All);
+        let same = again(&maps, &instances, &ground, &meshes);
+        assert_eq!(same, [Redraw::Nothing, Redraw::Nothing, Redraw::Nothing]);
 
-        // The far block moves a little: the nearest map is not drawn, the farthest only
-        // round where the block was and is.
-        let mut moved = instances.clone();
-        moved[36 + 12] += 1.0;
-        let after = drawn(&maps, &moved, 7);
-        assert_eq!(redraw(Some(&before[0]), &after[0], 2048), Redraw::Nothing);
-        let Redraw::Part {
-            x,
-            y,
-            width,
-            height,
-        } = redraw(Some(&before[2]), &after[2], 2048)
-        else {
-            panic!("the farthest map should be drawn in part");
+        // Whether something is drawn again in the farthest map alone, round `far`.
+        let only_far = |redraw: &[Redraw]| {
+            assert_eq!(redraw[0], Redraw::Nothing);
+            let Redraw::Parts(parts) = &redraw[2] else {
+                panic!("the farthest map should be drawn in part: {redraw:?}");
+            };
+            let [part] = parts[..] else {
+                panic!("{parts:?}");
+            };
+            let [x, y, width, height] = part;
+            let at = math::transform_point(&maps[2].matrix, far);
+            let middle = [(at[0] * 0.5 + 0.5) * 2048.0, (0.5 - at[1] * 0.5) * 2048.0];
+            assert!(
+                (x as f32) < middle[0] && middle[0] < (x + width) as f32,
+                "{x} {width} {middle:?}"
+            );
+            assert!((y as f32) < middle[1] && middle[1] < (y + height) as f32);
+            assert!(width < 32 && height < 32, "{width} {height}");
+
+            // The part's matrix takes the part to the whole of clip space.
+            let part = part_matrix(&maps[2].matrix, 2048, part);
+            let in_part = transform_point(&part, far);
+            assert!(
+                in_part[0].abs() <= 1.0 && in_part[1].abs() <= 1.0,
+                "{in_part:?}"
+            );
+            let elsewhere = transform_point(&part, near);
+            assert!(
+                elsewhere[0].abs() > 1.0 || elsewhere[1].abs() > 1.0,
+                "{elsewhere:?}"
+            );
         };
-        let at = math::transform_point(&maps[2].matrix, far);
-        let middle = [(at[0] * 0.5 + 0.5) * 2048.0, (0.5 - at[1] * 0.5) * 2048.0];
-        assert!(
-            (x as f32) < middle[0] && middle[0] < (x + width) as f32,
-            "{x} {width} {middle:?}"
-        );
-        assert!((y as f32) < middle[1] && middle[1] < (y + height) as f32);
-        assert!(width < 32 && height < 32, "{width} {height}");
-
-        // The part's matrix takes the part to the whole of clip space.
-        let part = part_matrix(&maps[2].matrix, 2048, [x, y, width, height]);
-        let in_part = transform_point(&part, far);
-        assert!(
-            in_part[0].abs() <= 1.0 && in_part[1].abs() <= 1.0,
-            "{in_part:?}"
-        );
-        let elsewhere = transform_point(&part, near);
-        assert!(
-            elsewhere[0].abs() > 1.0 || elsewhere[1].abs() > 1.0,
-            "{elsewhere:?}"
-        );
-
-        // A block comes, or one goes: the same.
+        // The far block moves a little, another comes, or it goes.
+        let mut other = instances.clone();
+        other[36 + 12] += 1.0;
+        only_far(&again(&maps, &other, &ground, &meshes));
         let mut more = instances.clone();
         more.extend(block(far, 1.0));
-        assert!(matches!(
-            redraw(Some(&before[2]), &drawn(&maps, &more, 7)[2], 2048),
-            Redraw::Part { .. }
-        ));
-        assert!(matches!(
-            redraw(
-                Some(&before[2]),
-                &drawn(&maps, &instances[..36], 7)[2],
-                2048
-            ),
-            Redraw::Part { .. }
-        ));
+        only_far(&again(&maps, &more, &ground, &meshes));
+        only_far(&again(&maps, &instances[..36], &ground, &meshes));
 
-        // The camera moves, or the terrain changes: the whole map is drawn.
-        let mut moved = camera;
-        moved.transform.position[0] += 3.0;
-        let elsewhere = cascades(&moved, 1.5, SUN, 2048, REACH);
+        // A mesh there is drawn at another level of detail, which this map is too coarse to
+        // show, and then moves.
+        meshes.push(moved(far, maps[2].texel / 4.0));
         assert_eq!(
-            redraw(Some(&before[0]), &drawn(&elsewhere, &instances, 7)[0], 2048),
+            again(&maps, &instances, &ground, &meshes)[2],
+            Redraw::Nothing
+        );
+        meshes.push(moved(far, f32::INFINITY));
+        only_far(&again(&maps, &instances, &ground, &meshes));
+
+        // The ground changes there.
+        ground.push(moved(far, f32::INFINITY));
+        only_far(&again(&maps, &instances, &ground, &Moves::default()));
+
+        // The camera moves, or so much changed that it is not known what: the whole map is drawn.
+        let mut away = camera;
+        away.transform.position[0] += 3.0;
+        let elsewhere = cascades(&away, 1.5, SUN, 2048, REACH);
+        assert_eq!(
+            again(&elsewhere, &instances, &ground, &meshes)[0],
             Redraw::All
         );
-        assert_eq!(
-            redraw(Some(&before[0]), &drawn(&maps, &instances, 8)[0], 2048),
-            Redraw::All
-        );
+        for _ in 0..=MOST_MOVES {
+            meshes.push(moved(far, 0.0));
+        }
+        assert_eq!(again(&maps, &instances, &ground, &meshes)[0], Redraw::All);
+    }
+
+    #[test]
+    fn what_moves_in_two_places_is_drawn_again_in_each() {
+        let camera = camera();
+        let maps = cascades(&camera, 1.5, SUN, 2048, REACH);
+        let (ground, mut meshes) = (Moves::default(), Moves::default());
+        let (_, before) = follow(None, &maps, &[], (&ground, &meshes));
+        let ahead = |across: f32| camera.transform.point_to_world([across, 0.0, -400.0]);
+        for (across, nudge) in [(-150.0, 0.0), (150.0, 0.0), (-150.0, 0.5), (150.0, 0.5)] {
+            meshes.push(moved(ahead(across + nudge), f32::INFINITY));
+        }
+        let (again, _) = follow(Some(&before), &maps, &[], (&ground, &meshes));
+        let Redraw::Parts(parts) = &again[2] else {
+            panic!("{again:?}");
+        };
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        assert!(parts
+            .iter()
+            .all(|[_, _, width, height]| width * height < 2000));
+    }
+
+    #[test]
+    fn what_is_restless_leaves_the_map_of_what_stands_still_as_it_was() {
+        let camera = camera();
+        let maps = cascades(&camera, 1.5, SUN, 2048, REACH);
+        let (ground, mut meshes) = (Moves::default(), Moves::default());
+        let (_, before) = follow(None, &maps, &[], (&ground, &meshes));
+        let far = camera.transform.point_to_world([0.0, 0.0, -400.0]);
+        meshes.push(Moved {
+            still: false,
+            ..moved(far, f32::INFINITY)
+        });
+        let of = |those, meshes: &Moves| {
+            let (again, _) = follow_those(those, Some(&before), &maps, &[], (&ground, meshes));
+            again[2].clone()
+        };
+        assert_eq!(of(Those::Still, &meshes), Redraw::Nothing);
+        assert!(matches!(of(Those::All, &meshes), Redraw::Parts(_)));
+        meshes.push(moved(far, f32::INFINITY));
+        assert!(matches!(of(Those::Still, &meshes), Redraw::Parts(_)));
+    }
+
+    #[test]
+    fn the_roofs_map_is_kept_while_it_holds_what_is_near() {
+        let mut camera = camera();
+        let first = keep_roofs(None, &camera, 2048);
+        camera.transform.position[0] += 5.0;
+        assert_eq!(keep_roofs(Some(&first), &camera, 2048), first);
+        camera.transform.position[2] += 9.0;
+        let next = keep_roofs(Some(&first), &camera, 2048);
+        assert_ne!(next, first);
+        // Either holds all that is within reach.
+        let eye = camera.transform.position;
+        for off in [[-ROOF_REACH, 0.0, 0.0], [ROOF_REACH, 0.0, ROOF_REACH]] {
+            let at = transform_point(&next.matrix, [0, 1, 2].map(|i| eye[i] + off[i]));
+            assert!(at[0].abs() <= 1.0 && at[1].abs() <= 1.0, "{at:?}");
+        }
     }
 
     #[test]
     fn the_roofs_map_looks_straight_down_about_the_eye() {
         let camera = camera();
-        let map = roofs(&camera, 2048);
+        let map = roofs(&camera, ROOF_REACH, 2048);
         let eye = camera.transform.position;
         let at = |off: [f32; 3]| transform_point(&map.matrix, [0, 1, 2].map(|i| eye[i] + off[i]));
         let (here, over) = (at([0.0; 3]), at([0.0, 50.0, 0.0]));

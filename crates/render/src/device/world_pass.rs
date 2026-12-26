@@ -11,7 +11,6 @@ use crate::Frame;
 pub(super) struct World<'a> {
     pub frame: &'a Frame,
     pub view: &'a Mat4,
-    pub instances: &'a [f32],
     pub target: &'a wgpu::TextureView,
     /// Whether a highlight is in view.
     pub highlit: bool,
@@ -25,20 +24,16 @@ pub(super) struct World<'a> {
 
 impl WgpuRenderer {
     /// Draws the world, and says whether all of it was drawn as it is meant to be.
-    /// `draws` are the blocks', those from `clear_from` on of what can be seen through.
     pub(super) fn draw_world(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         world: &World<'_>,
-        mut draws: Vec<plan::Draw>,
-        clear_from: usize,
         timed: &mut Timed<'_, '_>,
         mark: &mut Mark<'_>,
     ) -> bool {
         let World {
             frame,
             view,
-            instances,
             target,
             highlit,
             ..
@@ -50,7 +45,8 @@ impl WgpuRenderer {
         // then in one more.
         let water = self.terrain.sees_water(view);
         let mut whole = true;
-        let mut clear = draws.split_off(clear_from.min(draws.len()));
+        let plan = &self.planned.plan;
+        let (draws, clear) = plan.draws.split_at(plan.clear_from.min(plan.draws.len()));
         {
             let mut pass = self.main_pass(
                 encoder,
@@ -69,8 +65,14 @@ impl WgpuRenderer {
             if let Some((_, sky, ..)) = &self.sky_group {
                 pass.set_bind_group(2, sky, &[]);
             }
-            self.terrain.draw_land(&mut pass, view);
-            mark(&mut pass, "terrain ground");
+            // What stands on the ground first, as it hides much of it, and a pixel's
+            // light costs far more than its depth.
+            whole &= self.draw_blocks(&mut pass, draws);
+            mark(&mut pass, "blocks");
+            whole &= self
+                .models
+                .draw_solid((&self.device, &self.queue), &mut pass, view);
+            mark(&mut pass, "models");
             self.terrain.draw_grass(
                 &mut pass,
                 view,
@@ -78,10 +80,8 @@ impl WgpuRenderer {
                 self.grass_reach(),
             );
             mark(&mut pass, "grass");
-            whole &= self.draw_blocks(&mut pass, draws);
-            mark(&mut pass, "blocks");
-            whole &= self.models.draw_solid(&mut pass, view);
-            mark(&mut pass, "models");
+            self.terrain.draw_land(&mut pass, view);
+            mark(&mut pass, "terrain ground");
             // The sky last of what is solid, where nothing is in front of it: only where
             // the depth is still as cleared, at the far plane, so a pixel that something
             // solid covers costs nothing.
@@ -94,8 +94,7 @@ impl WgpuRenderer {
             self.post.draw_clouds(&mut pass);
             mark(&mut pass, "sky");
             if !water {
-                let clear = std::mem::take(&mut clear);
-                whole &= self.draw_clear(&mut pass, clear, frame, instances);
+                whole &= self.draw_clear(&mut pass, clear, frame);
                 mark(&mut pass, "see-through blocks and effects");
                 if !highlit {
                     whole &= self.draw_last(&mut pass, world, mark);
@@ -144,7 +143,7 @@ impl WgpuRenderer {
             if let Some((_, sky, ..)) = &self.sky_group {
                 pass.set_bind_group(2, sky, &[]);
             }
-            whole &= self.draw_clear(&mut pass, clear, frame, instances);
+            whole &= self.draw_clear(&mut pass, clear, frame);
             mark(&mut pass, "see-through blocks and effects");
             if !highlit {
                 whole &= self.draw_last(&mut pass, world, mark);
@@ -252,7 +251,7 @@ impl WgpuRenderer {
     pub(super) fn draw_blocks(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        draws: Vec<plan::Draw>,
+        draws: &[plan::Draw],
     ) -> bool {
         let (plain, patterned) = (self.plain.made(), self.patterned.made());
         let mut whole = true;
@@ -286,20 +285,19 @@ impl WgpuRenderer {
                 None => &self.white,
             };
             pass.set_bind_group(1, &image.group, &[]);
-            pass.draw(draw.vertices, draw.instances);
+            pass.draw(draw.vertices.clone(), draw.instances.clone());
         }
         whole
     }
 
     /// Draws what can be seen through, blocks and effects together, the farthest first,
     /// and says whether each block was drawn by the pipeline it wanted. `draws` are the
-    /// blocks', in that order, of the frame's `instances`.
+    /// blocks', in that order.
     fn draw_clear(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        mut draws: Vec<plan::Draw>,
+        mut draws: &[plan::Draw],
         frame: &Frame,
-        instances: &[f32],
     ) -> bool {
         let Some(effects) = &frame.effects else {
             return self.draw_blocks(pass, draws);
@@ -310,7 +308,7 @@ impl WgpuRenderer {
                 Some(block) => frame.blocks.get(block)?.transform.position,
                 None => {
                     let from = draw.instances.start as usize * INSTANCE_FLOATS + 12;
-                    let at = instances.get(from..from + 3)?;
+                    let at = self.planned.plan.instances.get(from..from + 3)?;
                     [at[0], at[1], at[2]]
                 }
             };
@@ -329,8 +327,9 @@ impl WgpuRenderer {
                 .iter()
                 .position(|draw| away(draw).is_some_and(|away| away < batches[turn]))
                 .unwrap_or(draws.len());
-            let nearer = draws.split_off(behind);
-            whole &= self.draw_blocks(pass, std::mem::replace(&mut draws, nearer));
+            let (farther, nearer) = draws.split_at(behind);
+            draws = nearer;
+            whole &= self.draw_blocks(pass, farther);
             let next = draws.first().and_then(away);
             let last = batches[turn..]
                 .iter()

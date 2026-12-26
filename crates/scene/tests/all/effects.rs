@@ -1,6 +1,6 @@
 //! The effects of the effects place, read and run from its tree.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::effects::EffectCommand;
 use placewright_core::{DataModel, InstanceId};
@@ -28,7 +28,7 @@ fn at(model: &DataModel, station: &str, class: &str) -> InstanceId {
 }
 
 /// What an eye 28 studs before a row sees after `seconds`.
-fn seen(model: &DataModel, x: f32, z: f32, seconds: u32) -> Rc<Effects> {
+fn seen(model: &DataModel, x: f32, z: f32, seconds: u32) -> Arc<Effects> {
     let camera = Camera {
         transform: Transform::at([x, 8.0, z + 28.0]),
         ..Camera::default()

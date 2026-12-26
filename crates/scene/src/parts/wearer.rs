@@ -1,6 +1,7 @@
 //! What a model that wears something is made of: its limbs and what is on them, at rest.
 //! See [fitted parts](super::worn).
 
+use crate::names::{shared, Named};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use placewright_core::value::CFrame;
@@ -32,7 +33,10 @@ fn frame(model: &DataModel, id: InstanceId, name: &str) -> CFrame {
 /// What an instance holds together, and where the second is seen from the first with no
 /// animation. A joint that is off, as those of a body that has gone limp are, still says
 /// how the body is made.
-fn joined(model: &DataModel, id: InstanceId) -> Option<(InstanceId, InstanceId, CFrame)> {
+pub(super) fn joined(
+    model: &DataModel,
+    id: InstanceId,
+) -> Option<(InstanceId, InstanceId, CFrame)> {
     let read = model.read(id);
     if read.is("JointInstance") || read.is("WeldConstraint") {
         let part = |name: &str| read.instance_of(name, "BasePart");
@@ -67,9 +71,7 @@ fn shape_of(model: &DataModel, part: InstanceId) -> Option<Shape> {
     if !read.is("MeshPart") {
         return None;
     }
-    let content = read
-        .content("MeshContent")
-        .filter(|name| !name.is_empty())?;
+    let content = read.asset("MeshContent").filter(|name| !name.is_empty())?;
     let edited = made::edited(&content).map(|edited| (edited.size, edited.middle));
     Some(Shape {
         mesh: file(&content),
@@ -79,7 +81,7 @@ fn shape_of(model: &DataModel, part: InstanceId) -> Option<Shape> {
 }
 
 fn cage_of(model: &DataModel, wrap: InstanceId, mesh: &str, origin: &str) -> Option<CageOf> {
-    let content = model.read(wrap).content(mesh);
+    let content = model.read(wrap).asset(mesh);
     Some(CageOf {
         mesh: file(&content.filter(|name| !name.is_empty())?),
         origin: frame(model, wrap, origin),
@@ -149,7 +151,7 @@ impl Body {
             let mut own = Vec::new();
             bones(model, *part, &Transform::IDENTITY, &mut own, 0);
             let limb = LimbOf {
-                name: model.name(*part).unwrap_or_default(),
+                name: shared(model.name(*part).unwrap_or_default()),
                 rest: CFrame::IDENTITY,
                 size: model.read(*part).finite_vector("Size").unwrap_or([1.0; 3]),
                 shape: shape_of(model, *part),
@@ -238,7 +240,7 @@ impl Body {
             let mut bones_in = Vec::new();
             bones(model, *part, &Transform::IDENTITY, &mut bones_in, 0);
             let root = self.root.and_then(|root| self.seen(*part, root));
-            let maps = MAPS.map(|map| read.content(map).filter(|name| !name.is_empty()));
+            let maps = MAPS.map(|map| read.asset(map).filter(|name| !name.is_empty()));
             let has_maps = maps.iter().any(Option::is_some);
             let outfit = Outfit {
                 limbs,
@@ -300,7 +302,7 @@ fn transferred(model: &DataModel, part: InstanceId) -> Vec<(InstanceId, Recipe)>
     found.sort_by_key(|(decal, _)| model.read(*decal).whole("ZIndex", 1));
     let recipe = |(above, (decal, transfer)): (usize, (InstanceId, InstanceId))| {
         let read = model.read(transfer);
-        let reference = read.content("ReferenceCageMeshContent");
+        let reference = read.asset("ReferenceCageMeshContent");
         let made = Recipe::Transferred {
             shape: shape.clone(),
             cage: cage.clone(),

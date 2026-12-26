@@ -89,8 +89,9 @@ pub(super) fn tell(bones: &mut Vec<f32>, moved: &[Frame]) {
     }
 }
 
-/// Where a model has its bones, as the mesh takes it.
-pub(super) fn pose_of(model: &Model, stretch: [f32; 3]) -> Pose {
+/// Where a model has its bones, as the mesh takes it. `middle` is what of the mesh is at the
+/// middle of its block.
+pub(super) fn pose_of(model: &Model, stretch: [f32; 3], middle: [f32; 3]) -> Pose {
     let frame = |bone: &Transform| Frame {
         position: bone.position,
         rotation: bone.rotation,
@@ -101,6 +102,12 @@ pub(super) fn pose_of(model: &Model, stretch: [f32; 3]) -> Pose {
             .iter()
             .map(|(name, bone)| (name.clone(), frame(bone)))
             .collect(),
+        limbs: model
+            .limbs
+            .iter()
+            .map(|(name, step)| (name.clone(), frame(step)))
+            .collect(),
+        middle,
         scale: stretch,
         face: model.face.clone(),
     }

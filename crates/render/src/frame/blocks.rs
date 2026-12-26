@@ -2,16 +2,19 @@
 //! again only for those that changed since the last frame.
 
 use std::ops::Deref;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
-use crate::Block;
+use crate::{Block, Model, Transform};
+
+/// Where bones are, by name.
+type Bones = Vec<(Arc<str>, Transform)>;
 
 /// The blocks of a frame. They read as a slice. Each has a stamp no other block ever has
 /// unless it is a copy, so blocks of one stamp are the same; one that is changed gets a new
 /// one. Cloning them copies none.
 #[derive(Clone, Debug, Default)]
-pub struct Blocks(Rc<Held>);
+pub struct Blocks(Arc<Held>);
 
 #[derive(Clone, Debug, Default)]
 struct Held {
@@ -29,7 +32,7 @@ fn stamp() -> u64 {
 
 impl Blocks {
     fn held(&mut self) -> &mut Held {
-        Rc::make_mut(&mut self.0)
+        Arc::make_mut(&mut self.0)
     }
 
     /// The stamp of each.
@@ -50,6 +53,30 @@ impl Blocks {
         }
         let held = self.held();
         held.blocks[at] = block;
+        held.stamps[at] = stamp();
+    }
+
+    /// Moves a block, and bends its mesh by these bones of its own and by these limbs, where they
+    /// are given. One that is left as it was changes nothing.
+    pub fn bend(&mut self, at: usize, to: Transform, pose: Option<Bones>, limbs: Option<Bones>) {
+        let Some(old) = self.get(at) else {
+            return;
+        };
+        let model = old.model.as_deref();
+        let same = |held: fn(&Model) -> &Bones, given: &Option<Bones>| match (model, given) {
+            (Some(model), Some(given)) => held(model) == given,
+            _ => true,
+        };
+        if old.transform == to && same(|of| &of.pose, &pose) && same(|of| &of.limbs, &limbs) {
+            return;
+        }
+        let held = self.held();
+        let block = &mut held.blocks[at];
+        block.transform = to;
+        if let Some(model) = &mut block.model {
+            model.pose = pose.unwrap_or_else(|| std::mem::take(&mut model.pose));
+            model.limbs = limbs.unwrap_or_else(|| std::mem::take(&mut model.limbs));
+        }
         held.stamps[at] = stamp();
     }
 
@@ -86,7 +113,7 @@ impl Blocks {
 
     /// The blocks, as a list to do as one likes with.
     pub fn into_vec(self) -> Vec<Block> {
-        Rc::unwrap_or_clone(self.0).blocks
+        Arc::unwrap_or_clone(self.0).blocks
     }
 }
 
@@ -107,7 +134,7 @@ impl PartialEq for Blocks {
 impl From<Vec<Block>> for Blocks {
     fn from(blocks: Vec<Block>) -> Blocks {
         let stamps = blocks.iter().map(|_| stamp()).collect();
-        Blocks(Rc::new(Held { blocks, stamps }))
+        Blocks(Arc::new(Held { blocks, stamps }))
     }
 }
 

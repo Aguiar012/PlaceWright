@@ -2,7 +2,7 @@
 //! own, which the interface then shows.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::device::images::{sky_names, BoundSky};
 use crate::device::make::{bytes, texture_of};
@@ -23,7 +23,7 @@ const LARGEST: u32 = 2048;
 /// The viewports on the device.
 #[derive(Default)]
 pub(super) struct Viewports {
-    held: HashMap<Rc<str>, HeldView>,
+    held: HashMap<Arc<str>, HeldView>,
     /// What they are drawn into before they are brought down to one sample a pixel, by
     /// size: colour and depth, and whether any was drawn into them this time.
     targets: HashMap<[u32; 2], Targets>,
@@ -42,7 +42,7 @@ struct HeldView {
     picture: wgpu::TextureView,
     /// What is drawn there, if it was drawn whole, and how much the renderer had been
     /// given by then.
-    drawn: Option<(Rc<Frame>, u64)>,
+    drawn: Option<(Arc<Frame>, u64)>,
 }
 
 impl Viewports {
@@ -76,7 +76,7 @@ impl WgpuRenderer {
         if asked.is_empty() && self.viewports.held.is_empty() {
             return true;
         }
-        let gone: Vec<Rc<str>> = self
+        let gone: Vec<Arc<str>> = self
             .viewports
             .held
             .keys()
@@ -97,7 +97,7 @@ impl WgpuRenderer {
             let as_drawn = held.filter(|held| held.size == size).is_some_and(|held| {
                 held.drawn.as_ref().is_some_and(|(frame, given)| {
                     *given == self.given
-                        && (Rc::ptr_eq(frame, &view.frame) || **frame == *view.frame)
+                        && (Arc::ptr_eq(frame, &view.frame) || **frame == *view.frame)
                 })
             });
             if as_drawn {
@@ -114,7 +114,7 @@ impl WgpuRenderer {
                     picture,
                     drawn: None,
                 };
-                self.viewports.held.insert(Rc::clone(&view.name), held);
+                self.viewports.held.insert(Arc::clone(&view.name), held);
                 self.gui.image_changed(&view.name);
             }
             // The world's sky stays bound for the picture after.
@@ -124,7 +124,7 @@ impl WgpuRenderer {
             whole &= done;
             drew = true;
             if let Some(held) = self.viewports.held.get_mut(&view.name) {
-                held.drawn = done.then(|| (Rc::clone(&view.frame), self.given));
+                held.drawn = done.then(|| (Arc::clone(&view.frame), self.given));
             }
             self.gui.pixels_changed(&view.name);
         }
@@ -141,14 +141,20 @@ impl WgpuRenderer {
         let frame = &*view.frame;
         let aspect = size[0] as f32 / size[1] as f32;
         let to_clip = math::view_projection(&frame.camera, aspect);
-        let sight = Sight::new(&frame.camera, size, self.detail.mesh_strays);
+        let sight = Sight::new(
+            &frame.camera,
+            size,
+            self.detail.mesh_strays,
+            self.detail.mesh_least,
+        );
         self.models.turn_to(Some(&view.name));
         self.models
             .plan(&self.device, &self.queue, &frame.blocks, sight, &[]);
-        let planned = plan::plan(frame, &|name| self.images.contains_key(name), &|at| {
-            self.models.stand(at)
-        });
+        let has_image = |name: &str| self.images.contains_key(name);
+        let planned = plan::plan(frame, &has_image, self.models.standing());
         self.send_instances(&planned.instances);
+        // The world's are in the same buffer.
+        self.planned.sent = false;
 
         let lit = Lit::new(&Lighting {
             plain: Some(frame.lighting.plain.unwrap_or(PlainLight::NONE)),
@@ -255,10 +261,12 @@ impl WgpuRenderer {
         }
         let mut solid = planned.draws;
         let clear = solid.split_off(planned.clear_from.min(solid.len()));
-        let mut whole = self.draw_blocks(&mut pass, solid);
-        whole &= self.models.draw_solid(&mut pass, &to_clip);
+        let mut whole = self.draw_blocks(&mut pass, &solid);
+        whole &= self
+            .models
+            .draw_solid((&self.device, &self.queue), &mut pass, &to_clip);
         pass.set_bind_group(1, &self.white.group, &[]);
-        whole &= self.draw_blocks(&mut pass, clear);
+        whole &= self.draw_blocks(&mut pass, &clear);
         drop(pass);
         self.queue.submit([encoder.finish()]);
         // A mesh still on its way is given later, which draws this again.

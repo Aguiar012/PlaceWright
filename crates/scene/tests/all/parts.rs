@@ -296,7 +296,7 @@ fn a_part_of_a_mesh_a_script_edits_keeps_the_scale_it_was_made_at() {
     tree.content(part, "MeshContent", &name);
     let block = &tree.blocks()[0];
     let model = block.model.as_ref().unwrap();
-    assert_eq!((&model.mesh, model.fit), (&live, Fit::Times));
+    assert_eq!((&*model.mesh, model.fit), (&*live, Fit::Times));
     assert_eq!(edited(&name).unwrap().live, &*live);
     assert_eq!(block.size, [2.0, 1.0, 4.0]);
     assert_eq!(block.transform.position, [-2.0, 0.0, 0.0]);

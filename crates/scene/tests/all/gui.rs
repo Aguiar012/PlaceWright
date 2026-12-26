@@ -1,7 +1,7 @@
 //! The interface painted: which quads an object becomes, and when a layer is painted
 //! again.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::input::MouseButton;
 use placewright_core::value::{CFrame, EnumValue, UDim, UDim2};
@@ -182,7 +182,7 @@ fn only_a_layer_that_changed_is_painted_again() {
     let button = w.put(screen, "TextButton", &[("Size", px(50, 50))]);
     let first = w.paint();
     let again = w.paint();
-    assert!(Rc::ptr_eq(&first[0].shapes, &again[0].shapes));
+    assert!(Arc::ptr_eq(&first[0].shapes, &again[0].shapes));
     assert_eq!(w.painter.painted(), 1);
     // Something of the tree that is not an interface's changes nothing.
     let workspace = w.model.create_service("Workspace").unwrap();
@@ -265,7 +265,7 @@ fn a_larger_display_scale_paints_it_larger_and_lays_it_out_alike() {
     assert_eq!(size, Value::Vector2([100.0, 41.0]));
 }
 
-fn views(layers: &[GuiLayer]) -> Vec<(GuiQuad, Rc<str>)> {
+fn views(layers: &[GuiLayer]) -> Vec<(GuiQuad, Arc<str>)> {
     let quads = layers.iter().flat_map(|layer| &layer.shapes.quads);
     quads
         .filter_map(|quad| match &quad.paint {

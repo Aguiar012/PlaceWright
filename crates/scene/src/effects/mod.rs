@@ -17,7 +17,7 @@ mod read;
 mod ribbon;
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::effects::EffectCommand;
 use placewright_core::workspace::wind;
@@ -136,7 +136,7 @@ pub struct EffectsCache {
     moves: Option<u64>,
     detail: Detail,
     random: Random,
-    out: Rc<Effects>,
+    out: Arc<Effects>,
     order: Vec<(f32, u32)>,
 }
 
@@ -149,7 +149,7 @@ impl Default for EffectsCache {
             moves: None,
             detail: Detail::FULL,
             random: Random::new(0x2545_f491),
-            out: Rc::default(),
+            out: Arc::default(),
             order: Vec::new(),
         }
     }
@@ -285,20 +285,20 @@ impl EffectsCache {
         camera: &Camera,
         passed: f64,
         asked: &[EffectCommand],
-    ) -> Option<Rc<Effects>> {
+    ) -> Option<Arc<Effects>> {
         if self.moves != Some(model.moves()) {
             self.moves = Some(model.moves());
             self.find(model);
         }
         if self.effects.is_empty() && self.blasts.is_empty() {
-            self.out = Rc::default();
+            self.out = Arc::default();
             return None;
         }
         model.service("Workspace")?;
         let wind = wind(model);
         let live = self.particles();
         // The last frame's is let go of by now, so its room is used again.
-        let mut out = Rc::try_unwrap(std::mem::take(&mut self.out)).unwrap_or_default();
+        let mut out = Arc::try_unwrap(std::mem::take(&mut self.out)).unwrap_or_default();
         out.sprites.clear();
         out.ribbons.clear();
         out.batches.clear();
@@ -339,8 +339,8 @@ impl EffectsCache {
         let eye = camera.transform.position;
         let near = |light: &LocalLight| length(sub(light.transform.position, eye)) - light.range;
         out.lights.sort_by(|a, b| near(a).total_cmp(&near(b)));
-        self.out = Rc::new(out);
-        Some(Rc::clone(&self.out))
+        self.out = Arc::new(out);
+        Some(Arc::clone(&self.out))
     }
 
     /// Makes the list of effects anew, keeping what those still there have shown.
@@ -736,7 +736,7 @@ impl Frame<'_> {
         &mut self,
         kind: EffectKind,
         start: usize,
-        image: &Option<Rc<str>>,
+        image: &Option<Arc<str>>,
         middle: Vector,
         nearer: f32,
     ) {

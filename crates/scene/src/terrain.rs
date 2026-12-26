@@ -9,9 +9,12 @@
 //! On a client that is streamed its terrain, the chunks it does not hold are meshed
 //! from their [gists](placewright_terrain::far), with the least detail.
 
+use crate::names::{shared, Named};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::material::{self, find_variant};
 use placewright_core::workspace::wind;
@@ -146,8 +149,10 @@ pub struct TerrainCache {
     coarse: [f32; 3],
     /// The voxels it holds and the gists of the rest, together.
     drawn: Drawn,
-    mesh: Rc<TerrainMesh>,
+    mesh: Arc<TerrainMesh>,
     mesher: Mesher,
+    /// The materials' looks, with the slots and a key of the variants they were read from.
+    looks: Option<(Slots, u64, Arc<Vec<TerrainMaterial>>)>,
     /// What went wrong reading the grid, until it is taken.
     warning: Option<String>,
     /// How many chunks have been meshed, for tests.
@@ -166,6 +171,7 @@ impl Default for TerrainCache {
             drawn: Drawn::default(),
             mesh: Default::default(),
             mesher: Mesher::default(),
+            looks: None,
             warning: None,
             made: 0,
         }
@@ -228,7 +234,7 @@ impl TerrainCache {
             self.levels.clear();
             self.looked_from = None;
             self.drawn = Drawn::default();
-            self.mesh = Rc::new(TerrainMesh::new());
+            self.mesh = Arc::new(TerrainMesh::new());
         }
         let bytes = model.read(id).bytes("SmoothGrid").unwrap_or_default();
         let stored_slots = model.read(id).bytes("Materials").unwrap_or_default();
@@ -250,13 +256,26 @@ impl TerrainCache {
         if self.mesh.is_empty() {
             return None;
         }
-        let materials = materials(model, live.borrow().slots());
+        let materials = self.materials(model, live.borrow().slots());
         Some(Terrain {
-            mesh: Rc::clone(&self.mesh),
+            mesh: Arc::clone(&self.mesh),
             materials,
             water: water(model, id),
             grass: grass(model, id),
         })
+    }
+
+    /// How each slot is drawn, read again only when the slots or the variants change.
+    fn materials(&mut self, model: &DataModel, slots: &Slots) -> Arc<Vec<TerrainMaterial>> {
+        let key = variants_key(model);
+        if let Some((of, was, looks)) = &self.looks {
+            if *was == key && of == slots {
+                return Arc::clone(looks);
+            }
+        }
+        let looks = Arc::new(materials(model, slots));
+        self.looks = Some((slots.clone(), key, Arc::clone(&looks)));
+        looks
     }
 
     /// Takes in the chunks of the grid `drawn` makes of `live` whose mesh changed since the last read, and those
@@ -352,7 +371,7 @@ impl TerrainCache {
         };
         // The renderer keeps no hold on the mesh between frames, so this changes it in
         // place rather than copying it.
-        let mesh = Rc::make_mut(&mut self.mesh);
+        let mesh = Arc::make_mut(&mut self.mesh);
         for at in waiting {
             if !more() {
                 break;
@@ -440,6 +459,21 @@ fn color(rgb: [u8; 3]) -> Color {
         f32::from(rgb[1]) / 255.0,
         f32::from(rgb[2]) / 255.0,
     )
+}
+
+/// A number that changes whenever a `MaterialVariant` or a `TerrainDetail` does, or which of
+/// them stands in for a material.
+fn variants_key(model: &DataModel) -> u64 {
+    let mut hasher = rustc_hash::FxHasher::default();
+    if let Some(service) = model.service(material::SERVICE) {
+        model.edits(service).ok().hash(&mut hasher);
+        for id in model.descendants(service).unwrap_or_default() {
+            let kept = (id, model.edits(id).ok(), model.parent(id).ok());
+            kept.hash(&mut hasher);
+            model.name(id).ok().hash(&mut hasher);
+        }
+    }
+    hasher.finish()
 }
 
 /// How each slot from 2 to 63 is drawn, by its number less two.
@@ -535,9 +569,10 @@ fn from_variant(model: &DataModel, variant: InstanceId, plain: TerrainMaterial) 
 /// colour alone under the other maps.
 fn variant_image(model: &DataModel, id: InstanceId) -> Option<TerrainImage> {
     let of = model.read(id);
-    let name = of
-        .content("ColorMapContent")
-        .or_else(|| of.text("ColorMap").filter(|name| !name.is_empty()));
+    let name = of.asset("ColorMapContent").or_else(|| {
+        let name = of.text("ColorMap").filter(|name| !name.is_empty());
+        name.map(shared)
+    });
     let maps = crate::look::maps(of);
     let any = [&maps.normal, &maps.roughness, &maps.metalness, &maps.glow];
     if name.is_none() && any.into_iter().all(Option::is_none) {

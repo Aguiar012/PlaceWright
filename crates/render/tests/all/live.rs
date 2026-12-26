@@ -1,7 +1,7 @@
 //! Images that change as the game runs, drawn on a device and read back pixel by pixel.
 //! Skipped where there is no graphics adapter.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::support::{renderer, rgb};
 use placewright_render::{
@@ -43,6 +43,7 @@ fn frame() -> Frame {
                 mesh: mesh.into(),
                 fit: Fit::Fill,
                 pose: Vec::new(),
+                limbs: Vec::new(),
                 face: Vec::new(),
                 double_sided: false,
                 skin: None,
@@ -78,7 +79,7 @@ fn frame() -> Frame {
         post: Default::default(),
         gui: vec![GuiLayer {
             place: GuiPlace::Screen { offset: [0.0; 2] },
-            shapes: Rc::new(GuiShapes {
+            shapes: Arc::new(GuiShapes {
                 main: 0..1,
                 quads: vec![quad],
                 ..Default::default()

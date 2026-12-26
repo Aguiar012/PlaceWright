@@ -1,11 +1,35 @@
 //! The passes that draw what casts shadows into the shadow maps.
 
-use crate::device::draw::{Mark, ShadowDraws, Timed};
+use crate::device::draw::{Mark, Timed};
 use crate::device::wgpu_renderer::WgpuRenderer;
 use crate::frame::plan::INSTANCE_FLOATS;
-use crate::lighting::shadow::{self, Drawn, Redraw};
-use crate::lighting::shadow_maps::SHADOW_SIZE;
+use crate::lighting::shadow::{self, Cascade, Casters, Drawn, Moves, Redraw, Those};
+use crate::lighting::shadow_maps::{shadow_pass, Still, SHADOW_SIZE};
 use crate::lighting::{keys, local_lights};
+use crate::math::Mat4;
+
+/// How many frames running a map is drawn again in part before what stands still in it gets a map
+/// of its own.
+const STEADY: u32 = 8;
+
+/// Draws into each part of a map, or into all of it: `draw` is given what can reach there, and
+/// whether it is a part, to which the pass is then held.
+fn draw_parts(
+    pass: &mut wgpu::RenderPass<'_>,
+    map: &Cascade,
+    parts: Option<&[[u32; 4]]>,
+    draw: &mut dyn FnMut(&mut wgpu::RenderPass<'_>, &Mat4, bool),
+) {
+    let Some(parts) = parts else {
+        return draw(pass, &map.matrix, false);
+    };
+    for part in parts {
+        let [x, y, width, height] = *part;
+        pass.set_scissor_rect(x, y, width, height);
+        let reach = shadow::part_matrix(&map.matrix, SHADOW_SIZE, *part);
+        draw(pass, &reach, true);
+    }
+}
 
 impl WgpuRenderer {
     /// Draws the sun's shadow maps and the roofs', those whose shadows have changed.
@@ -14,73 +38,128 @@ impl WgpuRenderer {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         (first, maps): (usize, &[shadow::Cascade]),
-        instances: &[f32],
-        shadow_draws: &ShadowDraws,
         timed: &mut Timed<'_, '_>,
         mark: &mut Mark<'_>,
     ) {
-        let Some((shadow_pipeline, clear_pipeline)) = self.shadow.get() else {
+        let Some(pipelines) = self.shadow.get() else {
             return;
         };
-        let ground = self.terrain.ground_key();
-        let blocks = shadow::casters_key(instances, INSTANCE_FLOATS, shadow_draws);
-        let all = keys::key([blocks, self.models.shadows(), 0]);
-        for ((map, held), drawn) in maps
-            .iter()
-            .zip(&self.shadow_maps[first..])
-            .zip(&mut self.drawn_maps[first..])
-        {
-            // A map is drawn again only where what it would show has changed.
-            let mut now = Drawn::of(map, ground, all);
-            if now.asks_casts(drawn.as_ref()) {
-                let maps = std::slice::from_ref(map);
-                let mut casts =
-                    shadow::casts(instances, INSTANCE_FLOATS, shadow_draws, maps, SHADOW_SIZE);
-                self.models.casts(maps, SHADOW_SIZE, &mut casts);
-                now = now.with(casts.pop().unwrap_or_default());
+        let (instances, shadow_draws) = (&self.planned.plan.instances, &self.planned.shadow_draws);
+        let blocks = |map: &shadow::Cascade| {
+            let maps = std::slice::from_ref(map);
+            let found = shadow::casts(instances, INSTANCE_FLOATS, shadow_draws, maps, SHADOW_SIZE);
+            found.into_iter().flatten().collect()
+        };
+        let blocks_into = |pass: &mut wgpu::RenderPass<'_>| {
+            if shadow_draws.is_empty() {
+                return;
             }
-            let part = match shadow::redraw(drawn.as_ref(), &now, SHADOW_SIZE) {
-                Redraw::Nothing => {
-                    // Known as of now, so that it is not looked into again.
-                    if now.knows_casts() {
-                        *drawn = Some(now);
-                    }
-                    continue;
-                }
-                Redraw::All => None,
-                Redraw::Part {
-                    x,
-                    y,
-                    width,
-                    height,
-                } => Some([x, y, width, height]),
-            };
-            *drawn = Some(now);
-            held.send(&self.queue, &map.matrix);
-            let mut pass = held.pass(encoder, "shadow map", part.is_some(), timed(false));
-            mark(&mut pass, "between passes");
-            pass.set_bind_group(0, &held.group, &[]);
-            // Only the part is cleared and drawn, and only what can reach it.
-            let reach = match part {
-                Some([x, y, width, height]) => {
-                    pass.set_scissor_rect(x, y, width, height);
-                    pass.set_pipeline(clear_pipeline);
-                    pass.draw(0..3, 0..1);
-                    shadow::part_matrix(&map.matrix, SHADOW_SIZE, [x, y, width, height])
-                }
-                None => map.matrix,
-            };
-            pass.set_pipeline(shadow_pipeline);
+            pass.set_pipeline(&pipelines.blocks);
             pass.set_vertex_buffer(0, self.mesh.slice(..));
             pass.set_vertex_buffer(1, self.instances.slice(..));
             for (vertices, instances) in shadow_draws {
                 pass.draw(vertices.clone(), instances.clone());
             }
-            mark(&mut pass, "shadow: blocks");
-            self.models.cast(&mut pass, &reach, map.texel / 2.0);
-            mark(&mut pass, "shadow: models");
-            self.terrain.cast(&mut pass, &reach);
-            mark(&mut pass, "shadow: terrain");
+        };
+        let casters = Casters {
+            ground: self.terrain.ground_moves(),
+            meshes: self.models.moves(),
+            all: self.planned.casters_key,
+            blocks: &blocks,
+        };
+        for (at, map) in maps.iter().enumerate().map(|(at, map)| (first + at, map)) {
+            let held = &self.shadow_maps[at];
+            // A map is drawn again only where what it would show has changed.
+            let was = self.drawn_maps[at].take();
+            let (redraw, now) = Drawn::follow(was.as_ref(), map, &casters, SHADOW_SIZE, Those::All);
+            self.drawn_maps[at] = Some(now);
+            let parts = match redraw {
+                Redraw::Nothing => continue,
+                Redraw::All => {
+                    self.stills[at] = None;
+                    self.steady[at] = 0;
+                    None
+                }
+                Redraw::Most => {
+                    self.steady[at] += 1;
+                    None
+                }
+                Redraw::Parts(parts) => {
+                    self.steady[at] += 1;
+                    Some(parts)
+                }
+            };
+            held.send(&self.queue, &map.matrix);
+            // Where a map stays and things in it keep moving, what stands still is drawn once.
+            if self.steady[at] >= STEADY {
+                let still = &mut self.stills[at];
+                let was = still.as_ref().map(|still| &still.drawn);
+                let (redraw, now) = Drawn::follow(was, map, &casters, SHADOW_SIZE, Those::Still);
+                let still = match still {
+                    Some(still) => {
+                        still.drawn = now;
+                        still
+                    }
+                    None => still.insert(Still::new(&self.device, &pipelines.still, now)),
+                };
+                let parts = match redraw {
+                    Redraw::Nothing => None,
+                    Redraw::All | Redraw::Most => Some(None),
+                    Redraw::Parts(parts) => Some(Some(parts)),
+                };
+                if let Some(parts) = parts {
+                    let keep = parts.is_some();
+                    let label = "still shadow map";
+                    let mut pass = shadow_pass(encoder, label, &still.view, keep, timed(false));
+                    mark(&mut pass, "between passes");
+                    pass.set_bind_group(0, &held.group, &[]);
+                    draw_parts(
+                        &mut pass,
+                        map,
+                        parts.as_deref(),
+                        &mut |pass, reach, part| {
+                            if part {
+                                pass.set_pipeline(&pipelines.clear);
+                                pass.draw(0..3, 0..1);
+                            }
+                            blocks_into(pass);
+                            self.models.cast(pass, reach, map.texel / 2.0, Those::Still);
+                            self.terrain.cast(pass, reach);
+                        },
+                    );
+                    mark(&mut pass, "shadow: still");
+                }
+            }
+            let still = self.stills[at].as_ref();
+            let mut pass = held.pass(encoder, "shadow map", parts.is_some(), timed(false));
+            mark(&mut pass, "between passes");
+            pass.set_bind_group(0, &held.group, &[]);
+            draw_parts(
+                &mut pass,
+                map,
+                parts.as_deref(),
+                &mut |pass, reach, part| {
+                    if let Some(still) = still {
+                        pass.set_pipeline(&pipelines.copy);
+                        pass.set_bind_group(1, &still.group, &[]);
+                        pass.draw(0..3, 0..1);
+                        let moving = Those::Restless;
+                        self.models.cast(pass, reach, map.texel / 2.0, moving);
+                        mark(pass, "shadow: moving");
+                        return;
+                    }
+                    if part {
+                        pass.set_pipeline(&pipelines.clear);
+                        pass.draw(0..3, 0..1);
+                    }
+                    blocks_into(pass);
+                    mark(pass, "shadow: blocks");
+                    self.models.cast(pass, reach, map.texel / 2.0, Those::All);
+                    mark(pass, "shadow: models");
+                    self.terrain.cast(pass, reach);
+                    mark(pass, "shadow: terrain");
+                },
+            );
         }
     }
 
@@ -90,19 +169,19 @@ impl WgpuRenderer {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         maps: &[local_lights::Map],
-        instances: &[f32],
-        shadow_draws: &ShadowDraws,
         timed: &mut Timed<'_, '_>,
         mark: &mut Mark<'_>,
     ) {
-        let Some((shadow_pipeline, _)) = self.shadow.get() else {
+        let Some(pipelines) = self.shadow.get() else {
             return;
         };
+        let (instances, shadow_draws) = (&self.planned.plan.instances, &self.planned.shadow_draws);
         for map in maps {
             let (blocks, blocks_key) =
                 local_lights::casters(instances, INSTANCE_FLOATS, shadow_draws, map);
             let models = self.models.cast_key(map.middle, map.range);
-            let key = keys::key([blocks_key, models, self.terrain.ground_key()]);
+            let ground = self.terrain.ground_moves().map_or(u64::MAX, Moves::now);
+            let key = keys::key([blocks_key, models, ground]);
             if !self.local_lights.changed(map.layer, key) {
                 continue;
             }
@@ -111,13 +190,13 @@ impl WgpuRenderer {
             let mut pass = held.pass(encoder, "light shadow map", false, timed(false));
             mark(&mut pass, "between passes");
             pass.set_bind_group(0, &held.group, &[]);
-            pass.set_pipeline(shadow_pipeline);
+            pass.set_pipeline(&pipelines.blocks);
             pass.set_vertex_buffer(0, self.mesh.slice(..));
             pass.set_vertex_buffer(1, self.instances.slice(..));
             for (vertices, instances) in blocks {
                 pass.draw(vertices, instances);
             }
-            self.models.cast(&mut pass, &map.matrix, 0.0);
+            self.models.cast(&mut pass, &map.matrix, 0.0, Those::All);
             self.terrain.cast(&mut pass, &map.matrix);
             mark(&mut pass, "light shadows");
         }

@@ -2,7 +2,7 @@
 //! then on what changed of each, so a small change to a large image stays cheap.
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::made::Made;
 use placewright_render::{Image, LiveImage, MapKind, Renderer};
@@ -17,10 +17,10 @@ struct Shown {
 /// The images of a game's tree that have been named, as anything but a mesh.
 #[derive(Default)]
 pub(super) struct Drawn {
-    shown: HashMap<(Rc<str>, Option<MapKind>), Shown>,
+    shown: HashMap<(Arc<str>, Option<MapKind>), Shown>,
     /// Those the sky or the ground shows, which are given whole at each change: each is
     /// made into something else there.
-    whole: HashSet<Rc<str>>,
+    whole: HashSet<Arc<str>>,
 }
 
 impl Drawn {
@@ -29,11 +29,11 @@ impl Drawn {
     pub(super) fn want(
         &mut self,
         game: &Made,
-        name: &Rc<str>,
+        name: &Arc<str>,
         kind: Option<MapKind>,
     ) -> Option<[u32; 2]> {
         let size = game.canvas(name)?.size();
-        let key = (Rc::clone(name), kind);
+        let key = (Arc::clone(name), kind);
         self.shown.entry(key).or_insert_with(|| Shown {
             live: LiveImage::new(kind, size),
             serial: 0,
@@ -42,9 +42,9 @@ impl Drawn {
     }
 
     /// Has an image given whole from now on.
-    pub(super) fn want_whole(&mut self, name: &Rc<str>) {
-        if self.whole.insert(Rc::clone(name)) {
-            if let Some(shown) = self.shown.get_mut(&(Rc::clone(name), None)) {
+    pub(super) fn want_whole(&mut self, name: &Arc<str>) {
+        if self.whole.insert(Arc::clone(name)) {
+            if let Some(shown) = self.shown.get_mut(&(Arc::clone(name), None)) {
                 shown.serial = 0;
             }
         }
@@ -55,7 +55,7 @@ impl Drawn {
         self.shown.keys().any(|(of, _)| &**of == name)
     }
 
-    pub(super) fn names(&self) -> impl Iterator<Item = &Rc<str>> {
+    pub(super) fn names(&self) -> impl Iterator<Item = &Arc<str>> {
         self.shown.keys().map(|(name, _)| name)
     }
 

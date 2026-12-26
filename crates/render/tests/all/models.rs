@@ -1,7 +1,7 @@
 //! Custom meshes and adornments drawn on a device and read back pixel by pixel. Skipped
 //! where there is no graphics adapter.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::support::{close, near, renderer, rgb};
 use placewright_mesh::{Bone, FacePose, Frame as Rest, Mesh, Vertex};
@@ -38,6 +38,7 @@ fn block(mesh: &str, size: [f32; 3]) -> Block {
             mesh: mesh.into(),
             fit: Fit::Fill,
             pose: Vec::new(),
+            limbs: Vec::new(),
             face: Vec::new(),
             double_sided: false,
             skin: None,
@@ -141,7 +142,69 @@ fn models_are_drawn_as_they_are_asked_for() {
     a_parallel_camera_draws_what_is_far_as_large_as_what_is_near(&mut device);
     a_pixelated_image_keeps_its_pixels_and_a_glowing_one_gives_light(&mut device);
     what_is_hidden_from_this_player_alone_still_casts_its_shadow(&mut device);
+    what_stands_in_the_open_is_lit_as_the_open_down_to_its_foot(&mut device);
     what_is_kept_from_the_last_frame_is_drawn_as_if_laid_out_anew(&mut device);
+    shadows_kept_while_some_move_are_as_if_all_were_drawn_anew(&mut device, &mut processor);
+}
+
+/// Some meshes before a wall, of which one always moves, so that what stands still gets a
+/// shadow map of its own. Then others begin to move, stop, come and go, each of which shows at
+/// once.
+fn shadows_kept_while_some_move_are_as_if_all_were_drawn_anew(
+    kept: &mut WgpuRenderer,
+    anew: &mut WgpuRenderer,
+) {
+    for renderer in [&mut *kept, &mut *anew] {
+        let mesh = placewright_mesh::Solid::block().into_mesh();
+        renderer.set_mesh("kept box", Some(ModelMesh::new(mesh)));
+    }
+    let plain = |size: [f32; 3], position: [f32; 3]| {
+        let mut plain = block("", size);
+        plain.model = None;
+        plain.transform.position = position;
+        plain
+    };
+    let shown = |turn: usize| {
+        let mut blocks = vec![plain([40.0, 40.0, 1.0], [0.0, 0.0, -9.0])];
+        let mut put = |x: f32, y: f32| {
+            let mut one = block("kept box", [0.8; 3]);
+            one.transform.position = [x, y, -6.0];
+            blocks.push(one);
+        };
+        let moves = |from: usize, to: usize| (turn.clamp(from, to) - from) as f32 * 0.02;
+        put(-3.0 + moves(0, 400), 2.0);
+        // Overlaps what the first casts, and stands still.
+        put(0.0, 1.6);
+        // Begins to move, and stops for good.
+        put(moves(20, 40), 0.0);
+        // Comes, and goes.
+        put(if (30..200).contains(&turn) { 2.0 } else { 90.0 }, -1.0);
+        if turn >= 45 {
+            put(-2.0, -1.5);
+        }
+        if (50..180).contains(&turn) {
+            blocks.push(plain([0.6; 3], [0.0, -2.0, -6.0]));
+        }
+        let mut frame = frame(blocks, Vec::new());
+        frame.lighting.global_shadows = true;
+        frame.lighting.sun_direction = [-0.41, 0.41, 0.82];
+        frame
+    };
+    for turn in 0..210 {
+        let picture = draw(kept, &shown(turn));
+        let told = [
+            5, 12, 20, 21, 30, 40, 41, 45, 50, 51, 100, 160, 161, 170, 180, 200,
+        ];
+        if told.contains(&turn) {
+            // With the sun elsewhere between, each map is drawn whole.
+            let mut elsewhere = shown(turn);
+            elsewhere.lighting.sun_direction = [0.41, 0.41, 0.82];
+            let other = draw(anew, &elsewhere);
+            assert!(differs(&other, &picture) > 1000, "no shadow shows");
+            let whole = draw(anew, &shown(turn));
+            assert_eq!(differs(&picture, &whole), 0, "at turn {turn}");
+        }
+    }
 }
 
 fn what_is_kept_from_the_last_frame_is_drawn_as_if_laid_out_anew(renderer: &mut WgpuRenderer) {
@@ -212,7 +275,7 @@ fn a_mesh_bends_alike_on_the_device_and_on_the_processor(
     };
     let mut bent = block("strip", [2.0, 4.0, 1.0]);
     let model = bent.model.as_mut().unwrap();
-    model.pose = vec![(Rc::from("Low"), low), (Rc::from("High"), leaning)];
+    model.pose = vec![(Arc::from("Low"), low), (Arc::from("High"), leaning)];
     model.double_sided = true;
     let mut straight = bent.clone();
     straight.model.as_mut().unwrap().pose[1].1 = Transform::IDENTITY;
@@ -526,6 +589,43 @@ fn what_is_hidden_from_this_player_alone_still_casts_its_shadow(renderer: &mut W
         }
         let middle = |image: &Image| rgb(image, SIZE / 2, SIZE / 2);
         assert_ne!(middle(&hidden), middle(&solid));
+    }
+}
+
+/// A ball on a floor, with light in the open alone: the ground under a face that leans over
+/// it is no roof to it, and a roof is.
+fn what_stands_in_the_open_is_lit_as_the_open_down_to_its_foot(renderer: &mut WgpuRenderer) {
+    let slab = |up: f32| {
+        let mut slab = block("", [60.0, 1.0, 60.0]);
+        slab.model = None;
+        slab.transform.position[1] = up;
+        slab
+    };
+    let mut ball = block("", [2.0; 3]);
+    ball.model = None;
+    ball.shape = Shape::Ball;
+    let mut shown = |up: Option<f32>| {
+        let mut blocks = vec![slab(-1.5), ball.clone()];
+        blocks.extend(up.map(slab));
+        let mut frame = frame(blocks, Vec::new());
+        frame.lighting = Lighting {
+            global_shadows: true,
+            brightness: 0.0,
+            ambient: Color::new(0.0, 0.0, 0.0),
+            outdoor_ambient: Color::new(1.0, 1.0, 1.0),
+            environment_diffuse_scale: 0.0,
+            environment_specular_scale: 0.0,
+            ..Lighting::default()
+        };
+        draw(renderer, &frame)
+    };
+    let (open, roofed) = (shown(None), shown(Some(4.0)));
+    let above = rgb(&open, 200, 190);
+    assert!(above[0] > 60, "{above:?}");
+    for y in [205, 210, 215, 220, 225] {
+        let below = rgb(&open, 200, y);
+        assert!(near(below, above, 6), "at {y}: {below:?}, above {above:?}");
+        assert!(rgb(&roofed, 200, y)[0] < 20, "at {y} under a roof");
     }
 }
 

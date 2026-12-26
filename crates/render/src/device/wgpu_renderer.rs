@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use crate::adorn::AdornPainter;
+use crate::device::draw::Planned;
 use crate::device::faults::{fault_of, Faults};
 use crate::device::graphics::{device_for, Attached, Gpu, Present};
 use crate::device::images::{fits_live, hold, hold_live, write_patches, BoundSky, Held};
@@ -21,8 +22,8 @@ use crate::gui::gui_painter::GuiPainter;
 use crate::gui::overlay::OverlayPainter;
 use crate::highlight::HighlightPainter;
 use crate::lighting::local_lights::LocalLights;
-use crate::lighting::shadow::{Drawn, MAPS};
-use crate::lighting::shadow_maps::ShadowMap;
+use crate::lighting::shadow::{Cascade, Drawn, CASCADES, MAPS};
+use crate::lighting::shadow_maps::{ShadowMap, ShadowPipelines, Still};
 use crate::models::model_painter::ModelPainter;
 use crate::parts::block_pipelines::Blocks;
 use crate::post::PostPainter;
@@ -54,7 +55,7 @@ pub struct WgpuRenderer {
     /// Stretches a picture drawn smaller than it is shown.
     pub(super) stretch: Later<wgpu::RenderPipeline>,
     /// Draws the depth of blocks into a shadow map, and clears a part of one.
-    pub(super) shadow: Later<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+    pub(super) shadow: Later<ShadowPipelines>,
     /// Draws the mouse pointer over the picture, and where it tells the shader to.
     pub(super) pointer: Later<wgpu::RenderPipeline>,
     /// Draws it over the finished picture instead, where an interface is over that.
@@ -121,6 +122,16 @@ pub struct WgpuRenderer {
     pub(super) detail: Detail,
     /// What each shadow map was last drawn from, if it holds a drawing.
     pub(super) drawn_maps: [Option<Drawn>; MAPS],
+    /// What stands still of each, once it has been drawn again in part for so many frames.
+    pub(super) stills: [Option<Still>; MAPS],
+    pub(super) steady: [u32; MAPS],
+    /// The sun's maps the last frame looked in, which the next may look in again.
+    pub(super) kept_maps: [Option<Cascade>; CASCADES],
+    /// And the roofs' map.
+    pub(super) kept_roofs: Option<Cascade>,
+    pub(super) planned: Planned,
+    /// The window's picture the next frame is drawn to, if it has been waited for.
+    pub(super) acquired: Option<wgpu::SurfaceTexture>,
 }
 
 impl WgpuRenderer {
@@ -194,6 +205,19 @@ impl WgpuRenderer {
         self.whole
     }
 
+    /// Waits for the window's next picture. Where there is none the surface is set up again.
+    fn next_picture(&self) -> Option<wgpu::SurfaceTexture> {
+        let surface = self.surface.as_ref()?;
+        match surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(picture)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(picture) => Some(picture),
+            _ => {
+                surface.configure(&self.device, &self.config);
+                None
+            }
+        }
+    }
+
     /// Gives the renderer somewhere to make what is slow to make, natively a thread
     /// of the host's: each pipeline is started on it at once. In a browser the browser
     /// itself does that, from the renderer's start.
@@ -233,6 +257,8 @@ impl Renderer for WgpuRenderer {
         }
         self.config.width = width;
         self.config.height = height;
+        // One of the old size is let go of before the surface is set up again.
+        self.acquired = None;
         if let Some(surface) = &self.surface {
             surface.configure(&self.device, &self.config);
         }
@@ -306,22 +332,25 @@ impl Renderer for WgpuRenderer {
         self.models.forget(name);
     }
 
+    fn acquire(&mut self) -> bool {
+        if self.surface.is_some() && self.acquired.is_none() {
+            self.acquired = self.next_picture();
+            return self.acquired.is_some();
+        }
+        true
+    }
+
     fn render(&mut self, frame: &Frame) -> Presented {
-        let Some(surface) = &self.surface else {
+        if self.surface.is_none() {
             // Drawn all the same, so a host can measure what frames cost.
             if !self.host_prepares {
                 self.ready_all(frame);
             }
             self.draw(frame, &self.picture_texture());
             return Presented::Skipped;
-        };
-        let target = match surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(target)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(target) => target,
-            _ => {
-                surface.configure(&self.device, &self.config);
-                return Presented::Skipped;
-            }
+        }
+        let Some(target) = self.acquired.take().or_else(|| self.next_picture()) else {
+            return Presented::Skipped;
         };
         if !self.host_prepares {
             self.ready_all(frame);

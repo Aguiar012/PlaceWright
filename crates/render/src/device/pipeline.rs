@@ -5,6 +5,7 @@ use crate::device::targets::{DEPTH_FORMAT, SAMPLES};
 
 /// What a pipeline is made from. [`Recipe::new`] gives one that draws triangles, both
 /// sides of them, with no buffers, no depth and one sample a pixel, into nothing.
+#[derive(Clone)]
 pub(crate) struct Recipe<'a> {
     pub label: &'a str,
     pub layout: &'a wgpu::PipelineLayout,

@@ -1,6 +1,6 @@
 //! Lesser levels of detail made for a mesh that has none.
 
-use placewright_mesh::{make_lesser, Mesh, Vertex};
+use placewright_mesh::{make_lesser, Bone, Frame, Mesh, Vertex};
 
 /// A square sheet of `side` by `side` squares two studs wide, whose height `high` gives,
 /// its images parted down the middle.
@@ -143,4 +143,27 @@ fn a_small_mesh_or_a_broken_one_is_left_as_it_is() {
         .iter_mut()
         .for_each(|v| v.position = [1.0; 3]);
     assert!(make_lesser(&mut point).is_empty());
+}
+
+#[test]
+fn the_edges_of_a_part_of_a_body_stay_where_they_meet_the_next() {
+    let mut mesh = sheet(24, |_, _| 0.0);
+    mesh.bones = vec![Bone {
+        name: "Arm".to_owned(),
+        parent: None,
+        rest: Frame::IDENTITY,
+    }];
+    mesh.weights = vec![[(0, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]; mesh.vertices.len()];
+    let rim = |mesh: &Mesh, triangles: &[[u32; 3]]| {
+        let at = |v: &u32| mesh.vertices[*v as usize].position;
+        let on_rim = |p: &[f32; 3]| p[0].abs() == 1.0 || p[2].abs() == 1.0;
+        let points = triangles.iter().flatten().map(at).filter(on_rim);
+        let points = points.map(|p| p.map(f32::to_bits));
+        points.collect::<std::collections::BTreeSet<_>>()
+    };
+    let full = rim(&mesh, &mesh.triangles);
+    assert!(!make_lesser(&mut mesh).is_empty());
+    for level in &mesh.lesser {
+        assert_eq!(rim(&mesh, level), full);
+    }
 }

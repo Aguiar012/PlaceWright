@@ -3,7 +3,7 @@
 //! lit by them.
 
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::device::faults::{shader, Faults};
 use crate::device::later::{Away, Later};
@@ -63,7 +63,7 @@ pub struct Adorn {
     /// is not seen.
     pub corners: Vec<AdornCorner>,
     /// The image on it, by the name it was given to the renderer under.
-    pub image: Option<Rc<str>>,
+    pub image: Option<Arc<str>>,
     /// Whether the light of the scene falls on it, or it shows its colour as it is.
     pub lit: bool,
     pub depth: AdornDepth,
@@ -136,7 +136,7 @@ struct Pipelines {
 
 struct Draw {
     corners: Range<u32>,
-    image: Option<Rc<str>>,
+    image: Option<Arc<str>>,
     depth: AdornDepth,
 }
 

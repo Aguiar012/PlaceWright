@@ -1,7 +1,7 @@
 //! Interfaces drawn on a device and read back pixel by pixel. Each test is skipped where
 //! there is no graphics adapter.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::support::{close, renderer, rgb};
 use placewright_render::{
@@ -52,7 +52,7 @@ fn shapes(quads: Vec<GuiQuad>) -> GuiShapes {
 fn screen(shapes: GuiShapes) -> GuiLayer {
     GuiLayer {
         place: GuiPlace::Screen { offset: [0.0; 2] },
-        shapes: Rc::new(shapes),
+        shapes: Arc::new(shapes),
     }
 }
 
@@ -498,7 +498,7 @@ fn ahead(distance: f32, on_top: bool, light: [f32; 3], colour: [f32; 4]) -> GuiL
             light,
             influence: 0.0,
         },
-        shapes: Rc::new(shapes(vec![GuiQuad::filled(
+        shapes: Arc::new(shapes(vec![GuiQuad::filled(
             [0.0, 0.0, 100.0, 100.0],
             colour,
         )])),
@@ -833,7 +833,7 @@ fn a_sheet_to_look_at() {
             }
         }),
     );
-    let shapes = Rc::new(sheet());
+    let shapes = Arc::new(sheet());
     let world = |origin, right, down| GuiLayer {
         place: GuiPlace::World {
             origin,
@@ -843,12 +843,12 @@ fn a_sheet_to_look_at() {
             light: [1.0; 3],
             influence: 0.0,
         },
-        shapes: Rc::clone(&shapes),
+        shapes: Arc::clone(&shapes),
     };
     let layers = vec![
         GuiLayer {
             place: GuiPlace::Screen { offset: [0.0; 2] },
-            shapes: Rc::clone(&shapes),
+            shapes: Arc::clone(&shapes),
         },
         world([0.2, 6.0, -6.0], [0.012, 0.0, -0.012], [0.0, -0.014, 0.0]),
         world([-8.0, -0.2, -8.0], [0.013, 0.0, 0.0], [0.0, -0.012, 0.006]),
@@ -946,7 +946,7 @@ fn viewport(name: &str, block: Block, light: PlainLight) -> Viewport {
     Viewport {
         name: name.into(),
         size: [32, 32],
-        frame: Rc::new(Frame {
+        frame: Arc::new(Frame {
             lighting,
             blocks: vec![block].into(),
             ..frame(Vec::new())
@@ -1147,14 +1147,14 @@ fn a_viewport_takes_a_tint_and_a_clip_and_goes_when_it_is_not_asked_for(
 
 fn metal_in_a_viewport_mirrors_its_sky_and_no_other(renderer: &mut WgpuRenderer) {
     renderer.resize(64, 64);
-    let green: Rc<str> = "viewport sky".into();
+    let green: Arc<str> = "viewport sky".into();
     renderer.set_image(&green, &Image::from_fn(4, 4, |_, _| [0, 255, 0, 255]));
     let sky = Sky {
-        front: Some(Rc::clone(&green)),
-        back: Some(Rc::clone(&green)),
-        left: Some(Rc::clone(&green)),
-        right: Some(Rc::clone(&green)),
-        up: Some(Rc::clone(&green)),
+        front: Some(Arc::clone(&green)),
+        back: Some(Arc::clone(&green)),
+        left: Some(Arc::clone(&green)),
+        right: Some(Arc::clone(&green)),
+        up: Some(Arc::clone(&green)),
         down: Some(green),
         sun: None,
         moon: None,
@@ -1170,7 +1170,7 @@ fn metal_in_a_viewport_mirrors_its_sky_and_no_other(renderer: &mut WgpuRenderer)
     let mut mirrors = viewport("with", mirror, full_light());
     let mut inside = (*mirrors.frame).clone();
     inside.lighting.sky = Some(sky);
-    mirrors.frame = Rc::new(inside);
+    mirrors.frame = Arc::new(inside);
     let frame = with_views(
         vec![
             shows("with", [0.0, 0.0, 32.0, 32.0], WHITE),

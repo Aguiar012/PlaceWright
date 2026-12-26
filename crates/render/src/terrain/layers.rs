@@ -2,7 +2,7 @@
 //! putting images into them.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::device::images::Held;
 use crate::device::make::layers_of;
@@ -31,7 +31,7 @@ pub(super) struct Stack {
     format: wgpu::TextureFormat,
     label: &'static str,
     /// The image each layer holds.
-    pub(super) layers: Vec<Option<Rc<str>>>,
+    pub(super) layers: Vec<Option<Arc<str>>>,
 }
 
 impl Stack {
@@ -87,16 +87,16 @@ impl Stack {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         texture: &mut wgpu::Texture,
-        wanted: &[Rc<str>],
+        wanted: &[Arc<str>],
         images: &HashMap<String, Held>,
         fitter: Option<&Fitter>,
-    ) -> (HashMap<Rc<str>, u32>, bool) {
-        let mut at: HashMap<Rc<str>, u32> = HashMap::new();
+    ) -> (HashMap<Arc<str>, u32>, bool) {
+        let mut at: HashMap<Arc<str>, u32> = HashMap::new();
         let mut grown = false;
         for (layer, held) in self.layers.iter_mut().enumerate() {
             match held {
                 Some(name) if wanted.contains(name) => {
-                    at.insert(Rc::clone(name), layer as u32);
+                    at.insert(Arc::clone(name), layer as u32);
                 }
                 _ => *held = None,
             }
@@ -128,8 +128,8 @@ impl Stack {
             };
             let source = fitted.as_ref().unwrap_or(&held.texture);
             copy_layers(encoder, source, texture, free as u32);
-            self.layers[free] = Some(Rc::clone(name));
-            at.insert(Rc::clone(name), free as u32);
+            self.layers[free] = Some(Arc::clone(name));
+            at.insert(Arc::clone(name), free as u32);
         }
         (at, grown)
     }

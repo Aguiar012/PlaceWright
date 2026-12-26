@@ -55,7 +55,7 @@ impl Crew {
 /// jobs before it, or a new one. A thread that is new for every job costs its start, and
 /// leaves behind memory that only another thread's need takes up again. A job whose thread
 /// cannot be started is run where it is given.
-pub fn runner(name: &'static str) -> Box<dyn Fn(Job)> {
+pub fn runner(name: &'static str) -> Box<dyn Fn(Job) + Send> {
     let crew = Arc::new(Crew::default());
     Box::new(move |job: Job| {
         let Some(job) = crew.hand_over(job) else {

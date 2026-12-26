@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use super::drawn::Drawn;
 use super::videos::Videos;
+use crate::names::shared;
 use crate::parts::fitting::{Fetch, Fitting, Piece};
 use crate::parts::recipe::is_fitted;
 use crate::parts::worn::Worn;
@@ -22,6 +23,7 @@ use placewright_core::DataModel;
 use placewright_pack::{image, Loaded, Loader};
 use placewright_render::{
     Block, Blocks, Frame, Image, Lighting, MapKind, ModelMap, ModelMesh, Renderer, Runner, Terrain,
+    TerrainMaterial, TERRAIN_MATERIALS,
 };
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
@@ -64,9 +66,9 @@ type Done = (Vec<(String, Made)>, Option<String>);
 /// [`set_runner`](ImageFeed::set_runner).
 pub struct ImageFeed {
     loader: Loader,
-    asked: HashSet<(Rc<str>, Use)>,
+    asked: HashSet<(Arc<str>, Use)>,
     /// What each thing still to come, or come and not yet decoded, is wanted as.
-    uses: HashMap<Rc<str>, Vec<Use>>,
+    uses: HashMap<Arc<str>, Vec<Use>>,
     /// What has come and is not yet decoded, in the order it came.
     arrived: VecDeque<Loaded>,
     /// Where decoding is run, and how many at once, if the host gave somewhere.
@@ -79,16 +81,19 @@ pub struct ImageFeed {
     /// them asked for: which putting of each, and how many had been dropped then.
     game: Rc<GameFiles>,
     fitting: Fitting,
-    of_game: HashMap<(Rc<str>, Use), u64>,
+    of_game: HashMap<(Arc<str>, Use), u64>,
     drops: u64,
     /// The images of its that scripts draw on.
     drawn: Drawn,
     /// What its videos show.
     videos: Videos,
     /// The width and height of each image that has come.
-    sizes: HashMap<Rc<str>, [u32; 2]>,
+    sizes: HashMap<Arc<str>, [u32; 2]>,
     /// The blocks of the last frame, then of each picture within it.
     seen: Vec<Seen>,
+    /// The terrain's materials and which of them were used when their images were last asked
+    /// for, unless one names what the running game makes.
+    ground: Option<(Arc<Vec<TerrainMaterial>>, [bool; TERRAIN_MATERIALS])>,
 }
 
 /// The blocks of a picture whose images and meshes have been asked for.
@@ -100,7 +105,7 @@ struct Seen {
 }
 
 /// The mesh a block shows, and the images over it.
-fn of_model(block: &Block) -> impl Iterator<Item = (&Rc<str>, Use)> {
+fn of_model(block: &Block) -> impl Iterator<Item = (&Arc<str>, Use)> {
     block.model.iter().flat_map(|model| {
         let maps = model
             .skin
@@ -211,6 +216,7 @@ impl ImageFeed {
             videos: Videos::default(),
             sizes: HashMap::default(),
             seen: Vec::new(),
+            ground: None,
         }
     }
 
@@ -238,7 +244,7 @@ impl ImageFeed {
         }
         self.drops = game.drops();
         let named = self.of_game.keys().map(|(name, _)| name);
-        let gone: HashSet<Rc<str>> = named
+        let gone: HashSet<Arc<str>> = named
             .chain(self.drawn.names())
             .filter(|name| !(same && game.has(file_of(name))))
             .cloned()
@@ -256,7 +262,7 @@ impl ImageFeed {
 
     /// Reads a file the running game made, once for each time it is made anew. One it has
     /// not is not drawn, and looked for again with the next picture.
-    fn ask_game(&mut self, name: &Rc<str>, used: Use) {
+    fn ask_game(&mut self, name: &Arc<str>, used: Use) {
         if name.starts_with(DRAWN) {
             let kind = match used {
                 Use::Image => None,
@@ -264,7 +270,7 @@ impl ImageFeed {
                 Use::Mesh | Use::Smoothed(_) | Use::Piece(_) => return,
             };
             if let Some(size) = self.drawn.want(&self.game, name, kind) {
-                self.sizes.insert(Rc::clone(name), size);
+                self.sizes.insert(Arc::clone(name), size);
             }
             return;
         }
@@ -272,7 +278,7 @@ impl ImageFeed {
         let Some(serial) = self.game.serial(file) else {
             return;
         };
-        let key = (Rc::clone(name), used);
+        let key = (Arc::clone(name), used);
         if self.of_game.get(&key) == Some(&serial) {
             return;
         }
@@ -300,7 +306,7 @@ impl ImageFeed {
     }
 
     /// Asks for something that has not been asked for as this before.
-    fn ask(&mut self, name: &Rc<str>, used: Use) {
+    fn ask(&mut self, name: &Arc<str>, used: Use) {
         if name.starts_with(SCHEME) {
             return self.ask_game(name, used);
         }
@@ -322,7 +328,7 @@ impl ImageFeed {
             Some((mesh, degrees)) => (mesh.into(), Use::Smoothed(degrees)),
             None => (name.clone(), used),
         };
-        self.uses.entry(Rc::clone(&of)).or_default().push(used);
+        self.uses.entry(Arc::clone(&of)).or_default().push(used);
         self.loader.request(&of);
     }
 
@@ -357,7 +363,7 @@ impl ImageFeed {
 
     /// Asks for an image that is made into something else where it is shown, so that it
     /// is given whole each time it changes.
-    fn ask_whole(&mut self, name: &Rc<str>) {
+    fn ask_whole(&mut self, name: &Arc<str>) {
         self.ask(name, Use::Image);
         if self.drawn.has(name) {
             self.drawn.want_whole(name);
@@ -371,15 +377,24 @@ impl ImageFeed {
             return;
         };
         let used = terrain.mesh.used_materials();
+        let same = |(materials, was): &(Arc<_>, _)| {
+            Arc::ptr_eq(materials, &terrain.materials) && *was == used
+        };
+        if self.ground.as_ref().is_some_and(same) {
+            return;
+        }
         let wanted = terrain
             .materials
             .iter()
             .zip(used)
             .filter(|(_, used)| *used)
             .flat_map(|(material, _)| material.images());
+        let mut made = false;
         for name in wanted {
+            made |= name.starts_with(SCHEME);
             self.ask_whole(name);
         }
+        self.ground = (!made).then(|| (Arc::clone(&terrain.materials), used));
     }
 
     /// Asks for the custom meshes the blocks show, and the images over them, that have
@@ -405,9 +420,16 @@ impl ImageFeed {
         }
         let mut seen = std::mem::take(&mut self.seen[which]);
         let count = blocks.len();
-        seen.stamps.resize(count, 0);
         seen.made.split_off(&count);
-        for (at, (stamp, last)) in blocks.stamps().iter().zip(&mut seen.stamps).enumerate() {
+        let same = seen.stamps == blocks.stamps();
+        seen.stamps.resize(count, 0);
+        for (at, (stamp, last)) in blocks
+            .stamps()
+            .iter()
+            .zip(&mut seen.stamps)
+            .enumerate()
+            .filter(|_| !same)
+        {
             if stamp == last {
                 continue;
             }
@@ -452,10 +474,10 @@ impl ImageFeed {
 
     /// How large an image is, for what cuts or fits it, once it has come. Asks for one
     /// that has not been asked for before.
-    pub fn size_of(&mut self, name: &Rc<str>) -> Option<[u32; 2]> {
+    pub fn size_of(&mut self, name: &str) -> Option<[u32; 2]> {
         let size = self.sizes.get(name).copied();
         if size.is_none() {
-            self.ask(name, Use::Image);
+            self.ask(&shared(name), Use::Image);
         }
         size
     }

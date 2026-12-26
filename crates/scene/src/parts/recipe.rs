@@ -2,7 +2,7 @@
 //! parts](super::worn).
 
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::value::CFrame;
 
@@ -16,7 +16,7 @@ pub(crate) fn is_fitted(name: &str) -> bool {
 /// The mesh of a part, and what stretches it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Shape {
-    pub mesh: Rc<str>,
+    pub mesh: Arc<str>,
     pub size: [f32; 3],
     /// The size and the middle a mesh that a script edits had when the part was made.
     pub edited: Option<([f32; 3], [f32; 3])>,
@@ -24,19 +24,19 @@ pub(crate) struct Shape {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct CageOf {
-    pub mesh: Rc<str>,
+    pub mesh: Arc<str>,
     pub origin: CFrame,
 }
 
 /// One part of the body, seen from the garment's.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LimbOf {
-    pub name: Rc<str>,
+    pub name: Arc<str>,
     pub rest: CFrame,
     pub size: [f32; 3],
     pub shape: Option<Shape>,
     pub cage: Option<CageOf>,
-    pub bones: Vec<Rc<str>>,
+    pub bones: Vec<Arc<str>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,9 +60,9 @@ pub(crate) struct Outfit {
     pub shrink: f32,
     /// As the `WrapLayerAutoSkin` enum numbers it.
     pub auto_skin: u32,
-    pub bones: Vec<Rc<str>>,
+    pub bones: Vec<Arc<str>>,
     /// The fitting maps, in the order of [`MAPS`].
-    pub maps: [Option<Rc<str>>; 3],
+    pub maps: [Option<Arc<str>>; 3],
     pub axes: [[f32; 3]; 3],
     /// `TargetShaping`, which only a garment with maps has.
     pub shaping: f32,
@@ -88,7 +88,7 @@ pub(crate) enum Recipe {
     Transferred {
         shape: Shape,
         cage: CageOf,
-        reference: Option<Rc<str>>,
+        reference: Option<Arc<str>>,
         /// The bounds of the image. One that is not finite is that of the cage.
         bounds: [[f32; 2]; 2],
         /// How far off the mesh it is, in studs.
@@ -98,7 +98,7 @@ pub(crate) enum Recipe {
 
 impl Recipe {
     /// The name of what it makes, the same wherever the same is made.
-    pub fn name(&self) -> Rc<str> {
+    pub fn name(&self) -> Arc<str> {
         let words = format!("{self:?}");
         let half = |seed: u8| {
             let mut hasher = DefaultHasher::new();
@@ -109,7 +109,7 @@ impl Recipe {
     }
 
     /// The meshes it needs.
-    pub fn meshes(&self) -> Vec<&Rc<str>> {
+    pub fn meshes(&self) -> Vec<&Arc<str>> {
         match self {
             Recipe::Worn(outfit) => {
                 let limbs = outfit.limbs.iter().flat_map(|limb| {
@@ -135,7 +135,7 @@ impl Recipe {
     }
 
     /// The images it needs.
-    pub fn images(&self) -> impl Iterator<Item = &Rc<str>> {
+    pub fn images(&self) -> impl Iterator<Item = &Arc<str>> {
         let maps = match self {
             Recipe::Worn(outfit) => &outfit.maps[..],
             Recipe::Reshaped { .. } | Recipe::Transferred { .. } => &[],

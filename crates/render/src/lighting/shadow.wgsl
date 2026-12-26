@@ -17,3 +17,11 @@ fn clear(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     let at = vec2<f32>(f32(index & 1u) * 4.0 - 1.0, f32(index >> 1u) * 4.0 - 1.0);
     return vec4<f32>(at, 1.0, 1.0);
 }
+
+// The map of what stands still, copied into the part of a map the pass is held to.
+@group(1) @binding(0) var still: texture_depth_2d;
+
+@fragment
+fn copy(@builtin(position) at: vec4<f32>) -> @builtin(frag_depth) f32 {
+    return textureLoad(still, vec2<i32>(at.xy), 0);
+}

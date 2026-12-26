@@ -5,12 +5,13 @@
 //! two limbs. Each side of a part shows its piece, by an image repeated so large that no
 //! second copy is seen.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::value::asset::reference_to;
 use placewright_core::{DataModel, InstanceId};
 use placewright_render::{Color, Face, Fidelity, Fit, Model, Placing, Shade, Surface, Tiling};
 
+use crate::names::{shared, Named};
 use crate::parts::models::painted;
 
 /// The size of the image, in pixels, that the places below are given in. An image of
@@ -185,6 +186,7 @@ pub(crate) fn surfaces(model: &DataModel, part: InstanceId, size: [f32; 3]) -> V
             "Pants" => "PantsTemplate",
             _ => "Graphic",
         });
+        let image = shared(image);
         if image.is_empty() {
             continue;
         }
@@ -227,9 +229,9 @@ pub(crate) fn surfaces(model: &DataModel, part: InstanceId, size: [f32; 3]) -> V
 }
 
 /// An asset a property names, by its number or as content.
-fn asset(model: &DataModel, id: InstanceId, number: &str, content: &str) -> Option<Rc<str>> {
+fn asset(model: &DataModel, id: InstanceId, number: &str, content: &str) -> Option<Arc<str>> {
     let read = model.read(id);
-    read.content(content).or_else(|| {
+    read.asset(content).or_else(|| {
         let id = u64::try_from(read.whole(number, 0)).ok()?;
         (id != 0).then(|| reference_to(id).into())
     })
@@ -250,6 +252,7 @@ pub(crate) fn body_mesh(model: &DataModel, part: InstanceId) -> Option<Box<Model
         mesh: asset(model, mesh, "MeshId", "MeshContent")?,
         fit: Fit::Times,
         pose: Vec::new(),
+        limbs: Vec::new(),
         face: Vec::new(),
         double_sided: false,
         shade: Shade::default(),

@@ -8,7 +8,7 @@ mod letters;
 pub(crate) mod movers;
 mod shapes;
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_classdata::other_variant;
 use placewright_core::adorn::{is_live, Grip, Handle, HandleDepth, WireShape, Wires, WIREFRAME};
@@ -21,6 +21,7 @@ use placewright_text::Fonts;
 use rbx_types::{Axes, Faces, Variant};
 
 use crate::color;
+use crate::names::Named;
 pub(crate) use letters::is_letter;
 use letters::Letters;
 use shapes::{face, Solid};
@@ -201,7 +202,7 @@ struct Look {
     transparency: f32,
     lit: bool,
     depth: AdornDepth,
-    image: Option<Rc<str>>,
+    image: Option<Arc<str>>,
 }
 
 impl Look {
@@ -522,7 +523,7 @@ fn handle(reading: &mut Reading<'_>, of: Reader<'_>, class: &str, on: &On) {
             let [w, h] = of.pair("Size").unwrap_or([1.0; 2]).map(|side| side / 2.0);
             // Seen from its front, -Z, its right is towards -X.
             solid.quad([[w, -h, 0.0], [-w, -h, 0.0], [-w, h, 0.0], [w, h, 0.0]]);
-            look.image = of.content("ImageContent");
+            look.image = of.asset("ImageContent");
             if look.image.is_none() {
                 return;
             }

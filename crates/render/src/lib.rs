@@ -31,6 +31,8 @@ pub use lighting::shadow;
 pub use adorn::{Adorn, AdornCorner, AdornDepth};
 pub use device::graphics::{Attached, Gpu, Graphics, Instance, Present, WindowSurface};
 pub use device::later::{Job, Runner};
+#[cfg(not(target_arch = "wasm32"))]
+pub use device::threaded::Threaded;
 pub use device::wgpu_renderer::WgpuRenderer;
 pub use effects::{
     EffectBatch, EffectKind, Effects, LightShape, LocalLight, Ribbon, RibbonEnd, Sprite,
@@ -135,6 +137,15 @@ pub trait Renderer {
     /// drawn, as before it was given.
     fn forget(&mut self, name: &str) {
         let _ = name;
+    }
+
+    /// Waits until there is a picture to draw the next frame to, which is where a frame waits
+    /// for the display, and keeps it for [`render`](Self::render), which then does not wait.
+    /// A host that calls it before it takes a frame's input shows that input a frame sooner,
+    /// and can tell the wait from the work. Without the call `render` waits itself. Says
+    /// whether there is one.
+    fn acquire(&mut self) -> bool {
+        true
     }
 
     /// Draws a frame and shows it.

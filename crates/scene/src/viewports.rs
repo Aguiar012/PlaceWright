@@ -2,11 +2,12 @@
 //!
 //! See `.claude/docs/design/gui.md`.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::{DataModel, InstanceId};
 use placewright_render::{Camera, Color, Frame, Lighting, PlainLight, Post, Sky, Viewport};
 
+use crate::parts::jointed::Jointed;
 use crate::parts::look::Variants;
 use crate::parts::worn::Worn;
 use crate::{block, color, lighting, placed, transform};
@@ -19,7 +20,7 @@ pub struct Shown {
 }
 
 /// The name a `ViewportFrame`'s picture goes by.
-pub(crate) fn name_of(id: InstanceId) -> Rc<str> {
+pub(crate) fn name_of(id: InstanceId) -> Arc<str> {
     format!("viewport {id:?}").into()
 }
 
@@ -33,15 +34,17 @@ pub fn viewports(model: &DataModel, shown: &[Shown]) -> Vec<Viewport> {
     let variants = Variants::default();
     let worn = Worn::of(model);
     worn.refresh(model);
+    let jointed = Jointed::of(model);
+    jointed.refresh(model);
     let picture = |shown: &Shown| {
         let inside = model.descendants(shown.id).unwrap_or_default().into_iter();
-        let blocks = inside.filter_map(|id| block(model, id, &variants, &worn));
+        let blocks = inside.filter_map(|id| block(model, id, &variants, &worn, &jointed));
         let of = model.read(shown.id);
         let ambient = color(of, "Ambient", Color::WHITE);
         Viewport {
             name: name_of(shown.id),
             size: shown.size,
-            frame: Rc::new(Frame {
+            frame: Arc::new(Frame {
                 // What a mirror shows where there is no sky.
                 clear: ambient,
                 camera: camera(model, shown.id),
@@ -60,7 +63,7 @@ pub fn viewports(model: &DataModel, shown: &[Shown]) -> Vec<Viewport> {
                     }),
                     ..Lighting::default()
                 },
-                blocks: blocks.collect(),
+                blocks: blocks.map(|(block, _)| block).collect(),
                 highlights: Vec::new(),
                 terrain: None,
                 time: 0.0,

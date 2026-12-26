@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::value::CFrame;
 use placewright_core::{DataModel, InstanceId, Value};
@@ -77,7 +78,7 @@ fn the_terrain_is_meshed_into_ground_and_water() {
     assert_eq!(faces(20), ["pavement-side", "pavement", "pavement"].map(id));
     assert_eq!(faces(10), ["mud"; 3].map(id));
     let soil = terrain.materials[0].side.as_ref().unwrap();
-    let map = |map: &Option<Rc<str>>| map.as_deref().unwrap().to_owned();
+    let map = |map: &Option<Arc<str>>| map.as_deref().unwrap().to_owned();
     assert_eq!(map(&soil.normal), id("grass-side-normal"));
     assert_eq!(map(&soil.roughness), id("grass-side-roughness"));
     // The slots a place sets itself are unset: purple, with no image.
@@ -92,12 +93,12 @@ fn the_mesh_is_made_again_only_when_the_grid_changes() {
     let mut cache = TerrainCache::new();
     let first = cache.read(&model).unwrap();
     let again = cache.read(&model).unwrap();
-    assert!(Rc::ptr_eq(&first.mesh, &again.mesh));
+    assert!(Arc::ptr_eq(&first.mesh, &again.mesh));
     // The same bytes held anew are the same terrain.
     model
         .set(id, "SmoothGrid", Value::Bytes(grid(2).into()))
         .unwrap();
-    assert!(Rc::ptr_eq(&first.mesh, &cache.read(&model).unwrap().mesh));
+    assert!(Arc::ptr_eq(&first.mesh, &cache.read(&model).unwrap().mesh));
     let meshed = cache.meshed();
     let revision = first.mesh.revision();
     drop((first, again));
@@ -292,7 +293,7 @@ fn a_small_write_meshes_only_the_chunks_it_touches() {
     // Nothing written, nothing meshed, and the same mesh handed over.
     let again = cache.read(&model).unwrap();
     assert_eq!(cache.meshed() - before, 4);
-    assert!(Rc::ptr_eq(&terrain.mesh, &again.mesh));
+    assert!(Arc::ptr_eq(&terrain.mesh, &again.mesh));
     assert_eq!(again.mesh.revision(), terrain.mesh.revision());
 }
 
@@ -605,7 +606,7 @@ fn every_map_of_a_variant_and_of_its_details_is_read_by_face() {
     let material = &terrain.materials[0];
     let [side, top, bottom] = material.faces().map(Option::unwrap);
     assert_eq!(side, top);
-    let named = |name: &Option<Rc<str>>| name.as_deref().map(str::to_owned);
+    let named = |name: &Option<Arc<str>>| name.as_deref().map(str::to_owned);
     let all = |map: &str| Some(format!("rbxassetid://all{map}"));
     assert_eq!(named(&side.name), all("ColorMap"));
     assert_eq!(named(&side.normal), all("NormalMap"));
@@ -854,7 +855,7 @@ fn the_materials_place_reads_every_variant_and_has_every_image() {
     assert_eq!(drawn, [0, 4, 21, 22, 23, 24, 25, 26]);
     let of = |i: usize| terrain.materials[i].side.as_ref().unwrap();
     let id = |n: u32| Some(format!("rbxassetid://9001400000000{n:02}"));
-    let name = |name: &Option<Rc<str>>| name.as_deref().map(str::to_owned);
+    let name = |name: &Option<Arc<str>>| name.as_deref().map(str::to_owned);
     assert_eq!(name(&of(21).roughness), id(3));
     assert_eq!(name(&of(23).metalness), id(9));
     assert_eq!(name(&of(24).glow), id(11));

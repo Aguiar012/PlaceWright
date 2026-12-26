@@ -1,7 +1,7 @@
 //! Reads what draws a part as a custom mesh: a `MeshPart`, or a `SpecialMesh` that
 //! names a file, with the images over it and the bones that bend it.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::{made, union, DataModel, InstanceId, Reader};
 use placewright_mesh::FACE_CONTROLS;
@@ -9,6 +9,7 @@ use placewright_render::{
     AlphaMode, Color, Fidelity, Fit, Lay, Maps, Model, Shade, Skin, Transform,
 };
 
+use crate::names::{shared, Named};
 use crate::parts::look;
 use crate::{color, placed, transform};
 
@@ -16,7 +17,7 @@ use crate::{color, placed, transform};
 /// part says what is over it, else the part's own image does. With `Bone`s in the part,
 /// the mesh is bent to where they are.
 pub(crate) fn of_mesh_part(model: &DataModel, id: InstanceId) -> Option<Box<Model>> {
-    let mesh = file(&model.read(id).content("MeshContent")?);
+    let mesh = file(&model.read(id).asset("MeshContent")?);
     let mut pose = Vec::new();
     bones(model, id, &Transform::IDENTITY, &mut pose, 0);
     let appearance = model
@@ -32,13 +33,14 @@ pub(crate) fn of_mesh_part(model: &DataModel, id: InstanceId) -> Option<Box<Mode
         Some(appearance) => Some(surface_appearance(model, appearance)),
         None => model
             .read(id)
-            .content("TextureContent")
+            .asset("TextureContent")
             .map(|image| painted(image, Color::WHITE)),
     };
     Some(Box::new(Model {
         mesh,
         fit: Fit::Fill,
         pose,
+        limbs: Vec::new(),
         face: face(model, id),
         double_sided: model.read(id).flag("DoubleSided", false),
         skin,
@@ -62,12 +64,12 @@ fn face(model: &DataModel, head: InstanceId) -> Vec<(u8, f32)> {
 
 /// The file a part's mesh is. Where in the part it lies is for the block to say. One
 /// that a script edits is shown as it is now.
-pub(crate) fn file(mesh: &Rc<str>) -> Rc<str> {
+pub(crate) fn file(mesh: &Arc<str>) -> Arc<str> {
     if let Some(edited) = made::edited(mesh) {
         return edited.live.into();
     }
     match made::split(mesh).0 {
-        whole if whole.len() == mesh.len() => Rc::clone(mesh),
+        whole if whole.len() == mesh.len() => Arc::clone(mesh),
         file => file.into(),
     }
 }
@@ -76,12 +78,13 @@ pub(crate) fn file(mesh: &Rc<str>) -> Rc<str> {
 /// shows its own `Color` and not those of the parts it is made of.
 pub(crate) fn of_union(model: &DataModel, id: InstanceId) -> Option<(Box<Model>, bool)> {
     let of = model.read(id);
-    let mesh = of.content(union::MESH)?;
+    let mesh = of.asset(union::MESH)?;
     let one_color = of.flag("UsePartColor", false);
     let custom = Model {
         mesh: smoothed(&file(&mesh), of.number("SmoothingAngle", 0.0)),
         fit: Fit::Fill,
         pose: Vec::new(),
+        limbs: Vec::new(),
         face: Vec::new(),
         double_sided: false,
         shade: if one_color { Shade::None } else { Shade::Paint },
@@ -105,7 +108,7 @@ const SMOOTH: &str = "#smooth=";
 
 /// The name of a mesh with its faces smoothed where they meet within an angle: a
 /// picture names it, and the [feed](crate::images::ImageFeed) makes it of the mesh.
-fn smoothed(mesh: &Rc<str>, degrees: f32) -> Rc<str> {
+fn smoothed(mesh: &Arc<str>, degrees: f32) -> Arc<str> {
     let degrees = degrees.clamp(0.0, 180.0).round() as u8;
     if degrees == 0 {
         return mesh.clone();
@@ -130,22 +133,23 @@ pub(crate) fn of_file_mesh(model: &DataModel, mesh: InstanceId) -> Option<Box<Mo
     let [r, g, b] = model.read(mesh).vector("VertexColor").unwrap_or([1.0; 3]);
     let tint = Color::new(r, g, b);
     Some(Box::new(Model {
-        mesh: model.read(mesh).content("MeshContent")?,
+        mesh: model.read(mesh).asset("MeshContent")?,
         fit: Fit::Times,
         pose: Vec::new(),
+        limbs: Vec::new(),
         face: Vec::new(),
         double_sided: false,
         shade: Shade::default(),
         fidelity: Fidelity::default(),
         skin: model
             .read(mesh)
-            .content("TextureContent")
+            .asset("TextureContent")
             .map(|image| painted(image, tint)),
     }))
 }
 
 /// One image over the part's own colour, on a face that shines as its material does.
-pub(crate) fn painted(image: Rc<str>, tint: Color) -> Skin {
+pub(crate) fn painted(image: Arc<str>, tint: Color) -> Skin {
     Skin {
         color: Some(image),
         maps: Maps::default(),
@@ -158,11 +162,12 @@ pub(crate) fn painted(image: Rc<str>, tint: Color) -> Skin {
 }
 
 /// A mesh [made here](crate::parts::made), as large as its part.
-pub(crate) fn of_made(mesh: Rc<str>) -> Box<Model> {
+pub(crate) fn of_made(mesh: Arc<str>) -> Box<Model> {
     Box::new(Model {
         mesh,
         fit: Fit::Fill,
         pose: Vec::new(),
+        limbs: Vec::new(),
         face: Vec::new(),
         double_sided: false,
         shade: Shade::default(),
@@ -173,7 +178,7 @@ pub(crate) fn of_made(mesh: Rc<str>) -> Box<Model> {
 
 fn surface_appearance(model: &DataModel, id: InstanceId) -> Skin {
     Skin {
-        color: model.read(id).content("ColorMapContent"),
+        color: model.read(id).asset("ColorMapContent"),
         maps: look::maps(model.read(id)),
         alpha: match model.read(id).item_name("AlphaMode").as_deref() {
             Some("Transparency") => AlphaMode::Transparency,
@@ -197,7 +202,7 @@ pub(crate) fn bones(
     model: &DataModel,
     parent: InstanceId,
     at: &Transform,
-    out: &mut Vec<(Rc<str>, Transform)>,
+    out: &mut Vec<(Arc<str>, Transform)>,
     deep: usize,
 ) {
     if deep >= DEEPEST {
@@ -215,7 +220,7 @@ pub(crate) fn bones(
             here = within(&here, &placed(moved));
         }
         if let Ok(name) = model.name(child) {
-            out.push((name, here));
+            out.push((shared(name), here));
         }
         bones(model, child, &here, out, deep + 1);
     }

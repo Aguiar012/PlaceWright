@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use placewright_core::material::{find_variant, override_of};
 use placewright_core::value::vector::cross;
@@ -14,10 +14,11 @@ use placewright_render::{
 };
 
 use super::worn::Worn;
+use crate::names::{shared, Named};
 use crate::{color, transform, transparency};
 
 /// The look of each variant, by its base material and its name.
-type Found = HashMap<(u32, Rc<str>), Option<Skin>>;
+type Found = HashMap<(u32, Arc<str>), Option<Skin>>;
 
 /// The variants of materials the parts of one picture are made of, each looked for once.
 #[derive(Default)]
@@ -33,7 +34,7 @@ impl Variants {
         let Some(Value::Enum(base)) = of.value("Material") else {
             return None;
         };
-        let named = of.text("MaterialVariant").unwrap_or_default();
+        let named = shared(of.text("MaterialVariant").unwrap_or_default());
         let mut found = self.found.borrow_mut();
         let skin = found.entry((base.value, named.clone())).or_insert_with(|| {
             // One that names a variant there is none of is as one that names none.
@@ -55,7 +56,7 @@ impl Variants {
 fn variant(model: &DataModel, id: InstanceId) -> Skin {
     let of = model.read(id);
     Skin {
-        color: of.content("ColorMapContent"),
+        color: of.asset("ColorMapContent"),
         maps: maps(of),
         // Its alpha says nothing unless it is asked to cut.
         alpha: match of.item_name("AlphaMode").as_deref() {
@@ -79,10 +80,10 @@ pub(crate) fn maps(of: Reader<'_>) -> Maps {
     let strength = of.number("EmissiveStrength", 1.0).max(0.0);
     let tint = of.color("EmissiveTint", [1.0; 3]);
     Maps {
-        normal: of.content("NormalMapContent"),
-        roughness: of.content("RoughnessMapContent"),
-        metalness: of.content("MetalnessMapContent"),
-        glow: of.content("EmissiveMaskContent"),
+        normal: of.asset("NormalMapContent"),
+        roughness: of.asset("RoughnessMapContent"),
+        metalness: of.asset("MetalnessMapContent"),
+        glow: of.asset("EmissiveMaskContent"),
         light: tint.map(|n| n * strength),
     }
 }
@@ -102,8 +103,8 @@ pub(crate) fn surface(model: &DataModel, id: InstanceId) -> Option<Surface> {
     let plain = [&maps.normal, &maps.roughness, &maps.metalness, &maps.glow];
     let plain = plain.into_iter().all(Option::is_none);
     let image = of
-        .content("TextureContent")
-        .or_else(|| of.content("ColorMapContent"))?;
+        .asset("TextureContent")
+        .or_else(|| of.asset("ColorMapContent"))?;
     let Some(Value::Enum(face)) = of.value("Face") else {
         return None;
     };

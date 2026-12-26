@@ -1,9 +1,10 @@
 //! Reads the `Highlight`s of the tree, and which parts each one marks.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 use placewright_core::{DataModel, InstanceId};
 use placewright_render::{Color, Highlight, MOST_HIGHLIGHTS};
+use rustc_hash::FxHashMap;
 
 use crate::color;
 
@@ -76,7 +77,7 @@ impl Highlights {
     pub fn marking(
         mut self,
         model: &DataModel,
-        at: &BTreeMap<InstanceId, usize>,
+        at: &FxHashMap<InstanceId, usize>,
     ) -> Vec<Highlight> {
         let mut parts = BTreeSet::new();
         for adornee in self.by_adornee.keys() {
