@@ -191,22 +191,28 @@
   "seconds": 1.0,
   "want": 0.25,
   "seeds": [
-   1,
-   2,
-   3
+   11,
+   12,
+   13,
+   14,
+   15,
+   16
   ],
-  "prompt": "One solid punch or blunt hit, short and dull. Close and dry, no echo, no voices, no music, no background noise."
+  "prompt": "A hard punch landing, a loud sharp smack of a fist on a leather punching bag, bright and crisp, close and dry, no voices."
  },
  {
   "name": "splat",
   "seconds": 1.0,
   "want": 0.45,
   "seeds": [
-   1,
-   2,
-   3
+   11,
+   12,
+   13,
+   14,
+   15,
+   16
   ],
-  "prompt": "Something wet and soft splatting against a wall. Close and dry, no echo, no voices, no music, no background noise."
+  "prompt": "A wet tomato thrown hard against a wall, a bright squelching splat, close and dry, no voices."
  },
  {
   "name": "kerplunk",
