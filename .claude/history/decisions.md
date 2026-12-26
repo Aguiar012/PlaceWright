@@ -540,3 +540,4 @@ A record of when things were decided. This is not guidance: the docs in `.claude
 - 2026-12-26: Proposed: what the top bar leaves a game begins after the player list's button too, at 164 pixels with all three buttons, as Studio gives.
 - 2026-12-26: Proposed: badges, policy, user names and analytics are answered by the same rule: no badges and none awarded, a policy that holds nobody back but offers nothing of the platform's, names of those in the server, and events taken and dropped.
 - 2026-12-26: What is in `CoreGui` is drawn over every `ScreenGui` of `PlayerGui`, as on Roblox, and the default scripts show theirs there.
+- 2026-12-26: A place that names no `ChatVersion` has the older chat, as Studio gives it. A place that has the older chat gets our chat closed at first, with the older one's place, size, look and fades, as measured in a Studio playtest. Proposed: the newer chat's window fades by the same times, its bar included.

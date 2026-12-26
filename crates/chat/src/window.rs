@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use placewright_core::players::{self, local_player};
+use placewright_core::value::{Font, FontStyle};
 use placewright_core::{DataModel, InstanceId, Signal, Value};
 use placewright_gui::bar as topbar;
 use placewright_gui::build::{colour, dress, face, palette, pixels, place, put, round};
@@ -23,15 +24,27 @@ use crate::tree::{
 };
 use crate::{Event, Model, Room, Switches, LONGEST};
 
-/// Seconds without a new message or the player's attention until the ground of the
-/// window goes, and until its words do, and how long either takes.
+/// Seconds without the player's attention until the ground of the window goes, and the bar
+/// with it.
 const GROUND_STAYS: f32 = 3.5;
+/// Seconds without that or a new message until its words go.
 const WORDS_STAY: f32 = 30.0;
-const FADES: f32 = 0.3;
+/// Either goes and comes by the same share of what is left each second: this many seconds
+/// leave about a third.
+const FADES: f32 = 0.15;
+
+/// The older chat's window: how much of the screen under the top bar it takes with its
+/// bar, how tall the bar is, and the space over the messages and under them.
+const OLDER_SHARE: [f32; 2] = [0.4, 0.34];
+const OLDER_BAR: f32 = 42.0;
+const OLDER_GAP: f32 = 2.0;
+/// How clear its grounds are.
+const OLDER_CLEAR: f64 = 0.6;
 
 /// The space between the window and the edges of the screen, in pixels.
 const APART: f32 = 8.0;
 const TABS: f32 = 36.0;
+const ROUND: f32 = 8.0;
 /// The most suggestions shown.
 const MOST_SUGGESTED: usize = 6;
 /// A touch screen no larger than this across its short side begins with the chat closed.
@@ -111,10 +124,20 @@ pub struct Chat {
     window: Option<Window>,
     own: Vec<Own>,
     bubbles: Bubbles,
-    mouse: [f32; 2],
-    /// Seconds since something was new or minded.
+    /// Where the mouse is, once it was heard of.
+    mouse: Option<[f32; 2]>,
+    /// Seconds since the player minded the window.
+    idle: f32,
+    /// Seconds since that or a new message.
     quiet: f32,
+    /// How much of the ground and of the words is seen.
+    ground: f32,
+    words: f32,
+    /// Whether it was open in the last frame.
+    was_open: bool,
     unread: bool,
+    /// Whether the player is being greeted this frame, which is nothing to be read.
+    greets: bool,
     /// The channel the player chose to speak in, if not the usual one.
     target: Option<InstanceId>,
     /// The player who is to be whispered to, once the server made the channel.
@@ -231,7 +254,7 @@ impl Window {
         let active = ("Active", Value::Bool(true));
         let ground = [line.clone(), active.clone()];
         let ground = put(model, Some(top), "Frame", "Window", &ground)?;
-        round(model, ground, 8.0);
+        round(model, ground, ROUND);
         let pane = Pane::make(model, ground)?;
         let strip = [
             line.clone(),
@@ -247,7 +270,7 @@ impl Window {
         ];
         put(model, Some(strip), "UIListLayout", "Row", &row)?;
         let bar = Bar::make(model, top, doings)?;
-        round(model, bar.frame, 8.0);
+        round(model, bar.frame, ROUND);
         let suggests = [
             line.clone(),
             hidden.clone(),
@@ -365,15 +388,42 @@ fn suggestions(model: &DataModel, typed: &str, target: Option<InstanceId>) -> Ve
     found
 }
 
-/// How much of something is left so long after the last sign of life.
-fn left(quiet: f32, stays: f32) -> f32 {
-    1.0 - ((quiet - stays) / FADES).clamp(0.0, 1.0)
+/// Brings how much is seen of something nearer to all of it or to none.
+fn fade(seen: &mut f32, stays: bool, passed: f32) {
+    let to = if stays { 1.0 } else { 0.0 };
+    *seen = to + (*seen - to) * (-passed / FADES).exp();
+    if (*seen - to).abs() < 0.01 {
+        *seen = to;
+    }
 }
 
 /// Whether the window is open before a script or the player says: it is, but for on a small
-/// touch screen.
-pub fn starts_open(touch: bool, size: [f32; 2]) -> bool {
-    !touch || size[0].min(size[1]) > SMALL
+/// touch screen, and in a place that asks for the older chat.
+pub fn starts_open(model: &DataModel, touch: bool, size: [f32; 2]) -> bool {
+    !tree::is_older(model) && (!touch || size[0].min(size[1]) > SMALL)
+}
+
+/// How the words of the older chat look.
+fn older_look(color: [u8; 3], stroke_transparency: f64) -> Look {
+    Look {
+        font: Value::Font(Font {
+            family: "rbxasset://fonts/families/SourceSansPro.json".into(),
+            weight: 700,
+            style: FontStyle::Normal,
+        }),
+        size: 18,
+        color: colour(color),
+        stroke: colour([0; 3]),
+        stroke_transparency,
+    }
+}
+
+/// How what the window says looks.
+fn window_look(model: &DataModel) -> Look {
+    if tree::is_older(model) {
+        return older_look([255; 3], 0.75);
+    }
+    Look::of(model, config(model, "ChatWindowConfiguration"))
 }
 
 impl Chat {
@@ -406,10 +456,11 @@ impl Chat {
         }
         hear(model);
         self.greet(model);
+        self.idle += passed as f32;
         self.quiet += passed as f32;
         let heard = self.heard.take();
         if let Some(at) = heard.mouse {
-            self.mouse = at;
+            self.mouse = Some(at);
         }
         if self.window.is_none() {
             self.window = Window::make(&mut model.borrow_mut(), &self.doings);
@@ -421,7 +472,8 @@ impl Chat {
         self.own_windows(&mut model.borrow_mut());
         self.bubbles
             .frame(&mut model.borrow_mut(), seen.camera, passed as f32);
-        self.show(&mut model.borrow_mut(), seen, &mut asks);
+        self.greets = false;
+        self.show(&mut model.borrow_mut(), seen, passed as f32, &mut asks);
         asks
     }
 
@@ -445,6 +497,7 @@ impl Chat {
         };
         if !self.welcomed {
             self.welcomed = true;
+            self.greets = true;
             let has = {
                 let model = model.borrow();
                 let mut all = commands(&model).into_iter();
@@ -472,7 +525,7 @@ impl Chat {
 
     fn is_open(&self, model: &DataModel, seen: &Seen) -> bool {
         let set = Switches::of(model).active.get();
-        set.unwrap_or_else(|| starts_open(seen.touch, seen.size))
+        set.unwrap_or_else(|| starts_open(model, seen.touch, seen.size))
     }
 
     /// Does what the player's keys and presses are for.
@@ -496,10 +549,10 @@ impl Chat {
         if chat_on && seen.focused.is_none() && keys.iter().any(opens) {
             Switches::of(&model.borrow()).active.set(Some(true));
             asks.focus = Some(entry);
-            self.quiet = 0.0;
+            self.idle = 0.0;
         }
         if seen.focused == Some(entry) {
-            self.quiet = 0.0;
+            self.idle = 0.0;
             let back = keys.iter().any(|(key, _)| *key == BACKSPACE);
             if back && self.typed.is_empty() {
                 self.target = None;
@@ -518,7 +571,6 @@ impl Chat {
                 says.push((entry, target));
             } else if id == window.button && did == Did::Pressed {
                 Switches::of(&model.borrow()).active.set(Some(!open));
-                self.quiet = 0.0;
                 self.unread = false;
             } else if id == window.bar.whom && did == Did::Pressed {
                 self.target = None;
@@ -549,12 +601,12 @@ impl Chat {
     /// Shows what came in.
     fn take(&mut self, model: &Model, events: Vec<Event>, seen: &Seen) {
         let mut model = model.borrow_mut();
-        let look = Look::of(&model, config(&model, "ChatWindowConfiguration"));
+        let look = window_look(&model);
         for event in events {
             match event {
                 Event::Line(message) => {
                     self.quiet = 0.0;
-                    self.unread |= !self.is_open(&model, seen);
+                    self.unread |= !self.greets && !self.is_open(&model, seen);
                     let seen = 1.0;
                     if let Some(window) = &mut self.window {
                         window.pane.write(&mut model, message, &look, seen);
@@ -641,6 +693,7 @@ impl Chat {
             own.pane.dress(model, &look, 1.0);
             let how = BarLook {
                 look,
+                boxed: false,
                 placeholder: colour(palette::FAINT),
                 hint: Value::string("Type a message"),
             };
@@ -661,17 +714,18 @@ impl Chat {
     }
 
     /// Lays the window out as the configurations say.
-    fn show(&mut self, model: &mut DataModel, seen: &Seen, asks: &mut Asks) {
+    fn show(&mut self, model: &mut DataModel, seen: &Seen, passed: f32, asks: &mut Asks) {
         let speaks = self.speaks_in(model);
         let open = self.is_open(model, seen);
         let Some(window) = &mut self.window else {
             return;
         };
-        let older = tree::is_older(model) && {
+        let older = tree::is_older(model);
+        let has_none = older && {
             let chat = model.service("Chat");
             chat.is_some_and(|chat| !model.read(chat).flag("LoadDefaultChat", true))
         };
-        let allowed = !older && !Switches::of(model).off.get();
+        let allowed = !has_none && !Switches::of(model).off.get();
         let [list, bar, tabs] = [
             "ChatWindowConfiguration",
             "ChatInputBarConfiguration",
@@ -712,12 +766,19 @@ impl Chat {
         dress(model, window.top, &[("Enabled", Value::Bool(open))]);
 
         let writing = seen.focused == Some(window.bar.entry);
-        let over = |id| inside(model, id, self.mouse);
+        let over = |id| self.mouse.is_some_and(|at| inside(model, id, at));
         if open && (writing || over(window.ground) || over(window.bar.frame)) && !seen.touch {
-            self.quiet = 0.0;
+            self.idle = 0.0;
         }
-        let ground = left(self.quiet, GROUND_STAYS);
-        let words = left(self.quiet, WORDS_STAY);
+        if open && !self.was_open {
+            // All of it is there at once.
+            (self.idle, self.ground, self.words) = (0.0, 1.0, 1.0);
+        }
+        self.was_open = open;
+        self.quiet = self.quiet.min(self.idle);
+        fade(&mut self.ground, self.idle < GROUND_STAYS, passed);
+        fade(&mut self.words, self.quiet < WORDS_STAY, passed);
+        let (ground, words) = (self.ground, self.words);
 
         // Where it is.
         let read = |name: &str, otherwise: f32| {
@@ -727,12 +788,22 @@ impl Chat {
         let align = |name: &str| list.map_or(1, |list| model.read(list).item(name, 1));
         let [across, down] = [align("HorizontalAlignment"), align("VerticalAlignment")];
         let room = [seen.size[0], (seen.size[1] - topbar::HEIGHT).max(0.0)];
-        let wide = ((room[0] * 0.4).clamp(280.0, 475.0) * scale[0]).min(room[0] - APART * 2.0);
+        let wide = if older {
+            (room[0] * OLDER_SHARE[0]).round()
+        } else {
+            ((room[0] * 0.4).clamp(280.0, 475.0) * scale[0]).min(room[0] - APART * 2.0)
+        };
         let how = BarLook {
-            look: Look::of(model, bar),
+            look: if older {
+                older_look([0; 3], 1.0)
+            } else {
+                Look::of(model, bar)
+            },
+            boxed: older,
             placeholder: bar
+                .filter(|_| !older)
                 .and_then(|bar| model.get(bar, "PlaceholderColor3").ok())
-                .unwrap_or_else(|| colour(palette::FAINT)),
+                .unwrap_or_else(|| colour(if older { [0; 3] } else { palette::FAINT })),
             hint: Value::string(if seen.touch {
                 "Tap here to chat"
             } else {
@@ -751,26 +822,34 @@ impl Chat {
             }
         });
         let whom = whom.unwrap_or_default();
-        let bar_tall = window.bar.dress(model, &how, &whom, writing, words);
-        let bar_room = if has_bar { bar_tall + 4.0 } else { 0.0 };
-        let tall = ((room[1] * 0.3).clamp(130.0, 275.0) * scale[1])
-            .min(room[1] - APART * 2.0 - bar_room)
-            .max(0.0);
+        let bar_tall = window.bar.dress(model, &how, &whom, writing, ground);
+        let gap = if older { OLDER_GAP } else { 4.0 };
+        let bar_room = if has_bar { bar_tall + gap } else { 0.0 };
+        let tall = if older {
+            // A bar of more than a line grows down.
+            ((room[1] * OLDER_SHARE[1]).round() - OLDER_BAR - OLDER_GAP * 2.0).max(0.0)
+        } else {
+            ((room[1] * 0.3).clamp(130.0, 275.0) * scale[1])
+                .min(room[1] - APART * 2.0 - bar_room)
+                .max(0.0)
+        };
         let list_room = if has_list { tall } else { 0.0 };
-        let gap = if has_list { 4.0 } else { 0.0 };
+        let gap = if has_list { gap } else { 0.0 };
         let both = list_room + bar_room;
         let left_edge = match across {
+            _ if older => 0.0,
             0 => (room[0] - wide) / 2.0,
             2 => room[0] - wide - APART,
             _ => APART,
         };
         let top_edge = match down {
+            _ if older => OLDER_GAP,
             0 => (room[1] - both) / 2.0,
             2 => room[1] - both - APART,
             _ => 4.0,
         };
         let cover = |config: Option<InstanceId>, otherwise: f64, seen: f32| {
-            let own = config.map_or(otherwise, |config| {
+            let own = config.filter(|_| !older).map_or(otherwise, |config| {
                 model
                     .read(config)
                     .wide_number("BackgroundTransparency", otherwise)
@@ -778,6 +857,9 @@ impl Chat {
             Value::Number(1.0 - (1.0 - own) * f64::from(seen))
         };
         let fill = |config: Option<InstanceId>| {
+            if older {
+                return colour([0; 3]);
+            }
             let own = config.and_then(|config| model.get(config, "BackgroundColor3").ok());
             own.unwrap_or_else(|| colour(palette::GROUND))
         };
@@ -786,7 +868,10 @@ impl Chat {
             ("Position", place([0.0; 2], [left_edge, top_edge])),
             ("Size", place([0.0; 2], [wide, tall])),
             ("BackgroundColor3", fill(list)),
-            ("BackgroundTransparency", cover(list, 0.3, ground)),
+            (
+                "BackgroundTransparency",
+                cover(list, if older { OLDER_CLEAR } else { 0.3 }, ground),
+            ),
         ];
         let line = [
             ("Visible", Value::Bool(has_bar)),
@@ -796,7 +881,10 @@ impl Chat {
             ),
             ("Size", place([0.0; 2], [wide, bar_tall])),
             ("BackgroundColor3", fill(bar)),
-            ("BackgroundTransparency", cover(bar, 0.2, ground.max(0.4))),
+            (
+                "BackgroundTransparency",
+                cover(bar, if older { OLDER_CLEAR } else { 0.2 }, ground),
+            ),
         ];
         let strip = [
             ("Visible", Value::Bool(has_tabs)),
@@ -806,6 +894,12 @@ impl Chat {
         dress(model, window.ground, &frame);
         dress(model, window.bar.frame, &line);
         dress(model, window.strip, &strip);
+        let corner = [("CornerRadius", pixels(if older { 0.0 } else { ROUND }))];
+        for of in [window.ground, window.bar.frame] {
+            if let Ok(Some(round)) = model.find_first_child_of_class(of, "UICorner") {
+                dress(model, round, &corner);
+            }
+        }
         let above = if has_tabs { TABS } else { 0.0 };
         let messages = [
             ("Position", place([0.0; 2], [0.0, above])),
@@ -814,7 +908,8 @@ impl Chat {
         dress(model, window.pane.list, &messages);
 
         // What it says.
-        let look = Look::of(model, list);
+        let look = window_look(model);
+        window.pane.begin_at_top(model, older);
         window.pane.dress(model, &look, words);
         let chosen = self
             .tab
@@ -840,7 +935,7 @@ impl Chat {
                     .tabs
                     .iter()
                     .map(|(_, button)| *button)
-                    .find(|button| inside(model, *button, self.mouse)),
+                    .find(|button| self.mouse.is_some_and(|at| inside(model, *button, at))),
             };
             strip.show(model, window, &self.doings);
         }

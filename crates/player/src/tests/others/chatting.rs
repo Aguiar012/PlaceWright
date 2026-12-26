@@ -573,21 +573,83 @@ fn a_window_nobody_minds_fades_and_comes_back() {
         [
             talk.read(1, "Chat.Window", clear("BackgroundTransparency")),
             talk.read(1, "Chat.Window.Messages.Message", clear("TextTransparency")),
+            talk.read(1, "Chat.Bar", clear("BackgroundTransparency")),
+            talk.read(1, "Chat.Bar.Entry", clear("TextTransparency")),
         ]
     };
-    assert_eq!(look(&talk), [30.0, 0.0]);
+    assert_eq!(look(&talk), [30.0, 0.0, 20.0, 0.0]);
     talk.frames_of(50, 0.1);
-    assert_eq!(look(&talk), [100.0, 0.0]);
+    assert_eq!(look(&talk), [100.0, 0.0, 100.0, 100.0]);
     talk.frames_of(300, 0.1);
-    assert_eq!(look(&talk), [100.0, 100.0]);
+    assert_eq!(look(&talk), [100.0; 4]);
+    // A new message brings back the words and nothing else.
+    talk.says(0, "RBXGeneral", "again");
+    talk.frames(60);
+    assert_eq!(look(&talk), [100.0, 0.0, 100.0, 100.0]);
     // The mouse over it brings it back.
     let over = InputEvent::MouseMove {
         position: [60.0, 120.0],
         delta: [0.0; 2],
     };
     talk.0.push_input(1, over);
+    talk.frames(60);
+    assert_eq!(look(&talk), [30.0, 0.0, 20.0, 0.0]);
+}
+
+#[test]
+fn the_older_chat_starts_closed_and_opens_at_the_top_left() {
+    let mut place = place();
+    let service = place.create_service("TextChatService").unwrap();
+    let older = Value::enum_item("ChatVersion", 0);
+    place.set_unchecked(service, "ChatVersion", older).unwrap();
+    let mut talk = Talk::over(place, &["Ada"]);
+    let flag = |talk: &Talk, path: &str, name: &'static str| {
+        talk.read(0, path, |model, id| model.read(id).flag(name, true))
+    };
+    assert!(!flag(&talk, "Chat", "Enabled"));
+    // What greets the player is nothing to be read, and what comes later is.
+    assert!(!flag(&talk, "ChatButton.Button.Unread", "Visible"));
+    talk.says(0, "RBXGeneral", "hi");
+    assert!(flag(&talk, "ChatButton.Button.Unread", "Visible"));
+    talk.frames_of(50, 0.1);
+
+    let gui = "local gui = game:GetService('StarterGui')";
+    talk.run(
+        Some(0),
+        &format!("{gui} print('>', gui:GetCore('ChatActive')) gui:SetCore('ChatActive', true)"),
+    );
+    assert_eq!(talk.heard(Some(0)), ["> false"]);
+    assert!(flag(&talk, "Chat", "Enabled"));
+    let look = |talk: &Talk, path: &str| {
+        talk.read(0, path, |model, id| {
+            let read = model.read(id);
+            let pair = |name| read.pair(name).unwrap().map(f32::round);
+            let clear = (read.number("BackgroundTransparency", 0.0) * 10.0).round();
+            (pair("AbsolutePosition"), pair("AbsoluteSize"), clear)
+        })
+    };
+    // It takes 0.4 by 0.34 of the 1280 by 662 under the top bar, with its bar at the foot.
+    assert_eq!(
+        look(&talk, "Chat.Window"),
+        ([0.0, 2.0], [512.0, 179.0], 6.0)
+    );
+    assert_eq!(look(&talk, "Chat.Bar"), ([0.0, 183.0], [512.0, 42.0], 6.0));
+    // It goes with nobody having touched the mouse.
+    talk.frames_of(50, 0.1);
+    for path in ["Chat.Window", "Chat.Bar", "Chat.Bar.Field"] {
+        assert_eq!(look(&talk, path).2, 10.0, "{path}");
+    }
+}
+
+#[test]
+fn a_place_that_names_no_chat_has_the_older_one() {
+    let place = placewright_testkit::tree::model();
+    let mut talk = Talk::over(place, &["Ada"]);
+    let open = |talk: &Talk| talk.read(0, "Chat", |model, id| model.read(id).flag("Enabled", true));
+    assert!(!open(&talk));
+    talk.press(0, Key::Slash);
     talk.frames(2);
-    assert_eq!(look(&talk), [30.0, 0.0]);
+    assert!(open(&talk));
 }
 
 #[test]
