@@ -1,10 +1,10 @@
 //! Which parts are welded into one body, and where each is in it.
+//! The welds are read in [`welds`](crate::welds).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use placewright_core::constraint;
 use placewright_core::value::CFrame;
-use placewright_core::{DataModel, InstanceId};
+use placewright_core::InstanceId;
 
 use crate::world::{BoxDesc, Motion};
 
@@ -30,8 +30,22 @@ pub(crate) struct Part {
     pub(crate) belt: [[f32; 3]; 2],
 }
 
+impl Part {
+    /// What it goes by which part stands for an assembly, the least first.
+    pub(crate) fn rank(&self) -> impl Ord {
+        let size = self.desc.size;
+        (
+            self.desc.motion != Motion::Fixed,
+            self.massless,
+            std::cmp::Reverse(self.priority),
+            !self.seat,
+            std::cmp::Reverse((size[0] * size[1] * size[2] * 1000.0) as i64),
+        )
+    }
+}
+
 /// One weld: the second part is where the first's frame times `offset` says.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Weld {
     pub(crate) parts: [InstanceId; 2],
     pub(crate) offset: CFrame,
@@ -43,157 +57,6 @@ pub(crate) struct Weld {
 #[derive(Clone, Debug)]
 pub(crate) struct Assembly {
     pub(crate) members: Vec<(InstanceId, CFrame)>,
-}
-
-/// Reads the welds of a tree. A `WeldConstraint` holds its parts as they were when it
-/// took hold, which is kept here for as long as it holds.
-#[derive(Debug, Default)]
-pub(crate) struct Welds {
-    held: BTreeMap<InstanceId, Weld>,
-    /// Each `WeldConstraint` that took hold since this was last emptied, with the
-    /// offset it holds.
-    pub(crate) took: Vec<(InstanceId, CFrame)>,
-}
-
-/// The property of a `WeldConstraint`, of no concern to scripts, that says where it
-/// holds its second part from its first. The side that simulates writes it, for one
-/// that follows: there the parts of a character are not where they were when it took
-/// hold.
-pub(crate) const HELD_AT: &str = "CFrame0";
-
-fn two_parts(model: &DataModel, id: InstanceId) -> Option<[InstanceId; 2]> {
-    let part = |name: &str| model.read(id).instance_of(name, "BasePart");
-    let parts = [part("Part0")?, part("Part1")?];
-    (parts[0] != parts[1]).then_some(parts)
-}
-
-fn cframe(model: &DataModel, id: InstanceId, name: &str) -> CFrame {
-    model.read(id).cframe(name).unwrap_or(CFrame::IDENTITY)
-}
-
-impl Welds {
-    /// Whether where the weld took hold has been written to the tree.
-    fn told(&self, id: InstanceId) -> bool {
-        self.took.iter().all(|(weld, _)| *weld != id)
-    }
-
-    /// The enabled welds among those instances, in their order. One that `follows`
-    /// another side's simulation holds a `WeldConstraint`'s parts where that side said.
-    /// One that holds a part of `reseated`, which was moved in its body, takes hold anew.
-    pub(crate) fn read(
-        &mut self,
-        model: &DataModel,
-        all: &[InstanceId],
-        follows: bool,
-        reseated: &BTreeSet<InstanceId>,
-    ) -> Vec<Weld> {
-        let mut welds = Vec::new();
-        let mut held = BTreeMap::new();
-        for id in all {
-            let Ok(class) = model.class_name(*id) else {
-                continue;
-            };
-            let kind = match &*class {
-                "WeldConstraint"
-                | "Weld"
-                | "Snap"
-                | "ManualWeld"
-                | "Glue"
-                | "ManualGlue"
-                | "Motor"
-                | "Motor6D"
-                | "RigidConstraint"
-                | "AnimationConstraint" => &*class,
-                _ => continue,
-            };
-            if !model.read(*id).flag("Enabled", true) {
-                continue;
-            }
-            // What holds a character in a seat holds the character, not the seat.
-            let named = |name: &str| model.name(*id).is_ok_and(|own| *own == *name);
-            if kind == "Weld" && named(placewright_core::humanoid::SEAT_WELD) {
-                continue;
-            }
-            let weld = match kind {
-                "WeldConstraint" => {
-                    let Some(parts) = two_parts(model, *id) else {
-                        continue;
-                    };
-                    // What the tree says is followed on the simulating side too once it
-                    // holds the weld: scaling a model scales where its welds hold.
-                    let last = self.held.get(id).filter(|weld| {
-                        weld.parts == parts && !parts.iter().any(|part| reseated.contains(part))
-                    });
-                    let told = (follows || last.is_some() && self.told(*id))
-                        .then(|| model.read(*id).cframe(HELD_AT))
-                        .flatten();
-                    let told = told.map(|offset| Weld {
-                        parts,
-                        offset,
-                        motor: false,
-                    });
-                    let weld = told.or(last.copied()).unwrap_or_else(|| {
-                        let offset = cframe(model, parts[0], "CFrame")
-                            .inverse()
-                            .times(&cframe(model, parts[1], "CFrame"));
-                        if !follows {
-                            self.took.push((*id, offset));
-                        }
-                        Weld {
-                            parts,
-                            offset,
-                            motor: false,
-                        }
-                    });
-                    held.insert(*id, weld);
-                    weld
-                }
-                "RigidConstraint" | "AnimationConstraint" => {
-                    let animated = kind == "AnimationConstraint";
-                    if animated && !model.read(*id).flag("IsKinematic", false) {
-                        continue;
-                    }
-                    let seats = constraint::attachments(model, *id)
-                        .map(|both| both.map(|one| constraint::seat(model, one)));
-                    let Some([Some((Some(one), first)), Some((Some(two), second))]) = seats else {
-                        continue;
-                    };
-                    if one == two {
-                        continue;
-                    }
-                    let first = if animated {
-                        first.times(&cframe(model, *id, "Transform"))
-                    } else {
-                        first
-                    };
-                    Weld {
-                        parts: [one, two],
-                        offset: first.times(&second.inverse()),
-                        motor: false,
-                    }
-                }
-                _ => {
-                    let Some(parts) = two_parts(model, *id) else {
-                        continue;
-                    };
-                    let turned = match kind {
-                        "Motor6D" => cframe(model, *id, "Transform"),
-                        "Motor" => crate::movers::turned(model, *id),
-                        _ => CFrame::IDENTITY,
-                    };
-                    let first = cframe(model, *id, "C0").times(&turned);
-                    Weld {
-                        parts,
-                        offset: first.times(&cframe(model, *id, "C1").inverse()),
-                        motor: kind == "Motor6D",
-                    }
-                }
-            };
-            welds.push(weld);
-        }
-        self.held = held;
-        welds
-    }
 }
 
 /// The parts motors hold to a character, straight or through others: whoever poses it
@@ -268,18 +131,7 @@ pub(crate) fn group(parts: &BTreeMap<InstanceId, Part>, welds: &[Weld]) -> Vec<A
     let mut touching = by_part(welds);
     touching.retain(|part, _| parts.contains_key(part));
     let mut order: Vec<InstanceId> = touching.keys().copied().collect();
-    let rank = |id: &InstanceId| {
-        let part = &parts[id];
-        let size = part.desc.size;
-        (
-            part.desc.motion != Motion::Fixed,
-            part.massless,
-            std::cmp::Reverse(part.priority),
-            !part.seat,
-            std::cmp::Reverse((size[0] * size[1] * size[2] * 1000.0) as i64),
-        )
-    };
-    order.sort_by_key(rank);
+    order.sort_by_key(|id| parts[id].rank());
     let mut reached: BTreeSet<InstanceId> = BTreeSet::new();
     let mut groups = Vec::new();
     // Every anchored part spreads at once; then each root that is left on its own.

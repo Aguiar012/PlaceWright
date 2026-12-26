@@ -33,6 +33,7 @@ mod step;
 mod sync;
 mod terrain;
 mod vehicles;
+mod welds;
 mod world;
 
 pub use answers::Answers;

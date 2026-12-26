@@ -1,11 +1,10 @@
 //! Brings one body up to date with the parts the tree says it is made of.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use placewright_core::value::CFrame;
 use placewright_core::{DataModel, InstanceId};
 
-use crate::assembly::Part;
 use crate::sync::{Physics, Tracked, ANGULAR_VELOCITY, LINEAR_VELOCITY};
 use crate::world::{BodyId, BoxDesc, MemberDesc, Motion, PhysicsWorld};
 
@@ -19,16 +18,27 @@ impl<W: PhysicsWorld> Physics<W> {
     pub(crate) fn mirror(
         &mut self,
         model: &DataModel,
-        parts: &BTreeMap<InstanceId, Part>,
         members: &[(InstanceId, CFrame)],
         turned: &BTreeSet<InstanceId>,
     ) {
         let root = members[0].0;
+        let mut parts = Vec::with_capacity(members.len());
+        for (id, _) in members {
+            let Some(mut part) = self.solids.part(*id).copied() else {
+                return;
+            };
+            // What another side simulates is one body as here, and stands where that side
+            // has it.
+            if self.follows.has(*id) {
+                part.desc.motion = Motion::Fixed;
+            }
+            parts.push(part);
+        }
         let lone = members.len() == 1;
         // A part a script moved takes the whole body along.
-        let moved = members.iter().find_map(|(id, offset)| {
+        let moved = members.iter().zip(&parts).find_map(|((id, offset), part)| {
             let last = self.tracked.get(id)?;
-            let now = parts[id].desc.cframe;
+            let now = part.desc.cframe;
             // One moved in its body was not moved with it, and where a motor's owner
             // puts a part is where it is but for the last digit.
             let same = last.placed == now
@@ -45,12 +55,11 @@ impl<W: PhysicsWorld> Physics<W> {
         let known = self.tracked.get(&root);
         let origin = moved
             .or_else(|| known.map(|root| root.desc.cframe))
-            .unwrap_or(parts[&root].desc.cframe);
+            .unwrap_or(parts[0].desc.cframe);
         let mut changed = moved.is_some() || known.is_none_or(|root| root.members != members.len());
-        let motion = parts[&root].desc.motion;
+        let motion = parts[0].desc.motion;
         let mut wanted = Vec::with_capacity(members.len());
-        for (id, offset) in members {
-            let part = &parts[id];
+        for ((id, offset), part) in members.iter().zip(&parts) {
             let last = self.tracked.get(id);
             let same_place = last.is_some_and(|last| last.root == root && last.offset == *offset);
             let cframe = match last {
@@ -75,9 +84,8 @@ impl<W: PhysicsWorld> Physics<W> {
         if changed {
             self.world.set_assembly(&wanted);
         }
-        let pass = self.pass;
-        for ((id, offset), wanted) in members.iter().zip(&wanted) {
-            let placed = parts[id].desc.cframe;
+        for (((id, offset), wanted), part) in members.iter().zip(&wanted).zip(&parts) {
+            let placed = part.desc.cframe;
             let tracked = self.tracked.entry(*id).or_insert(Tracked {
                 desc: wanted.desc,
                 massless: wanted.massless,
@@ -85,7 +93,6 @@ impl<W: PhysicsWorld> Physics<W> {
                 offset: *offset,
                 members: 0,
                 placed,
-                seen: pass,
                 linear: None,
                 angular: None,
             });
@@ -95,12 +102,19 @@ impl<W: PhysicsWorld> Physics<W> {
             tracked.offset = *offset;
             tracked.members = if *id == root { members.len() } else { 0 };
             tracked.placed = placed;
-            tracked.seen = pass;
+            if motion == Motion::Dynamic {
+                self.moving.insert(*id);
+            } else {
+                self.moving.remove(id);
+                if placed != wanted.desc.cframe {
+                    self.unsettled.insert(*id);
+                }
+            }
         }
         if motion != Motion::Dynamic {
             // The surface of an anchored part given a velocity moves; the part stays.
-            for (id, _) in members {
-                let [linear, angular] = parts[id].belt;
+            for ((id, _), part) in members.iter().zip(&parts) {
+                let [linear, angular] = part.belt;
                 self.world.set_belt((*id).into(), linear, angular);
             }
             return;

@@ -107,10 +107,7 @@ fn find(model: &DataModel) -> Vec<(InstanceId, InstanceId, InstanceId)> {
     };
     let mut found = Vec::new();
     let mut roots = BTreeSet::new();
-    for id in model.descendants(workspace).unwrap_or_default() {
-        if !model.is_a(id, CLASS).unwrap_or(false) {
-            continue;
-        }
+    for id in model.under(workspace, CLASS) {
         let Ok(Some(character)) = model.parent(id) else {
             continue;
         };

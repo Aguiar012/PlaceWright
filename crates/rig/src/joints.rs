@@ -81,12 +81,16 @@ pub fn joints_under(model: &DataModel, ancestor: InstanceId) -> Vec<Joint> {
 /// ring of joints with no root is left alone.
 pub fn assemble_under(model: &mut DataModel, ancestor: InstanceId) -> usize {
     let joints = joints_under(model, ancestor);
+    place_joined(model, &joints)
+}
+
+fn place_joined(model: &mut DataModel, joints: &[Joint]) -> usize {
     if joints.is_empty() {
         return 0;
     }
     let held: BTreeSet<InstanceId> = joints.iter().map(|joint| joint.part1).collect();
     let mut hanging: BTreeMap<InstanceId, Vec<&Joint>> = BTreeMap::new();
-    for joint in &joints {
+    for joint in joints {
         hanging.entry(joint.part0).or_default().push(joint);
     }
     let roots = hanging.keys().filter(|part| !held.contains(part));
@@ -124,7 +128,15 @@ pub fn assemble(model: &mut DataModel) -> usize {
     let worlds: Vec<InstanceId> = workspace.into_iter().chain(apart).collect();
     worlds
         .into_iter()
-        .map(|world| assemble_under(model, world))
+        .map(|world| {
+            let under = |id: &InstanceId| model.is_descendant_of(*id, world) == Ok(true);
+            let joints: Vec<Joint> = model
+                .instances_of(JOINT_CLASS)
+                .filter(under)
+                .filter_map(|id| joint(model, id))
+                .collect();
+            place_joined(model, &joints)
+        })
         .sum()
 }
 

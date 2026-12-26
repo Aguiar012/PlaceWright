@@ -136,6 +136,17 @@ pub(crate) struct Solids {
     /// The parts that moved, came or changed since this was last taken, if anyone
     /// asks.
     moved: Option<BTreeSet<InstanceId>>,
+    /// The parts of `Workspace` something was written to, or that came or went, since the
+    /// simulation last took them.
+    fresh: Fresh,
+}
+
+/// What the simulation has to look at again.
+#[derive(Debug, Default)]
+pub(crate) struct Fresh {
+    pub(crate) parts: BTreeSet<InstanceId>,
+    /// Those of them that came, went, or may now stand for another part of their assembly.
+    pub(crate) remade: BTreeSet<InstanceId>,
 }
 
 impl std::fmt::Debug for Solids {
@@ -231,6 +242,7 @@ impl Solids {
                             part.desc.motion == Motion::Dynamic && part.belt == [[0.0; 3]; 2]
                         })
                     {
+                        self.wrote(id);
                         continue;
                     }
                     if ["DesiredAngle", "MaxVelocity"].contains(&&*property) {
@@ -256,6 +268,8 @@ impl Solids {
             match what {
                 Changed::Place => {
                     if let Some(slot) = self.by_id.get(&id).copied() {
+                        // One put back where it was had been moved in between.
+                        self.wrote(id);
                         if let Some(cframe) = model.read(id).cframe("CFrame") {
                             self.place(slot, cframe);
                         }
@@ -332,10 +346,9 @@ impl Solids {
     }
 
     fn read_all(&mut self, model: &DataModel) {
-        for solid in self.slots.drain(..).flatten() {
-            if let Some(moved) = &mut self.moved {
-                moved.insert(solid.id);
-            }
+        for solid in std::mem::take(&mut self.slots).into_iter().flatten() {
+            self.note(solid.id);
+            self.fresh.remade.insert(solid.id);
         }
         self.free.clear();
         self.by_id.clear();
@@ -395,6 +408,9 @@ impl Solids {
             self.remove(id);
             return;
         };
+        if self.own.is_none() && self.part(id).is_none_or(|last| last.rank() != part.rank()) {
+            self.fresh.remade.insert(id);
+        }
         let solid = Solid::new(id, part, &self.hulls);
         let bounds = solid.bounds();
         let slot = match self.by_id.get(&id) {
@@ -434,7 +450,16 @@ impl Solids {
         }
     }
 
+    fn wrote(&mut self, id: InstanceId) {
+        if self.own.is_none() && self.by_id.contains_key(&id) {
+            self.fresh.parts.insert(id);
+        }
+    }
+
     fn note(&mut self, id: InstanceId) {
+        if self.own.is_none() {
+            self.fresh.parts.insert(id);
+        }
         if let Some(moved) = &mut self.moved {
             moved.insert(id);
         }
@@ -448,6 +473,9 @@ impl Solids {
         self.slots[slot as usize] = None;
         self.free.push(slot);
         self.note(id);
+        if self.own.is_none() {
+            self.fresh.remade.insert(id);
+        }
         true
     }
 
@@ -456,6 +484,16 @@ impl Solids {
     pub(crate) fn take_moved(&mut self) -> BTreeSet<InstanceId> {
         let all = || self.by_id.keys().copied().collect();
         self.moved.replace(BTreeSet::new()).unwrap_or_else(all)
+    }
+
+    /// What the simulation has to look at again since it last asked.
+    pub(crate) fn take_fresh(&mut self) -> Fresh {
+        std::mem::take(&mut self.fresh)
+    }
+
+    /// Every part there is.
+    pub(crate) fn ids(&self) -> impl Iterator<Item = InstanceId> + '_ {
+        self.by_id.keys().copied()
     }
 
     /// Keeps no more of what moved, until it is asked for again.

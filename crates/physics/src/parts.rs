@@ -258,11 +258,9 @@ impl<W: PhysicsWorld> Physics<W> {
 
     /// How many moving parts have not come to rest.
     pub fn awake(&self) -> usize {
-        let parts = self.tracked.iter();
-        parts
-            .filter(|(id, part)| {
-                part.desc.motion == Motion::Dynamic && !self.world.is_asleep(BodyId::Instance(**id))
-            })
+        let moving = self.moving.iter();
+        moving
+            .filter(|id| !self.world.is_asleep(BodyId::Instance(**id)))
             .count()
     }
 

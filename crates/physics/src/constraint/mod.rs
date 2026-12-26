@@ -60,28 +60,26 @@ impl Constraints {
     pub(crate) fn read(
         &mut self,
         model: &DataModel,
-        all: &[InstanceId],
+        workspace: InstanceId,
         world: &mut impl PhysicsWorld,
         claimed: &BTreeSet<InstanceId>,
     ) {
         self.pass += 1;
         let mut passing = BTreeSet::new();
-        for id in all {
-            let Ok(class) = model.class_name(*id) else {
-                continue;
-            };
-            if &*class == "NoCollisionConstraint" {
-                passing.extend(pair(model, world, claimed, *id));
-                continue;
-            }
-            if !spec::CLASSES.contains(&&*class) {
-                continue;
-            }
+        let under = |id: &InstanceId| model.is_descendant_of(*id, workspace) == Ok(true);
+        for id in model.instances_of("NoCollisionConstraint").filter(under) {
+            passing.extend(pair(model, world, claimed, id));
+        }
+        let all = spec::CLASSES
+            .iter()
+            .flat_map(|class| model.instances_of(class).map(move |id| (*class, id)));
+        for (class, id) in all.filter(|(_, id)| under(id)) {
+            let id = &id;
             let end = |attachment| seat(model, world, claimed, attachment);
             let revision = model.settings_revision(*id).unwrap_or_default();
             let known = self.known.entry(*id).or_insert((u64::MAX, None, 0));
             if known.0 != revision {
-                *known = (revision, spec::asked(model, *id, &class), 0);
+                *known = (revision, spec::asked(model, *id, class), 0);
             }
             known.2 = self.pass;
             let Some(spec) = known.1.and_then(|asked| spec::spec(&asked, &end)) else {

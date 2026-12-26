@@ -5,11 +5,11 @@ use placewright_core::value::CFrame;
 use placewright_core::world::PartContact;
 use placewright_core::{DataModel, InstanceId, Value};
 
-use crate::assembly;
 use crate::movers::turn_motor;
 use crate::solids::touch::{self, Around};
-use crate::sync::{Physics, ANGULAR_VELOCITY, LINEAR_VELOCITY, SUBSTEPS};
+use crate::sync::{Followed, Physics, ANGULAR_VELOCITY, LINEAR_VELOCITY, SUBSTEPS};
 use crate::terrain::body::terrain_of;
+use crate::welds;
 use crate::world::{BodyId, Motion, PhysicsWorld};
 
 impl<W: PhysicsWorld> Physics<W> {
@@ -58,7 +58,7 @@ impl<W: PhysicsWorld> Physics<W> {
         self.sync(model);
         for (weld, offset) in self.welds.took.drain(..) {
             // Fails only for a weld already gone, which needs nothing more.
-            let _ = model.set_unchecked_quietly(weld, assembly::HELD_AT, Value::CFrame(offset));
+            let _ = model.set_unchecked_quietly(weld, welds::HELD_AT, Value::CFrame(offset));
         }
         self.buoy();
         self.read_air(model);
@@ -85,7 +85,15 @@ impl<W: PhysicsWorld> Physics<W> {
         });
         let mut fallen = Vec::new();
         let leaves_the_rest = self.follows.leaves_the_rest();
-        for (id, tracked) in &mut self.tracked {
+        let mut due = std::mem::take(&mut self.unsettled);
+        due.extend(&self.moving);
+        if let Followed::Only(given) = &self.follows {
+            due.extend(given);
+        }
+        for id in &due {
+            let Some(tracked) = self.tracked.get_mut(id) else {
+                continue;
+            };
             let now = if tracked.desc.motion == Motion::Dynamic {
                 let Some(now) = self.world.transform(BodyId::Instance(*id)) else {
                     continue;
@@ -145,8 +153,7 @@ impl<W: PhysicsWorld> Physics<W> {
             }
         }
         for id in fallen {
-            self.tracked.remove(&id);
-            self.world.remove(BodyId::Instance(id));
+            self.untrack(id);
             destroy_fallen(model, id);
         }
         self.place_hanging(model);

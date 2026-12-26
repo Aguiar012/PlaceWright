@@ -12,7 +12,7 @@ use rapier3d::math::{Pose, Vector};
 use rapier3d::parry::shape::{SharedShape, TypedShape};
 
 use crate::sync::Physics;
-use crate::world::{BodyId, Motion, PhysicsWorld};
+use crate::world::{BodyId, PhysicsWorld};
 
 /// `Enum.FluidForces.Experimental`.
 const FORCES_ON: u32 = 1;
@@ -266,10 +266,8 @@ impl<W: PhysicsWorld> Physics<W> {
         let changed = !was || now != (air.density, air.wind, air.turbulence);
         (air.density, air.wind, air.turbulence) = now;
         let mut last = std::mem::take(&mut air.parts);
-        for (id, tracked) in &self.tracked {
-            if tracked.desc.motion != Motion::Dynamic
-                || !model.read(*id).flag("EnableFluidForces", true)
-            {
+        for id in &self.moving {
+            if !model.read(*id).flag("EnableFluidForces", true) {
                 continue;
             }
             let known = last.remove(id);

@@ -88,12 +88,7 @@ impl Health {
             self.known.clear();
             return;
         };
-        let humanoids: Vec<InstanceId> = model
-            .descendants(workspace)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|id| model.is_a(*id, CLASS).unwrap_or(false))
-            .collect();
+        let humanoids = model.under(workspace, CLASS);
         let present: BTreeSet<InstanceId> = humanoids.iter().copied().collect();
         self.known.retain(|humanoid, _| present.contains(humanoid));
         let kill_height = model.read(workspace).any_number("FallenPartsDestroyHeight");

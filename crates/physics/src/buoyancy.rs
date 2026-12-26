@@ -5,7 +5,7 @@ use placewright_terrain::CHUNK_STUDS;
 
 use crate::sync::Physics;
 use crate::terrain::water;
-use crate::world::{BodyId, Motion, PhysicsWorld};
+use crate::world::{BodyId, PhysicsWorld};
 
 /// The density of terrain water, in the units of a material's density: a part less
 /// dense floats in it, and one more dense sinks.
@@ -50,10 +50,10 @@ impl<W: PhysicsWorld> Physics<W> {
         };
         let grid = live.grid();
         let gravity = self.world.gravity();
-        for (id, tracked) in &self.tracked {
-            if tracked.desc.motion != Motion::Dynamic {
+        for id in &self.moving {
+            let Some(tracked) = self.tracked.get(id) else {
                 continue;
-            }
+            };
             let body = BodyId::Instance(*id);
             let Some(frame) = self.world.transform(body) else {
                 continue;
