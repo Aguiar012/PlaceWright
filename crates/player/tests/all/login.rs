@@ -91,14 +91,15 @@ fn a_player_registers_stays_logged_in_logs_off_and_comes_back() {
     assert!(kept.is_file());
 
     // The next run asks for nothing. Logged off, a wrong password is told of, and the right
-    // one is the same user.
+    // one is the same user. The run ends by its own line: a count of frames would also
+    // count those spent waiting for the password to be checked.
     let input = format!(
         "{LOG_OFF}login 0.3 text ada@example.com\nlogin 0.4 key down Tab\n\
          login 0.5 text wrong horse\nlogin 0.6 key down Return\nlogin 0.8 screenshot {}\n\
-         login 1.0 key down Tab\nlogin 1.0 key down Tab\n",
+         login 1.0 close\n",
         shot("wrong"),
     );
-    let said = play(&dir, &pack, 150, &input).unwrap();
+    let said = play(&dir, &pack, 2000, &input).unwrap();
     assert_eq!(said, [ada.as_str()]);
     assert!(!kept.exists(), "the login is still kept");
     let again = "login 0.3 text ADA@example.com\nlogin 0.4 key down Tab\n\
@@ -110,7 +111,7 @@ fn a_player_registers_stays_logged_in_logs_off_and_comes_back() {
         .map(|n| format!("login 0.{} key down Tab\n", n + 3))
         .collect();
     let guest = format!("{LOG_OFF}{tabs}login 0.95 key down Return\n");
-    let said = play(&dir, &pack, 250, &guest).unwrap();
+    let said = play(&dir, &pack, 400, &guest).unwrap();
     let [first, guest] = said.as_slice() else {
         panic!("{said:?}");
     };
@@ -119,7 +120,7 @@ fn a_player_registers_stays_logged_in_logs_off_and_comes_back() {
     let next = play(
         &dir,
         &pack,
-        250,
+        400,
         &format!("{LOG_OFF}{tabs}login 0.95 key down Return\n"),
     );
     assert_eq!(next.unwrap(), [guest.as_str(), guest.as_str()]);
