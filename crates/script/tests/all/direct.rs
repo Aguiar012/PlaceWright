@@ -152,6 +152,26 @@ fn an_enum_gives_the_same_item_first_and_later() {
 }
 
 #[test]
+fn the_older_small_types_give_their_fields_the_same_first_and_later() {
+    prints(
+        "local cell, ray = Vector3int16.new(1, -2, 3), Ray.new(Vector3.one, Vector3.new(0, 0, 2))
+        for _ = 1, 2 do
+            print(cell.X, cell.y, cell.Z, ray.Origin, ray.Direction, ray.Unit.Direction, ray:Distance(Vector3.one))
+            print(pcall(function() return cell.W end))
+            print(pcall(function() return ray.W end))
+        end",
+        &[
+            "1 -2 3 1, 1, 1 0, 0, 2 0, 0, 1 0",
+            "false test:4: W is not a valid member of Vector3int16",
+            "false test:5: W is not a valid member of Ray",
+            "1 -2 3 1, 1, 1 0, 0, 2 0, 0, 1 0",
+            "false test:4: W is not a valid member of Vector3int16",
+            "false test:5: W is not a valid member of Ray",
+        ],
+    );
+}
+
+#[test]
 fn older_names_of_fields_and_methods_still_read() {
     prints(
         "local frame, v = CFrame.new(1, 2, 3), Vector3.new(3, 4, 0)

@@ -343,6 +343,13 @@ fn a_ray_is_cast_by_the_host_and_filtered_by_the_params() {
         print(pcall(function() return workspace:Raycast(origin) end))
         print(pcall(function() return workspace:Raycast(origin, 5) end))
         print(pcall(function() return game:Raycast(origin, direction) end))
+
+        print(hit, typeof(hit), hit == hit, hit == workspace:Raycast(origin, direction))
+        print(pcall(function() return hit.Nothing end))
+        print(pcall(function() hit.Distance = 3 end))
+        local event = Instance.new('BindableEvent')
+        event.Event:Connect(function(given) print(given == hit, given.Distance) end)
+        event:Fire(hit)
         "#,
     );
     assert_eq!(
@@ -356,6 +363,10 @@ fn a_ray_is_cast_by_the_host_and_filtered_by_the_params() {
             "false test:17: Argument 2 missing or nil",
             "false test:18: Unable to cast double to Vector3",
             "false test:19: Raycast is not a valid member of DataModel \"Game\"",
+            "RaycastResult{Distance = 10, Instance = Wall, Material = Enum.Material.Plastic, Position = 0, 5, -10, Normal = 0, 0, 1} RaycastResult true false",
+            "false test:22: Nothing is not a valid member of RaycastResult",
+            "false test:23: Distance cannot be assigned to",
+            "true 10",
         ]
     );
 }

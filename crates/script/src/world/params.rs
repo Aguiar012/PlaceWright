@@ -5,14 +5,15 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use mlua::Value as LuaValue;
 use mlua::{AnyUserData, Lua, Table, UserData, UserDataFields, UserDataMethods};
-use mlua::{Value as LuaValue, Variadic};
+use placewright_core::value::OtherValue;
 use placewright_core::world::Filter;
 use placewright_core::{DataModel, EnumKey, InstanceId, Value};
 
 use crate::runtime::call::{cannot_cast, fail, guard, instance_of, key_text, Args};
 use crate::runtime::Shared;
-use crate::values::{from_lua, glue_meta, library, script_type_name};
+use crate::values::{from_lua, glue_meta, join, library, script_type_name, value_text};
 
 const FILTER_ENUM: &str = "RaycastFilterType";
 /// The number of `RaycastFilterType.Include`, once named `Whitelist`.
@@ -320,19 +321,60 @@ pub(crate) struct ResultRef {
     pub(crate) material: Option<Value>,
 }
 
+/// Each is its own and like no other.
+impl PartialEq for ResultRef {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+const RESULT: &str = "RaycastResult";
+
+thread_local! {
+    /// The type's name, which every result holds.
+    static RESULT_NAME: Rc<str> = RESULT.into();
+}
+
 impl ResultRef {
-    fn field(&self, lua: &Lua, shared: &Shared, key: &str) -> mlua::Result<Option<LuaValue>> {
-        match key {
-            "Instance" => shared.instance(lua, self.instance).map(Some),
-            "Distance" => Ok(Some(LuaValue::Number(self.distance.into()))),
-            "Position" => shared.to_lua(lua, &Value::Vector3(self.position)).map(Some),
-            "Normal" => shared.to_lua(lua, &Value::Vector3(self.normal)).map(Some),
-            "Material" => {
-                let material = self.material.as_ref().unwrap_or(&Value::Nil);
-                shared.to_lua(lua, material).map(Some)
-            }
-            _ => Ok(None),
+    pub(crate) fn into_value(self) -> Value {
+        Value::Other(OtherValue::new(RESULT_NAME.with(Rc::clone), self))
+    }
+
+    pub(crate) fn of(value: &Value) -> Option<&Self> {
+        match value {
+            Value::Other(other) => other.payload(),
+            _ => None,
         }
+    }
+
+    pub(crate) fn field(&self, key: &str) -> Option<Value> {
+        Some(match key {
+            "Instance" => Value::Instance(Some(self.instance)),
+            "Distance" => Value::Number(self.distance.into()),
+            "Position" => Value::Vector3(self.position),
+            "Normal" => Value::Vector3(self.normal),
+            "Material" => self.material.clone().unwrap_or(Value::Nil),
+            _ => return None,
+        })
+    }
+
+    /// What `tostring` gives.
+    pub(crate) fn text(&self, shared: Option<&Shared>) -> String {
+        let instance = shared.and_then(|shared| {
+            let model = shared.model.try_borrow().ok()?;
+            model.name(self.instance).ok()
+        });
+        let material = match &self.material {
+            Some(material) => value_text(shared, material),
+            None => "nil".to_owned(),
+        };
+        format!(
+            "{RESULT}{{Distance = {}, Instance = {}, Material = {material}, Position = {}, Normal = {}}}",
+            f64::from(self.distance),
+            instance.as_deref().unwrap_or("nil"),
+            join(&self.position),
+            join(&self.normal),
+        )
     }
 }
 
@@ -346,35 +388,11 @@ impl UserData for ParamsRef {
     }
 }
 
-impl UserData for ResultRef {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        glue_meta(fields, "object", "userdata", &["__index", "__newindex"]);
-    }
-
-    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_meta_function("__tostring", |lua, this: AnyUserData| {
-            let shared = lua.app_data_ref::<Rc<Shared>>().map(|s| s.clone());
-            let (Some(shared), Ok(this)) = (shared, this.borrow::<ResultRef>()) else {
-                return Ok("RaycastResult".to_owned());
-            };
-            let mut parts = Vec::new();
-            for key in ["Distance", "Instance", "Material", "Position", "Normal"] {
-                let value = this.field(lua, &shared, key)?.unwrap_or(LuaValue::Nil);
-                let text: Variadic<LuaValue> = shared.tostring.call(value)?;
-                let text = text.first().map(key_text).unwrap_or_default();
-                parts.push(format!("{key} = {text}"));
-            }
-            Ok(format!("RaycastResult{{{}}}", parts.join(", ")))
-        });
-    }
-}
-
 /// What `typeof` gives for one of these.
 pub(crate) fn type_name(data: &AnyUserData) -> Option<&'static str> {
-    if let Ok(params) = data.borrow::<ParamsRef>() {
-        return Some(params.0.borrow().kind.name());
-    }
-    data.is::<ResultRef>().then_some("RaycastResult")
+    let params = data.borrow::<ParamsRef>().ok()?;
+    let kind = params.0.borrow().kind;
+    Some(kind.name())
 }
 
 /// Adds `RaycastParams.new`, `OverlapParams.new`, and what the glue indexes them with.
@@ -402,8 +420,6 @@ pub(crate) fn register(
                     return Ok((LuaValue::Nil, true));
                 }
                 params.0.borrow().field(lua, &s, &key)?
-            } else if let Ok(result) = data.borrow::<ResultRef>() {
-                result.field(lua, &s, &key)?
             } else {
                 None
             };
