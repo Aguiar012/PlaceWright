@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 
-use mlua::chunk::ChunkMode;
 use mlua::{Function, Table, Value as LuaValue, VmState};
 use placewright_core::scheduler::Scheduler;
 use placewright_core::DataModel;
@@ -17,7 +16,7 @@ use crate::runtime::output::{output_function, OutputLevel, OutputSink};
 use crate::runtime::running::Running;
 use crate::runtime::watchdog::{Watchdog, TIMEOUT_MESSAGE};
 use crate::runtime::{clock, closing, log, require, sandbox, settings, signal, starting, task};
-use crate::runtime::{unicode, Runtime, Shared, GLUE_NAME};
+use crate::runtime::{unicode, Code, Runtime, Shared, GLUE_NAME};
 use crate::values::{self, EnumRef};
 
 /// The runtime could not be set up.
@@ -74,7 +73,7 @@ impl Runtime {
             native_depth: Cell::new(0),
             refusing: Cell::new(false),
             watchdog: Watchdog::new(),
-            hot: Default::default(),
+            native: Default::default(),
             input: InputState::default(),
             devices: Default::default(),
             touch: Default::default(),
@@ -128,15 +127,8 @@ impl Runtime {
         });
         lua.set_app_data(shared.clone());
         let s = shared.clone();
-        // Only what runs much is made into the processor's code: see `native`.
-        #[cfg(not(target_arch = "wasm32"))]
-        lua.enable_jit(false);
         let interrupts = lua.set_interrupt_oneshot(move |lua| {
-            let (looks, over) = s.watchdog.interrupt();
-            if looks {
-                s.hot.count(lua);
-            }
-            if over {
+            if s.watchdog.interrupt() {
                 // The error itself is the bare message; the report adds where it hit.
                 let trace = lua.traceback(Some(TIMEOUT_MESSAGE), 0);
                 *s.watchdog.trace.borrow_mut() = trace.ok().map(|t| t.to_string_lossy());
@@ -200,11 +192,10 @@ impl Runtime {
         crate::world::movers::register(&lua, &shared, &raw)?;
         crate::world::contacts::register(&lua, &shared, &raw)?;
         crate::instance::tree_methods::register(&lua, &shared, &raw, &libraries)?;
-        let collections = lua
-            .load(include_str!("collection.luau"))
-            .set_name(format!("={GLUE_NAME}"))
-            .set_mode(ChunkMode::Text)
-            .into_function()?;
+        let glue = |source: &str| {
+            shared.function_of(&lua, GLUE_NAME, &Code::Text(source.to_owned()), None)
+        };
+        let collections = glue(include_str!("collection.luau"))?;
         raw.raw_set("collections", collections)?;
         // After the rest: a method of theirs stays for their classes.
         crate::characters::register(&lua, &shared, &raw)?;
@@ -236,11 +227,8 @@ impl Runtime {
         raw.raw_set("libraries", libraries)?;
         crate::direct::register(&lua, &shared, &raw)?;
 
-        let glue: Table = lua
-            .load(include_str!("glue.luau"))
-            .set_name(format!("={GLUE_NAME}"))
-            .set_mode(ChunkMode::Text)
-            .call(&raw)?;
+        let library = glue(include_str!("library.luau"))?;
+        let glue: Table = glue(include_str!("glue.luau"))?.call(&raw)?;
         let meta: Table = glue.raw_get("meta")?;
         lua.set_named_registry_value(crate::META_KEY, &meta)?;
         let (instance_meta, value_meta): (Table, Table) =
@@ -260,11 +248,7 @@ impl Runtime {
             globals.raw_set(name, value)?;
         }
         values::add_constants(&lua, &globals)?;
-        let finish: Function = lua
-            .load(include_str!("library.luau"))
-            .set_name(format!("={GLUE_NAME}"))
-            .set_mode(ChunkMode::Text)
-            .call((raw, glue.raw_get::<Function>("wrap_all")?))?;
+        let finish: Function = library.call((raw, glue.raw_get::<Function>("wrap_all")?))?;
         let _ = shared.finish.set(finish);
 
         let (root, workspace) = {

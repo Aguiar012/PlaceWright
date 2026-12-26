@@ -1,3 +1,9 @@
 [alias]
 # cargo web <place>: play a place in the browser. See scripts/play-web.sh.
 web = "run -q -p placewright-dev -- web"
+
+[env]
+# Luau is C++ and keeps its own assertions unless told to leave them out, which nothing that
+# builds it does; they cost a tenth of a script's time. A build for the browser sets this
+# variable itself, in scripts/wasm-env.sh.
+LUAU_CXXFLAGS = "-DNDEBUG"

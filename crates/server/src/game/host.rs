@@ -89,6 +89,8 @@ impl Served {
         if let Some(pulse) = server.runtime().pulse() {
             placewright_native::work::pulse("server scripts", move || pulse.beat());
         }
+        let maker = placewright_native::work::runner("script code");
+        server.runtime().make_code_with(maker);
         for (name, source) in scripts {
             if server.run_file(name, source) == Outcome::Failed {
                 failed();

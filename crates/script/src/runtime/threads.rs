@@ -13,7 +13,7 @@ use crate::runtime::call::error_message;
 use crate::runtime::running::RunId;
 use crate::runtime::sandbox::SHARED_TABLES;
 use crate::runtime::task::{ResumeWith, Task};
-use crate::runtime::{actors, require, Code, Shared};
+use crate::runtime::{actors, compiler, require, Code, Optimised, Shared};
 
 /// How a thread started by the host ended its first run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -327,6 +327,38 @@ impl Shared {
         Ok(env)
     }
 
+    /// Compiles a chunk, or loads its bytecode, into a function of the environment, or of the
+    /// globals, and has it made into the processor's own code.
+    pub(super) fn function_of(
+        &self,
+        lua: &Lua,
+        chunk_name: &str,
+        code: &Code,
+        env: Option<Table>,
+    ) -> mlua::Result<Function> {
+        let (chunk, bytecode) = match code {
+            Code::Bytecode(bytes) => (lua.load(&bytes[..]), Some(Rc::clone(bytes))),
+            Code::Text(source) => match compiler(Optimised::ToDebug).compile(source) {
+                Ok(bytes) => (lua.load(bytes.clone()), Some(bytes.into())),
+                // Luau says what is wrong with it, and where, as it is loaded.
+                Err(_) => (lua.load(source.as_str()), None),
+            },
+        };
+        let mode = match bytecode {
+            Some(_) => ChunkMode::Binary,
+            None => ChunkMode::Text,
+        };
+        let mut chunk = chunk.set_mode(mode).set_name(format!("={chunk_name}"));
+        if let Some(env) = env {
+            chunk = chunk.set_environment(env);
+        }
+        let function = chunk.into_function()?;
+        if let Some(bytecode) = bytecode {
+            self.native.loaded(lua, &function, &bytecode);
+        }
+        Ok(function)
+    }
+
     /// Compiles a chunk, or loads its bytecode, into a new thread. `stops` says that it
     /// is a script's, which ends with the script.
     pub(crate) fn load(
@@ -340,14 +372,7 @@ impl Shared {
     ) -> mlua::Result<Thread> {
         let env = self.environment(lua, script, actor)?;
         let run = self.running.begin(&env, script, actor, stops)?;
-        let chunk = match code {
-            Code::Text(source) => lua.load(source.as_str()).set_mode(ChunkMode::Text),
-            Code::Bytecode(bytes) => lua.load(&bytes[..]).set_mode(ChunkMode::Binary),
-        };
-        let function = chunk
-            .set_name(format!("={chunk_name}"))
-            .set_environment(env)
-            .into_function()?;
+        let function = self.function_of(lua, chunk_name, code, Some(env))?;
         let thread = lua.create_thread(function)?;
         self.running.own(&thread, Some(run));
         Ok(thread)

@@ -10,7 +10,7 @@ use placewright_core::scheduler::{Scheduler, TaskHandle};
 use placewright_core::{DataModel, InstanceId, Value};
 
 use crate::interface::input::InputState;
-use crate::runtime::native::Hot;
+use crate::runtime::native::Native;
 use crate::runtime::output::OutputSink;
 use crate::runtime::running::{RunId, Running};
 use crate::runtime::task::Task;
@@ -54,7 +54,7 @@ pub(crate) struct Shared {
     /// script function then reports the drop instead of running.
     pub(crate) refusing: Cell<bool>,
     pub(super) watchdog: Watchdog,
-    pub(super) hot: Hot,
+    pub(super) native: Native,
     /// The keyboard and the mouse, and the functions bound to the render step.
     pub(crate) input: InputState,
     /// What the player has to play with.

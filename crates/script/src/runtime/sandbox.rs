@@ -9,15 +9,15 @@
 
 use std::rc::Rc;
 
-use mlua::chunk::ChunkMode;
 use mlua::{Function, Lua, LuaOptions, StdLib, Table, Value as LuaValue, Variadic};
 
 use placewright_core::Value;
 
 use crate::instance::stored;
 use crate::runtime::call::{error_message, fail, guard};
+use crate::runtime::native::Native;
 use crate::runtime::task::{ResumeWith, Task};
-use crate::runtime::Shared;
+use crate::runtime::{Code, Shared};
 
 /// Globals that must not exist. Most are absent already; this makes sure.
 const REMOVED: [&str; 7] = [
@@ -55,6 +55,7 @@ pub(crate) fn new_state() -> mlua::Result<Lua> {
         | StdLib::VECTOR
         | StdLib::DEBUG;
     let lua = Lua::new_with(libraries, LuaOptions::default())?;
+    Native::join(&lua);
     let globals = lua.globals();
     for name in REMOVED {
         globals.raw_set(name, LuaValue::Nil)?;
@@ -218,16 +219,15 @@ pub(crate) fn register_globals(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> m
                 _ => args.string(1)?,
             };
             let name = name.trim_start_matches(['=', '@']).to_owned();
-            let mut chunk = lua
-                .load(source)
-                .set_mode(ChunkMode::Text)
-                .set_name(format!("={name}"));
-            if let LuaValue::Table(env) = environment_of(args.get(2)) {
-                // Another chunk may now set the globals this one's code reads.
-                env.set_safeenv(false);
-                chunk = chunk.set_environment(env.clone());
-            }
-            Ok(match chunk.into_function() {
+            let env = match environment_of(args.get(2)) {
+                LuaValue::Table(env) => {
+                    // Another chunk may now set the globals this one's code reads.
+                    env.set_safeenv(false);
+                    Some(env)
+                }
+                _ => None,
+            };
+            Ok(match s.function_of(lua, &name, &Code::Text(source), env) {
                 Ok(function) => (LuaValue::Function(function), LuaValue::Nil),
                 Err(error) => (LuaValue::Nil, s.text(&error_message(&error))),
             })
