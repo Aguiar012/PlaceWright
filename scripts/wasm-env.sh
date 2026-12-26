@@ -36,6 +36,6 @@ export CXXSTDLIB_wasm32_unknown_unknown="c++"
 export CFLAGS_wasm32_unknown_unknown="--target=wasm32-wasip1"
 # mlua reads LUAU_CXXFLAGS for every target, so it is not exported here: a native build
 # would get these flags too. Set LUAU_CXXFLAGS from this for wasm builds only.
-export WASM_LUAU_CXXFLAGS="--target=wasm32-wasip1 -fexceptions -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false"
+export WASM_LUAU_CXXFLAGS="-DNDEBUG --target=wasm32-wasip1 -fexceptions -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false"
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-Lnative=$_lib/eh -Lnative=$_lib -lstatic=c++abi -lstatic=unwind -lstatic=wasi-emulated-process-clocks -lstatic=c"
 unset _root _main _dir _ext _lib

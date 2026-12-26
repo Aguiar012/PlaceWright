@@ -9,6 +9,7 @@ mod force;
 mod joint;
 mod look;
 mod surfaces;
+mod triangles;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -62,13 +63,20 @@ struct Entry {
     /// The collider of a part or a capsule; none for a body made of pieces, and for a
     /// fixed part that does not collide.
     collider: Option<ColliderHandle>,
-    /// The colliders of a body made of surfaces of triangles, such as terrain, by
-    /// piece.
-    pieces: BTreeMap<[i32; 3], Vec<ColliderHandle>>,
+    /// What a body made of surfaces of triangles, such as terrain, is made of. Each piece
+    /// is a fixed body of its own to the engine, which goes over all of a body's colliders
+    /// whenever one is added; `body` has none then.
+    pieces: BTreeMap<[i32; 3], Piece>,
     /// Its collision group.
     group: Option<u8>,
     /// What a part was made from, and how its collider is turned in it.
     made: Option<(MemberDesc, Pose)>,
+}
+
+/// One piece of a body made of surfaces of triangles.
+struct Piece {
+    body: RigidBodyHandle,
+    colliders: Vec<ColliderHandle>,
 }
 
 /// A push held at every step: a force through a part's position, a turn about it, and
@@ -276,8 +284,8 @@ impl RapierWorld {
     fn colliders_of(&self, id: BodyId) -> Vec<ColliderHandle> {
         let entry = self.bodies.get(&id);
         entry.map_or_else(Vec::new, |entry| {
-            let pieces = entry.pieces.values().flatten().copied();
-            entry.collider.into_iter().chain(pieces).collect()
+            let pieces = entry.pieces.values().flat_map(|piece| &piece.colliders);
+            entry.collider.iter().chain(pieces).copied().collect()
         })
     }
 

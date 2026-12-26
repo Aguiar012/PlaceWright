@@ -68,14 +68,14 @@ fn result(lua: &Lua, s: &Shared, hit: Option<PartHit>) -> mlua::Result<MultiValu
         return LuaValue::Nil.into_lua_multi(lua);
     };
     let material = material_of(s, &hit);
-    let result = ResultRef {
+    let found = ResultRef {
         instance: hit.part,
         distance: hit.distance,
         position: hit.point,
         normal: hit.normal,
         material,
     };
-    lua.create_userdata(result)?.into_lua_multi(lua)
+    s.to_lua(lua, &found.into_value())?.into_lua_multi(lua)
 }
 
 fn material_of(s: &Shared, hit: &PartHit) -> Option<Value> {

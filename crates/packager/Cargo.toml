@@ -19,6 +19,9 @@ placewright-assets.workspace = true
 placewright-sound.workspace = true
 placewright-video.workspace = true
 placewright-mesh.workspace = true
+placewright-physics.workspace = true
+placewright-render.workspace = true
+placewright-simulation.workspace = true
 serde_json.workspace = true
 toml_edit.workspace = true
 placewright-http1.workspace = true
@@ -26,10 +29,11 @@ placewright-http.workspace = true
 miniz_oxide.workspace = true
 crc32fast.workspace = true
 editpe.workspace = true
+intel_tex_2.workspace = true
+bcdec_rs.workspace = true
 
 [dev-dependencies]
 placewright-testkit = { workspace = true, features = ["world"] }
-placewright-simulation.workspace = true
 
 [lints]
 workspace = true

@@ -4,6 +4,7 @@
 //! server's packs cut from one.
 
 use std::fmt;
+use std::path::Path;
 
 use placewright_assets::content;
 use placewright_core::{DataModel, Value};
@@ -11,6 +12,7 @@ use placewright_pack::image::Effort;
 use placewright_pack::{Hash, Index, Kind, Pack, Place, Side, Sides};
 
 use crate::asset_refs::assets::{self, Asset, Files, Seen};
+use crate::bake::{self, Baked, Wants};
 use crate::project::{PlaceEntry, Project};
 use crate::report::{self, PlaceReport};
 use crate::shipping::icon;
@@ -46,6 +48,8 @@ pub struct Built {
     pub assets: Vec<Asset>,
     /// The unions left as their boxes: each one's place or model and full name, and why.
     pub boxes: Vec<String>,
+    /// How many images and meshes were made ready for the player.
+    pub baked: Baked,
     /// The game's icon as the packs hold it, a PNG, if the project gives one.
     pub icon: Option<Vec<u8>>,
     /// How hard the packs are compressed, and the outputs' zips are to be.
@@ -66,18 +70,34 @@ pub fn build(
     build_with(project, build_id, Effort::Small, progress)
 }
 
-/// [`build`], compressing with the given effort: a test bakes quickly.
+/// [`build`], compressing with the given effort.
 pub fn build_with(
     project: &Project,
     build_id: &str,
     effort: Effort,
     progress: &mut dyn FnMut(Progress<'_>),
 ) -> Result<Built, String> {
+    build_for(project, build_id, effort, &project.out_folder(), progress)
+}
+
+/// [`build_with`], for outputs that go in `out`, where what is [baked](bake) of the images
+/// and meshes is kept for the next build. With [`Effort::Quick`] those go in as their files
+/// alone, for the player to make ready as it does for a place that is in no pack: a test
+/// bakes quickly.
+pub fn build_for(
+    project: &Project,
+    build_id: &str,
+    effort: Effort,
+    out: &Path,
+    progress: &mut dyn FnMut(Progress<'_>),
+) -> Result<Built, String> {
     let icon_path = project.icon_path();
     let translations = project.translations_path();
     let mut seen = Seen::default();
     let mut files = Files::of(project, &mut seen)?;
+    let bakes = effort == Effort::Small;
     let steps = 3
+        + usize::from(bakes)
         + files.unconverted()
         + 2 * project.places.len()
         + usize::from(icon_path.is_some())
@@ -111,6 +131,7 @@ pub fn build_with(
 
     files.convert(project, &mut seen, &mut say);
     let mut boxes = Vec::new();
+    let mut wants = Wants::default();
     let mut places = Vec::new();
     for entry in &project.places {
         let path = project.place_path(entry);
@@ -135,6 +156,7 @@ pub fn build_with(
         if let Some(contents) = &translations {
             translations::add(&mut model, contents)?;
         }
+        wants.note_tree(&model);
         compile_scripts(&mut model).map_err(|error| format!("{}: {error}", path.display()))?;
         content::add_place(&mut builder, entry.id, &mut model)?;
         content::add_place_view(&mut builder, entry.id, &mut model)?;
@@ -143,7 +165,14 @@ pub fn build_with(
 
     say("the project's own assets");
     let assets = assets::list(project, &assets::uses(project, &places), &files);
-    boxes.extend(assets::pack(&mut builder, &assets, &files)?);
+    boxes.extend(assets::pack(&mut builder, &assets, &files, &mut wants)?);
+    let mut baked = Baked::default();
+    if bakes {
+        say("making the images and meshes ready to draw and to collide");
+        wants.note_scripts(assets.iter().flat_map(|asset| &asset.uses));
+        let kept = out.join(bake::FOLDER);
+        baked = bake::add(&mut builder, &wants, Some(&kept));
+    }
     placewright_native::sounds::list(&mut builder);
     let named = |entry: &PlaceEntry| {
         let stem = entry.file.file_stem().unwrap_or_default();
@@ -195,9 +224,20 @@ pub fn build_with(
         places,
         assets,
         boxes,
+        baked,
         icon,
         effort,
     })
+}
+
+impl Built {
+    /// The pack a browser's client reads: the client's, without what only a native one
+    /// takes. A page is given each image as its file, as many devices with a browser read
+    /// no blocks of the kinds these are packed in.
+    pub fn browser(&self) -> Pack {
+        let wanted = |kind| kind != Kind::Texture;
+        self.client.subset_of(Side::Client, &wanted)
+    }
 }
 
 /// How many hex digits of the content's hash a game's build id carries.

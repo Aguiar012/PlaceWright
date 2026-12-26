@@ -33,6 +33,7 @@ use std::rc::Rc;
 
 use mlua::Lua;
 
+pub use native::Job;
 pub use output::{terminal_output, OutputLevel, OutputSink};
 pub use setup::Error;
 pub(crate) use shared::Shared;

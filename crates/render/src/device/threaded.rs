@@ -13,8 +13,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::{
-    Beside, Detail, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Overlay, PassTimes,
-    Patch, Presented, RenderError, Renderer, Runner,
+    Beside, BlockTexture, Detail, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Overlay,
+    PassTimes, Patch, Presented, RenderError, Renderer, Runner,
 };
 
 /// The most images and meshes given that wait to be taken in before a host is told that
@@ -124,6 +124,7 @@ pub struct Threaded {
     tasks: Option<Sender<Task>>,
     shared: Arc<Shared>,
     description: String,
+    blocks: bool,
     asked: Arc<Asked>,
     clock: Clock,
     /// How long a frame may spend readying beside the host, in seconds, if it does it there.
@@ -149,7 +150,7 @@ impl Threaded {
     ) -> Result<Threaded, R> {
         let (tasks, todo): (Sender<Task>, Receiver<Task>) = channel();
         let shared = Arc::new(Shared::default());
-        let description = renderer.description();
+        let (description, blocks) = (renderer.description(), renderer.takes_blocks());
         let (stops, here) = (Stops(Arc::clone(&shared)), std::thread::current().id());
         let back = Arc::new(Mutex::new(None));
         let given_back = Arc::clone(&back);
@@ -175,6 +176,7 @@ impl Threaded {
             tasks: Some(tasks),
             shared,
             description,
+            blocks,
             asked: Arc::default(),
             clock,
             readies: None,
@@ -333,6 +335,15 @@ impl Renderer for Threaded {
     fn set_image(&mut self, name: &str, image: &Image) {
         let (name, image) = (name.to_owned(), image.clone());
         self.give(move |renderer| renderer.set_image(&name, &image));
+    }
+
+    fn takes_blocks(&self) -> bool {
+        self.blocks
+    }
+
+    fn set_block_image(&mut self, name: &str, image: BlockTexture) {
+        let name = name.to_owned();
+        self.give(move |renderer| renderer.set_block_image(&name, image));
     }
 
     fn set_mesh(&mut self, name: &str, mesh: Option<ModelMesh>) {

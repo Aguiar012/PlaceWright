@@ -369,6 +369,70 @@ pub(crate) fn read_kind(s: &Shared, model: &DataModel, id: InstanceId, key: &str
     }
 }
 
+/// The properties scripts set most, by the class that has them, where a write sets the
+/// property and does nothing else: none of what the function behind `newindex` looks at
+/// besides has to do with any of them.
+const PLAIN: [(&str, &[&str]); 11] = [
+    (
+        "BasePart",
+        &["Transparency", "LocalTransparencyModifier", "Color", "Size"],
+    ),
+    ("Decal", &["Transparency", "Color3"]),
+    (
+        "Texture",
+        &[
+            "OffsetStudsU",
+            "OffsetStudsV",
+            "StudsPerTileU",
+            "StudsPerTileV",
+        ],
+    ),
+    ("SurfaceAppearance", &["Color"]),
+    (
+        "Atmosphere",
+        &["Color", "Decay", "Density", "Glare", "Haze", "Offset"],
+    ),
+    ("Clouds", &["Color", "Cover", "Density"]),
+    (
+        "ColorCorrectionEffect",
+        &["Brightness", "Contrast", "Saturation", "TintColor"],
+    ),
+    (
+        "Lighting",
+        &[
+            "Ambient",
+            "OutdoorAmbient",
+            "Brightness",
+            "FogColor",
+            "ColorShift_Top",
+            "ColorShift_Bottom",
+        ],
+    ),
+    (
+        "GuiObject",
+        &[
+            "Position",
+            "Size",
+            "AnchorPoint",
+            "Rotation",
+            "Visible",
+            "BackgroundColor3",
+            "BackgroundTransparency",
+        ],
+    ),
+    ("ImageLabel", &["ImageColor3", "ImageTransparency"]),
+    ("TextLabel", &["TextColor3", "TextTransparency"]),
+];
+
+/// Whether a write of a property does no more than set it, for a value that is of the
+/// property's own type.
+pub(crate) fn is_plain_write(model: &DataModel, id: InstanceId, key: &str) -> bool {
+    let is_newest = placewright_core::older_names::newer_name(model, id, key).is_none();
+    let mut plain = PLAIN.iter();
+    is_newest
+        && plain.any(|(class, names)| names.contains(&key) && model.is_a(id, class) == Ok(true))
+}
+
 /// Brings up to date what is worked out only when it is asked for.
 pub(crate) fn refresh(s: &Shared, id: InstanceId, key: &str) {
     if crate::interface::gui::is_worked_out(key) {

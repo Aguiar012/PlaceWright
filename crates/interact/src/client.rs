@@ -176,10 +176,20 @@ fn hidden(model: &DataModel, part: InstanceId) -> bool {
     model.read(part).number("LocalTransparencyModifier", 0.0) >= 1.0
 }
 
+/// Whether there is a detector at all. Without one, nothing needs to be looked for.
+fn any_detector(model: &DataModel) -> bool {
+    ["ClickDetector", "DragDetector"]
+        .iter()
+        .any(|class| model.instances_of(class).next().is_some())
+}
+
 /// What the cursor is on, if it is a detector the player is near enough to and may use.
 fn aim(model: &Model, player: Option<InstanceId>, ray: Ray) -> Option<Aim> {
     let found = {
         let model = model.borrow();
+        if !any_detector(&model) {
+            return None;
+        }
         let world = stage(&model).world.borrow().clone()?;
         // In first person the player looks out of its own head.
         let skip = |part: InstanceId| hidden(&model, part);

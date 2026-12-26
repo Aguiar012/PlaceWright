@@ -54,6 +54,8 @@ impl App {
                 if let Some(pulse) = client.runtime.pulse() {
                     placewright_native::work::pulse("client scripts", move || pulse.beat());
                 }
+                let maker = placewright_native::work::runner("script code");
+                client.runtime.make_code_with(maker);
                 client.set_options(&setup.options);
                 client.set_locale(locale);
                 client.set_look(saves::look(&setup.save));
@@ -147,6 +149,7 @@ impl App {
         let threads = std::thread::available_parallelism().map_or(1, usize::from);
         let at_once = (threads / 2).clamp(1, 8);
         images.set_runner(graphics::runner(), at_once);
+        images.take_blocks((self.view.as_ref()).is_some_and(|view| view.renderer.takes_blocks()));
         let typing = TextEntry::new(self.setup.hidden);
         if let Some(clipboard) = typing.clipboard() {
             client.runtime.gui().clipboard = Some(clipboard);

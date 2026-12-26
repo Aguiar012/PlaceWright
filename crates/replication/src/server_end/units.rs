@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use placewright_core::mechanism::mechanisms;
+use placewright_core::mechanism;
 use placewright_core::players;
 use placewright_core::value::CFrame;
 use placewright_core::{DataModel, InstanceId};
@@ -51,6 +51,13 @@ impl Extent {
         })
     }
 
+    /// Whether it is anywhere: a script can put a part where no number is.
+    fn is_somewhere(&self) -> bool {
+        let CFrame { position, rotation } = &self.frame;
+        let mut all = position.iter().chain(rotation.iter().flatten());
+        all.all(|n| n.is_finite()) && self.half.iter().all(|n| n.is_finite())
+    }
+
     /// How far it reaches from its middle along each axis of the world.
     fn reach(&self) -> [f32; 3] {
         self.frame.rotation.map(|row| {
@@ -89,8 +96,8 @@ impl Unit {
         Unit {
             hold,
             extents: Vec::new(),
-            low: [0.0; 3],
-            high: [0.0; 3],
+            low: [f32::INFINITY; 3],
+            high: [f32::NEG_INFINITY; 3],
             above,
             weight: 1,
             group: None,
@@ -105,7 +112,7 @@ impl Unit {
             .collect();
         self.low = [f32::INFINITY; 3];
         self.high = [f32::NEG_INFINITY; 3];
-        for extent in &self.extents {
+        for extent in self.extents.iter().filter(|extent| extent.is_somewhere()) {
             let reach = extent.reach();
             for (axis, reach) in reach.into_iter().enumerate() {
                 let middle = extent.frame.position[axis];
@@ -117,6 +124,7 @@ impl Unit {
 
     /// The square of the distance from the nearest focus to the nearest point of
     /// its parts. Past the square `most` it may give too little, but no less than `most`.
+    /// One with no part that is anywhere is as far as can be.
     pub(crate) fn distance2(&self, foci: &[Focus], most: f32) -> f32 {
         let to = |focus: &Focus| {
             let (point, scale) = (focus.at, focus.scale * focus.scale);
@@ -129,10 +137,11 @@ impl Unit {
             if round * scale > most {
                 return round * scale;
             }
-            let each = self.extents.iter().map(|extent| extent.distance2(point));
+            let there = self.extents.iter().filter(|extent| extent.is_somewhere());
+            let each = there.map(|extent| extent.distance2(point));
             each.fold(f32::INFINITY, f32::min) * scale
         };
-        if self.extents.is_empty() {
+        if self.low[0] > self.high[0] {
             return f32::INFINITY;
         }
         foci.iter().map(to).fold(f32::INFINITY, f32::min)
@@ -158,8 +167,9 @@ pub(crate) struct Units {
     characters: HashMap<InstanceId, InstanceId>,
     /// The units that move together.
     pub(crate) groups: Vec<Vec<InstanceId>>,
-    /// Whether a joint or a constraint changed since the groups were found.
-    joints_changed: bool,
+    /// Which mechanisms they were found from, and whether a unit came or went since.
+    grouped: Option<u64>,
+    changed: bool,
     /// What became a unit, or no unit, or came to be under others since the last turn, and
     /// what became a model that comes with its parts, or none.
     pub(crate) touched: Vec<InstanceId>,
@@ -168,23 +178,6 @@ pub(crate) struct Units {
     moved: HashSet<InstanceId>,
     shaken: HashSet<InstanceId>,
     people: bool,
-}
-
-/// The properties that say what a joint or a constraint holds.
-const TIES: [&str; 7] = [
-    "Part0",
-    "Part1",
-    "Attachment0",
-    "Attachment1",
-    "Enabled",
-    "Anchored",
-    "IsKinematic",
-];
-
-fn is_joint(model: &DataModel, id: InstanceId) -> bool {
-    ["JointInstance", "WeldConstraint", "Constraint"]
-        .iter()
-        .any(|class| model.is_a(id, class) == Ok(true))
 }
 
 fn is_part(model: &DataModel, id: InstanceId) -> bool {
@@ -205,7 +198,6 @@ impl Units {
     pub(crate) fn of(model: &DataModel) -> Units {
         let mut units = Units {
             improved: is_improved(model),
-            joints_changed: true,
             ..Units::default()
         };
         units.find_characters(model);
@@ -268,9 +260,6 @@ impl Units {
             "ModelStreamingBehavior" if is_improved(model) != self.improved => {
                 self.improved = !self.improved;
                 self.moved.extend(model.service("Workspace"));
-            }
-            _ if TIES.contains(&property) => {
-                self.joints_changed |= property == "Anchored" || is_joint(model, id);
             }
             _ => {}
         }
@@ -395,7 +384,6 @@ impl Units {
                 piece_of = Some(id);
                 below = above.iter().copied().chain([id]).collect();
             } else {
-                self.joints_changed |= is_joint(model, id);
                 if let Some(unit) = piece_of.and_then(|unit| self.units.get_mut(&unit)) {
                     unit.weight += 1;
                 }
@@ -425,7 +413,6 @@ impl Units {
                 parts.push(inner);
                 self.of.insert(inner, id);
             } else {
-                self.joints_changed |= is_joint(model, inner);
                 // One that is always there is there only with what it is in.
                 if self.hold_of(model, inner) == Some(Hold::Always) {
                     unit.hold = Hold::Always;
@@ -452,6 +439,7 @@ impl Units {
             }
         }
         self.units.insert(id, unit);
+        self.changed = true;
         self.touched.push(id);
     }
 
@@ -459,6 +447,7 @@ impl Units {
         let Some(unit) = self.units.remove(&id) else {
             return;
         };
+        self.changed = true;
         self.touched.push(id);
         for model in unit.above.iter() {
             if let Some(count) = self.models.get_mut(model) {
@@ -471,20 +460,23 @@ impl Units {
         }
     }
 
-    /// Finds the units that move together, if a joint or a constraint changed: the parts of
+    /// Finds the units that move together, if any may be others than before: the parts of
     /// one mechanism that is free to move, which a client has all of or none.
     pub(crate) fn join(&mut self, model: &DataModel) {
-        if !std::mem::take(&mut self.joints_changed) {
+        let Some(mechanisms) = mechanism::kept(model) else {
+            return;
+        };
+        let mechanisms = mechanisms.borrow();
+        let same = self.grouped.replace(mechanisms.revision()) == Some(mechanisms.revision());
+        if !std::mem::take(&mut self.changed) && same {
             return;
         }
-        for unit in self.units.values_mut() {
-            unit.group = None;
-        }
-        self.groups.clear();
-        for mechanism in mechanisms(model) {
-            if mechanism.anchored {
-                continue;
+        for unit in std::mem::take(&mut self.groups).into_iter().flatten() {
+            if let Some(unit) = self.units.get_mut(&unit) {
+                unit.group = None;
             }
+        }
+        for mechanism in mechanisms.iter().filter(|one| !one.anchored) {
             let mut units: Vec<InstanceId> = Vec::new();
             for part in mechanism.assemblies.iter().flatten() {
                 if let Some(unit) = self.of.get(part).filter(|unit| !units.contains(unit)) {

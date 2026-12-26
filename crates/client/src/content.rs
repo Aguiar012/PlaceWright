@@ -1,6 +1,7 @@
 //! What the client's scripts ask for ahead of need, fetched from the game's pack and kept
 //! until whatever shows or plays it asks for it.
 
+use placewright_pack::ids::Form;
 use placewright_pack::{Fetches, Loader};
 
 /// Feeds a client what its scripts preload.
@@ -19,14 +20,16 @@ impl ContentFeed {
     /// clock in seconds. Returns a warning for each that cannot be had.
     pub(crate) fn run(&mut self, wanted: Vec<String>, fetches: &Fetches, now: f64) -> Vec<String> {
         for id in wanted {
-            self.loader.request(&id);
+            // As it is drawn, if it is: what the pack made ready of it is what is asked for.
+            self.loader.request(&Form::Drawn.of(&id));
         }
         let mut warnings = Vec::new();
         for loaded in self.loader.poll(now) {
             match loaded.result {
                 Ok(bytes) => fetches.keep(loaded.id, bytes),
                 Err(error) => {
-                    warnings.push(format!("cannot load the asset `{}`: {error}", loaded.id));
+                    let id = Form::split(&loaded.id).0;
+                    warnings.push(format!("cannot load the asset `{id}`: {error}"));
                 }
             }
         }

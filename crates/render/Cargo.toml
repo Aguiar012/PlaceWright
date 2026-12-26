@@ -21,6 +21,7 @@ wasm-bindgen-futures.workspace = true
 # The tests that need a device wait for it.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 pollster.workspace = true
+intel_tex_2.workspace = true
 
 [lints]
 workspace = true

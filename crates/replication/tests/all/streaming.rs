@@ -249,6 +249,36 @@ fn a_client_has_what_studios_has() {
 }
 
 #[test]
+fn a_part_that_is_nowhere_is_near_nobody_and_stops_nothing() {
+    let mut world = World::new();
+    let workspace = world.workspace();
+    let lost = world.part("lost", 5.0, workspace);
+    let pair = world.model("Pair", "Atomic", workspace);
+    let half = world.part("half", 5.0, pair);
+    world.part("whole", 6.0, pair);
+    world.go(0.0);
+    world.settle();
+    world.assert_has("lost Pair half whole");
+
+    world.put(lost, f32::NAN);
+    world.put(half, f32::NAN);
+    world.part("late", 7.0, workspace);
+    world.settle();
+    assert!(world.has().contains("late"));
+    // The model is where its other part is.
+    world.go(3000.0);
+    world.settle();
+    world.assert_has("");
+    world.go(0.0);
+    world.settle();
+    world.assert_has("Pair half whole late");
+
+    world.put(lost, 5.0);
+    world.settle();
+    world.assert_has("lost Pair half whole late");
+}
+
+#[test]
 fn the_first_list_is_what_is_very_near_and_the_rest_follows() {
     let mut world = World::new();
     studio(&mut world);

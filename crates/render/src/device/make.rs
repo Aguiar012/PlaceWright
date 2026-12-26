@@ -309,6 +309,12 @@ pub(crate) fn write_patch(
     pixels: &[u8],
 ) {
     let each = texture.format().block_copy_size(None).unwrap_or(4);
+    // Of a texture in blocks whole ones are written, and `pixels` are those.
+    let (across, down) = texture.format().block_dimensions();
+    let (width, height) = (
+        width.next_multiple_of(across),
+        height.next_multiple_of(down),
+    );
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture,
@@ -319,7 +325,7 @@ pub(crate) fn write_patch(
         pixels,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(width * each),
+            bytes_per_row: Some(width / across * each),
             rows_per_image: None,
         },
         wgpu::Extent3d {

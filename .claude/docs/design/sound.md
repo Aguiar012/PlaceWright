@@ -33,7 +33,7 @@ The runtime gives no commands until its host calls `Runtime::hear_sounds()`, so 
 
 ## Time
 
-The runtime keeps a sound's time, by the step and not by the output, so `Ended` fires on time on a side that hears nothing. Once the host has said how long a clip is (`Runtime::sound_loaded`), each step adds its length times the speed. Until then the time stands still and `Play` waits.
+The runtime keeps a sound's time, by the step and not by the output, so `Ended` fires on time on a side that hears nothing. Once the host has said how long a clip is (`Runtime::sound_loaded`), each step adds its length times the speed. Until then the time stands still and `Play` waits. A sound that does not play is looked at again only when the tree's `edits` of it, where anything is in the tree, or the lengths known have changed.
 
 As seen in Studio:
 

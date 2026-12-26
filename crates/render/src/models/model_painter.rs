@@ -165,6 +165,7 @@ impl ModelPainter {
         let blank = |kind, pixel: &[u8]| {
             let map = ModelMap {
                 kind,
+                blocks: None,
                 levels: vec![(1, 1, pixel.to_vec())],
             };
             hold_map(device, queue, &map)

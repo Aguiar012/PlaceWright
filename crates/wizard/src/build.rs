@@ -8,7 +8,7 @@ use std::thread::JoinHandle;
 
 use placewright_pack::image::Effort;
 use placewright_packager::outputs::{self, Runtimes};
-use placewright_packager::Project;
+use placewright_packager::{Progress, Project};
 
 /// The build id the runtimes and the packs must be: this program's, as it is the
 /// command's.
@@ -41,9 +41,8 @@ pub fn run(
     say: &mut dyn FnMut(String),
 ) -> Result<Report, String> {
     runtimes.check(BUILD_ID)?;
-    let built = placewright_packager::build_with(project, BUILD_ID, effort, &mut |progress| {
-        say(progress.to_string());
-    })?;
+    let mut told = |progress: Progress<'_>| say(progress.to_string());
+    let built = placewright_packager::build_for(project, BUILD_ID, effort, out, &mut told)?;
     say(format!("writing the outputs to {}", out.display()));
     let written = outputs::write_with(project, &built, runtimes, out, say)?;
     Ok(Report {

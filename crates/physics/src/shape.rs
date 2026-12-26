@@ -71,17 +71,17 @@ pub struct Hulls {
 /// of a second.
 ///
 /// [`Physics::give_hulls`]: crate::Physics::give_hulls
-#[derive(Clone, Debug)]
-pub struct CutMesh(Option<Made>);
+#[derive(Clone, Debug, PartialEq)]
+pub struct CutMesh(pub(crate) Option<Made>);
 
 /// One mesh's hulls and what it encloses, in a box from -1 to 1.
-#[derive(Clone, Debug)]
-struct Made {
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Made {
     /// The corners of each hull.
-    hulls: Vec<Vec<Vector>>,
-    bulk: Option<Bulk>,
+    pub(crate) hulls: Vec<Vec<Vector>>,
+    pub(crate) bulk: Option<Bulk>,
     /// Whether it is that box itself.
-    is_box: bool,
+    pub(crate) is_box: bool,
 }
 
 impl CutMesh {

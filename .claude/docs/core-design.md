@@ -69,7 +69,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 |---|---|---|
 | `placewright-core` | Nothing of ours, and nothing from `rbx-dom` | Yes |
 | `placewright-classdata` | core, terrain, `rbx_reflection`, `rbx_reflection_database`, `rbx_types`; for `wasm32` only, `getrandom` | Yes |
-| `placewright-script` | core, classdata, rig, gui, interact, chat, text, players, roles, sound, terrain, mesh, solid, path, pack, `mlua` with the `luau` feature, and `luau-jit` but for `wasm32`, `rbx_types`, `base64`, `blake2`, `blake3`, `md-5`, `sha1`, `sha2`, `unicode-normalization`, `unicode-segmentation`, `zstd` | Yes |
+| `placewright-script` | core, classdata, rig, gui, interact, chat, text, players, roles, sound, terrain, mesh, solid, path, pack, `mlua` with the `luau` feature, `mlua-sys` with `luau-codegen` but for `wasm32`, `cc` to build with, `rbx_types`, `base64`, `blake2`, `blake3`, `md-5`, `sha1`, `sha2`, `unicode-normalization`, `unicode-segmentation`, `zstd` | Yes |
 | `placewright-place` | core, classdata, rig, replication, mesh, solid, pack, `rbx_dom_weak`, `rbx_binary`, `rbx_xml`, `rbx_types`, `rbx_reflection_database`, `image`, `claxon`, `skrifa`, `serde_json` | No |
 | `placewright-mesh` | Nothing | Yes |
 | `placewright-solid` | core, mesh | Yes |
@@ -102,7 +102,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | `placewright-ticket` | roles, transport, `ed25519-dalek`, `getrandom` | No |
 | `placewright-login` | roles, transport, `ed25519-dalek` without `rand_core`, `sha2`, `base64` | Yes |
 | `placewright-identity` | roles, login, pack, `getrandom`, `argon2`, `sha2`, `base64`, `ring`, `ureq`, `rustls`, `serde_json` | No |
-| `placewright-packager` | core, classdata, place, rig, script, pack, assets, native, sound, video, mesh, http1, http, `serde_json`, `toml_edit`, `miniz_oxide`, `crc32fast`, `editpe` | No |
+| `placewright-packager` | core, classdata, place, rig, script, pack, assets, native, sound, video, mesh, physics, render, simulation, http1, http, `serde_json`, `toml_edit`, `miniz_oxide`, `crc32fast`, `editpe`, `intel_tex_2`, `bcdec_rs` | No |
 | `placewright-download` | native, pack, `ureq`, `rustls`, `flate2`, `serde_json` | No |
 | `placewright-wizard` | packager, pack, download, native, roles, `eframe`, `egui`, `rfd`, `modern-egui`; on Windows and macOS, `keyring` | No |
 | `placewright-cli` | core, classdata, script, place, simulation, roles, pack, assets, native, packager | No |

@@ -30,6 +30,18 @@ pub(super) fn mesh_of(model: &DataModel, id: InstanceId) -> Option<Rc<str>> {
     part.content("MeshContent").filter(|name| !name.is_empty())
 }
 
+/// The mesh a part made from one collides as, and how closely.
+pub fn collides_as(model: &DataModel, id: InstanceId) -> Option<(Rc<str>, Fit)> {
+    let content = mesh_of(model, id)?;
+    let fit = match model.read(id).item("CollisionFidelity", 0) {
+        FIDELITY_BOX => Fit::Box,
+        FIDELITY_HULL => Fit::Hull,
+        FIDELITY_PRECISE => Fit::Close,
+        _ => Fit::Cut,
+    };
+    Some((content, fit))
+}
+
 impl From<CustomPhysicalProperties> for Surface {
     fn from(custom: CustomPhysicalProperties) -> Surface {
         Surface {
@@ -138,13 +150,7 @@ impl Solids {
     /// The hulls a mesh part collides as, if its mesh has come. One whose mesh has
     /// not is wanted from then on.
     fn hulls_of(&mut self, model: &DataModel, id: InstanceId) -> Option<HullId> {
-        let content = mesh_of(model, id)?;
-        let fit = match model.read(id).item("CollisionFidelity", 0) {
-            FIDELITY_BOX => Fit::Box,
-            FIDELITY_HULL => Fit::Hull,
-            FIDELITY_PRECISE => Fit::Close,
-            _ => Fit::Cut,
-        };
+        let (content, fit) = collides_as(model, id)?;
         if let Some(made) = self.made_hulls(model, &content, fit) {
             return made;
         }

@@ -8,7 +8,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use placewright_core::humanoid::{self, HumanoidState, CLASS as HUMANOID, ROOT_PART_NAME};
-use placewright_core::mechanism::{mechanisms, Mechanism};
+use placewright_core::mechanism::{self, Mechanism};
 use placewright_core::ownership::{Ownership, Wish};
 use placewright_core::value::vector::length;
 use placewright_core::{DataModel, InstanceId};
@@ -222,14 +222,17 @@ impl GameServer {
         let mut simulated = BTreeSet::new();
         let mut led = HashSet::new();
         let mut fresh = Vec::new();
+        let Some(mechanisms) = mechanism::kept(&model) else {
+            return;
+        };
         for Mechanism {
             assemblies,
             anchored,
-        } in mechanisms(&model)
+        } in mechanisms.borrow().iter()
         {
-            if anchored {
-                let loose = |part: &InstanceId| !model.read(*part).flag("Anchored", false);
-                held.extend(assemblies.into_iter().flatten().filter(loose));
+            if *anchored {
+                let loose = |part: &&InstanceId| !model.read(**part).flag("Anchored", false);
+                held.extend(assemblies.iter().flatten().filter(loose));
                 continue;
             }
             // What is one body with a character goes where that goes, and is no body here.
@@ -240,7 +243,7 @@ impl GameServer {
             for parts in assemblies {
                 let mut players_own = None;
                 let mut npc: Option<Npc> = None;
-                for part in &parts {
+                for part in parts {
                     match body_of(&model, &characters, *part) {
                         Body::Loose => {}
                         Body::Of(player) => players_own = Some(player),
@@ -257,16 +260,19 @@ impl GameServer {
                     if of.is_none_or(|of| !drivers.contains(&of) && drivers.contains(&player)) {
                         of = Some(player);
                     }
-                    owners.extend(parts.into_iter().map(|part| (part, player)));
+                    owners.extend(parts.iter().map(|part| (*part, player)));
                     continue;
                 }
                 let character = npc.and_then(|npc| {
-                    let root = npc.root_in(&model, &parts);
+                    let root = npc.root_in(&model, parts);
                     servers |= root.is_none();
                     npcs.push(npc);
                     Some((npc.humanoid, root?))
                 });
-                bodies.push(OwnedBody { parts, character });
+                bodies.push(OwnedBody {
+                    parts: parts.clone(),
+                    character,
+                });
             }
             if servers || bodies.is_empty() {
                 continue;

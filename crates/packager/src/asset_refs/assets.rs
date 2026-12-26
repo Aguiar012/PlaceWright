@@ -29,6 +29,7 @@ use crate::asset_refs::defaults;
 use crate::asset_refs::ids::{self, Sure};
 use crate::asset_refs::references::{self, AssetKind, Resolution};
 use crate::asset_refs::videos::{self, Conversion, Programs};
+use crate::bake::Wants;
 use crate::project::{Avatar, Project, FILE_NAME};
 use crate::report::{self, MadeId, PlaceReport, Use};
 
@@ -982,12 +983,14 @@ fn of_each<T>(
 
 /// Adds every supplied file the engine can use to the packs, under each way the places
 /// write its reference, and has each default stand for every way it is written. An
-/// asset with several files stops the build. Returns the unions of models left as their
+/// asset with several files stops the build. What the models use each image and mesh as is
+/// noted in `wants`. Returns the unions of models left as their
 /// boxes, with why.
 pub fn pack(
     builder: &mut PackBuilder,
     assets: &[Asset],
     files: &Files,
+    wants: &mut Wants,
 ) -> Result<Vec<String>, String> {
     let mut boxes = Vec::new();
     // The model files that another asset stands for, with which: that one may come later.
@@ -1032,7 +1035,7 @@ pub fn pack(
             continue;
         };
         if let (true, Some(id)) = (made.model, asset.id()) {
-            let model = pack_model(builder, &asset.key, &bytes, files, &mut boxes);
+            let model = pack_model(builder, &asset.key, &bytes, files, wants, &mut boxes);
             builder.add(&content_ids::model(id), Kind::Model, model.map_err(failed)?);
         }
         if made.animation {
@@ -1073,6 +1076,7 @@ fn pack_model(
     asset: &Key,
     bytes: &[u8],
     files: &Files,
+    wants: &mut Wants,
     boxes: &mut Vec<String>,
 ) -> Result<Vec<u8>, String> {
     let classes = Rc::new(placewright_classdata::class_db());
@@ -1086,6 +1090,7 @@ fn pack_model(
         let name = name.strip_prefix(&holder).unwrap_or(&name);
         format!("model {asset}: {name} is drawn and collides as its box: {why}")
     }));
+    wants.note_tree(&model.model);
     crate::build::compile_scripts(&mut model.model)?;
     model.write()
 }

@@ -68,7 +68,7 @@ impl Runtime {
     pub fn open_step(&self, dt: f64, parts: u32) -> OpenStep {
         let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
         let shared = &self.shared;
-        shared.hot.make(&self.lua, || shared.watchdog.now());
+        shared.native.take(&self.lua);
         self.shared.tweens.begin(dt);
         // What the stores answered resumes its threads in this step.
         crate::stores::poll(&self.shared, &self.lua);

@@ -167,6 +167,19 @@ A value the engine keeps undecoded crosses only if `placewright_classdata::wire`
 
 **Checks.** A test bakes a place with a server script, a module, a client script and a falling part, and the Baseplate (`PLACEWRIGHT_BASEPLATE`, or the one in `fixtures/places/`), reads the baked place back through the loader from the server pack, and finds the same tree as the file loaded, every script bytecode; it then runs both for 90 steps with a player joining, as `placewright-cli run` does, and finds the same output and the same tree.
 
+### Images and meshes
+
+**Proposed.** `placewright_packager::bake` makes each image and mesh of the pack, the engine's own among them, into its [ready forms](packs.md#ready-forms), on every thread of the machine:
+
+- **Which uses.** The places and models are walked for what each image is drawn as and how closely parts collide as each mesh (`bake::Wants`), by the same rules the scene and the physics go by. An image a script names, or that nothing does, is made ready to be shown whole and over a mesh. Every mesh gets its box and its one hull, and the cuts of the fidelities parts have.
+- **Which images.** One of at least 128 by 128 pixels, its sides multiples of four, whose colours in blocks come within 38 dB (peak signal to noise, colour weighed by alpha) of its own. Any other is left as its file. A map over a mesh is kept no larger than the renderer holds one.
+- **The encoder** is Intel's, `intel_tex_2`, at its basic settings; its slow ones gain 0.1 dB for four times the time. `bcdec_rs` reads the blocks back for the check.
+- **What was made is kept** in `baked` in the outputs folder, each under a hash of the file and what was made of it, so a build makes only what is new. What the project no longer comes to is removed. The folder may be deleted.
+
+A quick build, `Effort::Quick`, which tests use, leaves this out.
+
+**Checks.** Tests hold that a baked mesh and its hulls are those made as a game loads, that a texture's blocks read back are the image and its smaller copies, that a picture drawn from blocks is the one drawn from pixels, and that a mesh collides the same with its hulls in the pack, with some of them, and with damaged ones.
+
 ## Defaults from Roblox
 
 Every reference in a place's properties (text, `Content` and a font's family) that starts `rbxassetid://`, `rbxasset://`, `rbxgameasset://`, `rbxthumb://` or `rbxhttp://`, or is a `roblox.com/asset` URL, is resolved:
@@ -361,8 +374,8 @@ A copy is `<id>`, with `<id>.record` holding its size, SHA-256 and type, written
 | Pack | Holds | Why |
 |---|---|---|
 | Both sides (single player) | Everything below | One process plays every role |
-| Server | The baked place of each place, the game's models and meshes, the rig, the clips, and how long each sound is | A game server runs the whole place with its server scripts; it builds characters and plays clips. It draws and plays nothing, so no image or sound; its scripts are told when a sound ends, so it knows how long each is |
-| Client | Every image and sound, the rig, the clips, and each place's view | A client is given the place by replication when it joins, so it needs no baked place and no server script. The view is there for what draws before a server has spoken: the browser's static scene and a loading screen. Its client scripts and modules are bytecode, so the client pack holds no script source at all |
+| Server | The baked place of each place, the game's models and meshes with the hulls they collide as, the rig, the clips, and how long each sound is | A game server runs the whole place with its server scripts; it builds characters and plays clips. It draws and plays nothing, so no image or sound; its scripts are told when a sound ends, so it knows how long each is |
+| Client | Every image and sound, the images and meshes [ready to draw](#images-and-meshes), the rig, the clips, and each place's view | A client is given the place by replication when it joins, so it needs no baked place and no server script. The view is there for what draws before a server has spoken: the browser's static scene and a loading screen. Its client scripts and modules are bytecode, so the client pack holds no script source at all |
 
 A test cuts both from a baked place and checks the server pack holds no `image` or `sound`, the client pack no `place` or `server-script`, the client's view has no `ServerScriptService` and no source but that of its client script and its replicated module, both bytecode, and that no piece of the client pack holds the server script's names. The `client-script` and `server-script` kinds are not used: scripts travel inside their place.
 

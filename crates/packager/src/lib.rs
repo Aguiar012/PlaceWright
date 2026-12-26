@@ -13,11 +13,13 @@
 //!   programs;
 //! - [`videos`] has the developer's own `ffmpeg` convert those the engine does not play;
 //! - [`place_ids`] works out from the scripts which id each place of a game has;
+//! - [`bake`] makes ahead of time what a player would make of each image and mesh;
 //! - [`build::build`] bakes the packs, saying each step through a callback;
 //! - [`outputs::write`] makes the outputs from the packs and the prebuilt runtimes,
 //!   and [`outputs::report`] says what it made in the command's words.
 
 mod asset_refs;
+pub mod bake;
 pub mod build;
 pub mod place_ids;
 pub mod project;
@@ -30,6 +32,6 @@ pub use asset_refs::{assets, defaults, ids, references, videos};
 pub use shipping::{icon, outputs, version};
 
 pub use asset_refs::references::{AssetKind, Resolution};
-pub use build::{build, build_with, Built, Progress};
+pub use build::{build, build_for, build_with, Built, Progress};
 pub use project::{read, Avatar, Hosting, Outputs, PlaceEntry, Project, ProjectError};
 pub use report::{inspect, MadeId, PlaceReport, Reference, Use};

@@ -38,7 +38,7 @@ The same pack can also be one file, a [bundle](#the-bundle), for the single-play
 | Client and server packs as subsets | Every asset has a [kind](#kinds-and-sides) that decides which sides carry it, so a side's pack is the index filtered by kind, with the same pieces. The check is a function a test calls |
 | Compression a browser decodes cheaply | Per piece: images are PNG or JPEG and videos WebM, already compressed; text, sounds, fonts and meshes are raw DEFLATE when that saves an eighth. Both decode in pure Rust inside the module, with no browser API |
 | Read from a folder and from one file attached to the exe | The [bundle](#the-bundle) ends with a trailer, found from the end of whatever file holds it, or, in a signed Windows exe, from where its headers say the signature starts |
-| Versioned | The index's first line and the bundle's trailer carry the format version; a newer one is refused with words for the player |
+| Versioned | The index's first line and the bundle's trailer carry the format version; another one, newer or older, is refused with words for the player |
 
 Separate files were chosen over ranges into one file because a file per piece needs nothing of the host, caches by URL in browsers and CDNs, and maps directly to content addressing. Range requests are less reliably cached and some static hosts mishandle them. The loader still reads ranges, for the bundle; a host that ignores `Range` and sends the whole file still works, at the cost of the download.
 
@@ -49,7 +49,7 @@ Alternatives passed over: one archive (zip or tar) fetched whole, which a multi-
 Text, one record a line, written in a fixed order so that one pack always writes the same index:
 
 ```text
-placewright-pack 2
+placewright-pack 3
 build dev-0.0.0-wire1
 sides client server
 game <name>
@@ -78,7 +78,7 @@ end <hash>
 - `alias`: a reference a place uses that stands for an asset, such as `rbxassetid://6444884337` for `placewright://sky/side`. A loader asked for either gets the asset. Sorted by reference.
 - A reference to a thumbnail, `rbxthumb://`, is found whatever its size: under its own alias, `rbxthumb://type=T&id=N`, else as the image of the asset it is of, the game's icon, or our figure for a person (`Index::resolve`).
 - `end`: the SHA-256 of every byte before its line. An index cut short or changed is refused.
-- The version is read from the first line before anything else, so an index of a newer version is named as one whatever else changed: `the game's files are a newer version (pack version 3) than this copy of the game reads (up to 2). Get the current version of the game and try again`.
+- The version is read from the first line before anything else, so an index of a newer version is named as one whatever else changed: `the game's files are a newer version (pack version 4) than this copy of the game reads (up to 3). Get the current version of the game and try again`. One of an older version is refused too, and the words say to build the game again.
 
 Text matches the rig and clip formats: written by hand in a test, readable in a diff, and read with no dependency. The index of the engine's own client pack is 40 KB.
 
@@ -105,6 +105,9 @@ The packager attaches the pack, and a developer who wants their own name on the 
 | `image` | A PNG, or a JPEG as the game was given it: written again as a PNG it would only grow. The packager makes a PNG of any other type. Each is decoded as it is loaded, a JPEG by `zune-jpeg` | Yes | No |
 | `font` | A font file, TrueType or OpenType, whole, or [the faces of a game's own family](design/text.md#fonts-of-a-games-own); see [text](design/text.md#fonts-in-the-pack) | Yes | No |
 | `mesh` | A [mesh file](design/meshes.md) as the game was given it; a server's parts [collide as it](design/physics.md#meshes) | Yes | Yes |
+| `texture` | An image as [blocks a graphics card reads](#ready-forms), beside the image | Yes, but a browser's | No |
+| `drawn-mesh` | A mesh as the renderer takes it, with its lesser levels of detail, beside the mesh | Yes | No |
+| `hulls` | The hulls a mesh collides as, beside the mesh | Yes | Yes |
 | `sound` | A WAV, an Ogg Vorbis or an MP3 file; see [sound](design/sound.md#clips-in-a-pack) | Yes | No |
 | `video` | A WebM file of VP8 and Vorbis; see [video](design/video.md#the-file) | Yes | No |
 | `sound-lengths` | How many seconds each sound is, a line each under every name it has; see [sound](design/sound.md#between-the-sides) | No | Yes |
@@ -123,6 +126,22 @@ A `place` is the same frames for the whole tree, every service, instance and pro
 
 A `place-view` is the [`ToClient::Changes`](design/client-and-server.md#the-messages) frames a game server sends a client that joins, one after another, written by `placewright_replication::snapshot::write` and applied to an empty tree by `snapshot::apply`. It holds what a client is told and nothing else, so no server script's source. It lets a client show a place before any server has told it anything, which the browser's static Baseplate needs.
 
+### Ready forms
+
+What a player or a server would else make of an image or a mesh each time it loads is made once by the [packager](packager.md#images-and-meshes) and kept beside it, under the asset's id with a suffix:
+
+| Id | Kind | Holds | Written and read by |
+|---|---|---|---|
+| `<image>#drawn` | `texture` | The image and each smaller copy of it in blocks, for each thing the game draws it as: whole, or over a mesh as each `MapKind`. BC7 for colour, BC5 for normals, BC4 for one number. Uses whose pixels are alike share their levels | `placewright_render::Texture` |
+| `<mesh>#drawn` | `drawn-mesh` | A `ModelMesh`: corners, triangles, levels of detail, how far each strays, and the box round it | `ModelMesh::write`, `ModelMesh::read` |
+| `<mesh>#hulls` | `hulls` | The hulls for each `Fit` a part asks for, and what the mesh encloses | `placewright_physics::write_cuts`, `read_cuts` |
+
+- **A form is asked for by its id** (`ids::Form::of`), and where the pack has none the loader answers with the asset itself. The bytes' first six say which came. So a pack without them, a loose place and a form that lacks the use wanted all go the way they would without this: the file is read and the thing made then.
+- **One function makes each**, called by the packager and by whatever loads the file, so a mesh and its hulls are the same to the bit either way. A texture's levels are the same pixels before they are packed.
+- **A device that reads no such blocks** is given the images' files: `Renderer::takes_blocks` says, and `ImageFeed::take_blocks` is told before anything is asked for. Every desktop graphics card reads them.
+- **A browser's pack has no `texture`.** Browsers on phones read other blocks, ETC2 or ASTC, and those on desktops these; a page would need a pack of each kind and to choose by what WebGPU says its device offers. It has the other two forms.
+- A mesh with bones has no `drawn-mesh`: it is bent by what its file says.
+
 ## The loader
 
 `placewright-pack` is client-safe: no files, threads, sockets or clock.
@@ -139,7 +158,7 @@ pub enum Span { At { start: u64, len: u64 }, Last { len: u64 } }
 pub enum FetchError { NotFound, Status(u16), Truncated { expected: u64, got: u64 }, Failed(String) }
 ```
 
-`fetch` starts fetching and returns at once. When the answer comes, from any thread or task, the host calls `reply.send(Ok(bytes))` or `reply.send(Err(..))`. `Span::At` is `Range: bytes=start-(start+len-1)` and `Span::Last` is `Range: bytes=-len`. A location is the pack's location and a path joined with `/`: a URL for HTTP, a path for a file. A host that answers a span with the whole file is fine: the loader cuts the span out.
+`fetch` starts fetching and returns at once. When the answer comes, from any thread or task, the host calls `reply.send(Ok(bytes))` or `reply.send(Err(..))`. `Span::At` is `Range: bytes=start-(start+len-1)` and `Span::Last` is `Range: bytes=-len`. A location is the pack's location and a path joined with `/`: a URL for HTTP, a path for a file. A host that answers a span with the whole file is fine: the loader cuts the span out. A piece is cut out, checked and decompressed inside `send`, so on the host's thread and not on the one that polls.
 
 | Host | Fetch | Where |
 |---|---|---|
@@ -159,7 +178,7 @@ let loaded: Vec<Loaded> = loader.poll(now_seconds);          // each { id, resul
 ```
 
 - `request` notes an id and never fetches inside the call; asking twice gives one answer. The index is fetched first; requests made before it comes wait for it.
-- `poll(now)` starts what can start (at most `MAX_IN_FLIGHT`, 6, at once: what a browser allows one host over HTTP/1.1), takes the answers that have come, checks them and hands over each asset that is done, decoded. It goes round until nothing more happens, so answers that come within the call, as from memory, are handed over by the same poll. It never waits. `now` is the host's clock in seconds and only has to count up.
+- `poll(now)` starts what can start (at most `MAX_IN_FLIGHT`, 6, at once: what a browser allows one host over HTTP/1.1), takes the answers that have come and hands over each asset that is done, checked and decoded. It goes round until nothing more happens, so answers that come within the call, as from memory, are handed over by the same poll. It never waits. `now` is the host's clock in seconds and only has to count up.
 - `index()`, `failure()` and `pending()` say where it stands.
 
 ### Failures and retries
@@ -173,7 +192,7 @@ let loaded: Vec<Loaded> = loader.poll(now_seconds);          // each { id, resul
 | Nothing within `ATTEMPT_TIMEOUT`, 30 s | `TimedOut` | Yes; a late answer is dropped |
 | Status 5xx, 408 or 429, or the connection failed | `Failed` | Yes |
 | Another 4xx | `Failed` | No |
-| An index of a newer version | `Index(Newer)` | No |
+| An index of another version | `Index(Newer)`, `Index(Older)` | No |
 | A pack of another build, or not for this side | `WrongBuild`, `WrongSide` | No |
 
 A failure that is tried again waits `RETRY_DELAYS`, 1, 3 and 9 seconds, before the second, third and fourth tries; `MAX_ATTEMPTS` is 4. Each error's words name the file and how many times it was tried. When the index cannot be had, every asset asked for fails with its error.
@@ -278,5 +297,4 @@ The scene is a development aid until the client joins a server. `scripts/check-w
 
 [The packager](packager.md) builds on this layout: it bakes each place to a `place` and a `place-view` under `placewright://places/<id>`, makes `placewright://places/start` and `placewright://places/start/view` stand for the start place's, names the game in the index, maps the defaults a place names by `alias`, cuts the client and server packs with `Pack::subset`, checking each with `Index::misplaced`, stamps the [game's build id](packager.md#the-build-id) on all three, and writes the [outputs](packager.md#the-outputs). The server executable reads its server pack's start place. Still to come:
 
-- Assets of the game's own baked to an engine format; [images, sounds, videos and meshes](packager.md#the-games-own-assets) are packed as they are, as `placewright://assets/<id>`.
 - Dropping the drawing code from the player, now that the outputs carry a pack.

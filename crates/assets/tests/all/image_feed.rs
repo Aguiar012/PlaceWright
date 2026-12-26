@@ -7,9 +7,11 @@ use placewright_core::made::Made;
 use placewright_core::picture::{Area, Canvas};
 use placewright_core::video::Pictures;
 use placewright_core::{DataModel, InstanceId, Value};
+use placewright_pack::ids::Form;
 use placewright_pack::{image, Kind, Loader, Location, MemoryFetch, PackBuilder, Side, Sides};
 use placewright_render::{
-    Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Patch, Presented, RenderError, Renderer,
+    BlockTexture, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Patch, Presented,
+    RenderError, Renderer, Texture,
 };
 use placewright_scene::images::ImageFeed;
 use placewright_scene::{avatar, blocks, lighting, placeholders};
@@ -128,12 +130,20 @@ struct Models {
     /// How many bytes were written of images that change, by what each is held as.
     patched: HashMap<(String, Option<MapKind>), usize>,
     forgotten: Vec<String>,
+    /// The images given in blocks, for one that takes them.
+    blocks: Option<Vec<String>>,
 }
 
 impl Renderer for Models {
     fn resize(&mut self, _: u32, _: u32) {}
     fn set_image(&mut self, name: &str, _: &Image) {
         self.images.push(name.to_owned());
+    }
+    fn takes_blocks(&self) -> bool {
+        self.blocks.is_some()
+    }
+    fn set_block_image(&mut self, name: &str, _: BlockTexture) {
+        self.blocks.as_mut().unwrap().push(name.to_owned());
     }
     fn patch_image(&mut self, name: &str, live: &LiveImage, patches: &[Patch]) {
         let written = patches.iter().map(Patch::bytes).sum::<usize>();
@@ -279,6 +289,47 @@ fn showing(name: &str) -> DataModel {
         model.set_parent(one, Some(workspace)).unwrap();
     }
     model
+}
+
+#[test]
+fn what_the_pack_made_ready_is_taken_and_the_file_where_it_is_not_for_the_use() {
+    let model = showing("paint");
+    let blocks = blocks(&model);
+    let paint = image::encode_png(4, 4, &[200; 64]).unwrap();
+    let pixels = Image::new(4, 4, vec![200; 64]).unwrap();
+    // Packed to be shown whole, and not to cover a mesh.
+    let texture = Texture::new(&pixels, &[None], &mut |_, _, _, _| vec![0; 16]).unwrap();
+    let mesh = ModelMesh::with_levels(placewright_mesh::read(MESH).unwrap());
+    let mut pack = PackBuilder::new();
+    pack.add("mesh", Kind::Mesh, MESH[..40].to_vec());
+    let form = |name| Form::Drawn.of(name);
+    // The mesh's own file is damaged, which nobody sees.
+    pack.add(&form("mesh"), Kind::DrawnMesh, mesh.write().unwrap());
+    pack.add("paint", Kind::Image, paint);
+    pack.add(&form("paint"), Kind::Texture, texture.write());
+    let pack = pack.build("test", Sides::CLIENT).unwrap();
+    for takes in [true, false] {
+        let mut told = Models {
+            blocks: takes.then(Vec::new),
+            ..Models::default()
+        };
+        let mut fetch = MemoryFetch::new();
+        fetch.insert_folder("pack", pack.folder());
+        let folder = Location::Folder("pack".into());
+        let mut feed = ImageFeed::new(Loader::new(Box::new(fetch), folder));
+        feed.take_blocks(told.takes_blocks());
+        feed.want(&blocks, &lighting(&model));
+        feed.want_models(&blocks);
+        assert!(feed.poll(0.0).is_empty() && feed.poll(1.0).is_empty());
+        assert_eq!(feed.pending(), 0);
+        feed.deliver(&mut told);
+        assert_eq!(told.meshes, HashMap::from([("mesh".into(), true)]));
+        let map = ("paint".to_owned(), MapKind::Over);
+        assert_eq!(told.maps, HashMap::from([(map, true)]));
+        assert_eq!(told.images.len(), usize::from(!takes));
+        assert_eq!(told.blocks, takes.then(|| vec!["paint".to_owned()]));
+        assert_eq!(feed.size_of("paint"), Some([4, 4]));
+    }
 }
 
 fn drawn(feed: &mut ImageFeed, model: &DataModel) -> Models {

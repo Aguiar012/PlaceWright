@@ -76,14 +76,7 @@ pub(super) fn hold_map(
     let levels = map.levels.len().max(1) as u32;
     let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
     let size = [width, height, 1];
-    let texture = layers_of(
-        device,
-        "model image",
-        size,
-        levels,
-        map.kind.format(),
-        usage,
-    );
+    let texture = layers_of(device, "model image", size, levels, map.format(), usage);
     for (level, (width, height, pixels)) in map.levels.iter().enumerate() {
         write_patch(
             queue,

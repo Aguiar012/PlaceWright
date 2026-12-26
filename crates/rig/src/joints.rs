@@ -3,6 +3,7 @@
 //! A joint holds its `Part1` to its `Part0`:
 //! `Part1.CFrame = Part0.CFrame * C0 * Transform * C1:Inverse()`.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -85,18 +86,18 @@ pub fn joints_under(model: &DataModel, ancestor: InstanceId) -> Vec<Joint> {
 /// ring of joints with no root is left alone.
 pub fn assemble_under(model: &mut DataModel, ancestor: InstanceId) -> usize {
     let joints = joints_under(model, ancestor);
-    place_joined(model, &joints)
+    place_joined(model, joints.iter())
 }
 
-fn place_joined(model: &mut DataModel, joints: &[Joint]) -> usize {
-    if joints.is_empty() {
-        return 0;
-    }
+fn place_joined<'a>(
+    model: &mut DataModel,
+    joints: impl Iterator<Item = &'a Joint> + Clone,
+) -> usize {
     // Sorted lists and not maps, as this is done for every rig at every step.
-    let mut held: Vec<InstanceId> = joints.iter().map(|joint| joint.part1).collect();
+    let mut held: Vec<InstanceId> = joints.clone().map(|joint| joint.part1).collect();
     held.sort_unstable();
     held.dedup();
-    let mut hanging: Vec<&Joint> = joints.iter().collect();
+    let mut hanging: Vec<&Joint> = joints.collect();
     hanging.sort_by_key(|joint| joint.part0);
     let mut todo: Vec<(InstanceId, CFrame)> = hanging
         .chunk_by(|a, b| a.part0 == b.part0)
@@ -126,28 +127,64 @@ fn place_joined(model: &mut DataModel, joints: &[Joint]) -> usize {
     moved
 }
 
+/// The joints of the worlds of a tree, as they were last read. Which there are, and the
+/// parts they name, stay so until something moves in the tree.
+#[derive(Default)]
+struct Kept {
+    moves: Option<u64>,
+    /// Of each world, its `Motor6D`s: the instance, how many changes it had, and the
+    /// joint it then was.
+    worlds: Vec<Vec<(InstanceId, u32, Option<Joint>)>>,
+}
+
+impl Kept {
+    fn refresh(&mut self, model: &DataModel) {
+        if self.moves != Some(model.moves()) {
+            self.moves = Some(model.moves());
+            self.find(model);
+            return;
+        }
+        for (id, edits, joint_then) in self.worlds.iter_mut().flatten() {
+            let now = model.edits(*id).unwrap_or_default();
+            if *edits != now {
+                *edits = now;
+                *joint_then = joint(model, *id);
+            }
+        }
+    }
+
+    fn find(&mut self, model: &DataModel) {
+        let workspace = model.service("Workspace");
+        let within = |id: &InstanceId| {
+            workspace.is_some_and(|top| model.is_descendant_of(*id, top) == Ok(true))
+        };
+        let apart = model
+            .instances_of("WorldModel")
+            .filter(|id| !within(id) && model.is_descendant_of(*id, model.root()) == Ok(true));
+        let worlds = workspace.into_iter().chain(apart).map(|world| {
+            let under = |id: &InstanceId| model.is_descendant_of(*id, world) == Ok(true);
+            let joints = model.instances_of(JOINT_CLASS).filter(under);
+            joints
+                .map(|id| (id, model.edits(id).unwrap_or_default(), joint(model, id)))
+                .collect()
+        });
+        self.worlds = worlds.collect();
+    }
+}
+
 /// Places every jointed part under `Workspace`, and under each `WorldModel` outside it,
 /// such as one a `ViewportFrame` shows; see [`assemble_under`]. The host does this once a
 /// step, after the simulation has moved the root parts.
 pub fn assemble(model: &mut DataModel) -> usize {
-    let workspace = model.service("Workspace");
-    let within =
-        |id: &InstanceId| workspace.is_some_and(|top| model.is_descendant_of(*id, top) == Ok(true));
-    let apart = model
-        .instances_of("WorldModel")
-        .filter(|id| !within(id) && model.is_descendant_of(*id, model.root()) == Ok(true));
-    let worlds: Vec<InstanceId> = workspace.into_iter().chain(apart).collect();
+    // Fails only for a root that is gone, which a tree always has.
+    let Ok(kept) = model.attached::<RefCell<Kept>>(model.root()) else {
+        return 0;
+    };
+    let mut kept = kept.borrow_mut();
+    kept.refresh(model);
+    let worlds = kept.worlds.iter();
     worlds
-        .into_iter()
-        .map(|world| {
-            let under = |id: &InstanceId| model.is_descendant_of(*id, world) == Ok(true);
-            let joints: Vec<Joint> = model
-                .instances_of(JOINT_CLASS)
-                .filter(under)
-                .filter_map(|id| joint(model, id))
-                .collect();
-            place_joined(model, &joints)
-        })
+        .map(|joints| place_joined(model, joints.iter().filter_map(|(_, _, one)| one.as_ref())))
         .sum()
 }
 
@@ -210,11 +247,47 @@ pub fn set_free(
 pub struct Posed {
     joints: BTreeSet<InstanceId>,
     numbers: BTreeSet<Rc<str>>,
+    /// What there is to pose, unless it is to be looked for anew each time.
+    found: Option<Found>,
 }
 
-/// The name an animation knows an instance by, if it is one that animations move, with
-/// its `Transform`: a joint goes by the part it moves, and a `Bone` by its own name.
-pub(crate) fn posable(model: &DataModel, id: InstanceId) -> Option<(Rc<str>, CFrame)> {
+/// What an animation can move under an instance, for as long as the instance's
+/// [`below_revision`](DataModel::below_revision) stays the same.
+#[derive(Clone, Debug)]
+struct Found {
+    under: InstanceId,
+    below: u64,
+    faces: Vec<InstanceId>,
+    /// Each with the name an animation knows it by.
+    joints: Vec<(InstanceId, Rc<str>)>,
+}
+
+impl Found {
+    /// Looks for it. The second is whether all of it is known by what is under the
+    /// instance itself: one named by a part elsewhere may be renamed unseen.
+    fn read(model: &DataModel, under: InstanceId, below: u64) -> (Found, bool) {
+        let mut found = Found {
+            under,
+            below,
+            faces: Vec::new(),
+            joints: Vec::new(),
+        };
+        let mut whole = true;
+        for id in model.descendants(under).unwrap_or_default() {
+            if model.class_name(id).is_ok_and(|class| &*class == FACE) {
+                found.faces.push(id);
+            } else if let Some((moved, name)) = moved_by(model, id) {
+                whole &= moved == under || model.is_descendant_of(moved, under) == Ok(true);
+                found.joints.push((id, name));
+            }
+        }
+        (found, whole)
+    }
+}
+
+/// What an animation moves with an instance, and the name it knows it by, if it is one
+/// that animations move: a joint goes by the part it moves, and a `Bone` by its own name.
+fn moved_by(model: &DataModel, id: InstanceId) -> Option<(InstanceId, Rc<str>)> {
     let class = model.class_name(id).ok()?;
     let moved = match &*class {
         JOINT_CLASS => {
@@ -228,11 +301,19 @@ pub(crate) fn posable(model: &DataModel, id: InstanceId) -> Option<(Rc<str>, CFr
         }
         _ => return None,
     };
+    Some((moved, model.name(moved).ok()?))
+}
+
+fn transform_of(model: &DataModel, id: InstanceId) -> CFrame {
     let transform = model.read(id).cframe("Transform");
-    Some((
-        model.name(moved).ok()?,
-        transform.unwrap_or(CFrame::IDENTITY),
-    ))
+    transform.unwrap_or(CFrame::IDENTITY)
+}
+
+/// The name an animation knows an instance by, if it is one that animations move, with
+/// its `Transform`.
+pub(crate) fn posable(model: &DataModel, id: InstanceId) -> Option<(Rc<str>, CFrame)> {
+    let (_, name) = moved_by(model, id)?;
+    Some((name, transform_of(model, id)))
 }
 
 /// Gives each joint, `AnimationConstraint` and `Bone` under `ancestor` the pose an
@@ -252,38 +333,44 @@ pub fn apply_pose(
     if pose.is_empty() && numbers.is_empty() && last.joints.is_empty() && last.numbers.is_empty() {
         return;
     }
-    let mut joints = BTreeSet::new();
-    for id in model.descendants(ancestor).unwrap_or_default() {
-        if model.class_name(id).is_ok_and(|class| &*class == FACE) {
-            let gone = last
-                .numbers
-                .iter()
-                .filter(|name| !numbers.contains_key(*name));
-            let rest = gone.map(|name| (name, 0.0));
-            for (name, number) in numbers.iter().map(|(name, n)| (name, *n)).chain(rest) {
-                // Fails only for a control faces do not have, which moves nothing.
-                let _ = model.set_quietly(id, name, Value::Number(number));
-            }
-            continue;
+    let Ok(below) = model.below_revision(ancestor) else {
+        return;
+    };
+    let kept = last.found.take();
+    let kept = kept.filter(|found| found.under == ancestor && found.below == below);
+    let (found, whole) = kept.map_or_else(
+        || Found::read(model, ancestor, below),
+        |found| (found, true),
+    );
+    for id in &found.faces {
+        let gone = last
+            .numbers
+            .iter()
+            .filter(|name| !numbers.contains_key(*name));
+        let rest = gone.map(|name| (name, 0.0));
+        for (name, number) in numbers.iter().map(|(name, n)| (name, *n)).chain(rest) {
+            // Fails only for a control faces do not have, which moves nothing.
+            let _ = model.set_quietly(*id, name, Value::Number(number));
         }
-        let Some((name, now)) = posable(model, id) else {
-            continue;
-        };
-        let transform = match pose.get(&name) {
+    }
+    let mut joints = BTreeSet::new();
+    for (id, name) in &found.joints {
+        let transform = match pose.get(name) {
             Some(pose) => {
-                joints.insert(id);
+                joints.insert(*id);
                 pose.to_cframe()
             }
-            None if last.joints.contains(&id) => CFrame::IDENTITY,
+            None if last.joints.contains(id) => CFrame::IDENTITY,
             None => continue,
         };
-        if transform != now {
+        if transform != transform_of(model, *id) {
             // Fails only for a joint already gone, which needs nothing more.
-            let _ = model.set_quietly(id, "Transform", Value::CFrame(transform));
+            let _ = model.set_quietly(*id, "Transform", Value::CFrame(transform));
         }
     }
     *last = Posed {
         joints,
         numbers: numbers.keys().cloned().collect(),
+        found: whole.then_some(found),
     };
 }

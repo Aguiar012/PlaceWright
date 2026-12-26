@@ -1,12 +1,14 @@
 //! Which parts move together: assemblies, whose parts are welded or jointed into one
 //! body, and mechanisms, whose assemblies are connected by constraints.
 
-use std::collections::{BTreeMap, HashMap};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::classes::constraint;
 use crate::classes::humanoid::SEAT_WELD;
 use crate::tree::datamodel::DataModel;
-use crate::InstanceId;
+use crate::{Follower, InstanceId, TreeChange};
 
 /// One mechanism under `Workspace`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -74,12 +76,25 @@ pub fn link(model: &DataModel, id: InstanceId) -> Option<Link> {
     Some(Link { parts, rigid })
 }
 
+/// Two parts a link moves together, and whether as one body.
+type Tie = ([InstanceId; 2], bool);
+
+/// Whether an instance is of a class that can move two parts together.
+fn may_tie(model: &DataModel, id: InstanceId) -> bool {
+    let is = |class: &str| model.is_a(id, class) == Ok(true);
+    (is("JointInstance") || is("WeldConstraint") || is(constraint::CLASS)) && !is(PARTS_ONLY)
+}
+
+/// Whether an instance is a part that can be of a mechanism.
+fn is_part(model: &DataModel, id: InstanceId) -> bool {
+    model.is_a(id, "BasePart") == Ok(true) && model.is_a(id, "Terrain") != Ok(true)
+}
+
 /// The two parts a link moves together under one owner, and whether as one body. What
 /// holds a character in a seat holds two bodies.
-fn ties(model: &DataModel, id: InstanceId) -> Option<([InstanceId; 2], bool)> {
+fn ties(model: &DataModel, id: InstanceId) -> Option<Tie> {
     let is = |class: &str| model.is_a(id, class) == Ok(true);
-    let one = is("JointInstance") || is("WeldConstraint") || is(constraint::CLASS);
-    if !one || is(PARTS_ONLY) {
+    if !may_tie(model, id) {
         return None;
     }
     let link = link(model, id)?;
@@ -106,26 +121,13 @@ impl Sets {
     }
 }
 
-/// Every mechanism under `Workspace`, in the order the tree has their first parts.
-pub fn mechanisms(model: &DataModel) -> Vec<Mechanism> {
-    let Some(workspace) = model.service("Workspace") else {
-        return Vec::new();
-    };
-    let mut parts = Vec::new();
-    let mut index = HashMap::new();
-    let mut links = Vec::new();
-    for id in model.descendants(workspace).unwrap_or_default() {
-        let read = model.read(id);
-        if read.is("BasePart") {
-            if !read.is("Terrain") {
-                index.insert(id, parts.len());
-                parts.push(id);
-            }
-        } else if let Some(link) = ties(model, id) {
-            links.push(link);
-        }
-    }
-    let links: Vec<([usize; 2], bool)> = links
+/// The mechanisms of some parts, which nothing but these ties connects, in the order of
+/// their first parts.
+fn sort(model: &DataModel, parts: &[InstanceId], ties: &[Tie]) -> Vec<Mechanism> {
+    let index: HashMap<InstanceId, usize> = (parts.iter().enumerate())
+        .map(|(at, id)| (*id, at))
+        .collect();
+    let links: Vec<([usize; 2], bool)> = ties
         .iter()
         .filter_map(|([one, two], welds)| Some(([*index.get(one)?, *index.get(two)?], *welds)))
         .collect();
@@ -162,4 +164,260 @@ pub fn mechanisms(model: &DataModel) -> Vec<Mechanism> {
             anchored: anchored[first],
         })
         .collect()
+}
+
+/// Every mechanism under `Workspace` that has a part free of an anchor, found by a walk of
+/// all there is. [`Mechanisms`] keeps the same from one time to the next.
+pub fn mechanisms(model: &DataModel) -> Vec<Mechanism> {
+    let mut all = Mechanisms::default();
+    all.read_all(model);
+    all.iter().cloned().collect()
+}
+
+/// The mechanisms of a tree, kept as it changes: what changed is sorted again, with what is
+/// tied to it, and not every part there is.
+#[derive(Debug, Default)]
+pub struct Mechanisms {
+    follower: Option<Follower>,
+    /// What each joint and constraint under `Workspace` ties.
+    ties: HashMap<InstanceId, Tie>,
+    /// The joints and constraints that tie each part.
+    of_part: HashMap<InstanceId, BTreeSet<InstanceId>>,
+    /// The constraints that name each attachment, and the two each names, wherever the
+    /// attachments are: what one ties goes by the parts they are in.
+    of_seat: HashMap<InstanceId, BTreeSet<InstanceId>>,
+    seats: HashMap<InstanceId, Vec<InstanceId>>,
+    /// The parts that ties connect, straight or through others, by the first of them, if
+    /// one of them is loose; and which each part is of.
+    clusters: BTreeMap<InstanceId, Cluster>,
+    of: HashMap<InstanceId, InstanceId>,
+    revision: u64,
+}
+
+#[derive(Debug)]
+struct Cluster {
+    parts: Vec<InstanceId>,
+    mechanisms: Vec<Mechanism>,
+}
+
+/// The properties of a joint or a constraint that say what it ties.
+const TIED_BY: [&str; 7] = [
+    "Part0",
+    "Part1",
+    "Attachment0",
+    "Attachment1",
+    "Enabled",
+    "IsKinematic",
+    "Name",
+];
+
+/// The mechanisms of a tree, up to date with it. Whoever asks gets the same ones, so what
+/// changed is sorted once.
+pub fn kept(model: &DataModel) -> Option<Rc<RefCell<Mechanisms>>> {
+    let workspace = model.service("Workspace")?;
+    let kept = model.attached::<RefCell<Mechanisms>>(workspace).ok()?;
+    kept.borrow_mut().refresh(model);
+    Some(kept)
+}
+
+impl Mechanisms {
+    /// Every mechanism with a part that is not anchored, in an order that stays.
+    pub fn iter(&self) -> impl Iterator<Item = &Mechanism> {
+        self.clusters.values().flat_map(|one| &one.mechanisms)
+    }
+
+    /// Another number whenever a mechanism came, went or changed.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn refresh(&mut self, model: &DataModel) {
+        let changes = match self.follower {
+            Some(follower) if !model.has_changes_for(follower) => return,
+            Some(follower) => model.changes_for(follower),
+            None => {
+                self.follower = Some(model.follow());
+                None
+            }
+        };
+        let Some(changes) = changes else {
+            self.read_all(model);
+            return;
+        };
+        // The parts to sort again, and the joints and constraints to read again.
+        let mut parts = BTreeSet::new();
+        let mut joints = BTreeSet::new();
+        let mut moved = HashSet::new();
+        for change in changes {
+            match change {
+                TreeChange::Property { id, property } => {
+                    if &*property == "Anchored" {
+                        parts.insert(id);
+                    } else if TIED_BY.contains(&&*property)
+                        && (self.seats.contains_key(&id) || may_tie(model, id))
+                    {
+                        joints.insert(id);
+                    }
+                }
+                TreeChange::Parent { id, .. } => {
+                    moved.insert(id);
+                }
+            }
+        }
+        for top in &moved {
+            // What is in another that moved is met there.
+            let mut above = model.parent(*top).ok().flatten();
+            while let Some(id) = above.filter(|id| !moved.contains(id)) {
+                above = model.parent(id).ok().flatten();
+            }
+            if above.is_some() {
+                continue;
+            }
+            let under = model.descendants(*top).unwrap_or_default();
+            for id in std::iter::once(*top).chain(under) {
+                joints.extend(self.of_seat.get(&id).into_iter().flatten());
+                if self.seats.contains_key(&id) || may_tie(model, id) {
+                    joints.insert(id);
+                } else if self.of.contains_key(&id)
+                    || self.of_part.contains_key(&id)
+                    || is_part(model, id)
+                {
+                    parts.insert(id);
+                }
+            }
+        }
+        for id in joints {
+            self.read_joint(model, id, &mut parts);
+        }
+        self.sort_again(model, parts);
+    }
+
+    fn read_all(&mut self, model: &DataModel) {
+        *self = Mechanisms {
+            follower: self.follower,
+            revision: self.revision,
+            ..Mechanisms::default()
+        };
+        let mut parts = BTreeSet::new();
+        if let Some(workspace) = model.service("Workspace") {
+            for id in model.descendants(workspace).unwrap_or_default() {
+                if is_part(model, id) {
+                    parts.insert(id);
+                } else if may_tie(model, id) {
+                    self.read_joint(model, id, &mut BTreeSet::new());
+                }
+            }
+        }
+        self.sort_again(model, parts);
+        self.revision += 1;
+    }
+
+    /// Reads what a joint or a constraint ties, and adds the parts it tied and ties if that
+    /// changed.
+    fn read_joint(&mut self, model: &DataModel, id: InstanceId, parts: &mut BTreeSet<InstanceId>) {
+        for seat in self.seats.remove(&id).unwrap_or_default() {
+            if let Some(all) = self.of_seat.get_mut(&seat) {
+                all.remove(&id);
+                if all.is_empty() {
+                    self.of_seat.remove(&seat);
+                }
+            }
+        }
+        let mut now = None;
+        if is_inside(model, id) {
+            now = ties(model, id);
+            let named = ["Attachment0", "Attachment1"].map(|name| model.read(id).instance(name));
+            let named: Vec<InstanceId> = named.into_iter().flatten().collect();
+            for seat in &named {
+                self.of_seat.entry(*seat).or_default().insert(id);
+            }
+            self.seats.insert(id, named);
+        }
+        let last = self.ties.get(&id).copied();
+        if last == now {
+            return;
+        }
+        for part in last.iter().flat_map(|(ends, _)| ends) {
+            parts.insert(*part);
+            if let Some(all) = self.of_part.get_mut(part) {
+                all.remove(&id);
+                if all.is_empty() {
+                    self.of_part.remove(part);
+                }
+            }
+        }
+        self.ties.remove(&id);
+        if let Some(now) = now {
+            for part in now.0 {
+                parts.insert(part);
+                self.of_part.entry(part).or_default().insert(id);
+            }
+            self.ties.insert(id, now);
+        }
+    }
+
+    /// Lets go of the cluster a part was of and gives its parts.
+    fn dissolve(&mut self, part: InstanceId) -> Vec<InstanceId> {
+        let cluster = (self.of.get(&part)).and_then(|first| self.clusters.remove(first));
+        let parts = cluster.map(|cluster| cluster.parts).unwrap_or_default();
+        for part in &parts {
+            self.of.remove(part);
+        }
+        self.revision += u64::from(!parts.is_empty());
+        parts
+    }
+
+    /// Sorts parts again, with all they were connected to and are now.
+    fn sort_again(&mut self, model: &DataModel, mut parts: BTreeSet<InstanceId>) {
+        let mut met = HashSet::new();
+        while let Some(first) = parts.pop_first() {
+            let mut together = Vec::new();
+            let mut todo = vec![first];
+            while let Some(part) = todo.pop() {
+                if !met.insert(part) {
+                    continue;
+                }
+                // What was with it may be so no longer.
+                parts.extend(self.dissolve(part));
+                if !is_part(model, part) || !is_inside(model, part) {
+                    continue;
+                }
+                together.push(part);
+                for tie in self.of_part.get(&part).into_iter().flatten() {
+                    if let Some((ends, _)) = self.ties.get(tie) {
+                        todo.extend(ends.iter().filter(|end| !met.contains(end)));
+                    }
+                }
+            }
+            let loose = |part: &InstanceId| !model.read(*part).flag("Anchored", false);
+            if !together.iter().any(loose) {
+                continue;
+            }
+            together.sort_unstable();
+            let joints: BTreeSet<&InstanceId> = (together.iter())
+                .filter_map(|part| self.of_part.get(part))
+                .flatten()
+                .collect();
+            let ties: Vec<Tie> = joints
+                .into_iter()
+                .filter_map(|joint| self.ties.get(joint).copied())
+                .collect();
+            let mut mechanisms = sort(model, &together, &ties);
+            mechanisms.retain(|one| !one.anchored || one.assemblies.iter().flatten().any(loose));
+            for part in &together {
+                self.of.insert(*part, together[0]);
+            }
+            let cluster = Cluster {
+                parts: together,
+                mechanisms,
+            };
+            self.clusters.insert(cluster.parts[0], cluster);
+            self.revision += 1;
+        }
+    }
+}
+
+/// Whether an instance is under `Workspace`.
+fn is_inside(model: &DataModel, id: InstanceId) -> bool {
+    (model.service("Workspace")).is_some_and(|top| model.is_descendant_of(id, top) == Ok(true))
 }

@@ -6,7 +6,7 @@ use crate::device::make::{bind, bind_image, layers_of, texture_of_levels, write_
 use crate::device::wgpu_renderer::WgpuRenderer;
 use crate::frame::plan;
 use crate::sky::{self, Small};
-use crate::{Image, LiveImage, MapKind, Patch, Sky};
+use crate::{BlockTexture, Image, LiveImage, MapKind, Patch, Sky};
 
 /// The sky images now bound: their names, the bind group, the sky's light and the turn
 /// it was worked out for.
@@ -130,6 +130,24 @@ pub(crate) fn write_patches(queue: &wgpu::Queue, texture: &wgpu::Texture, patche
     }
 }
 
+/// An image and each smaller copy of it as they are shown whole.
+pub(crate) fn shown_levels(image: &Image) -> Vec<Image> {
+    let mut levels = image.levels();
+    for level in &mut levels {
+        if let Some(bled) = level.bled() {
+            *level = bled;
+        }
+    }
+    levels
+}
+
+/// The largest copy that is no more than eight pixels each way.
+pub(crate) fn small_of(levels: &[Image]) -> Option<&Image> {
+    levels
+        .iter()
+        .find(|level| level.width() <= 8 && level.height() <= 8)
+}
+
 /// Puts an image on the device, with each smaller copy of itself, ready to bind.
 pub(super) fn hold(
     device: &wgpu::Device,
@@ -138,19 +156,39 @@ pub(super) fn hold(
     sampler: &wgpu::Sampler,
     image: &Image,
 ) -> Held {
-    let mut levels = image.levels();
-    for level in &mut levels {
-        if let Some(bled) = level.bled() {
-            *level = bled;
-        }
-    }
+    let levels = shown_levels(image);
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
     let texture = texture_of_levels(device, queue, "image", format, &levels);
-    // The largest copy that is no more than eight pixels each way.
-    let small = levels
-        .iter()
-        .find(|level| level.width() <= 8 && level.height() <= 8)
-        .unwrap_or(image);
+    let small = small_of(&levels).unwrap_or(image);
+    held(device, layout, sampler, texture, small)
+}
+
+/// Puts an image in blocks on the device, ready to bind.
+pub(super) fn hold_blocks(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    image: &BlockTexture,
+) -> Held {
+    let [width, height] = image.size().map(|side| side.max(4));
+    let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+    let levels = image.levels.len().max(1) as u32;
+    let (size, format) = ([width, height, 1], image.kind.format());
+    let texture = layers_of(device, "image", size, levels, format, usage);
+    for (level, (width, height, blocks)) in (0..).zip(&image.levels) {
+        write_patch(queue, &texture, level, [0; 3], [*width, *height], blocks);
+    }
+    held(device, layout, sampler, texture, &image.small)
+}
+
+fn held(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    texture: wgpu::Texture,
+    small: &Image,
+) -> Held {
     let small = Small {
         width: small.width(),
         height: small.height(),

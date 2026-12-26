@@ -20,10 +20,11 @@ use crate::parts::worn::Worn;
 use crate::parts::{made, models};
 use placewright_core::made::{Made as GameFiles, DRAWN, SCHEME};
 use placewright_core::DataModel;
+use placewright_pack::ids::Form;
 use placewright_pack::{image, Loaded, Loader};
 use placewright_render::{
-    Block, Blocks, Frame, Image, Lighting, MapKind, ModelMap, ModelMesh, Renderer, Runner, Terrain,
-    TerrainMaterial, TERRAIN_MATERIALS,
+    is_texture, Block, BlockTexture, Blocks, Frame, Image, Lighting, MapKind, ModelMap, ModelMesh,
+    Renderer, Runner, Terrain, TerrainMaterial, Texture, TERRAIN_MATERIALS,
 };
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
@@ -44,12 +45,16 @@ enum Use {
 /// Something the renderer is given, or `None` where it is told it cannot be had.
 enum Made {
     Image(Image),
+    /// An image in blocks, from the pack.
+    Blocks(BlockTexture),
     Mesh(Option<ModelMesh>),
     Map(MapKind, Option<ModelMap>),
     /// The running game let go of it.
     Gone,
     /// It is for the fitting of garments, and not for the renderer.
     Piece(Piece),
+    /// What the pack has made of it is not for this, so it is to be made from the file.
+    Again(Use),
 }
 
 /// What became of one thing that came: what was made of it, each under its name, and what
@@ -87,6 +92,8 @@ pub struct ImageFeed {
     drawn: Drawn,
     /// What its videos show.
     videos: Videos,
+    /// Whether the renderer takes images in blocks.
+    blocks: bool,
     /// The width and height of each image that has come.
     sizes: HashMap<Arc<str>, [u32; 2]>,
     /// The blocks of the last frame, then of each picture within it.
@@ -127,9 +134,38 @@ fn file_of(name: &str) -> &str {
     models::of_smoothed(name).map_or(name, |(file, _)| file)
 }
 
+/// What the pack holds ready of an image or a mesh, for each thing it is wanted as, or
+/// `None` for the file itself.
+fn kept(id: &str, bytes: &[u8], uses: &[Use]) -> Option<Vec<(String, Made)>> {
+    let made: Vec<Option<Made>> = if ModelMesh::is_kept(bytes) {
+        let mesh = ModelMesh::read(bytes);
+        let of =
+            |used: &Use| (mesh.clone().filter(|_| *used == Use::Mesh)).map(|m| Made::Mesh(Some(m)));
+        uses.iter().map(of).collect()
+    } else if is_texture(bytes) {
+        let texture = Texture::read(bytes);
+        let of = |used: &Use| match *used {
+            Use::Image => texture.as_ref()?.whole().map(Made::Blocks),
+            Use::Map(kind) => Some(Made::Map(kind, Some(texture.as_ref()?.map(kind)?))),
+            Use::Mesh | Use::Smoothed(_) | Use::Piece(_) => None,
+        };
+        uses.iter().map(of).collect()
+    } else {
+        return None;
+    };
+    let made = made.into_iter().zip(uses);
+    let made = made.map(|(made, used)| (id.to_owned(), made.unwrap_or(Made::Again(*used))));
+    Some(made.collect())
+}
+
 /// Makes of what came each thing it is wanted as. `away` is whether it is done away from
 /// the frames, where there is time to make a mesh lesser levels of detail.
 fn make(id: &str, result: Result<Vec<u8>, String>, uses: &[Use], away: bool) -> Done {
+    if let Ok(bytes) = &result {
+        if let Some(kept) = kept(id, bytes, uses) {
+            return (kept, None);
+        }
+    }
     let mut made = Vec::new();
     let mut wrong = None;
     let mut told = |what: &str, why: String| {
@@ -214,6 +250,7 @@ impl ImageFeed {
             drops: 0,
             drawn: Drawn::default(),
             videos: Videos::default(),
+            blocks: false,
             sizes: HashMap::default(),
             seen: Vec::new(),
             ground: None,
@@ -305,6 +342,12 @@ impl ImageFeed {
         self.runner = Some((runner, at_once.max(1)));
     }
 
+    /// Has images the pack holds in blocks asked for as those, where the renderer
+    /// [takes them](Renderer::takes_blocks). It is said before anything is asked for.
+    pub fn take_blocks(&mut self, takes: bool) {
+        self.blocks = takes;
+    }
+
     /// Asks for something that has not been asked for as this before.
     fn ask(&mut self, name: &Arc<str>, used: Use) {
         if name.starts_with(SCHEME) {
@@ -328,8 +371,22 @@ impl ImageFeed {
             Some((mesh, degrees)) => (mesh.into(), Use::Smoothed(degrees)),
             None => (name.clone(), used),
         };
-        self.uses.entry(Arc::clone(&of)).or_default().push(used);
-        self.loader.request(&of);
+        let is_kept = match used {
+            Use::Image | Use::Map(_) => self.blocks,
+            Use::Mesh => true,
+            Use::Smoothed(_) | Use::Piece(_) => false,
+        };
+        let of = if is_kept {
+            Form::Drawn.of(&of).into()
+        } else {
+            of
+        };
+        self.request(of, used);
+    }
+
+    fn request(&mut self, id: Arc<str>, used: Use) {
+        self.loader.request(&id);
+        self.uses.entry(id).or_default().push(used);
     }
 
     /// Asks for every image the blocks and the lighting name that has not been
@@ -516,6 +573,7 @@ impl ImageFeed {
             let Some(uses) = self.uses.remove(&*id) else {
                 continue;
             };
+            let id = Form::split(&id).0.to_owned();
             let result = result.map_err(|error| error.to_string());
             match &self.runner {
                 None => {
@@ -568,14 +626,17 @@ impl ImageFeed {
     fn keep(&mut self, (made, wrong): Done, warnings: &mut Vec<String>) {
         warnings.extend(wrong);
         for (name, thing) in &made {
-            if let Made::Image(image) = thing {
-                let size = [image.width(), image.height()];
-                self.sizes.insert(name.as_str().into(), size);
-            }
+            let size = match thing {
+                Made::Image(image) => [image.width(), image.height()],
+                Made::Blocks(image) => image.size(),
+                _ => continue,
+            };
+            self.sizes.insert(name.as_str().into(), size);
         }
         for (name, thing) in made {
             match thing {
                 Made::Piece(piece) => self.fitting.take(&name, piece),
+                Made::Again(used) => self.request(name.into(), used),
                 // What it was made for has changed since.
                 Made::Mesh(_) if is_fitted(&name) && !self.fitting.wants(&name) => {}
                 thing => self.ready.push_back((name, thing)),
@@ -599,6 +660,7 @@ impl ImageFeed {
         while !self.ready.is_empty() && renderer.has_room() && more() {
             match self.ready.pop_front() {
                 Some((name, Made::Image(image))) => renderer.set_image(&name, &image),
+                Some((name, Made::Blocks(image))) => renderer.set_block_image(&name, image),
                 Some((name, Made::Mesh(mesh))) => {
                     if is_fitted(&name) {
                         self.fitting.given(&name, mesh.is_some());
@@ -607,7 +669,7 @@ impl ImageFeed {
                 }
                 Some((name, Made::Map(kind, map))) => renderer.set_map(&name, kind, map),
                 Some((name, Made::Gone)) => renderer.forget(&name),
-                Some((_, Made::Piece(_))) | None => {}
+                Some((_, Made::Piece(_) | Made::Again(_))) | None => {}
             }
         }
     }

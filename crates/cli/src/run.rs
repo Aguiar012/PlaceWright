@@ -129,7 +129,7 @@ pub(crate) fn command(args: &[String]) -> Result<(), CliError> {
         if let Some(warning) = meshes.run(&runtime.model().borrow(), &world, now) {
             eprintln!("warning: {warning}");
         }
-        animations.run(&runtime, now);
+        animations.run(&runtime, now, &|| true);
         details.run(&runtime, now);
         models.run(&runtime, now);
         simulation::step(&runtime, &|_| true);

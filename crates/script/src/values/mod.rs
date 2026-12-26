@@ -26,6 +26,7 @@ use crate::direct;
 use crate::runtime::call::{fail, guard, key_text, Args};
 use crate::runtime::signal::{ConnectionRef, SignalRef};
 use crate::runtime::Shared;
+use crate::world::params::ResultRef;
 
 pub(crate) use arithmetic::{operand, sum, Operand, Sum};
 pub(crate) use enums::{enum_item, EnumRef};
@@ -161,7 +162,7 @@ pub(crate) fn join(numbers: &[f32]) -> String {
 }
 
 /// What `tostring` gives for a value.
-fn value_text(shared: Option<&Shared>, value: &Value) -> String {
+pub(crate) fn value_text(shared: Option<&Shared>, value: &Value) -> String {
     match value {
         Value::Vector2(v) => join(v),
         Value::Vector3(v) | Value::Color3(v) => join(v),
@@ -188,7 +189,9 @@ fn value_text(shared: Option<&Shared>, value: &Value) -> String {
                 None => format!("Enum.{}.{}", item.enum_name, item.value),
             }
         }
-        other => value_types::text(shared, other)
+        other => ResultRef::of(other)
+            .map(|found| found.text(shared))
+            .or_else(|| value_types::text(shared, other))
             .or_else(|| region::text(other))
             .or_else(|| small_types::text(other))
             .or_else(|| records::text(other))
@@ -255,7 +258,8 @@ pub(crate) fn opaque_lua(value: LuaValue) -> Value {
     Value::Other(OtherValue::new("Variant", Carried(value)))
 }
 
-/// A field of a vector, a frame, a colour, a size or an enum's item that takes nothing
+/// A field of a vector, a frame, a colour, a size, an enum's item, one of the older small
+/// types or what a ray hit that takes nothing
 /// but the value to work out, by its current name.
 pub(crate) fn plain_field(value: &Value, key: &str) -> Option<Value> {
     let number = |n: f32| Value::Number(f64::from(n));
@@ -292,6 +296,12 @@ pub(crate) fn plain_field(value: &Value, key: &str) -> Option<Value> {
         (Value::UDim2(u), "X" | "Width") => Value::UDim(u.x),
         (Value::UDim2(u), "Y" | "Height") => Value::UDim(u.y),
         (Value::Enum(item), "Value") => Value::Number(f64::from(item.value)),
+        (Value::Other(_), _) => {
+            return match ResultRef::of(value) {
+                Some(found) => found.field(key),
+                None => region::field(value, key).or_else(|| small_types::field(value, key)),
+            }
+        }
         _ => return None,
     })
 }
@@ -325,8 +335,6 @@ pub(crate) fn field(
         )?)),
         (Value::Other(_) | Value::Content(_) | Value::PhysicalProperties(_), _) => {
             let found = crate::solid::content_field(shared, value, key)
-                .or_else(|| region::field(value, key))
-                .or_else(|| small_types::field(value, key))
                 .or_else(|| records::field(value, key));
             return found.map(|found| to_lua(shared, lua, &found)).transpose();
         }

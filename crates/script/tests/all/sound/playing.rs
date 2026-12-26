@@ -1,3 +1,4 @@
+use placewright_core::Value;
 use placewright_sound::{Command, Mix, Reading};
 
 use super::{World, BELL};
@@ -294,4 +295,43 @@ fn an_animation_track_still_plays_and_a_part_has_no_play() {
     assert_eq!(printed[0], "true");
     let refused = "Play is not a valid member of Part";
     assert!(printed[1].contains(refused), "{printed:?}");
+}
+
+#[test]
+fn a_change_to_a_sound_long_left_alone_counts_at_once() {
+    let world = World::new();
+    world.sound("_G.sound = sound _G.folder = Instance.new('Folder', workspace)");
+    world.seconds(1.0);
+    let voices = || world.mix().voices().count();
+    // As the tree is written by what is no script: nothing is said to the sounds.
+    let set = |name: &str, value: Value| {
+        let mut model = world.inner.runtime.model().borrow_mut();
+        let sound = model.instances_of("Sound").next().unwrap();
+        model.set_unchecked_quietly(sound, name, value).unwrap();
+    };
+    set("Playing", Value::Bool(true));
+    assert_eq!(voices(), 1);
+    set("Playing", Value::Bool(false));
+    assert_eq!(voices(), 0);
+    set("Playing", Value::Bool(true));
+    world.seconds(1.0);
+    // What it is in leaves the game, and comes back.
+    world.printed("_G.sound.Parent = _G.folder");
+    world.seconds(1.0);
+    assert_eq!(voices(), 1);
+    world.printed("_G.folder.Parent = nil");
+    assert_eq!(voices(), 0);
+    world.seconds(1.0);
+    world.printed("_G.folder.Parent = workspace");
+    assert_eq!(voices(), 1);
+    world.seconds(1.0);
+    // Another clip is asked for, and plays from when it has loaded.
+    world.commands();
+    let other = Value::Content(Some("rbxassetid://42".into()));
+    set("AudioContent", other);
+    assert_eq!(world.commands(), [load("rbxassetid://42")]);
+    assert_eq!(voices(), 0);
+    world.seconds(1.0);
+    world.loaded("rbxassetid://42", 9.0);
+    assert_eq!(world.voice().1.content, "rbxassetid://42");
 }

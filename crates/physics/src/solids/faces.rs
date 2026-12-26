@@ -5,8 +5,7 @@ use placewright_core::part::PartShape;
 use placewright_core::world::Faces;
 use placewright_core::InstanceId;
 use rapier3d::math::{Pose, Vector};
-use rapier3d::parry::bounding_volume::{Aabb, BoundingVolume};
-use rapier3d::parry::partitioning::BvhNode;
+use rapier3d::parry::bounding_volume::Aabb;
 use rapier3d::parry::shape::{Shape, TypedShape};
 
 use super::{Solid, Solids};
@@ -24,10 +23,7 @@ impl Solids {
         each: &mut dyn FnMut(InstanceId, Faces<'_>),
     ) {
         let bounds = Aabb::new(vector(low), vector(high));
-        let mut near: Vec<u32> = self
-            .tree
-            .leaves(|node: &BvhNode| node.aabb().intersects(&bounds))
-            .collect();
+        let mut near: Vec<u32> = self.boxes.near(&bounds).collect();
         // The order of the tree goes by how it grew.
         near.sort_unstable();
         let mut triangles = Vec::new();

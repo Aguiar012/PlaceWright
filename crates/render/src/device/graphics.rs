@@ -258,11 +258,12 @@ pub(super) async fn device_for(
             label: Some("placewright"),
             // Timing a whole frame costs nothing until a host asks for it.
             required_features: adapter.features()
-                & if timed {
-                    frame_timer::FEATURES | crate::frame::stamps::FEATURES
-                } else {
-                    frame_timer::FEATURES
-                },
+                & (wgpu::Features::TEXTURE_COMPRESSION_BC
+                    | if timed {
+                        frame_timer::FEATURES | crate::frame::stamps::FEATURES
+                    } else {
+                        frame_timer::FEATURES
+                    }),
             ..Default::default()
         })
         .await

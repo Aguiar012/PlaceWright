@@ -1,7 +1,7 @@
 //! An image of a custom mesh's surface made ready for the device: held in as few bytes
 //! as what it says needs, with each smaller copy of itself.
 
-use crate::Image;
+use crate::{BlockKind, Image};
 
 /// What an image of a mesh's surface says, which decides how it is held and made
 /// smaller.
@@ -55,9 +55,16 @@ pub struct ModelMap {
     pub(crate) kind: MapKind,
     /// The width and height of each copy and its pixels, the largest first.
     pub(crate) levels: Vec<(u32, u32, Vec<u8>)>,
+    /// How its pixels are packed into blocks, if they are.
+    pub(crate) blocks: Option<BlockKind>,
 }
 
 impl ModelMap {
+    pub(crate) fn format(&self) -> wgpu::TextureFormat {
+        self.blocks
+            .map_or_else(|| self.kind.format(), BlockKind::format)
+    }
+
     pub fn new(kind: MapKind, image: Image) -> ModelMap {
         let mut image = image;
         while image.width().max(image.height()) > kind.most_side() {
@@ -78,6 +85,7 @@ impl ModelMap {
         }
         ModelMap {
             kind,
+            blocks: None,
             levels: images
                 .into_iter()
                 .map(|image| {

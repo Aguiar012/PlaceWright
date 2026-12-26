@@ -1,7 +1,7 @@
 //! The welds of a tree, kept from step to step: what changed is read again, and not every
 //! weld there is.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use placewright_core::value::CFrame;
 use placewright_core::{constraint, DataModel, Follower, InstanceId, TreeChange};
@@ -36,10 +36,11 @@ pub(crate) struct Welds {
     all: BTreeMap<InstanceId, Weld>,
     /// Whether another side's simulation was followed when they were read.
     follows: bool,
-    /// Whether any is between attachments, whose places it goes by.
-    seated: bool,
-    /// The parts they hold.
-    parts: BTreeSet<InstanceId>,
+    /// The welds that hold each part.
+    by_part: BTreeMap<InstanceId, BTreeSet<InstanceId>>,
+    /// The welds between attachments, by each whose place they go by; and those of each.
+    of_seat: HashMap<InstanceId, BTreeSet<InstanceId>>,
+    seats: HashMap<InstanceId, Vec<InstanceId>>,
     /// Each `WeldConstraint` that took hold since this was last emptied, with the
     /// offset it holds.
     pub(crate) took: Vec<(InstanceId, CFrame)>,
@@ -48,9 +49,13 @@ pub(crate) struct Welds {
 /// What became of the welds since they were last looked at.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Changed {
-    /// These hold the same parts elsewhere.
-    Turned(Vec<Weld>),
-    /// Some came, went or hold other parts.
+    /// These hold the same parts elsewhere, and these parts were held by one that came or
+    /// went, or are now.
+    Some {
+        turned: Vec<Weld>,
+        parts: BTreeSet<InstanceId>,
+    },
+    /// All were read again.
     Anew,
 }
 
@@ -83,12 +88,49 @@ impl Welds {
 
     /// Whether a weld holds the part.
     pub(crate) fn holds(&self, part: InstanceId) -> bool {
-        self.parts.contains(&part)
+        self.by_part.contains_key(&part)
     }
 
-    /// The parts welds hold.
-    pub(crate) fn parts(&self) -> &BTreeSet<InstanceId> {
-        &self.parts
+    fn of_part(&self, part: InstanceId) -> impl Iterator<Item = InstanceId> + '_ {
+        self.by_part.get(&part).into_iter().flatten().copied()
+    }
+
+    /// The parts that welds connect to any of these, straight or through others, with
+    /// these; and those welds, in order.
+    pub(crate) fn around(&self, parts: BTreeSet<InstanceId>) -> (BTreeSet<InstanceId>, Vec<Weld>) {
+        let mut todo: Vec<InstanceId> = parts.iter().copied().collect();
+        let mut met = parts;
+        let mut welds = BTreeSet::new();
+        while let Some(part) = todo.pop() {
+            for id in self.of_part(part) {
+                if welds.insert(id) {
+                    let ends = self.all.get(&id).map(|weld| weld.parts);
+                    todo.extend(ends.into_iter().flatten().filter(|end| met.insert(*end)));
+                }
+            }
+        }
+        let welds = welds.iter().filter_map(|id| self.all.get(id).copied());
+        (met, welds.collect())
+    }
+
+    /// Takes what a weld holds now, and tells what it held.
+    fn put(&mut self, id: InstanceId, now: Option<Weld>) -> Option<Weld> {
+        let last = match now {
+            Some(now) => self.all.insert(id, now),
+            None => self.all.remove(&id),
+        };
+        for part in last.iter().flat_map(|last| last.parts) {
+            if let Some(welds) = self.by_part.get_mut(&part) {
+                welds.remove(&id);
+                if welds.is_empty() {
+                    self.by_part.remove(&part);
+                }
+            }
+        }
+        for part in now.iter().flat_map(|now| now.parts) {
+            self.by_part.entry(part).or_default().insert(id);
+        }
+        last
     }
 
     /// Whether where the weld took hold has been written to the tree.
@@ -115,76 +157,58 @@ impl Welds {
             }
         };
         let same_side = std::mem::replace(&mut self.follows, follows) == follows;
-        let dirty = changes
-            .filter(|_| same_side)
-            .and_then(|changes| self.dirty(model, changes));
-        let Some(mut dirty) = dirty else {
+        let Some(changes) = changes.filter(|_| same_side) else {
             return self.read_all(model, workspace, reseated);
         };
-        if !reseated.is_empty() {
-            let moved = |weld: &Weld| weld.parts.iter().any(|part| reseated.contains(part));
-            dirty.extend(self.all.iter().filter(|(_, w)| moved(w)).map(|(id, _)| *id));
-        }
+        let mut dirty = self.dirty(model, changes);
+        dirty.extend(reseated.iter().flat_map(|part| self.of_part(*part)));
         let mut turned = Vec::new();
-        let mut anew = false;
+        let mut parts = BTreeSet::new();
         for id in dirty {
             let inside = model.is_descendant_of(id, workspace) == Ok(true);
+            self.note_seats(model, id);
             let now = if inside {
                 self.read(model, id, reseated)
             } else {
                 None
             };
-            let last = self.all.get(&id).copied();
-            if last == now {
+            if self.all.get(&id) == now.as_ref() {
                 continue;
             }
-            match now {
-                Some(now) => {
-                    self.all.insert(id, now);
-                    if last.is_some_and(|last| last.parts == now.parts) {
-                        turned.push(now);
-                    } else {
-                        anew = true;
-                    }
-                }
-                None => {
-                    self.all.remove(&id);
-                    anew = true;
-                }
+            let last = self.put(id, now);
+            match (last, now) {
+                (Some(last), Some(now)) if last.parts == now.parts => turned.push(now),
+                _ => parts.extend([last, now].into_iter().flatten().flat_map(|one| one.parts)),
             }
         }
-        if anew {
-            self.note_parts(model);
-            return Changed::Anew;
-        }
-        Changed::Turned(turned)
+        Changed::Some { turned, parts }
     }
 
-    /// The welds that changes may be of, or none if all are to be read again.
-    fn dirty(&self, model: &DataModel, changes: Vec<TreeChange>) -> Option<BTreeSet<InstanceId>> {
+    /// The welds that changes may be of.
+    fn dirty(&self, model: &DataModel, changes: Vec<TreeChange>) -> BTreeSet<InstanceId> {
         let mut dirty = BTreeSet::new();
+        let seated = |id: &InstanceId| self.of_seat.get(id).into_iter().flatten().copied();
         for change in changes {
             match change {
                 TreeChange::Property { id, .. } => {
+                    dirty.extend(seated(&id));
                     if is_weld(model, id) {
                         dirty.insert(id);
-                    } else if self.seated && is_seat(model, id) {
-                        return None;
                     }
                 }
                 TreeChange::Parent { id, .. } => {
-                    if self.seated || self.parts.contains(&id) && !model.contains(id) {
-                        return None;
-                    }
-                    if self.all.contains_key(&id) || is_weld(model, id) {
-                        dirty.insert(id);
-                    }
+                    dirty.extend(self.of_part(id).filter(|_| !model.contains(id)));
                     let below = model.descendants(id).unwrap_or_default();
-                    dirty.extend(below.into_iter().filter(|id| is_weld(model, *id)));
+                    for id in std::iter::once(id).chain(below) {
+                        dirty.extend(seated(&id));
+                        if self.all.contains_key(&id) || is_weld(model, id) {
+                            dirty.insert(id);
+                        }
+                    }
                 }
             }
         }
-        Some(dirty)
+        dirty
     }
 
     fn read_all(
@@ -194,26 +218,56 @@ impl Welds {
         reseated: &BTreeSet<InstanceId>,
     ) -> Changed {
         let mut all = BTreeMap::new();
+        self.of_seat.clear();
+        self.seats.clear();
         for id in CLASSES
             .iter()
             .flat_map(|class| model.instances_of(class))
             .filter(|id| model.is_descendant_of(*id, workspace) == Ok(true))
         {
+            self.note_seats(model, id);
             if let Some(weld) = self.read(model, id, reseated) {
                 all.insert(id, weld);
             }
         }
+        self.by_part.clear();
+        for (id, weld) in &all {
+            for part in weld.parts {
+                self.by_part.entry(part).or_default().insert(*id);
+            }
+        }
         self.all = all;
-        self.note_parts(model);
         Changed::Anew
     }
 
-    fn note_parts(&mut self, model: &DataModel) {
-        self.parts = self.all.values().flat_map(|weld| weld.parts).collect();
-        // One whose attachment is in no part yet is waited for too.
-        self.seated = ["RigidConstraint", "AnimationConstraint"]
-            .iter()
-            .any(|class| model.instances_of(class).next().is_some());
+    /// Notes which attachments say where a weld between two is: its own, and those they
+    /// are in.
+    fn note_seats(&mut self, model: &DataModel, id: InstanceId) {
+        for seat in self.seats.remove(&id).unwrap_or_default() {
+            if let Some(all) = self.of_seat.get_mut(&seat) {
+                all.remove(&id);
+                if all.is_empty() {
+                    self.of_seat.remove(&seat);
+                }
+            }
+        }
+        if model.is_a(id, constraint::CLASS) != Ok(true) {
+            return;
+        }
+        let mut seats = Vec::new();
+        for name in ["Attachment0", "Attachment1"] {
+            let mut at = model.read(id).instance(name);
+            while let Some(seat) = at.filter(|at| is_seat(model, *at)) {
+                seats.push(seat);
+                at = model.parent(seat).ok().flatten();
+            }
+        }
+        for seat in &seats {
+            self.of_seat.entry(*seat).or_default().insert(id);
+        }
+        if !seats.is_empty() {
+            self.seats.insert(id, seats);
+        }
     }
 
     /// What an instance under `Workspace` holds, if it is a weld that works.

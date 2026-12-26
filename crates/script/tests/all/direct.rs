@@ -79,6 +79,99 @@ fn a_call_that_is_not_plain_goes_the_other_way() {
 }
 
 #[test]
+fn a_property_set_the_quick_way_is_set_and_told_of_as_any_other() {
+    prints(
+        "local part = Instance.new('Part', workspace)
+        local label = Instance.new('TextLabel')
+        part.Changed:Connect(function(name) print(name, part[name]) end)
+        label:GetPropertyChangedSignal('Position'):Connect(function() print('moved', label.Position) end)
+        part.Transparency = 0.25 part.Transparency = 0.25
+        part.Size = Vector3.new(1, 2, 3)
+        part.Color = Color3.new(1, 0, 0)
+        label.Position = UDim2.fromOffset(1, 0)
+        label.TextTransparency = '0.5'
+        label.Visible = false
+        label.Visible = 0
+        print('set', part.Transparency, part.BrickColor, label.Visible, label.TextTransparency)",
+        &[
+            "set 0.25 Really red true 0.5",
+            "Transparency 0.25",
+            "Size 1, 2, 3",
+            "Color 1, 0, 0",
+            "BrickColor Really red",
+            "moved {0, 1}, {0, 0}",
+        ],
+    );
+    World::real().refuses(&[
+        (
+            "(function() Instance.new('Part').Size = 3 end)()",
+            "Unable to assign property Size. Vector3 expected, got number",
+        ),
+        (
+            "(function() Instance.new('Decal').Color3 = Vector3.one end)()",
+            "Unable to assign property Color3. Color3 expected, got Vector3",
+        ),
+        (
+            "(function() Instance.new('Frame').Transparancy = 1 end)()",
+            "Transparancy is not a valid member of Frame \"Frame\"",
+        ),
+    ]);
+}
+
+#[test]
+fn a_property_set_the_quick_way_is_told_of_at_once_where_events_are() {
+    let world = World::with_behavior("Immediate");
+    world.prints(
+        "local part = Instance.new('Part', workspace)
+        part.Transparency = 0.25
+        part.Changed:Connect(function(name) print(name) end)
+        part.Transparency = 0.5
+        print('after')",
+        &["Transparency", "after"],
+    );
+}
+
+#[test]
+fn an_enum_gives_the_same_item_first_and_later() {
+    prints(
+        "for _ = 1, 2 do
+            local kind = Enum.Material
+            print(kind.Grass, kind.Grass == Enum.Material.Grass, kind.Grass.Value, #kind:GetEnumItems() > 9)
+            print(pcall(function() return kind.Nothing end))
+            print(pcall(function() return Enum.Nothing end))
+        end",
+        &[
+            "Enum.Material.Grass true 1280 true",
+            "false test:4: Nothing is not a valid member of \"Enum.Material\"",
+            "false test:5: Nothing is not a valid member of \"Enum\"",
+            "Enum.Material.Grass true 1280 true",
+            "false test:4: Nothing is not a valid member of \"Enum.Material\"",
+            "false test:5: Nothing is not a valid member of \"Enum\"",
+        ],
+    );
+}
+
+#[test]
+fn the_older_small_types_give_their_fields_the_same_first_and_later() {
+    prints(
+        "local cell, ray = Vector3int16.new(1, -2, 3), Ray.new(Vector3.one, Vector3.new(0, 0, 2))
+        for _ = 1, 2 do
+            print(cell.X, cell.y, cell.Z, ray.Origin, ray.Direction, ray.Unit.Direction, ray:Distance(Vector3.one))
+            print(pcall(function() return cell.W end))
+            print(pcall(function() return ray.W end))
+        end",
+        &[
+            "1 -2 3 1, 1, 1 0, 0, 2 0, 0, 1 0",
+            "false test:4: W is not a valid member of Vector3int16",
+            "false test:5: W is not a valid member of Ray",
+            "1 -2 3 1, 1, 1 0, 0, 2 0, 0, 1 0",
+            "false test:4: W is not a valid member of Vector3int16",
+            "false test:5: W is not a valid member of Ray",
+        ],
+    );
+}
+
+#[test]
 fn older_names_of_fields_and_methods_still_read() {
     prints(
         "local frame, v = CFrame.new(1, 2, 3), Vector3.new(3, 4, 0)

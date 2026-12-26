@@ -145,6 +145,23 @@ impl Call {
         })
     }
 
+    /// An argument to set a property to, of the types that are all a property of the type
+    /// can be given: a number, a boolean, a vector or a value of a type of its own.
+    pub(super) fn settable(&self, index: usize) -> Option<Value> {
+        if let Some(n) = self.number(index) {
+            return Some(Value::Number(n));
+        }
+        if let Some(v) = self.vector(index) {
+            return Some(Value::Vector3(v));
+        }
+        if self.kind(index) == ffi::LUA_TBOOLEAN {
+            // SAFETY: the argument is a boolean.
+            let is = unsafe { ffi::lua_toboolean(self.state, index as c_int) } != 0;
+            return Some(Value::Bool(is));
+        }
+        self.value(index).cloned()
+    }
+
     fn push_text(&mut self, bytes: &[u8]) {
         // SAFETY: Luau copies the bytes. A function has room for twenty values.
         unsafe { ffi::lua_pushlstring_(self.state, bytes.as_ptr().cast::<c_char>(), bytes.len()) }

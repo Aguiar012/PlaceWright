@@ -2,6 +2,7 @@
 
 use std::fmt::Write;
 
+use placewright_pack::ids::Form;
 use placewright_pack::{Kind, Loader, Location, MemoryFetch, PackBuilder, Side, Sides};
 
 /// A trough four studs each way, open at the top: two walls a stud thick along Z and a
@@ -48,8 +49,19 @@ pub fn trough() -> Vec<u8> {
 /// # Panics
 /// If the pack cannot be made.
 pub fn troughs(side: Side) -> Loader {
+    troughs_with(side, None)
+}
+
+/// [`troughs`], over a pack that also has the hulls of the trough, or what is given as them.
+///
+/// # Panics
+/// If the pack cannot be made.
+pub fn troughs_with(side: Side, hulls: Option<Vec<u8>>) -> Loader {
     let mut pack = PackBuilder::new();
     pack.add("mesh", Kind::Mesh, trough());
+    if let Some(hulls) = hulls {
+        pack.add(&Form::Hulls.of("mesh"), Kind::Hulls, hulls);
+    }
     pack.alias("rbxassetid://1", "mesh");
     let pack = pack.build("test", Sides::BOTH).unwrap().subset(side);
     let mut fetch = MemoryFetch::new();

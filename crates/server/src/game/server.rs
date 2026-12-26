@@ -297,7 +297,8 @@ impl GameServer {
         self.details.run(&self.runtime, self.runtime.time());
         self.receive();
         self.models.run(&self.runtime, self.runtime.time());
-        self.animations.run(&self.runtime, self.runtime.time());
+        self.animations
+            .run(&self.runtime, self.runtime.time(), &|| true);
         self.sounds.run(&self.runtime, self.runtime.time());
         self.load_meshes();
         let frames = if steps == 0 { 0 } else { frames };
