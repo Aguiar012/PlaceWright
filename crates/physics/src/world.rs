@@ -291,9 +291,9 @@ pub struct GroundHit {
 }
 
 /// The surfaces of one piece of a body, made ready by a [`PhysicsWorld`]'s
-/// [maker](PhysicsWorld::piece_maker), in a form of its own.
+/// [maker](PhysicsWorld::piece_maker): nothing outside this crate sees what is in it.
 #[derive(Debug)]
-pub struct MadePiece(pub Box<dyn std::any::Any + Send>);
+pub struct MadePiece(pub(crate) Vec<rapier3d::prelude::Collider>);
 
 /// A simulated world of bodies. Lengths are studs, times are seconds, up is +Y.
 ///
@@ -401,8 +401,8 @@ pub trait PhysicsWorld {
     /// may be done on another thread.
     fn piece_maker(&self) -> fn(Vec<MeshDesc>) -> MadePiece;
 
-    /// As [`set_piece`](Self::set_piece), with surfaces made ready by this kind of
-    /// world's own [maker](Self::piece_maker). Any other piece has no surface.
+    /// As [`set_piece`](Self::set_piece), with surfaces made ready by the
+    /// [maker](Self::piece_maker).
     fn put_piece(&mut self, id: BodyId, piece: [i32; 3], made: MadePiece);
 
     /// Removes a body. False if there was none of that id.

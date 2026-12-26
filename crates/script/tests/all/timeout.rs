@@ -198,6 +198,7 @@ fn a_function_that_runs_much_goes_on_as_it_did() {
 }
 
 #[test]
+#[allow(clippy::disallowed_types, clippy::disallowed_methods)] // It is the host, whose beats come in real time.
 fn a_host_that_beats_has_a_script_that_never_yields_stopped() {
     let w = World::new();
     let started = std::time::Instant::now();

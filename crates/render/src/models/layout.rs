@@ -626,13 +626,13 @@ mod tests {
             let draws = layout.draws(|_| true, |item| item.block != never, inside, |_| spare);
             let base = layout.batches[0].start as u32;
             let runs = draws.into_iter().map(|draw| draw.instances);
-            runs.map(|run| run.start - base..run.end - base)
+            runs.map(|run| (run.start - base, run.end - base))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(runs(0, 99), [1..2, 3..4, 7..8]);
-        assert_eq!(runs(1, 99), [1..4, 7..8]);
-        assert_eq!(runs(3, 99), [1..8]);
-        assert_eq!(runs(3, 2), [1..2, 3..8]);
+        assert_eq!(runs(0, 99), [(1, 2), (3, 4), (7, 8)]);
+        assert_eq!(runs(1, 99), [(1, 4), (7, 8)]);
+        assert_eq!(runs(3, 99), [(1, 8)]);
+        assert_eq!(runs(3, 2), [(1, 2), (3, 8)]);
     }
 
     #[test]

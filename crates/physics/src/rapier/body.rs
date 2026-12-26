@@ -31,7 +31,7 @@ pub(super) fn made_piece(meshes: Vec<MeshDesc>) -> MadePiece {
             )
         })
         .collect();
-    MadePiece(Box::new(colliders))
+    MadePiece(colliders)
 }
 
 impl RapierWorld {
@@ -261,10 +261,7 @@ impl RapierWorld {
     }
 
     pub(super) fn put_piece(&mut self, id: BodyId, piece: [i32; 3], made: MadePiece) {
-        let colliders = made
-            .0
-            .downcast::<Vec<Collider>>()
-            .map_or_else(|_| Vec::new(), |c| *c);
+        let MadePiece(colliders) = made;
         // A body of one shape is replaced.
         if self
             .bodies
