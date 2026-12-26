@@ -6,10 +6,11 @@
 //! `AnimationGraphDefinition` in a tree of their own, which
 //! `placewright_place::pack_animation` writes.
 
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use placewright_core::{ClassDb, DataModel, InstanceId};
-use placewright_pack::Loader;
+use placewright_pack::{Loaded, Loader};
 use placewright_replication::snapshot;
 use placewright_rig::{find_animation, Clip};
 use placewright_script::{AnimationAsset, Runtime};
@@ -43,6 +44,8 @@ fn read_tree(bytes: &[u8], classes: &Rc<ClassDb>) -> Result<(DataModel, Instance
 #[derive(Default)]
 pub struct AnimationFeed {
     loader: Option<Loader>,
+    /// Those that have come and are not read yet, the first first.
+    come: VecDeque<Loaded>,
 }
 
 impl AnimationFeed {
@@ -50,13 +53,16 @@ impl AnimationFeed {
     pub fn new(loader: Loader) -> AnimationFeed {
         AnimationFeed {
             loader: Some(loader),
+            come: VecDeque::new(),
         }
     }
 
     /// Asks for the animations first named since the last call and hands over those
-    /// that have come. `now` is the host's clock in seconds. With no pack, there are
-    /// none but the engine's own.
-    pub fn run(&mut self, runtime: &Runtime, now: f64) {
+    /// that have come. `now` is the host's clock in seconds. Reading one takes some
+    /// milliseconds, and a game may name fifty at once: it reads one, and another for as
+    /// long as `more` says so, and leaves the rest for the next call. With no pack, there
+    /// are none but the engine's own.
+    pub fn run(&mut self, runtime: &Runtime, now: f64, more: &dyn Fn() -> bool) {
         let wanted = runtime.take_wanted_animations();
         let Some(loader) = &mut self.loader else {
             for id in wanted {
@@ -68,13 +74,17 @@ impl AnimationFeed {
         for id in wanted {
             loader.request(&id);
         }
-        for loaded in loader.poll(now) {
+        self.come.extend(loader.poll(now));
+        while let Some(loaded) = self.come.pop_front() {
             let classes = Rc::clone(runtime.model().borrow().class_db());
             let animation = loaded
                 .result
                 .map_err(|error| error.to_string())
                 .and_then(|bytes| read(&bytes, &classes));
             runtime.animation_loaded(&loaded.id, animation);
+            if !more() {
+                break;
+            }
         }
     }
 }
