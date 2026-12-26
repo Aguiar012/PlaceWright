@@ -61,7 +61,10 @@ pub(crate) const SIGNALS: [(&str, &[&str]); 2] = [
     (PLAYER, &["Ended", "Looped"]),
 ];
 
-/// Whether the instance fires a signal of its wires.
+/// The signal of what is wired to an instance.
+pub(crate) const WIRING_CHANGED: &str = wiring::CHANGED;
+
+/// Whether an instance fires the signal of that name for what is wired to it.
 pub(crate) fn fires_wiring(model: &DataModel, id: InstanceId, name: &str) -> bool {
     name == wiring::CHANGED && wiring::is_wirable(model, id)
 }

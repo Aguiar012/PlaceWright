@@ -234,6 +234,11 @@ pub trait PartWorld {
         None
     }
 
+    /// The part that stands for the assembly a part is in; none outside `Workspace`.
+    fn root_of(&self, model: &DataModel, part: InstanceId) -> Option<InstanceId> {
+        Some(self.assembly(model, part)?.root)
+    }
+
     /// The torque that gives a part's assembly an angular acceleration, or with `back`
     /// the acceleration a torque gives it. None for one that is held.
     fn torque(

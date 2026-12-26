@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 use rustc_hash::FxHashMap;
 
 use crate::runtime::Code;
-use mlua::{Lua, Table, UserData, UserDataFields, UserDataMethods, Value as LuaValue};
+use mlua::{Lua, Table, Value as LuaValue};
 use placewright_core::datamodel::CHILD_RENAMED;
 use placewright_core::{constraint, effects, sensor, value_objects};
 use placewright_core::{ClassDb, ConnectionId, DataModel, EnumKey, Error as TreeError, InstanceId};
@@ -25,7 +25,7 @@ use crate::runtime::call::{fail, guard, instance_of, key_text, or_fail, Args};
 use crate::runtime::signal::{flush_if_immediate, SignalRef};
 use crate::runtime::task::{HostAction, Task};
 use crate::runtime::{parallel, OutputLevel, Shared};
-use crate::values::{from_lua, glue_meta, script_type_name};
+use crate::values::{from_lua, script_type_name};
 
 /// Seconds a `WaitForChild` without a timeout waits before it warns.
 const INFINITE_YIELD_SECONDS: f64 = 5.0;
@@ -85,26 +85,20 @@ pub(crate) const SERVICE_SIGNALS: &[(&str, &[&str])] = &[
     tree_methods::SIGNALS[4],
 ];
 
-/// A reference to one instance. The runtime hands out one userdata per instance.
-pub(crate) struct InstanceRef {
-    pub(crate) id: InstanceId,
-}
-
-impl UserData for InstanceRef {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        glue_meta(fields, "instance", "Instance", &["__index", "__newindex"]);
-    }
-
-    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_meta_method("__tostring", |lua, this, ()| {
-            let shared = lua.app_data_ref::<Rc<Shared>>();
-            let name = shared.and_then(|shared| {
-                let model = shared.model.try_borrow().ok()?;
-                model.name(this.id).ok().map(|name| name.to_string())
-            });
-            Ok(name.unwrap_or_else(|| "Instance".to_owned()))
+/// Completes what the glue made for the metatable of every instance.
+pub(crate) fn complete_meta(lua: &Lua, meta: &Table) -> mlua::Result<()> {
+    meta.raw_set("__type", "Instance")?;
+    meta.raw_set("__metatable", false)?;
+    let text = lua.create_function(|lua, this: LuaValue| {
+        let shared = lua.app_data_ref::<Rc<Shared>>();
+        let name = shared.and_then(|shared| {
+            let model = shared.model.try_borrow().ok()?;
+            let name = model.name(instance_of(&this)?).ok()?;
+            Some(name.to_string())
         });
-    }
+        Ok(name.unwrap_or_else(|| "Instance".to_owned()))
+    })?;
+    meta.raw_set("__tostring", text)
 }
 
 /// Sets a property a script may not, or may.
@@ -330,6 +324,100 @@ fn short_name(name: Rc<str>) -> Rc<str> {
     }
 }
 
+/// What a name reads of the instances of one class.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reads {
+    /// A property that reads as the tree has it.
+    Stored,
+    /// A property that [`value_read`] gives, once [`refresh`] was called.
+    WorkedOut,
+    /// A method in the table the glue makes.
+    Method,
+    /// The child of that name, for an instance that has one.
+    Child,
+    /// Something else, which the function behind `index` finds out each time.
+    Other,
+}
+
+/// What `key` reads of an instance, which is the same for every instance of its class. It
+/// follows the function behind `index` step by step.
+pub(crate) fn read_kind(s: &Shared, model: &DataModel, id: InstanceId, key: &str) -> Reads {
+    let is_older = placewright_core::older_names::newer_name(model, id, key).is_some();
+    if is_older
+        || refused::of(model, id, key, "read").is_some()
+        || matches!(key, "InstanceCount" | "MaxExtents")
+    {
+        return Reads::Other;
+    }
+    if scriptable(model, id, key).is_some() {
+        return if worked_out::is_one(key) {
+            Reads::WorkedOut
+        } else {
+            Reads::Stored
+        };
+    }
+    if method_of(s, model, id, key).is_ok_and(|method| method.is_some()) {
+        return Reads::Method;
+    }
+    let is_member = crate::remote::unreadable(model, id, key).is_some()
+        || signal_named(model, id, key).is_some()
+        || key == crate::playback::sound::WIRING_CHANGED;
+    if is_member {
+        Reads::Other
+    } else {
+        Reads::Child
+    }
+}
+
+/// Brings up to date what is worked out only when it is asked for.
+pub(crate) fn refresh(s: &Shared, id: InstanceId, key: &str) {
+    if crate::interface::gui::is_worked_out(key) {
+        crate::interface::gui::refresh(s);
+    }
+    crate::characters::sensors::refresh(s, id, key);
+    crate::playback::sound::refresh(s, id, key);
+}
+
+/// The value of a property the class has, as a script reads it.
+pub(crate) fn value_read(
+    s: &Shared,
+    model: &DataModel,
+    id: InstanceId,
+    key: &str,
+) -> mlua::Result<Value> {
+    match worked_out::read(s, model, id, key) {
+        Some(value) => Ok(value),
+        None => or_fail(model.get(id, key)),
+    }
+}
+
+/// The method of that name, if the instance's class has it.
+fn method_of(
+    s: &Shared,
+    model: &DataModel,
+    id: InstanceId,
+    key: &str,
+) -> mlua::Result<Option<LuaValue>> {
+    let has_method = match (
+        s.service_methods.has(model, id, key),
+        crate::interface::input::has_class_method(model, id, key),
+    ) {
+        (Some(true), _) => true,
+        (Some(false), has) => has.unwrap_or(false),
+        (None, Some(has)) => has,
+        (None, None) => {
+            key != "GetService"
+                || id == model.root()
+                || model.is_a(id, "ServiceProvider") == Ok(true)
+        }
+    };
+    let Some(methods) = s.methods.get().filter(|_| has_method) else {
+        return Ok(None);
+    };
+    let method: LuaValue = methods.raw_get(key)?;
+    Ok((!method.is_nil()).then_some(method))
+}
+
 fn optional(lua: &Lua, shared: &Shared, id: Option<InstanceId>) -> mlua::Result<LuaValue> {
     match id {
         Some(id) => shared.instance(lua, id),
@@ -359,11 +447,7 @@ pub(crate) fn register(
             if s.parallel.is_now() {
                 parallel::check_read(&s, id, key)?;
             }
-            if crate::interface::gui::is_worked_out(key) {
-                crate::interface::gui::refresh(&s);
-            }
-            crate::characters::sensors::refresh(&s, id, key);
-            crate::playback::sound::refresh(&s, id, key);
+            refresh(&s, id, key);
             if key == "InstanceCount" {
                 crate::runtime::settings::count_instances(&s, id);
             }
@@ -377,33 +461,12 @@ pub(crate) fn register(
                 return s.to_lua(lua, &crate::world::terrain::max_extents());
             }
             if scriptable(&model, id, key).is_some() {
-                let value = match worked_out::read(&s, &model, id, key) {
-                    Some(value) => value,
-                    None => or_fail(model.get(id, key))?,
-                };
+                let value = value_read(&s, &model, id, key)?;
                 drop(model);
                 return s.to_lua(lua, &value);
             }
-            let has_method = match (
-                s.service_methods.has(&model, id, key),
-                crate::interface::input::has_class_method(&model, id, key),
-            ) {
-                (Some(true), _) => true,
-                (Some(false), has) => has.unwrap_or(false),
-                (None, Some(has)) => has,
-                (None, None) => {
-                    key != "GetService"
-                        || id == model.root()
-                        || model.is_a(id, "ServiceProvider") == Ok(true)
-                }
-            };
-            if has_method {
-                if let Some(methods) = s.methods.get() {
-                    let method: LuaValue = methods.raw_get(key)?;
-                    if !method.is_nil() {
-                        return Ok(method);
-                    }
-                }
+            if let Some(method) = method_of(&s, &model, id, key)? {
+                return Ok(method);
             }
             if let Some(why) = crate::remote::unreadable(&model, id, key) {
                 return fail(why);

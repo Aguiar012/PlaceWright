@@ -8,6 +8,12 @@ impl DataModel {
         Ok(self.inst(id)?.children.clone())
     }
 
+    /// The same, without a list of them. An instance that is gone has none.
+    pub fn children_of(&self, id: InstanceId) -> impl Iterator<Item = InstanceId> + '_ {
+        let of = self.inst(id).map(|instance| instance.children.iter());
+        of.into_iter().flatten().copied()
+    }
+
     /// Every instance under this one, parents before their children.
     pub fn descendants(&self, id: InstanceId) -> Result<Vec<InstanceId>, Error> {
         self.inst(id)?;
@@ -55,6 +61,13 @@ impl DataModel {
             .collect();
         names.reverse();
         Ok(names.join("."))
+    }
+
+    /// A number that all instances of one class share and those of no other have, to keep
+    /// what is worked out for a class by. `None` for a class the class data lacks.
+    pub fn class_key(&self, id: InstanceId) -> Option<usize> {
+        let info = self.inst(id).ok()?.info.as_ref()?;
+        Some(std::rc::Rc::as_ptr(info).addr())
     }
 
     /// Whether the instance's class is `class` or inherits from it.

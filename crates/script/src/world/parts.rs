@@ -123,6 +123,7 @@ pub(crate) fn worked_out(s: &Shared, id: InstanceId, key: &str) -> Option<Value>
     let number = |n: f32| Value::Number(f64::from(n));
     let mass = || ask(s, |world, model| world.mass_of(model, id)).flatten();
     let assembly = || ask(s, |world, model| world.assembly(model, id)).flatten();
+    let root = || ask(s, |world, model| world.root_of(model, id)).flatten();
     let surface = || ask(s, |world, model| world.surface_of(model, id)).flatten();
     let model = s.model.borrow();
     Some(match key {
@@ -134,7 +135,7 @@ pub(crate) fn worked_out(s: &Shared, id: InstanceId, key: &str) -> Option<Value>
             Some(assembly) => assembly.center,
             None => position(&model, id),
         }),
-        "AssemblyRootPart" => Value::Instance(assembly().map(|assembly| assembly.root)),
+        "AssemblyRootPart" => Value::Instance(root()),
         "Velocity" => {
             let assembly = assembly()?;
             let [linear, spin] = moving(&model, assembly.root);
@@ -145,7 +146,7 @@ pub(crate) fn worked_out(s: &Shared, id: InstanceId, key: &str) -> Option<Value>
         }
         "AssemblyLinearVelocity" | "AssemblyAngularVelocity" | "RotVelocity" => {
             // Every part of an assembly says how the whole of it moves.
-            let root = assembly()?.root;
+            let root = root()?;
             if root == id {
                 return None;
             }

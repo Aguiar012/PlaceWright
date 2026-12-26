@@ -45,7 +45,40 @@ local adopt = raw.adopt
 local phase, may_call = raw.phase, raw.may_call
 
 local methods = {}
+
+-- One function for each method of values, by its name.
+local value_methods = {}
+
+-- The host's quick functions, for what scripts do most. One gives its result and then
+-- true, or nothing: then the function that knows every case is called, which gives the
+-- same result, or the error.
+local direct = raw.direct(methods, value_methods)
+
+local function wrap_quick(quick, f)
+	return function(...)
+		local found, done = quick(...)
+		if done then
+			return found
+		end
+		return check(f(...))
+	end
+end
+
 for name, f in raw.methods do
+	local quick = direct.methods[name]
+	if quick then
+		methods[name] = function(...)
+			local found, done = quick(...)
+			if done then
+				return found
+			end
+			if phase.parallel then
+				check(may_call(name, ...))
+			end
+			return check(f(...))
+		end
+		continue
+	end
 	methods[name] = function(...)
 		if phase.parallel then
 			check(may_call(name, ...))
@@ -104,8 +137,13 @@ methods.WaitForChild = function(self, name, timeout)
 end
 
 local index, newindex = raw.index, raw.newindex
+local quick_index = direct.index
 local instance_meta = {
 	__index = function(self, key)
+		local found, done = quick_index(self, key)
+		if done then
+			return found
+		end
 		return check(index(self, key))
 	end,
 	__newindex = function(self, key, value)
@@ -167,21 +205,38 @@ local connection_meta = {
 local value_index, value_newindex = raw.value_index, raw.value_newindex
 local value_call, arith = raw.value_call, raw.arith
 
--- One function per method name. Which values have the method is the host's business.
-local value_methods = {}
+-- Which values have a method is the host's business.
 local function value_method(name)
 	local method = value_methods[name]
 	if not method then
-		method = function(...)
-			return check(value_call(name, ...))
+		local quick = direct.value_calls[name]
+		if quick then
+			method = function(...)
+				local found, done = quick(...)
+				if done then
+					return found
+				end
+				return check(value_call(name, ...))
+			end
+		else
+			method = function(...)
+				return check(value_call(name, ...))
+			end
 		end
 		value_methods[name] = method
 	end
 	return method
 end
 
+local quick_value_index = direct.value_index
+local add, sub, mul = direct.sums.add, direct.sums.sub, direct.sums.mul
+local div, idiv, unm = direct.sums.div, direct.sums.idiv, direct.sums.unm
 local value_meta = {
 	__index = function(self, key)
+		local quick, done = quick_value_index(self, key)
+		if done then
+			return quick
+		end
 		local ok, found, is_method = value_index(self, key)
 		if not ok then
 			error(found, 2)
@@ -195,23 +250,48 @@ local value_meta = {
 		check(value_newindex(self, key, value))
 	end,
 	__add = function(a, b)
+		local found, done = add(a, b)
+		if done then
+			return found
+		end
 		return check(arith("add", a, b))
 	end,
 	__sub = function(a, b)
+		local found, done = sub(a, b)
+		if done then
+			return found
+		end
 		return check(arith("sub", a, b))
 	end,
 	__mul = function(a, b)
+		local found, done = mul(a, b)
+		if done then
+			return found
+		end
 		return check(arith("mul", a, b))
 	end,
 	__div = function(a, b)
+		local found, done = div(a, b)
+		if done then
+			return found
+		end
 		return check(arith("div", a, b))
 	end,
 	__idiv = function(a, b)
+		local found, done = idiv(a, b)
+		if done then
+			return found
+		end
 		return check(arith("idiv", a, b))
 	end,
 	__unm = function(a)
+		local found, done = unm(a)
+		if done then
+			return found
+		end
 		return check(arith("unm", a))
 	end,
+	__eq = direct.value_equals,
 }
 
 -- Luau adds, scales and compares vectors itself.
@@ -398,6 +478,13 @@ local globals = {
 for library, functions in raw.libraries do
 	globals[library] = wrap_all(functions)
 end
+for library, functions in direct.libraries do
+	for name, quick in functions do
+		globals[library][name] = wrap_quick(quick, raw.libraries[library][name])
+	end
+end
+-- It cannot fail, whatever it is given.
+globals.os.clock = direct.clock
 globals.SharedTable.update = update_element
 
 return {

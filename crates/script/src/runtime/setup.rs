@@ -63,7 +63,7 @@ impl Runtime {
             methods: OnceCell::new(),
             instance_cache: cache,
             enum_cache: lua.create_table()?,
-            instance_keys: RefCell::new(HashMap::new()),
+            routes: Default::default(),
             modules: require::Modules::default(),
             running: Running::new(&lua)?,
             scheduled: RefCell::new(HashMap::new()),
@@ -234,14 +234,21 @@ impl Runtime {
             output_function(&lua, &shared, "warn", OutputLevel::Warn)?,
         )?;
         raw.raw_set("libraries", libraries)?;
+        crate::direct::register(&lua, &shared, &raw)?;
 
         let glue: Table = lua
             .load(include_str!("glue.luau"))
             .set_name(format!("={GLUE_NAME}"))
             .set_mode(ChunkMode::Text)
             .call(&raw)?;
-        lua.set_named_registry_value(crate::META_KEY, glue.raw_get::<Table>("meta")?)?;
-        let vector: Table = glue.raw_get::<Table>("meta")?.raw_get("vector")?;
+        let meta: Table = glue.raw_get("meta")?;
+        lua.set_named_registry_value(crate::META_KEY, &meta)?;
+        let (instance_meta, value_meta): (Table, Table) =
+            (meta.raw_get("instance")?, meta.raw_get("value")?);
+        instance::complete_meta(&lua, &instance_meta)?;
+        values::complete_meta(&lua, &value_meta)?;
+        crate::direct::prepare(&lua, instance_meta, value_meta)?;
+        let vector: Table = meta.raw_get("vector")?;
         lua.set_type_metatable::<mlua::Vector>(Some(vector));
         let _ = shared.methods.set(glue.raw_get("methods")?);
         crate::instance::collections::set_update(&shared, glue.raw_get("update_collections")?);

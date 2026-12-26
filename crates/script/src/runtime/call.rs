@@ -7,7 +7,6 @@ use mlua::{Function, IntoLuaMulti, Lua, MultiValue, Table, Thread, Value as LuaV
 use placewright_core::value::CFrame;
 use placewright_core::{InstanceId, Value};
 
-use crate::instance::InstanceRef;
 use crate::runtime::Shared;
 use crate::values::{from_lua, script_type_name};
 
@@ -266,7 +265,7 @@ pub(crate) fn number_of(value: &LuaValue) -> Option<f64> {
 /// The instance a script value refers to, if it is an instance.
 pub(crate) fn instance_of(value: &LuaValue) -> Option<InstanceId> {
     match value {
-        LuaValue::UserData(data) => data.borrow::<InstanceRef>().ok().map(|r| r.id),
+        LuaValue::UserData(data) => crate::direct::instance_of(data),
         _ => None,
     }
 }

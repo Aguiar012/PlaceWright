@@ -13,7 +13,7 @@ use crate::runtime::Shared;
 use crate::services::secret;
 use crate::values::value_types::enum_arg;
 use crate::values::{date_time, region, small_types, value_types};
-use crate::values::{float, from_lua, library, operand, script_type_name, Operand};
+use crate::values::{from_lua, library, operand, script_type_name, Operand};
 
 /// The methods both kinds of vector have.
 const VECTOR_METHODS: [&str; 11] = [
@@ -397,25 +397,56 @@ fn new_frame(args: &Args) -> mlua::Result<Value> {
             [0.0, 1.0, 0.0],
         )));
     }
-    let position = [float(args, 0)?, float(args, 1)?, float(args, 2)?];
-    Ok(Value::CFrame(match count {
+    let mut numbers = [0.0; 12];
+    for (index, n) in numbers.iter_mut().enumerate() {
+        *n = match (index, count) {
+            (3..7, 7) => args.number(index)?,
+            (0..3, _) | (_, 12) => args.number_or(index, 0.0)?,
+            _ => break,
+        };
+    }
+    match frame_of_numbers(&numbers, count) {
+        Some(frame) => Ok(Value::CFrame(frame)),
+        None => fail("Invalid number of arguments: ".to_owned() + &count.to_string()),
+    }
+}
+
+/// The frame `CFrame.new` makes of the first `count` of some numbers; `None` if it takes
+/// no such count.
+pub(crate) fn frame_of_numbers(numbers: &[f64; 12], count: usize) -> Option<CFrame> {
+    let small = numbers.map(|n| n as f32);
+    let [x, y, z, rotation @ ..] = small;
+    let position = [x, y, z];
+    Some(match count {
         0..=3 => CFrame::from_position(position),
         7 => {
-            let mut quaternion = [0.0; 4];
-            for (index, part) in quaternion.iter_mut().enumerate() {
-                *part = args.number(index + 3)?;
-            }
-            CFrame::from_quaternion(position, quaternion)
+            let [_, _, _, a, b, c, d, ..] = *numbers;
+            CFrame::from_quaternion(position, [a, b, c, d])
         }
         12 => {
-            let mut rotation = [[0.0; 3]; 3];
-            for (index, cell) in rotation.iter_mut().flatten().enumerate() {
-                *cell = float(args, index + 3)?;
+            let row = |at: usize| std::array::from_fn(|i| rotation[at * 3 + i]);
+            CFrame {
+                position,
+                rotation: [row(0), row(1), row(2)],
             }
-            CFrame { position, rotation }
         }
-        _ => return fail("Invalid number of arguments: ".to_owned() + &count.to_string()),
-    }))
+        _ => return None,
+    })
+}
+
+/// The frame with these axes. The third is square to the others if none is given.
+pub(crate) fn frame_of_axes(
+    position: [f32; 3],
+    x: [f32; 3],
+    y: [f32; 3],
+    z: Option<[f32; 3]>,
+) -> CFrame {
+    let z = z.unwrap_or_else(|| {
+        let z = cross(x, y);
+        let length = length(z);
+        z.map(|n| n / length)
+    });
+    CFrame::from_columns(position, x, y, z)
 }
 
 /// The `CFrame` library.
@@ -489,13 +520,11 @@ pub(crate) fn frame_library(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Tabl
                     let x = vector3_arg(args, 1, "fromMatrix")?;
                     let y = vector3_arg(args, 2, "fromMatrix")?;
                     let z = if args.get(3).is_nil() {
-                        let z = cross(x, y);
-                        let length = length(z);
-                        z.map(|n| n / length)
+                        None
                     } else {
-                        vector3_arg(args, 3, "fromMatrix")?
+                        Some(vector3_arg(args, 3, "fromMatrix")?)
                     };
-                    Ok(Value::CFrame(CFrame::from_columns(position, x, y, z)))
+                    Ok(Value::CFrame(frame_of_axes(position, x, y, z)))
                 })?,
             ),
         ],

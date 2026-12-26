@@ -10,7 +10,7 @@
 //!
 //! Luau's compiler of such code is a foreign function that `mlua` gives no way to call for a function
 //! already loaded, and calling one is `unsafe`, which the workspace denies; it is allowed
-//! in this module alone.
+//! in this module and in [`direct`](crate::direct).
 #![cfg_attr(not(target_arch = "wasm32"), allow(unsafe_code))]
 
 #[cfg(target_arch = "wasm32")]

@@ -12,6 +12,7 @@ mod constraints;
 mod core_gui;
 mod data_types;
 mod devices;
+mod direct;
 mod editable;
 mod editable_image;
 mod effects;
