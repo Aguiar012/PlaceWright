@@ -26,7 +26,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     todo = []
     for clip in clips:
-        if only and clip["name"] not in only:
+        if "prompt" not in clip or (only and clip["name"] not in only):
             continue
         for seed in clip.get("seeds", [1, 2, 3]):
             path = f"{out}/{clip['name']}.{seed}.wav"
