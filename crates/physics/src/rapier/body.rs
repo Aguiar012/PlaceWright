@@ -21,8 +21,7 @@ pub(super) fn made_piece(meshes: Vec<MeshDesc>) -> MadePiece {
             let positions = mesh.positions.into_iter().map(vector).collect();
             let shape = ColliderBuilder::trimesh(positions, mesh.triangles).ok()?;
             // A body of pieces is fixed, so its mass is never used; given none,
-            // its colliders' masses are not worked out again from every triangle
-            // of every piece each time a piece is added.
+            // its colliders' masses are not worked out from every triangle.
             let massless = MassProperties::new(Vector::ZERO, 0.0, Vector::ZERO);
             Some(
                 with_surface(shape, &mesh.surface)
@@ -292,10 +291,7 @@ impl RapierWorld {
             .get_mut(&id)
             .and_then(|entry| entry.pieces.remove(&piece))
         {
-            for collider in old {
-                self.by_collider.remove(&collider.into_raw_parts());
-                self.world.remove_collider(collider);
-            }
+            self.remove_piece(old);
         }
         if colliders.is_empty() {
             if self
@@ -307,26 +303,8 @@ impl RapierWorld {
             }
             return;
         }
-        let body = match self.bodies.get(&id) {
-            Some(entry) => entry.body,
-            None => {
-                let body = self.world.insert_body(RigidBodyBuilder::fixed());
-                self.bodies.insert(
-                    id,
-                    Entry {
-                        body,
-                        offset: Pose::IDENTITY,
-                        push: None,
-                        collider: None,
-                        pieces: BTreeMap::new(),
-                        group: None,
-                        made: None,
-                    },
-                );
-                body
-            }
-        };
-        let handles: Vec<ColliderHandle> = colliders
+        let body = self.world.insert_body(RigidBodyBuilder::fixed());
+        let colliders = colliders
             .into_iter()
             .map(|collider| {
                 let collider = self.world.insert_collider(collider, Some(body));
@@ -334,9 +312,25 @@ impl RapierWorld {
                 collider
             })
             .collect();
-        if let Some(entry) = self.bodies.get_mut(&id) {
-            entry.pieces.insert(piece, handles);
+        let made = Piece { body, colliders };
+        let entry = self.bodies.entry(id).or_insert_with(|| Entry {
+            body: self.world.insert_body(RigidBodyBuilder::fixed()),
+            offset: Pose::IDENTITY,
+            push: None,
+            collider: None,
+            pieces: BTreeMap::new(),
+            group: None,
+            made: None,
+        });
+        entry.pieces.insert(piece, made);
+    }
+
+    fn remove_piece(&mut self, piece: Piece) {
+        for collider in piece.colliders {
+            self.by_collider.remove(&collider.into_raw_parts());
+            self.world.remove_collider(collider);
         }
+        self.world.remove_body(piece.body);
     }
 
     pub(super) fn remove(&mut self, id: BodyId) -> bool {
@@ -345,8 +339,10 @@ impl RapierWorld {
             return false;
         };
         // Removing the colliders first wakes whatever rested on them.
-        let pieces = entry.pieces.into_values().flatten();
-        for collider in entry.collider.into_iter().chain(pieces) {
+        for piece in entry.pieces.into_values() {
+            self.remove_piece(piece);
+        }
+        if let Some(collider) = entry.collider {
             self.by_collider.remove(&collider.into_raw_parts());
             self.world.remove_collider(collider);
         }
@@ -370,10 +366,10 @@ impl RapierWorld {
 mod tests {
     use super::*;
 
-    /// A body of many pieces, as a large terrain is, has no mass to work out again
-    /// from every triangle each time a piece is added: its colliders carry none.
+    /// A body of many pieces, as a large terrain is, has no mass to work out from every
+    /// triangle: its colliders carry none.
     #[test]
-    fn the_pieces_of_a_body_carry_no_mass() {
+    fn the_pieces_of_a_body_carry_no_mass_and_stand_alone() {
         let mut world = RapierWorld::new();
         let id = BodyId::Free(1);
         for x in 0..4 {
@@ -392,8 +388,15 @@ mod tests {
             world.set_piece(id, [x, 0, 0], vec![solid]);
         }
         let entry = &world.bodies[&id];
-        let colliders: Vec<_> = entry.pieces.values().flatten().collect();
+        let colliders: Vec<_> = (entry.pieces.values())
+            .flat_map(|piece| &piece.colliders)
+            .collect();
         assert_eq!(colliders.len(), 4);
+        // Nor is any gone over again as another is added.
+        for piece in entry.pieces.values() {
+            assert_eq!(world.world.bodies[piece.body].colliders().len(), 1);
+        }
+        assert!(world.world.bodies[entry.body].colliders().is_empty());
         for handle in colliders {
             let collider = &world.world.colliders[*handle];
             assert_eq!(collider.mass(), 0.0);
