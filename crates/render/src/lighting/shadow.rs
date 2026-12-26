@@ -220,6 +220,18 @@ pub(crate) struct Moved {
     /// The most that what was drawn there and what is stray from the full mesh, where a level of
     /// detail is all that changed, else endless. A map drawn no finer than this shows both alike.
     pub(crate) strays: f32,
+    /// Whether what stands still changed, rather than what is restless alone.
+    pub(crate) still: bool,
+}
+
+/// Some of the meshes that cast shadows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Those {
+    All,
+    /// Those that have not moved for a while.
+    Still,
+    /// Those that have.
+    Restless,
 }
 
 /// The last changes of the shadows cast, numbered from the first there ever was.
@@ -280,12 +292,14 @@ pub(crate) struct Casters<'a> {
 impl Drawn {
     /// How much of `map`, which was drawn from `was`, if from anything, must be drawn again to
     /// show what casts shadows now, and what it is then drawn from. Where what casts them alone
-    /// has changed, that is where something came, went or moved.
+    /// has changed, that is where something came, went or moved. A map of `those` that stand still
+    /// is as it was where only the restless changed.
     pub(crate) fn follow(
         was: Option<&Drawn>,
         map: &Cascade,
         of: &Casters<'_>,
         side: u32,
+        those: Those,
     ) -> (Redraw, Drawn) {
         let mut now = Drawn {
             matrix: map.matrix.map(|column| column.map(f32::to_bits)),
@@ -314,7 +328,8 @@ impl Drawn {
         let mut parts = Parts::default();
         for moved in ground.iter().chain(meshes) {
             // The same is drawn into the map for either level of detail.
-            if moved.strays > map.texel / 2.0 {
+            let told = moved.still || those != Those::Still;
+            if told && moved.strays > map.texel / 2.0 {
                 parts.take(cast_of(map, side, moved.low, moved.high));
             }
         }
@@ -699,6 +714,16 @@ mod tests {
         instances: &[f32],
         (ground, meshes): (&Moves, &Moves),
     ) -> (Vec<Redraw>, Vec<Drawn>) {
+        follow_those(Those::All, was, maps, instances, (ground, meshes))
+    }
+
+    fn follow_those(
+        those: Those,
+        was: Option<&[Drawn]>,
+        maps: &[Cascade; CASCADES],
+        instances: &[f32],
+        (ground, meshes): (&Moves, &Moves),
+    ) -> (Vec<Redraw>, Vec<Drawn>) {
         let draws = [(0..36, 0..(instances.len() / 36) as u32)];
         let blocks = |map: &Cascade| {
             let maps = std::slice::from_ref(map);
@@ -712,7 +737,7 @@ mod tests {
             blocks: &blocks,
         };
         let each = maps.iter().enumerate();
-        each.map(|(at, map)| Drawn::follow(was.map(|was| &was[at]), map, &of, 2048))
+        each.map(|(at, map)| Drawn::follow(was.map(|was| &was[at]), map, &of, 2048, those))
             .unzip()
     }
 
@@ -721,6 +746,7 @@ mod tests {
             low: at.map(|n| n - 1.0),
             high: at.map(|n| n + 1.0),
             strays,
+            still: true,
         }
     }
 
@@ -834,6 +860,27 @@ mod tests {
         assert!(parts
             .iter()
             .all(|[_, _, width, height]| width * height < 2000));
+    }
+
+    #[test]
+    fn what_is_restless_leaves_the_map_of_what_stands_still_as_it_was() {
+        let camera = camera();
+        let maps = cascades(&camera, 1.5, SUN, 2048, REACH);
+        let (ground, mut meshes) = (Moves::default(), Moves::default());
+        let (_, before) = follow(None, &maps, &[], (&ground, &meshes));
+        let far = camera.transform.point_to_world([0.0, 0.0, -400.0]);
+        meshes.push(Moved {
+            still: false,
+            ..moved(far, f32::INFINITY)
+        });
+        let of = |those, meshes: &Moves| {
+            let (again, _) = follow_those(those, Some(&before), &maps, &[], (&ground, meshes));
+            again[2].clone()
+        };
+        assert_eq!(of(Those::Still, &meshes), Redraw::Nothing);
+        assert!(matches!(of(Those::All, &meshes), Redraw::Parts(_)));
+        meshes.push(moved(far, f32::INFINITY));
+        assert!(matches!(of(Those::Still, &meshes), Redraw::Parts(_)));
     }
 
     #[test]

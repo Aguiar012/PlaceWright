@@ -383,6 +383,8 @@ impl WgpuRenderer {
             timer: None,
             detail: Detail::FULL,
             drawn_maps: Default::default(),
+            stills: Default::default(),
+            steady: Default::default(),
             kept_maps: Default::default(),
             kept_roofs: None,
             planned: Default::default(),

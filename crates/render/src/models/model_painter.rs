@@ -12,6 +12,7 @@ use crate::device::images::{fits_live, live_texture, write_patches};
 use crate::device::later::{Away, Later};
 use crate::device::make::{group_layout, image_entry, pipeline_layout, sampler_entry};
 use crate::device::shaders::{PICTURE_BEND, SHADOW_BEND};
+use crate::lighting::shadow::Those;
 use crate::math::{Mat4, Sides};
 use crate::models::bend::Bones;
 use crate::models::held::{hold_map, hold_mesh, HeldMesh};
@@ -590,17 +591,19 @@ impl ModelPainter {
         whole
     }
 
-    /// Draws into a shadow map the meshes that can cast into what `to_map` maps to its
+    /// Draws into a shadow map the meshes of `those` that can cast into what `to_map` maps to its
     /// clip space, each by the least of its levels of detail that strays by less than
     /// `finest` studs. The pass has the map's group bound at 0.
-    pub fn cast(&self, pass: &mut wgpu::RenderPass<'_>, to_map: &Mat4, finest: f32) {
+    pub fn cast(&self, pass: &mut wgpu::RenderPass<'_>, to_map: &Mat4, finest: f32, those: Those) {
         let Some(shadow) = self.shadow.get() else {
             return;
         };
         let sides = Sides::new(to_map);
-        let draws = self
-            .layout
-            .casts_in(|low, high| sides.hold(low, high), |key| self.spare(key));
+        let draws = self.layout.casts_in(
+            those,
+            |low, high| sides.hold(low, high),
+            |key| self.spare(key),
+        );
         let Some(instances) = self.layout.buffer() else {
             return;
         };

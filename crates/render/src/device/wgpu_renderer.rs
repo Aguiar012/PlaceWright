@@ -23,7 +23,7 @@ use crate::gui::overlay::OverlayPainter;
 use crate::highlight::HighlightPainter;
 use crate::lighting::local_lights::LocalLights;
 use crate::lighting::shadow::{Cascade, Drawn, CASCADES, MAPS};
-use crate::lighting::shadow_maps::ShadowMap;
+use crate::lighting::shadow_maps::{ShadowMap, ShadowPipelines, Still};
 use crate::models::model_painter::ModelPainter;
 use crate::parts::block_pipelines::Blocks;
 use crate::post::PostPainter;
@@ -55,7 +55,7 @@ pub struct WgpuRenderer {
     /// Stretches a picture drawn smaller than it is shown.
     pub(super) stretch: Later<wgpu::RenderPipeline>,
     /// Draws the depth of blocks into a shadow map, and clears a part of one.
-    pub(super) shadow: Later<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+    pub(super) shadow: Later<ShadowPipelines>,
     /// Draws the mouse pointer over the picture, and where it tells the shader to.
     pub(super) pointer: Later<wgpu::RenderPipeline>,
     /// Draws it over the finished picture instead, where an interface is over that.
@@ -122,6 +122,9 @@ pub struct WgpuRenderer {
     pub(super) detail: Detail,
     /// What each shadow map was last drawn from, if it holds a drawing.
     pub(super) drawn_maps: [Option<Drawn>; MAPS],
+    /// What stands still of each, once it has been drawn again in part for so many frames.
+    pub(super) stills: [Option<Still>; MAPS],
+    pub(super) steady: [u32; MAPS],
     /// The sun's maps the last frame looked in, which the next may look in again.
     pub(super) kept_maps: [Option<Cascade>; CASCADES],
     /// And the roofs' map.

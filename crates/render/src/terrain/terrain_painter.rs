@@ -30,6 +30,7 @@ fn moved(moves: &mut Moves, ground: Option<&Part>) {
             low: *low,
             high: *high,
             strays: f32::INFINITY,
+            still: true,
         });
     }
 }

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use rustc_hash::FxHashMap as HashMap;
 
 use crate::device::make::bytes;
-use crate::lighting::shadow::{Moved, Moves};
+use crate::lighting::shadow::{Moved, Moves, Those};
 use crate::math::Mat4;
 use crate::models::level::{Going, Sight, Steps};
 use crate::models::model_painter::Stand;
@@ -176,6 +176,9 @@ const LEAST_ROOM: usize = 4;
 /// How many instances that did not change are sent along to make one write of two.
 const NEAR: usize = 16;
 
+/// For how many turns a block that moved is held to be about to move again.
+const RESTLESS: u64 = 120;
+
 /// The stamp of no block.
 const NONE: u64 = 0;
 
@@ -220,6 +223,8 @@ pub(super) struct Layout {
     casting: usize,
     marked: usize,
     moves: Moves,
+    /// The blocks whose shadows moved lately, and at which `turn` each last did.
+    restless: HashMap<usize, u64>,
     cells: HashMap<[i32; 2], Cell>,
     /// Which cell each place's block is in, if it is laid out.
     homes: Vec<Option<[i32; 2]>>,
@@ -457,8 +462,14 @@ impl Layout {
             .map(|laid| &laid.item)
             .filter(|item| item.casts.is_some());
         let mut moves = Vec::new();
+        let was = self.restless.contains_key(&block);
         loop {
             let (old, new) = (old.next(), new.next());
+            let moved = matches!((old, new), (Some(old), Some(new))
+                if old.casts.map(|one| one.key) != new.casts.map(|one| one.key));
+            if moved {
+                self.restless.insert(block, self.turn);
+            }
             let strays = match (old.and_then(|one| one.casts), new.and_then(|one| one.casts)) {
                 (None, None) => break,
                 (Some(old), Some(new)) if old == new => continue,
@@ -467,7 +478,13 @@ impl Layout {
             };
             for item in old.into_iter().chain(new) {
                 let (low, high) = (item.low, item.high);
-                moves.push(Moved { low, high, strays });
+                moves.push(Moved {
+                    low,
+                    high,
+                    strays,
+                    // What begins to move leaves what stands still.
+                    still: !was,
+                });
             }
         }
         moves.into_iter().for_each(|moved| self.moves.push(moved));
@@ -718,30 +735,33 @@ impl Layout {
         draws
     }
 
-    /// The draws of the items that cast shadows and are `inside`, as [`draws`](Self::draws) gives
-    /// them, looking only in the cells that are.
+    /// The draws of the items of `those` that cast shadows and are `inside`, as
+    /// [`draws`](Self::draws) gives them, looking only in the cells that are.
     pub(super) fn casts_in(
         &self,
+        those: Those,
         inside: impl Fn([f32; 3], [f32; 3]) -> bool,
         spare: impl Fn(&Key) -> usize,
     ) -> Vec<Draw> {
+        let casts = |item: &Item| item.casts.is_some() && self.among(item.block, those);
         let cells = self.cells.values();
-        let cells: Vec<&Cell> = cells.filter(|cell| inside(cell.low, cell.high)).collect();
+        let cells: Vec<&Cell> = match those {
+            Those::Restless => Vec::new(),
+            _ => cells.filter(|cell| inside(cell.low, cell.high)).collect(),
+        };
         if cells.iter().map(|cell| cell.blocks.len()).sum::<usize>() * 3 > self.places.len() {
             // To go through them all in order costs less.
-            return self.draws(
-                |_| true,
-                |item| item.casts.is_some(),
-                |item| inside(item.low, item.high),
-                spare,
-            );
+            return self.draws(|_| true, casts, |item| inside(item.low, item.high), spare);
         }
         let mut found: Vec<(Key, usize, usize)> = Vec::new();
-        for block in cells.into_iter().flat_map(|cell| &cell.blocks) {
-            for place in &self.places[*block] {
+        // The few that are restless are looked through one by one.
+        let restless = self.restless.keys().filter(|_| those == Those::Restless);
+        let blocks = cells.into_iter().flat_map(|cell| &cell.blocks);
+        for block in blocks.chain(restless) {
+            for place in self.places.get(*block).into_iter().flatten() {
                 let batch = &self.batches[place.batch];
                 let item = &batch.items[place.at];
-                if item.casts.is_some() && inside(item.low, item.high) {
+                if casts(item) && inside(item.low, item.high) {
                     found.push((batch.key, place.batch, place.at));
                 }
             }
@@ -751,9 +771,8 @@ impl Layout {
         for same in found.chunk_by(|a, b| a.1 == b.1) {
             let (key, batch) = (same[0].0, &self.batches[same[0].1]);
             let spare = spare(&key);
-            let near = |a: usize, b: usize| {
-                b - a <= spare + 1 && batch.items[a..b].iter().all(|item| item.casts.is_some())
-            };
+            let near =
+                |a: usize, b: usize| b - a <= spare + 1 && batch.items[a..b].iter().all(casts);
             for run in same.chunk_by(|a, b| near(a.2, b.2)) {
                 let scales = run.iter().map(|(_, _, at)| batch.items[*at].scale);
                 let [from, to] = [run[0].2, run[run.len() - 1].2 + 1];
@@ -895,6 +914,37 @@ impl Layout {
     /// Begins laying out what changed for a frame.
     pub(super) fn begin(&mut self) {
         self.turn += 1;
+        let turn = self.turn;
+        let mut settled = Vec::new();
+        self.restless.retain(|block, last| {
+            let keep = *last + RESTLESS > turn;
+            if !keep {
+                settled.push(*block);
+            }
+            keep
+        });
+        for block in settled {
+            // It is from now on among what stands still.
+            let places = self.places.get(block).into_iter().flatten();
+            let items = places.map(|place| &self.batches[place.batch].items[place.at]);
+            for item in items.filter(|item| item.casts.is_some()) {
+                self.moves.push(Moved {
+                    low: item.low,
+                    high: item.high,
+                    strays: f32::INFINITY,
+                    still: true,
+                });
+            }
+        }
+    }
+
+    /// Whether a block's meshes are among `those`.
+    fn among(&self, block: usize, those: Those) -> bool {
+        match those {
+            Those::All => true,
+            Those::Still => !self.restless.contains_key(&block),
+            Those::Restless => self.restless.contains_key(&block),
+        }
     }
 
     /// The changes of the shadows cast.
@@ -1109,7 +1159,7 @@ mod tests {
                 };
                 assert_eq!(shown(&kept), shown(&anew), "turn {turn}");
                 let few = |low: [f32; 3]| low[0] < 100.0;
-                let near = layout.casts_in(|low, _| few(low), |_| 0);
+                let near = layout.casts_in(Those::All, |low, _| few(low), |_| 0);
                 let all = layout.draws(|_| true, |_| true, |item| few(item.low), |_| 0);
                 let runs = |draws: Vec<Draw>| -> Vec<(Key, Range<u32>)> {
                     let draws = draws.into_iter();
@@ -1197,6 +1247,50 @@ mod tests {
         );
         layout.settle(0, &[]);
         assert_eq!(told(&layout, 5), [(4.0, f32::INFINITY)]);
+    }
+
+    #[test]
+    fn what_moves_is_restless_until_it_has_stood_still_a_while() {
+        let mut layout = Layout::default();
+        layout.follow(&[1; 3]);
+        let one = |block, at: f32| {
+            let mut one = laid(block, 0, at);
+            one.item.casts = Some(Shadow {
+                key: at as u64,
+                strays: 0.0,
+            });
+            one
+        };
+        for block in 0..3 {
+            layout.settle(block, &[one(block, block as f32)]);
+        }
+        let of = |layout: &Layout, those| -> u32 {
+            let draws = layout.casts_in(those, |_, _| true, |_| 9);
+            draws.iter().map(|draw| draw.instances.len() as u32).sum()
+        };
+        let told = |layout: &Layout, from: u64| -> Vec<bool> {
+            let moved = layout.moves().since(from).unwrap().iter();
+            moved.map(|moved| moved.still).collect()
+        };
+        assert_eq!(told(&layout, 0), [true; 3]);
+        // As it starts, it leaves what stands still. After that it is no part of it.
+        for (at, still) in [(10.0, true), (11.0, false), (12.0, false)] {
+            let from = layout.moves().now();
+            layout.begin();
+            layout.settle(1, &[one(1, at)]);
+            assert_eq!(told(&layout, from), [still; 2]);
+            let counts = [Those::All, Those::Still, Those::Restless].map(|t| of(&layout, t));
+            assert_eq!(counts, [3, 2, 1]);
+        }
+        let from = layout.moves().now();
+        (1..RESTLESS).for_each(|_| layout.begin());
+        assert!(told(&layout, from).is_empty());
+        layout.begin();
+        assert_eq!(told(&layout, from), [true]);
+        assert_eq!(
+            [Those::Still, Those::Restless].map(|t| of(&layout, t)),
+            [3, 0]
+        );
     }
 
     #[test]

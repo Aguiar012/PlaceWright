@@ -144,6 +144,67 @@ fn models_are_drawn_as_they_are_asked_for() {
     what_is_hidden_from_this_player_alone_still_casts_its_shadow(&mut device);
     what_stands_in_the_open_is_lit_as_the_open_down_to_its_foot(&mut device);
     what_is_kept_from_the_last_frame_is_drawn_as_if_laid_out_anew(&mut device);
+    shadows_kept_while_some_move_are_as_if_all_were_drawn_anew(&mut device, &mut processor);
+}
+
+/// Some meshes before a wall, of which one always moves, so that what stands still gets a
+/// shadow map of its own. Then others begin to move, stop, come and go, each of which shows at
+/// once.
+fn shadows_kept_while_some_move_are_as_if_all_were_drawn_anew(
+    kept: &mut WgpuRenderer,
+    anew: &mut WgpuRenderer,
+) {
+    for renderer in [&mut *kept, &mut *anew] {
+        let mesh = placewright_mesh::Solid::block().into_mesh();
+        renderer.set_mesh("kept box", Some(ModelMesh::new(mesh)));
+    }
+    let plain = |size: [f32; 3], position: [f32; 3]| {
+        let mut plain = block("", size);
+        plain.model = None;
+        plain.transform.position = position;
+        plain
+    };
+    let shown = |turn: usize| {
+        let mut blocks = vec![plain([40.0, 40.0, 1.0], [0.0, 0.0, -9.0])];
+        let mut put = |x: f32, y: f32| {
+            let mut one = block("kept box", [0.8; 3]);
+            one.transform.position = [x, y, -6.0];
+            blocks.push(one);
+        };
+        let moves = |from: usize, to: usize| (turn.clamp(from, to) - from) as f32 * 0.02;
+        put(-3.0 + moves(0, 400), 2.0);
+        // Overlaps what the first casts, and stands still.
+        put(0.0, 1.6);
+        // Begins to move, and stops for good.
+        put(moves(20, 40), 0.0);
+        // Comes, and goes.
+        put(if (30..200).contains(&turn) { 2.0 } else { 90.0 }, -1.0);
+        if turn >= 45 {
+            put(-2.0, -1.5);
+        }
+        if (50..180).contains(&turn) {
+            blocks.push(plain([0.6; 3], [0.0, -2.0, -6.0]));
+        }
+        let mut frame = frame(blocks, Vec::new());
+        frame.lighting.global_shadows = true;
+        frame.lighting.sun_direction = [-0.41, 0.41, 0.82];
+        frame
+    };
+    for turn in 0..210 {
+        let picture = draw(kept, &shown(turn));
+        let told = [
+            5, 12, 20, 21, 30, 40, 41, 45, 50, 51, 100, 160, 161, 170, 180, 200,
+        ];
+        if told.contains(&turn) {
+            // With the sun elsewhere between, each map is drawn whole.
+            let mut elsewhere = shown(turn);
+            elsewhere.lighting.sun_direction = [0.41, 0.41, 0.82];
+            let other = draw(anew, &elsewhere);
+            assert!(differs(&other, &picture) > 1000, "no shadow shows");
+            let whole = draw(anew, &shown(turn));
+            assert_eq!(differs(&picture, &whole), 0, "at turn {turn}");
+        }
+    }
 }
 
 fn what_is_kept_from_the_last_frame_is_drawn_as_if_laid_out_anew(renderer: &mut WgpuRenderer) {
