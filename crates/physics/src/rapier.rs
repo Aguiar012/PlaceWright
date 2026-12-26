@@ -9,6 +9,7 @@ mod force;
 mod joint;
 mod look;
 mod surfaces;
+mod triangles;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;

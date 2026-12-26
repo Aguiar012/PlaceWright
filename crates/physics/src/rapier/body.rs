@@ -1,5 +1,6 @@
 //! Making bodies of parts, capsules and surfaces of triangles, and taking them away.
 
+use super::triangles::shape_of;
 use super::*;
 
 /// Makes the colliders of one piece's surfaces, not yet in a world.
@@ -19,7 +20,7 @@ pub(super) fn made_piece(meshes: Vec<MeshDesc>) -> MadePiece {
                 return None;
             }
             let positions = mesh.positions.into_iter().map(vector).collect();
-            let shape = ColliderBuilder::trimesh(positions, mesh.triangles).ok()?;
+            let shape = ColliderBuilder::new(shape_of(positions, mesh.triangles)?);
             // A body of pieces is fixed, so its mass is never used; given none,
             // its colliders' masses are not worked out from every triangle.
             let massless = MassProperties::new(Vector::ZERO, 0.0, Vector::ZERO);
