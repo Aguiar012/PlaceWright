@@ -3,7 +3,7 @@
 
 pub(crate) mod app;
 mod drawing;
-mod events;
+pub(crate) mod events;
 mod loading;
 mod login;
 mod playing;

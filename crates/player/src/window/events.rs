@@ -2,7 +2,7 @@
 //! handed on.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use placewright_render::{Renderer, WgpuRenderer};
 use placewright_view::Display;
@@ -20,12 +20,32 @@ use crate::screens::screen::Choice;
 use crate::screens::ui::Ui;
 
 /// A frame of a shown window takes this long at least, when showing it did not wait.
-const SHORTEST_FRAME: std::time::Duration = std::time::Duration::from_millis(2);
+const SHORTEST_FRAME: Duration = Duration::from_millis(2);
 
 /// A frame of a hidden window takes this long at least: its pictures are shown without
 /// waiting for a display, so it keeps a display's pace of 60 frames a second itself,
 /// and a check's `--frames` lasts as long on any machine.
-const HIDDEN_FRAME: std::time::Duration = std::time::Duration::from_micros(16_667);
+const HIDDEN_FRAME: Duration = Duration::from_micros(16_667);
+
+/// When the frames of a window that does not wait for a display are due.
+#[derive(Debug, Default)]
+pub struct Pace {
+    /// When the last frame was to be over.
+    due: Option<Instant>,
+}
+
+impl Pace {
+    /// How long to wait at `now`, after a frame that began at `started`, for it to have
+    /// lasted `shortest`. It is counted from when the frame was due and not from when it
+    /// began, so that waits which end a little late do not add up to fewer frames a
+    /// second. A frame that was late is not made up for.
+    fn wait(&mut self, started: Instant, now: Instant, shortest: Duration) -> Duration {
+        let from = self.due.map_or(started, |due| due.min(started));
+        let due = (from + shortest).max(now);
+        self.due = Some(due);
+        due - now
+    }
+}
 
 impl App {
     /// The display's scale, of which the system says `scale`: the one given on the
@@ -231,7 +251,7 @@ impl ApplicationHandler for App {
         if self.view.is_none() {
             // The loop is kept from spinning while the device is readied.
             if !event_loop.exiting() {
-                std::thread::sleep(std::time::Duration::from_millis(1));
+                std::thread::sleep(Duration::from_millis(1));
             }
             return;
         }
@@ -252,12 +272,15 @@ impl ApplicationHandler for App {
         // a frame under the loading screen already.
         let shortest = match (self.setup.hidden, self.shown_game().is_some()) {
             (false, _) => SHORTEST_FRAME,
-            (true, true) if self.setup.unpaced => std::time::Duration::ZERO,
+            (true, true) if self.setup.unpaced => Duration::ZERO,
             (true, true) => HIDDEN_FRAME,
-            (true, false) => std::time::Duration::ZERO,
+            (true, false) => Duration::ZERO,
         };
-        if let Some(left) = shortest.checked_sub(started.elapsed()) {
+        let now = Instant::now();
+        let left = self.pace.wait(started, now, shortest);
+        if !left.is_zero() {
             std::thread::sleep(left);
+            self.timings.paced(now.elapsed());
         }
     }
 
@@ -278,5 +301,34 @@ impl ApplicationHandler for App {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         // Let go of the renderer and the window while the event loop is still alive.
         self.view = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waits_that_end_late_do_not_add_up() {
+        let ms = Duration::from_millis;
+        let mut pace = Pace::default();
+        let start = Instant::now();
+        // Frames of 5 ms, each begun a millisecond after it was due.
+        assert_eq!(pace.wait(start, start + ms(5), ms(16)), ms(11));
+        for n in 1..5 {
+            let began = start + ms(16 * n + 1);
+            assert_eq!(pace.wait(began, began + ms(5), ms(16)), ms(10));
+        }
+        // One of 40 ms: the next is due a whole frame after it, not sooner.
+        let began = start + ms(80);
+        assert_eq!(pace.wait(began, began + ms(40), ms(16)), Duration::ZERO);
+        let began = began + ms(40);
+        assert_eq!(pace.wait(began, began + ms(5), ms(16)), ms(11));
+        // No pace to keep.
+        let began = began + ms(5);
+        assert_eq!(
+            pace.wait(began, began + ms(5), Duration::ZERO),
+            Duration::ZERO
+        );
     }
 }

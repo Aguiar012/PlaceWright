@@ -17,6 +17,7 @@ use placewright_view::join::Step;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Fullscreen, Window};
 
+use super::events::Pace;
 use super::view::View;
 use crate::client::Departure;
 use crate::dev::replay::Replay;
@@ -153,6 +154,8 @@ pub struct App {
     /// How much detail is drawn, and what picks it, unless the player fixed it.
     pub detail: Detail,
     pub automatic: Automatic,
+    /// When its frames are due, where they wait for no display.
+    pub pace: Pace,
     /// When the last frame of play was shown.
     pub last_shown: Option<Instant>,
     /// The graphics device, made on a thread of its own from the start of the run.
@@ -256,7 +259,10 @@ impl App {
                 self.phase = Phase::Failed { words, fault, game };
             }
         }
-        self.timings.frame(started.elapsed(), during);
+        // One in which the player left the game drew the loading screen.
+        let left = during == timings::PLAYING && !matches!(self.phase, Phase::Playing(_));
+        let during = if left { "leaving" } else { during };
+        self.timings.frame(started, Instant::now(), during);
     }
 
     /// The fault screen, after the loading screen's picture is taken if one was

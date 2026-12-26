@@ -97,15 +97,23 @@ fn a_recording_works_the_mouse_and_goes_on_after_a_teleport() {
     // due in the arena, as the lobby's recording runs on until it does.
     let input = format!(
         "1.0 pointer 300 300\n1.1 click 550 305\n1.3 drag 510 290 590 320 0.2\n\
-         5.5 print by now in the arena\n5.6 drag 400 200 500 300 0.2\n\
-         6.0 screenshot {}\n6.1 close\n",
+         4.0 timings the lobby\n5.5 print by now in the arena\n5.6 drag 400 200 500 300 0.2\n\
+         6.0 screenshot {}\n6.0 timings the arena\n6.1 close\n",
         after.display()
     );
     let recorded = dir.join("input.txt");
     std::fs::write(&recorded, input).unwrap();
     let mut player = Command::new(env!("CARGO_BIN_EXE_placewright-player"));
     player
-        .args(["--hidden", "--quality", "1", "--size", "640x360", "--pack"])
+        .args([
+            "--hidden",
+            "--timings",
+            "--quality",
+            "1",
+            "--size",
+            "640x360",
+            "--pack",
+        ])
         .arg(&pack)
         .arg("--save")
         .arg(dir.join("save"))
@@ -136,4 +144,20 @@ fn a_recording_works_the_mouse_and_goes_on_after_a_teleport() {
     assert_eq!(lines, wanted, "{errors}");
     assert!(errors.contains(": by now in the arena"), "{errors}");
     assert_eq!(process::picture(&after).width, 640);
+    // The frames of each place are summed up apart, and those after the last such line as
+    // the run ends.
+    let summed: Vec<(&str, u32)> = errors
+        .lines()
+        .filter_map(|line| line.strip_prefix("placewright-player: timings "))
+        .filter_map(|line| line.split_once(" frames of play in ")?.0.split_once(": "))
+        .map(|(label, frames)| (label, frames.parse().unwrap()))
+        .collect();
+    let labels: Vec<&str> = summed.iter().map(|(label, _)| *label).collect();
+    assert_eq!(labels, ["the lobby", "the arena", "the rest"], "{errors}");
+    // A hidden recording draws 60 frames a simulated second. The frame that left for the
+    // arena was not one of play.
+    let frames: Vec<u32> = summed.iter().map(|(_, frames)| *frames).collect();
+    assert!((235..=242).contains(&frames[0]), "{errors}");
+    assert!((110..=125).contains(&frames[1]), "{errors}");
+    assert!((1..=8).contains(&frames[2]), "{errors}");
 }

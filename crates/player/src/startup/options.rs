@@ -48,7 +48,9 @@ pub const USAGE: &str = "usage: placewright-player <place> [--script <file.luau>
                        write the loading screen, as it last looked, to this PNG
                        file when it goes: when the game is shown or a fault is
   --timings            print when each step of the load ends, and every frame
-                       that takes over 50 ms, to standard error
+                       that takes over 50 ms, to standard error; and what the
+                       frames of play cost, at the end and at each `timings` line
+                       of --input
   --device-timings     --timings, and what each part of a frame costs the
                        graphics device, where it can measure that
   --input <file>       deliver the timed keyboard and mouse events in this file, on
