@@ -149,8 +149,12 @@ impl Solids {
         if let Some(made) = self.made_hulls(model, &content, fit) {
             return made;
         }
-        match self.meshes.entry((content, fit)).or_insert(Mesh::Wanted) {
-            Mesh::Wanted => None,
+        let mesh = self.meshes.entry((Rc::clone(&content), fit));
+        match mesh.or_insert(Mesh::Wanted) {
+            Mesh::Wanted => {
+                self.waiting.entry(content).or_default().insert(id);
+                None
+            }
             Mesh::Told(hulls) => *hulls,
         }
     }

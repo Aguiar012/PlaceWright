@@ -435,3 +435,67 @@ fn a_fixed_part_that_does_not_collide_is_met_from_when_it_does() {
     model.set(slab, "CanCollide", Value::Bool(false)).unwrap();
     assert!(falls(&mut model).0, "and falls through it again");
 }
+
+#[test]
+fn a_mesh_that_comes_is_the_shape_of_every_part_that_waits_for_it_and_of_no_other() {
+    let mut model = tree::model();
+    let workspace = model.create_service("Workspace").unwrap();
+    let meshed = |model: &mut DataModel, x: f32, mesh: &str| {
+        let at = CFrame::from_position([x, 0.0, 0.0]);
+        let part = part(model, workspace, "MeshPart", None, at, [4.0; 3], true);
+        let mesh = Value::string(mesh);
+        model.set_unchecked(part, "MeshId", mesh).unwrap();
+        part
+    };
+    let near = meshed(&mut model, 0.0, "one");
+    let hull = meshed(&mut model, 10.0, "one");
+    let fidelity = Value::enum_item("CollisionFidelity", 1);
+    model
+        .set_unchecked(hull, "CollisionFidelity", fidelity)
+        .unwrap();
+    let other = meshed(&mut model, 20.0, "two");
+    let changed = meshed(&mut model, 30.0, "one");
+    let gone = meshed(&mut model, 40.0, "one");
+    let mut physics = Physics::new();
+    physics.sync(&model);
+    model
+        .set_unchecked(changed, "MeshId", Value::string("two"))
+        .unwrap();
+    model.set_parent(gone, None).unwrap();
+
+    // A pyramid: a quarter of the way in from its edge it is half as high as its box.
+    let corners = [
+        [-1.0, -1.0, -1.0],
+        [1.0, -1.0, -1.0],
+        [1.0, -1.0, 1.0],
+        [-1.0, -1.0, 1.0],
+        [0.0, 1.0, 0.0],
+    ];
+    let triangles = [
+        [0, 1, 2],
+        [0, 2, 3],
+        [0, 4, 1],
+        [1, 4, 2],
+        [2, 4, 3],
+        [3, 4, 0],
+    ];
+    let shape = placewright_physics::MeshShape {
+        corners: &corners,
+        triangles: &triangles,
+    };
+    let pointed = |physics: &mut Physics, model: &DataModel| {
+        physics.sync(model);
+        [(near, 0.0), (hull, 10.0), (other, 20.0), (changed, 30.0)]
+            .map(|(part, x)| height(physics, x + 1.0, 0.0, part).unwrap() < 1.0)
+    };
+    assert_eq!(pointed(&mut physics, &model), [false; 4]);
+    physics.give_mesh(&model, "one", Some(shape));
+    assert_eq!(pointed(&mut physics, &model), [true, true, false, false]);
+    physics.give_mesh(&model, "two", Some(shape));
+    assert_eq!(pointed(&mut physics, &model), [true; 4]);
+    assert_eq!(physics.wanted_meshes().count(), 0);
+    // One that comes back, and a new one, have it at once.
+    model.set_parent(gone, Some(workspace)).unwrap();
+    physics.sync(&model);
+    assert!(height(&physics, 41.0, 0.0, gone).unwrap() < 1.0);
+}
