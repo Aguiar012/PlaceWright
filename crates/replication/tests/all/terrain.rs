@@ -823,3 +823,47 @@ fn a_request_to_stream_around_a_point_lasts_until_its_time() {
     while !server.turn().is_empty() {}
     assert!(server.client_grid(0).chunk(corner).is_none());
 }
+
+/// A tree whose `Terrain` has no `SmoothGrid`, as a place is saved that has no land.
+fn bare() -> DataModel {
+    let mut model = tree::model();
+    let workspace = model.create_service("Workspace").unwrap();
+    model
+        .set_unchecked(workspace, "StreamingEnabled", Value::Bool(false))
+        .unwrap();
+    let terrain = model.create_unchecked("Terrain").unwrap();
+    model.set_parent(terrain, Some(workspace)).unwrap();
+    model
+}
+
+#[test]
+fn land_that_scripts_make_in_a_place_saved_with_none_is_streamed() {
+    let mut model = bare();
+    stream(&mut model, "Default");
+    let mut server = Server::new(model);
+    let at = [0.0, 5.0, 0.0];
+    let (first, _) = server.join_at(at);
+    server.turn();
+    assert!(server.client_grid(first).is_empty());
+
+    let land = slab(4);
+    write(&server.model, |grid| grid.assign(land.clone()));
+    let (later, _) = server.join_at(at);
+    while !server.turn().is_empty() {}
+    for client in [first, later] {
+        assert_eq!(server.client_grid(client), land);
+    }
+}
+
+#[test]
+fn a_client_that_joins_a_place_saved_with_no_land_gets_what_scripts_made() {
+    let mut server = Server::new(bare());
+    server.turn();
+    write(&server.model, |grid| {
+        grid.set([0, 20, 0], Voxel::full(Material::GRASS));
+    });
+    server.turn();
+    let later = server.join();
+    server.turn();
+    assert_eq!(server.client_grid(later), grid(&server.model));
+}

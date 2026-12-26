@@ -155,6 +155,19 @@ impl Replicator {
                     });
                 }
             }
+            // A place saved with no land has no `SmoothGrid`. Its scripts may make some
+            // all the same, so the client is told the grid there is, empty or not, and is
+            // sent its chunks after that as any other terrain's.
+            if &*class == terrain::CLASS && model.read(id).stored(terrain::GRID).is_none() {
+                let none = Value::Bytes(Rc::from([]));
+                if let Some(value) = self.wire(model, view, id, terrain::GRID, &none, true) {
+                    lists.new_sets.push(Change::Set {
+                        id: net,
+                        property: terrain::GRID.to_owned(),
+                        value,
+                    });
+                }
+            }
         }
 
         view.sets_seen.clear();
