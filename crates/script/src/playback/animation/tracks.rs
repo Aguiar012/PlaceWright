@@ -10,7 +10,9 @@ use std::rc::Rc;
 
 use placewright_core::value::asset::canonical;
 use placewright_core::{DataModel, InstanceId, Value};
-use placewright_rig::{Animator, Clip, Marker, Posed, Priority, TrackEvent, TrackId, DEFAULT_FADE};
+use placewright_rig::{
+    Animator, Clip, Marker, Posed, Priority, Track, TrackEvent, TrackId, DEFAULT_FADE,
+};
 
 use super::library::{Found, Library};
 use super::{ANIMATOR, HUMANOID, PLAYED, PRIORITY_ENUM, TRACK};
@@ -41,6 +43,12 @@ struct Handle {
     /// The `TimePosition` last written to the instance. If the instance holds
     /// another, a script set it.
     written_time: f64,
+    /// What the instance's own number of changes was when it was last read, and what the
+    /// track had from it.
+    read: Option<(u32, bool, Priority)>,
+    /// How both were when all of the track was last written. While they are still so
+    /// there is nothing to read or to write.
+    settled: Option<Settled>,
     /// The id of the clip it waits for.
     waits: Option<String>,
     /// Whether nobody could play it when that was last looked at.
@@ -49,6 +57,30 @@ struct Handle {
     parameters: BTreeMap<String, Value>,
     /// For a track of a graph.
     graph: Option<graph::GraphHandle>,
+}
+
+/// How a track and its instance are, as far as each follows the other.
+#[derive(Clone, Copy, PartialEq)]
+struct Settled {
+    /// The instance's own number of changes.
+    edits: u32,
+    playing: bool,
+    looped: bool,
+    priority: Priority,
+    /// The time, the speed, the weight and the weight it fades towards.
+    numbers: [f64; 4],
+}
+
+impl Settled {
+    fn of(model: &DataModel, track: &Track, instance: InstanceId) -> Option<Settled> {
+        Some(Settled {
+            edits: model.edits(instance).ok()?,
+            playing: track.playing,
+            looped: track.looped,
+            priority: track.priority,
+            numbers: [track.time, track.speed, track.weight, track.target],
+        })
+    }
 }
 
 /// The tracks of one `Animator` instance.
@@ -127,10 +159,13 @@ pub(super) fn priority_value(model: &DataModel, priority: Priority) -> Option<Va
 
 /// Takes what a script set on the track's instance since the last write:
 /// `TimePosition`, `Looped` and `Priority`.
-fn read_back(model: &DataModel, mixer: &mut Animator, handle: &Handle) {
+fn read_back(model: &DataModel, mixer: &mut Animator, handle: &mut Handle) {
     let Some(track) = mixer.track_mut(handle.id) else {
         return;
     };
+    if handle.settled.is_some() && handle.settled == Settled::of(model, track, handle.instance) {
+        return;
+    }
     let of = model.read(handle.instance);
     match of.any_number("TimePosition") {
         Some(time) if time != handle.written_time && time.is_finite() => track.seek(time),
@@ -141,6 +176,8 @@ fn read_back(model: &DataModel, mixer: &mut Animator, handle: &Handle) {
     if let Some(priority) = priority.and_then(|name| Priority::from_name(&name)) {
         track.priority = priority;
     }
+    let edits = model.edits(handle.instance).ok();
+    handle.read = edits.map(|edits| (edits, track.looped, track.priority));
 }
 
 /// Writes the track's state to its instance. The properties scripts cannot set are
@@ -150,6 +187,13 @@ fn write(model: &mut DataModel, mixer: &Animator, handle: &mut Handle) {
         return;
     };
     let instance = handle.instance;
+    let now = Settled::of(model, track, instance);
+    if handle.settled.is_some() && handle.settled == now {
+        return;
+    }
+    // What was set since the instance was read is still to be read.
+    let read = handle.read;
+    let heard = read.filter(|(edits, ..)| now.is_some_and(|now| now.edits == *edits));
     // Each fails only for an instance already gone, which needs nothing more.
     let _ = model.set_quietly(instance, "TimePosition", Value::Number(track.time));
     handle.written_time = track.time;
@@ -161,6 +205,15 @@ fn write(model: &mut DataModel, mixer: &Animator, handle: &mut Handle) {
     ] {
         set_if_changed(model, instance, name, value);
     }
+    handle.settled = heard.and_then(|(_, looped, priority)| {
+        let now = Settled::of(model, track, instance)?;
+        handle.read = Some((now.edits, looped, priority));
+        Some(Settled {
+            looped,
+            priority,
+            ..now
+        })
+    });
 }
 
 /// Writes what the track's clip says to its instance: its length, and whether it loops
@@ -274,7 +327,7 @@ fn advance(shared: &Shared, animator: InstanceId, dt: f64) {
             return;
         };
         let mut model = shared.model.borrow_mut();
-        for handle in &player.handles {
+        for handle in &mut player.handles {
             read_back(&model, &mut player.mixer, handle);
         }
         player.mixer.hip_height = hip_height(&model, animator);

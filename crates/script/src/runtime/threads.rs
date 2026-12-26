@@ -31,13 +31,29 @@ impl Shared {
     /// resume nested too deep on the native stack is put off to the next resumption
     /// point.
     pub(crate) fn resume(&self, thread: &Thread, args: Vec<LuaValue>) -> Outcome {
-        self.resume_for(thread, args, &mut |_| {})
+        self.resume_for(thread, self.run_of_thread(thread), args, &mut |_| {})
     }
 
-    /// The same, and shows `returned` what the thread gives when it ends well.
+    /// Resumes a thread made just now for a function of a run. Most end in this one
+    /// resume, so the thread is noted as the run's only if it does not.
+    fn resume_new(
+        &self,
+        thread: &Thread,
+        run: Option<RunId>,
+        args: Vec<LuaValue>,
+        returned: &mut dyn FnMut(&MultiValue),
+    ) {
+        if self.resume_for(thread, run, args, returned) == Outcome::Suspended {
+            self.running.own(thread, run);
+        }
+    }
+
+    /// Resumes a thread that belongs to `run`, and shows `returned` what it gives when it
+    /// ends well.
     fn resume_for(
         &self,
         thread: &Thread,
+        run: Option<RunId>,
         args: Vec<LuaValue>,
         returned: &mut dyn FnMut(&MultiValue),
     ) -> Outcome {
@@ -45,6 +61,7 @@ impl Shared {
             return Outcome::Finished;
         }
         let Some(_nested) = self.enter() else {
+            self.running.own(thread, run);
             let task = Task::Thread {
                 thread: thread.clone(),
                 args,
@@ -54,7 +71,7 @@ impl Shared {
             self.schedule(task, |scheduler, task| scheduler.defer(task));
             return Outcome::Suspended;
         };
-        let ran = self.as_its_script(thread, || {
+        let ran = self.as_its_script(thread, run, || {
             // Only the listeners themselves are refused, not what a resumed thread does.
             let refusing = self.refusing.replace(false);
             let result = thread.resume::<MultiValue>(MultiValue::from_vec(args));
@@ -163,14 +180,10 @@ impl Shared {
         let started = (|| {
             let to = self.running.actor_of(run);
             let args = crate::remote::carry::expand(self, lua, args, to)?;
-            let thread = lua.create_thread(function.clone())?;
-            self.running.own(&thread, run);
-            Ok((thread, args))
+            Ok((lua.create_thread(function.clone())?, args))
         })();
         match started {
-            Ok((thread, args)) => {
-                self.resume(&thread, args);
-            }
+            Ok((thread, args)) => self.resume_new(&thread, run, args, &mut |_| {}),
             Err(error) => self.report(&error),
         }
     }
@@ -191,14 +204,12 @@ impl Shared {
         let started = (|| {
             let to = self.running.actor_of(run);
             let args = crate::remote::carry::expand(self, &lua, args, to)?;
-            let thread = lua.create_thread(function.clone())?;
-            self.running.own(&thread, run);
-            Ok((thread, args))
+            Ok((lua.create_thread(function.clone())?, args))
         })();
         match started {
             Ok((thread, args)) => {
                 let mut given = None;
-                self.resume_for(&thread, args, &mut |values| {
+                self.resume_new(&thread, run, args, &mut |values| {
                     given = Some(values.iter().cloned().collect());
                 });
                 given

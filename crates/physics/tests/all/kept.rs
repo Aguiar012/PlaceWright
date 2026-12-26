@@ -137,7 +137,9 @@ fn what_is_kept_up_to_date_is_what_is_made_anew() {
                 );
                 assert_eq!(kept.tracks(*part), anew.tracks(*part));
                 let mut joined = [&mut kept, &mut anew].map(|physics| {
+                    let root = physics.root_of(&place.model, *part);
                     let mut together = physics.assembly(&place.model, *part)?;
+                    assert_eq!(root, Some(together.root), "seed {seed}, turn {turn}");
                     together.members.sort();
                     let held = physics.held(&place.model, [*part]);
                     let roots: BTreeSet<_> = (held.iter())

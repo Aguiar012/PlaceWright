@@ -106,6 +106,10 @@ impl<W: PhysicsWorld> PartWorld for Answers<W> {
         self.0.borrow_mut().assembly(model, part)
     }
 
+    fn root_of(&self, model: &DataModel, part: InstanceId) -> Option<InstanceId> {
+        self.0.borrow_mut().root_of(model, part)
+    }
+
     fn torque(
         &self,
         model: &DataModel,

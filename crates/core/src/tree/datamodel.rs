@@ -60,6 +60,14 @@ pub struct InstanceId {
     generation: u32,
 }
 
+impl InstanceId {
+    /// A whole number of its own for each instance, from 1. The first in a place of the
+    /// tree has a small one, and all of them are exact as a 64-bit float.
+    pub fn number(self) -> f64 {
+        f64::from(self.generation) * 4_294_967_296.0 + f64::from(self.index) + 1.0
+    }
+}
+
 /// The properties a simulation writes at every step.
 const MOTION: [&str; 3] = [
     "CFrame",

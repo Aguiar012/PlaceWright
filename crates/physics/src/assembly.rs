@@ -24,8 +24,6 @@ pub(crate) struct Part {
     pub(crate) grouped: bool,
     /// Whether `MaterialService` may have a say in what it is made of.
     pub(crate) varied: bool,
-    /// Whether it is made from a mesh.
-    pub(crate) meshed: bool,
     /// For an anchored one, how its surface moves: along, and about its centre.
     pub(crate) belt: [[f32; 3]; 2],
 }

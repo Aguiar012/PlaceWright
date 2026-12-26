@@ -9,7 +9,6 @@ use mlua::{Function, Lua, Table, Value as LuaValue, WeakLua};
 use placewright_core::scheduler::{Scheduler, TaskHandle};
 use placewright_core::{DataModel, InstanceId, Value};
 
-use crate::instance::InstanceRef;
 use crate::interface::input::InputState;
 use crate::runtime::native::Hot;
 use crate::runtime::output::OutputSink;
@@ -33,11 +32,12 @@ pub(crate) struct Shared {
     pub(super) machine_os: Table,
     /// The instance methods made by the glue.
     pub(crate) methods: OnceCell<Table>,
-    /// Instance userdata by number, held weakly.
-    pub(super) instance_cache: Table,
+    /// Instance userdata by [`InstanceId::number`], held weakly.
+    pub(crate) instance_cache: Table,
+    /// What each name reads of the instances of each class, as it is found out.
+    pub(crate) routes: crate::direct::Routes,
     /// The enum items scripts have named, by enum and number.
     pub(crate) enum_cache: Table,
-    pub(super) instance_keys: RefCell<HashMap<InstanceId, usize>>,
     pub(crate) modules: require::Modules,
     /// Scheduled threads by address, for `task.cancel`, each with the run it is of.
     pub(super) scheduled: RefCell<HashMap<usize, (TaskHandle, Option<RunId>)>>,
@@ -151,15 +151,11 @@ impl Shared {
     /// The userdata for an instance. One instance always gives the same userdata, so
     /// references compare equal and work as table keys.
     pub(crate) fn instance(&self, lua: &Lua, id: InstanceId) -> mlua::Result<LuaValue> {
-        let key = {
-            let mut keys = self.instance_keys.borrow_mut();
-            let next = keys.len() + 1;
-            *keys.entry(id).or_insert(next)
-        };
+        let key = id.number();
         if let LuaValue::UserData(data) = self.instance_cache.raw_get(key)? {
             return Ok(LuaValue::UserData(data));
         }
-        let data = lua.create_userdata(InstanceRef { id })?;
+        let data = crate::direct::new_instance(lua, id)?;
         self.instance_cache.raw_set(key, &data)?;
         Ok(LuaValue::UserData(data))
     }
@@ -167,11 +163,8 @@ impl Shared {
     /// Whether a script may still hold a reference to the instance. One that no script
     /// holds may be reported as held until Luau has collected it.
     pub(crate) fn is_held(&self, id: InstanceId) -> bool {
-        let key = self.instance_keys.borrow().get(&id).copied();
-        key.is_some_and(|key| {
-            let held = self.instance_cache.raw_get::<LuaValue>(key);
-            held.is_ok_and(|held| !held.is_nil())
-        })
+        let held = self.instance_cache.raw_get::<LuaValue>(id.number());
+        held.is_ok_and(|held| !held.is_nil())
     }
 
     /// How many players this server has.

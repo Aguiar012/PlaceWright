@@ -160,16 +160,17 @@ impl Shared {
                 .is_some_and(|script| self.model.borrow().is_destroyed(script) != Ok(false))
     }
 
-    /// Runs `resume` for a thread with its script as the one that runs now. If the
-    /// script was stopped the thread is closed instead and `None` is given. A thread
+    /// Runs `resume` for a thread with its script, that of `run`, as the one that runs
+    /// now. If the script was stopped the thread is closed instead and `None` is given. A thread
     /// that yields after its script was stopped is closed too.
     pub(crate) fn as_its_script<R>(
         &self,
         thread: &Thread,
+        run: Option<RunId>,
         resume: impl FnOnce() -> R,
     ) -> Option<R> {
         let running = &self.running;
-        let run = running.known(thread).or(running.current.get());
+        let run = run.or(running.current.get());
         if run.is_some_and(|run| self.is_stopped(run)) {
             self.close_thread(thread);
             return None;

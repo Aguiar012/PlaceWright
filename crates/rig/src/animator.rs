@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use crate::channel::Channel;
 use crate::clip::{Clip, Marker, Priority};
 use crate::graph::GraphPlay;
 use crate::pose::JointPose;
@@ -323,24 +324,49 @@ fn passed(
     first.into_iter().chain(second)
 }
 
-/// What the tracks give one joint or number: weights and poses, by priority.
-type Levels<P> = BTreeMap<Priority, Vec<(f64, P)>>;
+/// What the tracks give one number: weights and numbers, by priority.
+type Levels = BTreeMap<Priority, Vec<(f64, f64)>>;
+
+/// The pose one track gives one joint.
+enum Given<'a> {
+    Pose(JointPose),
+    /// That of a channel at a time, with its move made as many times as long.
+    At(&'a Channel, f64, f64),
+}
+
+impl Given<'_> {
+    fn pose(&self) -> JointPose {
+        match self {
+            Given::Pose(pose) => *pose,
+            Given::At(channel, time, scale) => {
+                let mut pose = channel.at(*time);
+                pose.translation = pose.translation.map(|n| n * scale);
+                pose
+            }
+        }
+    }
+}
 
 /// Shares one joint or number out among the tracks that move it.
 ///
 /// The tracks of the highest priority are mixed by their weights. If those weights add
 /// up to less than one, the rest is given to the next priority down in the same way,
-/// and what is still left at the bottom to `rest`.
-fn mix<P: Copy>(levels: &Levels<P>, rest: P, blend: impl Fn(&[(f64, P)]) -> P) -> P {
+/// and what is still left at the bottom to `rest`. `levels` gives what each priority has,
+/// the highest first, and is asked for no more than are needed.
+fn mix<P: Copy>(
+    mut levels: impl Iterator<Item = Vec<(f64, P)>>,
+    rest: P,
+    blend: impl Fn(&[(f64, P)]) -> P,
+) -> P {
     let mut left = 1.0;
     let mut shares = Vec::new();
-    for poses in levels.values().rev() {
-        if left <= 0.0 {
+    while left > 0.0 {
+        let Some(poses) = levels.next() else {
             break;
-        }
+        };
         let total: f64 = poses.iter().map(|(weight, _)| weight).sum();
         let share = left * total.min(1.0);
-        shares.push((share, blend(poses)));
+        shares.push((share, blend(&poses)));
         left -= share;
     }
     if left > 0.0 {
@@ -518,31 +544,41 @@ impl Animator {
     /// the next priority down in the same way, and what is still left at the bottom
     /// to the rest pose.
     pub fn pose(&self) -> BTreeMap<Rc<str>, JointPose> {
-        // For each joint: the weight and pose given by each track, by priority.
-        let mut given: BTreeMap<Rc<str>, Levels<JointPose>> = BTreeMap::new();
+        // The weight and pose each track gives each joint. A pose is worked out only once
+        // it is known to count: a track of a low priority is most often hidden whole.
+        let mut given: Vec<(&Rc<str>, Priority, f64, Given<'_>)> = Vec::new();
         for track in self.moving() {
-            let mut give = |part: &Rc<str>, weight: f64, pose: JointPose| {
-                let levels = given.entry(part.clone()).or_default();
-                let level = levels.entry(track.priority).or_default();
-                level.push((weight, pose));
-            };
             if let Some(graph) = &track.graph {
-                for (part, whole, pose) in graph.joints() {
-                    give(part, track.weight * whole, pose);
-                }
+                given.extend(graph.joints().map(|(part, whole, pose)| {
+                    (
+                        part,
+                        track.priority,
+                        track.weight * whole,
+                        Given::Pose(pose),
+                    )
+                }));
                 continue;
             }
             let scale = track.clip.scale_for(self.hip_height);
-            for (part, mut pose) in track.clip.pose_at(track.time) {
-                pose.translation = pose.translation.map(|n| n * scale);
-                give(part, track.weight, pose);
-            }
+            given.extend(track.clip.channels().map(|(part, channel)| {
+                let pose = Given::At(channel, track.time, scale);
+                (part, track.priority, track.weight, pose)
+            }));
         }
-        let mixed = |levels: &Levels<_>| mix(levels, JointPose::REST, JointPose::blend);
-        let joints = given.iter();
-        joints
-            .map(|(part, levels)| (part.clone(), mixed(levels)))
-            .collect()
+        // By joint and then from the highest priority; of one priority, in track order.
+        given.sort_by(|a, b| a.0.cmp(b.0).then(b.1.cmp(&a.1)));
+        let joints = given.chunk_by(|a, b| a.0 == b.0);
+        let mixed = joints.map(|joint| {
+            let levels = joint.chunk_by(|a, b| a.1 == b.1).map(|level| {
+                let poses = level
+                    .iter()
+                    .map(|(_, _, weight, pose)| (*weight, pose.pose()));
+                poses.collect()
+            });
+            let pose = mix(levels, JointPose::REST, JointPose::blend);
+            (joint[0].0.clone(), pose)
+        });
+        mixed.collect()
     }
 
     /// Every number of a face's controls some track moves, mixed as the joints are,
@@ -553,7 +589,7 @@ impl Animator {
 
     /// As [`numbers`](Self::numbers), from the tracks of `wanted` alone.
     pub fn numbers_of(&self, wanted: impl Fn(TrackId) -> bool) -> BTreeMap<Rc<str>, f64> {
-        let mut given: BTreeMap<Rc<str>, Levels<f64>> = BTreeMap::new();
+        let mut given: BTreeMap<Rc<str>, Levels> = BTreeMap::new();
         let all = self.tracks.iter().filter(|(id, _)| wanted(**id));
         for track in all.map(|(_, track)| track).filter(|t| t.weight > 0.0) {
             let mut give = |control: Rc<str>, weight: f64, number: f64| {
@@ -571,11 +607,11 @@ impl Animator {
                 give(control.clone(), track.weight, number);
             }
         }
-        let mixed = |levels: &Levels<_>| mix(levels, 0.0, mean).clamp(0.0, 1.0);
-        let numbers = given.iter();
-        numbers
-            .map(|(control, levels)| (control.clone(), mixed(levels)))
-            .collect()
+        let mixed = given.into_iter().map(|(control, levels)| {
+            let highest_first = levels.into_values().rev();
+            (control, mix(highest_first, 0.0, mean).clamp(0.0, 1.0))
+        });
+        mixed.collect()
     }
 
     /// The tracks that have any weight.

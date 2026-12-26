@@ -42,14 +42,7 @@ pub fn joint(model: &DataModel, id: InstanceId) -> Option<Joint> {
 /// The instance as a joint, if it is a `Motor6D` between two parts, enabled or not.
 fn joined(model: &DataModel, id: InstanceId) -> Option<Joint> {
     let read = model.read(id);
-    if !read.is(JOINT_CLASS) {
-        return None;
-    }
-    let (part0, part1) = (
-        read.instance_of("Part0", "BasePart")?,
-        read.instance_of("Part1", "BasePart")?,
-    );
-    (part0 != part1).then(|| Joint {
+    joined_parts(model, id).map(|(part0, part1)| Joint {
         instance: id,
         part0,
         part1,
@@ -57,6 +50,17 @@ fn joined(model: &DataModel, id: InstanceId) -> Option<Joint> {
         c1: read.cframe("C1").unwrap_or(CFrame::IDENTITY),
         transform: read.cframe("Transform").unwrap_or(CFrame::IDENTITY),
     })
+}
+
+/// The part a `Motor6D` between two parts is on, and the one it moves.
+fn joined_parts(model: &DataModel, id: InstanceId) -> Option<(InstanceId, InstanceId)> {
+    let read = model.read(id);
+    if !read.is(JOINT_CLASS) {
+        return None;
+    }
+    let part0 = read.instance_of("Part0", "BasePart")?;
+    let part1 = read.instance_of("Part1", "BasePart")?;
+    (part0 != part1).then_some((part0, part1))
 }
 
 fn place(model: &DataModel, part: InstanceId) -> CFrame {
@@ -88,20 +92,27 @@ fn place_joined(model: &mut DataModel, joints: &[Joint]) -> usize {
     if joints.is_empty() {
         return 0;
     }
-    let held: BTreeSet<InstanceId> = joints.iter().map(|joint| joint.part1).collect();
-    let mut hanging: BTreeMap<InstanceId, Vec<&Joint>> = BTreeMap::new();
-    for joint in joints {
-        hanging.entry(joint.part0).or_default().push(joint);
-    }
-    let roots = hanging.keys().filter(|part| !held.contains(part));
-    let mut todo: Vec<(InstanceId, CFrame)> =
-        roots.map(|root| (*root, place(model, *root))).collect();
-    let mut placed: BTreeSet<InstanceId> = todo.iter().map(|(root, _)| *root).collect();
+    // Sorted lists and not maps, as this is done for every rig at every step.
+    let mut held: Vec<InstanceId> = joints.iter().map(|joint| joint.part1).collect();
+    held.sort_unstable();
+    held.dedup();
+    let mut hanging: Vec<&Joint> = joints.iter().collect();
+    hanging.sort_by_key(|joint| joint.part0);
+    let mut todo: Vec<(InstanceId, CFrame)> = hanging
+        .chunk_by(|a, b| a.part0 == b.part0)
+        .map(|joints| joints[0].part0)
+        .filter(|part| held.binary_search(part).is_err())
+        .map(|root| (root, place(model, root)))
+        .collect();
+    let mut placed = vec![false; held.len()];
     let mut moved = 0;
     while let Some((parent, at)) = todo.pop() {
-        for joint in hanging.get(&parent).map(Vec::as_slice).unwrap_or_default() {
+        let first = hanging.partition_point(|joint| joint.part0 < parent);
+        let joints = hanging[first..].iter();
+        for joint in joints.take_while(|joint| joint.part0 == parent) {
             // A part held by two joints goes where the first to reach it puts it.
-            if !placed.insert(joint.part1) {
+            let reached = held.binary_search(&joint.part1);
+            if reached.is_ok_and(|at| std::mem::replace(&mut placed[at], true)) {
                 continue;
             }
             let child = at * joint.c0 * joint.transform * joint.c1.inverse();
@@ -206,7 +217,10 @@ pub struct Posed {
 pub(crate) fn posable(model: &DataModel, id: InstanceId) -> Option<(Rc<str>, CFrame)> {
     let class = model.class_name(id).ok()?;
     let moved = match &*class {
-        JOINT_CLASS => joint(model, id)?.part1,
+        JOINT_CLASS => {
+            let (_, moved) = joined_parts(model, id)?;
+            model.read(id).flag("Enabled", true).then_some(moved)?
+        }
         "Bone" => id,
         "AnimationConstraint" => {
             let seat = model.read(id).instance_of("Attachment1", "Attachment")?;

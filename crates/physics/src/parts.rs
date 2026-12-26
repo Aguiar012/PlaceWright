@@ -75,7 +75,9 @@ impl<W: PhysicsWorld> Physics<W> {
 
     /// The part that stands for the assembly a part is in; none outside `Workspace`.
     pub fn root_of(&mut self, model: &DataModel, part: InstanceId) -> Option<InstanceId> {
-        Some(self.together(model, part)?.root)
+        self.solids.refresh(model);
+        let leads = self.leads();
+        self.solids.root_of(model, part, &leads)
     }
 
     /// The assembly a part is in; none for a part outside `Workspace`.

@@ -121,6 +121,8 @@ pub(crate) struct Solids {
     tree: Bvh,
     hulls: Rc<Hulls>,
     meshes: BTreeMap<(Rc<str>, shape::Fit), Mesh>,
+    /// The parts that were read while the mesh of a content name was wanted.
+    waiting: BTreeMap<Rc<str>, BTreeSet<InstanceId>>,
     /// How many meshes were given so far.
     pub(crate) given: u64,
     /// How often the running game had let go of what it made, when this last looked.
@@ -535,16 +537,13 @@ impl Solids {
             }
         }
         self.refresh(model);
-        let of_it: Vec<InstanceId> = self
-            .slots
-            .iter()
-            .flatten()
-            .filter(|solid| solid.part.meshed)
-            .map(|solid| solid.id)
-            .filter(|id| describe::mesh_of(model, *id).as_deref() == Some(content))
-            .collect();
-        for id in of_it {
-            self.read(model, id);
+        // Not every part is looked at: a large world's meshes come by the hundred.
+        for id in self.waiting.remove(content).unwrap_or_default() {
+            let of_it = self.by_id.contains_key(&id)
+                && describe::mesh_of(model, id).as_deref() == Some(content);
+            if of_it {
+                self.read(model, id);
+            }
         }
     }
 }

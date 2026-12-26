@@ -16,23 +16,19 @@ pub(crate) mod value_types;
 
 use std::rc::Rc;
 
-use mlua::{AnyUserData, Function, Lua, Table, UserData, UserDataFields, UserDataMethods};
+use mlua::{Function, Lua, Table, UserDataFields};
 use mlua::{Value as LuaValue, Variadic};
 use placewright_core::value::vector::length;
 use placewright_core::value::{CFrame, OtherValue};
 use placewright_core::{EnumKey, Value};
 
-use crate::instance::InstanceRef;
+use crate::direct;
 use crate::runtime::call::{fail, guard, key_text, Args};
 use crate::runtime::signal::{ConnectionRef, SignalRef};
 use crate::runtime::Shared;
 
-pub(crate) use arithmetic::{operand, Operand};
+pub(crate) use arithmetic::{operand, sum, Operand, Sum};
 pub(crate) use enums::{enum_item, EnumRef};
-
-/// A value that has no Luau type of its own, such as a `CFrame` or an enum item. A
-/// `Vector3` is Luau's own vector and is never in one.
-pub(crate) struct ValueData(pub(crate) Value);
 
 /// Takes the named metamethods of a userdata type from the glue, and names the type
 /// for Luau's own error messages.
@@ -57,32 +53,19 @@ fn shared_of(lua: &Lua) -> Option<Rc<Shared>> {
         .map(|shared| shared.clone())
 }
 
-impl UserData for ValueData {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        let names = [
-            "__index",
-            "__newindex",
-            "__add",
-            "__sub",
-            "__mul",
-            "__div",
-            "__idiv",
-            "__unm",
-        ];
-        glue_meta(fields, "value", "userdata", &names);
-    }
-
-    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_meta_function("__eq", |_, (a, b): (AnyUserData, AnyUserData)| {
-            Ok(match (a.borrow::<ValueData>(), b.borrow::<ValueData>()) {
-                (Ok(a), Ok(b)) => a.0 == b.0,
-                _ => false,
-            })
-        });
-        methods.add_meta_method("__tostring", |lua, this, ()| {
-            Ok(value_text(shared_of(lua).as_deref(), &this.0))
-        });
-    }
+/// Completes what the glue made for the metatable of values with no Luau type of their
+/// own, such as a `CFrame` or an enum item. A `Vector3` is Luau's own vector and has
+/// another.
+pub(crate) fn complete_meta(lua: &Lua, meta: &Table) -> mlua::Result<()> {
+    meta.raw_set("__type", "userdata")?;
+    meta.raw_set("__metatable", false)?;
+    let text = lua.create_function(|lua, value: LuaValue| {
+        Ok(match from_lua(&value) {
+            Ok(value) => value_text(shared_of(lua).as_deref(), &value),
+            Err(kind) => kind.to_owned(),
+        })
+    })?;
+    meta.raw_set("__tostring", text)
 }
 
 /// A tree value as a script value.
@@ -105,7 +88,7 @@ pub(crate) fn to_lua(shared: &Shared, lua: &Lua, value: &Value) -> mlua::Result<
         }
         other => match crate::characters::describe::emote_table(lua, other)? {
             Some(table) => LuaValue::Table(table),
-            None => LuaValue::UserData(lua.create_userdata(ValueData(other.clone()))?),
+            None => LuaValue::UserData(direct::new_value(lua, other.clone())?),
         },
     })
 }
@@ -124,12 +107,10 @@ pub(crate) fn from_lua(value: &LuaValue) -> Result<Value, &'static str> {
         }),
         LuaValue::Vector(v) => Ok(Value::Vector3([v.x(), v.y(), v.z()])),
         LuaValue::UserData(data) => {
-            if let Ok(instance) = data.borrow::<InstanceRef>() {
-                Ok(Value::Instance(Some(instance.id)))
-            } else if let Ok(value) = data.borrow::<ValueData>() {
-                Ok(value.0.clone())
+            if let Some(id) = direct::instance_of(data) {
+                Ok(Value::Instance(Some(id)))
             } else {
-                Err("userdata")
+                direct::value_of(data).ok_or("userdata")
             }
         }
         other => Err(other.type_name()),
@@ -139,11 +120,11 @@ pub(crate) fn from_lua(value: &LuaValue) -> Result<Value, &'static str> {
 /// What `typeof` gives for a value.
 pub(crate) fn script_type_name(value: &LuaValue) -> String {
     if let LuaValue::UserData(data) = value {
-        if data.is::<InstanceRef>() {
+        if direct::instance_of(data).is_some() {
             return "Instance".to_owned();
         }
-        if let Ok(value) = data.borrow::<ValueData>() {
-            return value.0.type_name().to_owned();
+        if let Some(value) = direct::value_of(data) {
+            return value.type_name().to_owned();
         }
         if let Some(name) = crate::world::params::type_name(data) {
             return name.to_owned();
@@ -216,10 +197,6 @@ fn value_text(shared: Option<&Shared>, value: &Value) -> String {
     }
 }
 
-fn number(n: f32) -> LuaValue {
-    LuaValue::Number(f64::from(n))
-}
-
 /// The current name for an older, lower-case name of a field or a method, as the public
 /// documentation lists them. Any other name is given back.
 pub(crate) fn current_name<'a>(value: &Value, name: &'a str) -> &'a str {
@@ -278,6 +255,47 @@ pub(crate) fn opaque_lua(value: LuaValue) -> Value {
     Value::Other(OtherValue::new("Variant", Carried(value)))
 }
 
+/// A field of a vector, a frame, a colour, a size or an enum's item that takes nothing
+/// but the value to work out, by its current name.
+pub(crate) fn plain_field(value: &Value, key: &str) -> Option<Value> {
+    let number = |n: f32| Value::Number(f64::from(n));
+    Some(match (value, key) {
+        (Value::Vector3(v), "X") => number(v[0]),
+        (Value::Vector3(v), "Y") => number(v[1]),
+        (Value::Vector3(v), "Z") => number(v[2]),
+        (Value::Vector3(v), "Magnitude") => number(length(*v)),
+        (Value::Vector3(v), "Unit") => {
+            let size = length(*v);
+            Value::Vector3(v.map(|n| n / size))
+        }
+        (Value::Vector2(v), "X") => number(v[0]),
+        (Value::Vector2(v), "Y") => number(v[1]),
+        (Value::Vector2(v), "Magnitude") => number(length(*v)),
+        (Value::Vector2(v), "Unit") => {
+            let size = length(*v);
+            Value::Vector2(v.map(|n| n / size))
+        }
+        (Value::Color3(c), "R") => number(c[0]),
+        (Value::Color3(c), "G") => number(c[1]),
+        (Value::Color3(c), "B") => number(c[2]),
+        (Value::CFrame(frame), "Position") => Value::Vector3(frame.position),
+        (Value::CFrame(frame), "Rotation") => Value::CFrame(frame.with_position([0.0; 3])),
+        (Value::CFrame(frame), "LookVector") => Value::Vector3(frame.look_vector()),
+        (Value::CFrame(frame), "RightVector" | "XVector") => Value::Vector3(frame.right_vector()),
+        (Value::CFrame(frame), "UpVector" | "YVector") => Value::Vector3(frame.up_vector()),
+        (Value::CFrame(frame), "ZVector") => Value::Vector3(frame.back_vector()),
+        (Value::CFrame(frame), "X") => number(frame.position[0]),
+        (Value::CFrame(frame), "Y") => number(frame.position[1]),
+        (Value::CFrame(frame), "Z") => number(frame.position[2]),
+        (Value::UDim(u), "Scale") => number(u.scale),
+        (Value::UDim(u), "Offset") => Value::Number(f64::from(u.offset)),
+        (Value::UDim2(u), "X" | "Width") => Value::UDim(u.x),
+        (Value::UDim2(u), "Y" | "Height") => Value::UDim(u.y),
+        (Value::Enum(item), "Value") => Value::Number(f64::from(item.value)),
+        _ => return None,
+    })
+}
+
 /// A field of a value, or `None` if the value has no such field.
 pub(crate) fn field(
     shared: &Shared,
@@ -286,46 +304,10 @@ pub(crate) fn field(
     key: &str,
 ) -> mlua::Result<Option<LuaValue>> {
     let key = current_name(value, key);
-    let wrap = |value: Value| to_lua(shared, lua, &value).map(Some);
+    if let Some(plain) = plain_field(value, key) {
+        return to_lua(shared, lua, &plain).map(Some);
+    }
     Ok(match (value, key) {
-        (Value::Vector3(v), "X") => Some(number(v[0])),
-        (Value::Vector3(v), "Y") => Some(number(v[1])),
-        (Value::Vector2(v), "X") => Some(number(v[0])),
-        (Value::Vector2(v), "Y") => Some(number(v[1])),
-        (Value::Vector3(v), "Z") => Some(number(v[2])),
-        (Value::Vector3(v), "Magnitude") => Some(number(length(*v))),
-        (Value::Vector2(v), "Magnitude") => Some(number(length(*v))),
-        (Value::Vector3(v), "Unit") => {
-            let size = length(*v);
-            return wrap(Value::Vector3(v.map(|n| n / size)));
-        }
-        (Value::Vector2(v), "Unit") => {
-            let size = length(*v);
-            return wrap(Value::Vector2(v.map(|n| n / size)));
-        }
-        (Value::Color3(c), "R") => Some(number(c[0])),
-        (Value::Color3(c), "G") => Some(number(c[1])),
-        (Value::Color3(c), "B") => Some(number(c[2])),
-        (Value::CFrame(frame), "Position") => return wrap(Value::Vector3(frame.position)),
-        (Value::CFrame(frame), "Rotation") => {
-            return wrap(Value::CFrame(frame.with_position([0.0; 3])))
-        }
-        (Value::CFrame(frame), "LookVector") => return wrap(Value::Vector3(frame.look_vector())),
-        (Value::CFrame(frame), "RightVector" | "XVector") => {
-            return wrap(Value::Vector3(frame.right_vector()))
-        }
-        (Value::CFrame(frame), "UpVector" | "YVector") => {
-            return wrap(Value::Vector3(frame.up_vector()))
-        }
-        (Value::CFrame(frame), "ZVector") => return wrap(Value::Vector3(frame.back_vector())),
-        (Value::CFrame(frame), "X") => Some(number(frame.position[0])),
-        (Value::CFrame(frame), "Y") => Some(number(frame.position[1])),
-        (Value::CFrame(frame), "Z") => Some(number(frame.position[2])),
-        (Value::UDim(u), "Scale") => Some(number(u.scale)),
-        (Value::UDim(u), "Offset") => Some(LuaValue::Number(f64::from(u.offset))),
-        (Value::UDim2(u), "X") | (Value::UDim2(u), "Width") => return wrap(Value::UDim(u.x)),
-        (Value::UDim2(u), "Y") | (Value::UDim2(u), "Height") => return wrap(Value::UDim(u.y)),
-        (Value::Enum(item), "Value") => Some(LuaValue::Number(f64::from(item.value))),
         (Value::Enum(item), "Name") => {
             let model = shared.model.borrow();
             let found = model
@@ -401,7 +383,7 @@ pub(crate) fn register(
             let key = key_text(args.get(1));
             let changed = value_types::set_field(&s, lua, &value, &key, args.get(2))?;
             if let LuaValue::UserData(data) = args.get(0) {
-                data.borrow_mut::<ValueData>()?.0 = changed;
+                direct::set_value(data, changed);
             }
             Ok(())
         })?,
@@ -544,7 +526,7 @@ pub(crate) fn add_constants(lua: &Lua, globals: &Table) -> mlua::Result<()> {
         let table: Table = globals.raw_get(library)?;
         let value = match value {
             Value::Vector3([x, y, z]) => LuaValue::Vector(mlua::Vector::new(x, y, z)),
-            other => LuaValue::UserData(lua.create_userdata(ValueData(other))?),
+            other => LuaValue::UserData(direct::new_value(lua, other)?),
         };
         table.raw_set(name, value)
     };

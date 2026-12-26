@@ -28,10 +28,11 @@ pub fn runner(name: &'static str) -> Box<dyn Fn(Job) + Send> {
     })
 }
 
-/// How often [`pulse`] beats.
-const BEAT: Duration = Duration::from_millis(4);
+/// How often [`pulse`] beats: as often as finds the functions of a game that take some
+/// thousandths of its scripts' time within seconds, for a beat costs about a microsecond.
+const BEAT: Duration = Duration::from_millis(1);
 
-/// Calls `beat` every few milliseconds on a thread of its own until it says `false`: for a
+/// Calls `beat` every millisecond or two on a thread of its own until it says `false`: for a
 /// script runtime, which is to be looked at now and then while its scripts run.
 pub fn pulse(name: &'static str, beat: impl Fn() -> bool + Send + 'static) {
     let started = std::thread::Builder::new()

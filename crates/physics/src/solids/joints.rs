@@ -44,6 +44,8 @@ pub(crate) struct Joints {
     loose: BTreeSet<InstanceId>,
     /// What holds what in the lots asked about, by the part that stands for each.
     trees: BTreeMap<InstanceId, Rc<[Held]>>,
+    /// The parts of characters those were made with.
+    leads: BTreeSet<InstanceId>,
 }
 
 /// A part of an assembly.
@@ -331,14 +333,7 @@ impl Solids {
             if !done.insert(lot) {
                 continue;
             }
-            let tree = match self.joints.trees.get(&lot) {
-                Some(tree) => Rc::clone(tree),
-                None => {
-                    let tree: Rc<[Held]> = self.tree(lot, leads).into();
-                    self.joints.trees.insert(lot, Rc::clone(&tree));
-                    tree
-                }
-            };
+            let tree = self.kept_tree(lot, leads);
             let first = all.len();
             all.extend(tree.iter().map(|held| Held {
                 by: held.by.map(|by| by + first),
@@ -346,6 +341,42 @@ impl Solids {
             }));
         }
         all
+    }
+
+    /// The part that stands for the assembly a part is in, as [`assembly`](Self::assembly)
+    /// has it, from what is kept of the parts joined to it.
+    pub(crate) fn root_of(
+        &mut self,
+        model: &DataModel,
+        part: InstanceId,
+        leads: &BTreeSet<InstanceId>,
+    ) -> Option<InstanceId> {
+        self.part(part)?;
+        self.joints(model);
+        if self.joints.neighbours(part).next().is_none() {
+            return Some(part);
+        }
+        let tree = self.kept_tree(self.joints.lot(part), leads);
+        let mut held = tree.iter().find(|held| held.part == part)?;
+        while let Some(by) = held.by {
+            held = tree.get(by)?;
+        }
+        Some(held.part)
+    }
+
+    /// What holds what in a lot, which stays as it is for as long as its joints, what says
+    /// which part leads the others and `leads` do.
+    fn kept_tree(&mut self, lot: InstanceId, leads: &BTreeSet<InstanceId>) -> Rc<[Held]> {
+        if self.joints.leads != *leads {
+            self.joints.leads.clone_from(leads);
+            self.joints.trees.clear();
+        }
+        if let Some(tree) = self.joints.trees.get(&lot) {
+            return Rc::clone(tree);
+        }
+        let tree: Rc<[Held]> = self.tree(lot, leads).into();
+        self.joints.trees.insert(lot, Rc::clone(&tree));
+        tree
     }
 
     /// What holds what among the parts joined to one.

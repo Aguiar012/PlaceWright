@@ -9,7 +9,7 @@ use placewright_core::{EnumKey, Value};
 
 use crate::runtime::call::{fail, guard, key_text, not_its_method, Args};
 use crate::runtime::Shared;
-use crate::values::{glue_meta, library, ValueData};
+use crate::values::{glue_meta, library};
 
 /// `Enum` itself (`None`), or one enum such as `Enum.Material`.
 pub(crate) struct EnumRef(pub(crate) Option<Rc<str>>);
@@ -46,7 +46,7 @@ pub(crate) fn enum_item(shared: &Shared, lua: &Lua, item: &EnumValue) -> mlua::R
     if let LuaValue::UserData(held) = of_enum.raw_get(item.value)? {
         return Ok(held);
     }
-    let made = lua.create_userdata(ValueData(Value::Enum(item.clone())))?;
+    let made = crate::direct::new_value(lua, Value::Enum(item.clone()))?;
     of_enum.raw_set(item.value, &made)?;
     Ok(made)
 }

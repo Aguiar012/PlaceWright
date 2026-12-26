@@ -323,3 +323,47 @@ fn an_asset_id_finds_its_clip_however_it_is_written_and_named_keyframes_are_reac
     world.assert_no_errors();
     assert_eq!(world.prints(), ["1", "reached Halfway"]);
 }
+
+#[test]
+fn what_is_set_on_a_track_that_stands_still_is_heard() {
+    let world = World::new();
+    world.run(
+        r#"
+        local track, over = load("walk"), load("idle")
+        over.Priority = Enum.AnimationPriority.Action
+        _G.track, _G.over = track, over
+        track:Play(0, 1, 0)
+    "#,
+    );
+    // Long enough at rest that there is nothing to read or write any more.
+    world.steps(5);
+    world.run(r#"_G.before = at("LeftFoot") _G.track.TimePosition = 0.125"#);
+    world.steps(2);
+    world.run(
+        r#"
+        print(at("LeftFoot") ~= _G.before, _G.track.TimePosition)
+        _G.track.Looped = false
+        _G.track:AdjustSpeed(1)
+    "#,
+    );
+    world.steps(40);
+    world.run(
+        r#"
+        print(_G.track.IsPlaying, _G.track.WeightCurrent, _G.track.TimePosition)
+        _G.track.Looped = true
+        _G.track:Play(0)
+        _G.over:Play(0)
+    "#,
+    );
+    world.steps(5);
+    world.run(
+        r#"
+        _G.hidden = at("LeftFoot")
+        _G.track.Priority = Enum.AnimationPriority.Action4
+    "#,
+    );
+    world.steps(2);
+    world.run(r#"print(at("LeftFoot") ~= _G.hidden, _G.track.IsPlaying)"#);
+    world.assert_no_errors();
+    assert_eq!(world.prints(), ["true 0.125", "false 0 0.5", "true true"]);
+}
