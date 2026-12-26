@@ -16,6 +16,9 @@ use crate::shown::own_text;
 const MOST_LINES: usize = 200;
 /// The space round what is in a list or a bar, in pixels.
 pub const EDGE: f32 = 8.0;
+/// The same over and under the older chat's messages, and round the light box in its bar.
+const OLDER_EDGE: f32 = 3.0;
+const BOX_EDGE: f32 = 7.0;
 
 /// What the player did to something shown.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -175,6 +178,8 @@ pub struct Pane {
     /// The canvas position it was last given.
     at: f32,
     dressed: Option<(Look, f32)>,
+    column: InstanceId,
+    edge: InstanceId,
 }
 
 /// What `TextLabel` a message is in.
@@ -221,17 +226,29 @@ impl Pane {
             ),
             ("Padding", pixels(4.0)),
         ];
-        put(model, Some(list), "UIListLayout", "Column", &column)?;
+        let column = put(model, Some(list), "UIListLayout", "Column", &column)?;
         let edge = ["PaddingLeft", "PaddingRight", "PaddingTop", "PaddingBottom"]
             .map(|side| (side, pixels(EDGE)));
-        put(model, Some(list), "UIPadding", "Edge", &edge)?;
+        let edge = put(model, Some(list), "UIPadding", "Edge", &edge)?;
         Some(Pane {
             list,
             lines: VecDeque::new(),
             follows: true,
             at: 0.0,
             dressed: None,
+            column,
+            edge,
         })
+    }
+
+    /// Whether the first message is at the top of the list while there are few, as in the
+    /// older chat, or the last at its foot.
+    pub fn begin_at_top(&self, model: &mut DataModel, top: bool) {
+        let to = Value::enum_item("VerticalAlignment", if top { 1 } else { 2 });
+        dress(model, self.column, &[("VerticalAlignment", to)]);
+        let edge = pixels(if top { OLDER_EDGE } else { EDGE });
+        let edges = ["PaddingTop", "PaddingBottom"].map(|side| (side, edge.clone()));
+        dress(model, self.edge, &edges);
     }
 
     /// Shows a message, or shows it again as it is now.
@@ -386,11 +403,15 @@ pub struct Bar {
     pub send: InstanceId,
     /// Names who the player speaks to, but for everyone. A press goes back to everyone.
     pub whom: InstanceId,
+    /// The light box the older chat is typed in.
+    field: InstanceId,
 }
 
 /// How a bar looks.
 pub struct BarLook {
     pub look: Look,
+    /// Whether it is typed in a light box, as in the older chat.
+    pub boxed: bool,
     pub placeholder: Value,
     pub hint: Value,
 }
@@ -401,6 +422,14 @@ impl Bar {
         let line = ("BorderSizePixel", Value::Int(0));
         let active = ("Active", Value::Bool(true));
         let frame = put(model, Some(parent), "Frame", "Bar", &[line.clone(), active])?;
+        let field = [
+            line.clone(),
+            ("Visible", Value::Bool(false)),
+            ("Position", place([0.0; 2], [BOX_EDGE; 2])),
+            ("Size", place([1.0; 2], [-BOX_EDGE * 2.0; 2])),
+            ("BackgroundColor3", colour([255; 3])),
+        ];
+        let field = put(model, Some(frame), "Frame", "Field", &field)?;
         let button = [
             clear.clone(),
             line.clone(),
@@ -426,6 +455,7 @@ impl Bar {
             entry,
             send,
             whom,
+            field,
         })
     }
 
@@ -440,6 +470,15 @@ impl Bar {
     ) -> f32 {
         const SEND: f32 = 40.0;
         let says = !text_in(model, self.entry).trim().is_empty();
+        let edge = if how.boxed { BOX_EDGE + 5.0 } else { EDGE };
+        let field = [
+            ("Visible", Value::Bool(how.boxed)),
+            (
+                "BackgroundTransparency",
+                Value::Number(1.0 - 0.4 * f64::from(seen)),
+            ),
+        ];
+        dress(model, self.field, &field);
         let words = how.look.properties(seen);
         dress(model, self.whom, &words);
         let name = [
@@ -447,16 +486,20 @@ impl Bar {
             ("Visible", Value::Bool(!whom.is_empty())),
             ("AutomaticSize", Value::enum_item("AutomaticSize", 1)),
             ("Size", place([0.0, 1.0], [0.0; 2])),
-            ("Position", place([0.0; 2], [EDGE, 0.0])),
+            ("Position", place([0.0; 2], [edge, 0.0])),
         ];
         dress(model, self.whom, &name);
         let wide = model
             .read(self.whom)
             .pair("TextBounds")
             .filter(|_| !whom.is_empty());
-        let left = wide.map_or(EDGE, |[wide, _]| EDGE * 2.0 + wide.ceil());
+        let left = wide.map_or(edge, |[wide, _]| edge + EDGE + wide.ceil());
         // In full while it is written in.
-        let seen = if writing || says { 1.0 } else { seen };
+        let seen = match how.boxed {
+            _ if writing || says => 1.0,
+            true => seen * 0.6,
+            false => seen,
+        };
         dress(model, self.entry, &how.look.properties(seen));
         let entry = [
             ("PlaceholderText", how.hint.clone()),
@@ -468,7 +511,7 @@ impl Bar {
         let send = [
             ("Text", Value::string("Send")),
             ("AnchorPoint", Value::Vector2([1.0, 0.0])),
-            ("Position", place([1.0, 0.0], [-EDGE, 0.0])),
+            ("Position", place([1.0, 0.0], [-edge, 0.0])),
             ("Size", place([0.0, 1.0], [SEND - EDGE, 0.0])),
             ("Visible", Value::Bool(says)),
             ("FontFace", placewright_gui::build::face(700)),
@@ -477,7 +520,7 @@ impl Bar {
         ];
         dress(model, self.send, &send);
         let tall = model.read(self.entry).pair("TextBounds");
-        let line = how.look.size as f32 * 1.2;
+        let line = how.look.size as f32 * if how.boxed { 1.0 } else { 1.2 };
         let tall = tall.map_or(line, |[_, tall]| tall).clamp(line, line * 5.0);
         (tall + 24.0).ceil()
     }

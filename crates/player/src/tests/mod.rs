@@ -75,6 +75,10 @@ fn place() -> DataModel {
     let mut model = tree::model();
     floor(&mut model, "Baseplate");
     spawn_location(&mut model, "SpawnLocation", [0.0, 0.5, 0.0]);
+    // As every place that Studio makes names it.
+    let chat = model.create_service("TextChatService").unwrap();
+    let newer = Value::enum_item("ChatVersion", 1);
+    model.set_unchecked(chat, "ChatVersion", newer).unwrap();
     let players = model.create_service("Players").unwrap();
     let half_a_second = Value::Number(0.5);
     model.set(players, "RespawnTime", half_a_second).unwrap();

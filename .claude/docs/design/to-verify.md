@@ -464,12 +464,12 @@ Part of the [headless core design](../core-design.md): behaviour still to check 
 499. What a drag with the physical response does to an anchored part. The design moves it as the geometric one does.
 500. What a `Scriptable` permission policy with no function allows. The design allows all.
 501. What the translation limits of a `DragDetector` without a `ReferenceInstance` count from in a second drag. The design counts from where that drag began.
-502. How big the chat window is on each size of screen, and when its ground and its words fade.
+502. How big the newer chat's window is on each size of screen, and whether it fades as [the older one](chat.md#the-older-chat) does.
 503. How many messages in how many seconds are `Floodchecked`, and the longest text. The design takes 7 in 15 seconds and 200 characters.
 504. Whether `Text` of a message holds what was typed with `<` and `&` escaped. The design has it so, as the window reads it as rich text.
 505. What `PrefixText` holds for a message of a player, of the system and of a whisper.
 506. Which colour each player's name has. The design takes one of its own palette by `UserId`, or the team's.
-507. What a place with `ChatVersion` `LegacyChatService` shows now. The design shows this chat unless `LoadDefaultChat` is off.
+507. In a place with `ChatVersion` `LegacyChatService`, whether `/` opens the chat while it is closed, which it did not for a key pressed by a tool, and whether the chat starts closed in a published game as it does in Studio.
 508. Where a bubble stands over a head, how wide it grows, and what a stack looks like past `MinimizeDistance`.
 509. What a `TextChannelWindow` holds and how large its bar is.
 510. Whether `SendAsync` in `RBXSystem` is refused, and with which `Status`.

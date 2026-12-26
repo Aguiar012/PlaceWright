@@ -25,7 +25,8 @@ local WIDTH, WIDER, STAT, RIGHT = 165, 77, 64, 16
 local LEAVES = 313
 -- Where the names of teams and players begin.
 local TEAM_NAME, PLAYER_NAME = 16, 39
-local EDGE = 5
+-- The space right of the list and over it.
+local EDGE, ABOVE = 5, 4
 -- The most columns, and how much of the screen's height the list takes at most.
 local MOST_STATS = 4
 local TALLEST = 0.5
@@ -357,7 +358,7 @@ local function make()
 	back = Instance.new("Frame")
 	back.Name = "Back"
 	back.AnchorPoint = Vector2.new(1, 0)
-	back.Position = UDim2.new(1, -EDGE, 0, EDGE)
+	back.Position = UDim2.new(1, -EDGE, 0, ABOVE)
 	back.BackgroundColor3 = kit.DARK
 	back.BackgroundTransparency = 0.3
 	back.BorderSizePixel = 0

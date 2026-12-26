@@ -12,9 +12,10 @@ pub fn service(model: &DataModel) -> Option<InstanceId> {
     model.service("TextChatService")
 }
 
-/// Whether the place asks for the older chat.
+/// Whether the place has the older chat: it asks for it, or names none, as a place not made
+/// in Studio may.
 pub fn is_older(model: &DataModel) -> bool {
-    service(model).is_some_and(|service| model.read(service).item("ChatVersion", 1) == 0)
+    service(model).is_some_and(|service| model.read(service).item("ChatVersion", 0) == 0)
 }
 
 pub fn is(model: &DataModel, id: InstanceId, class: &str) -> bool {
