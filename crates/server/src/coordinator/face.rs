@@ -7,18 +7,20 @@
 //! that holds the coordinator, which answers it and goes on; the face waits for the
 //! answer on a task of its own and never touches the coordinator.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use axum::body::Bytes;
+use axum::extract::connect_info::{ConnectInfo, Connected};
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{header, HeaderValue, Method, StatusCode, Uri};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use axum::serve::IncomingStream;
 use axum::{Json, Router};
 use placewright_http::api::{self, Health, HealthServer};
 use placewright_http::cors::{self, Origins};
@@ -33,8 +35,8 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// A request for the coordinator, with where its answer goes.
 pub enum Asked {
     /// A frame of `placewright_login::wire` from a client, answered with the
-    /// coordinator's frame.
-    Client(Vec<u8>, oneshot::Sender<Vec<u8>>),
+    /// coordinator's frame; with the address the client is at, where that is known.
+    Client(Vec<u8>, Option<IpAddr>, oneshot::Sender<Vec<u8>>),
     Servers(oneshot::Sender<Vec<ServerRecord>>),
 }
 
@@ -91,7 +93,9 @@ impl Face {
             .with_state(Faced {
                 asks,
                 web_root: web_root.map(Arc::new),
-            });
+                behind_a_proxy: tls.is_none(),
+            })
+            .into_make_service_with_connect_info::<Peer>();
         let thread = std::thread::Builder::new()
             .name("coordinator api".to_owned())
             .spawn(move || {
@@ -156,18 +160,53 @@ fn stopping() -> Response {
         .into_response()
 }
 
-/// A client's frame goes to the coordinator as it is, and its answer comes back as it
-/// is: a refusal is in the frame, with status 200.
 /// What every request is handled with.
 #[derive(Clone)]
 struct Faced {
     asks: mpsc::Sender<Asked>,
     web_root: Option<Arc<PathBuf>>,
+    /// Whether a connection is a proxy's, not a client's.
+    behind_a_proxy: bool,
 }
 
-async fn join(State(Faced { asks, .. }): State<Faced>, body: Bytes) -> Response {
+/// The other end of a connection.
+#[derive(Clone, Copy)]
+struct Peer(SocketAddr);
+
+impl Connected<IncomingStream<'_, tokio::net::TcpListener>> for Peer {
+    fn connect_info(stream: IncomingStream<'_, tokio::net::TcpListener>) -> Peer {
+        Peer(*stream.remote_addr())
+    }
+}
+
+impl Connected<IncomingStream<'_, TlsListener>> for Peer {
+    fn connect_info(stream: IncomingStream<'_, TlsListener>) -> Peer {
+        Peer(*stream.remote_addr())
+    }
+}
+
+/// The address a proxy says its client is at: the last it lists, which is the one it
+/// added itself. What comes before is the client's own word.
+fn forwarded_for(headers: &HeaderMap) -> Option<IpAddr> {
+    let last = headers.get_all("x-forwarded-for").iter().next_back()?;
+    last.to_str().ok()?.rsplit(',').next()?.trim().parse().ok()
+}
+
+/// A client's frame goes to the coordinator as it is, and its answer comes back as it
+/// is: a refusal is in the frame, with status 200.
+async fn join(
+    State(faced): State<Faced>,
+    ConnectInfo(Peer(peer)): ConnectInfo<Peer>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let from = match faced.behind_a_proxy {
+        true => forwarded_for(&headers),
+        false => Some(peer.ip()),
+    };
     let (answer, answered) = oneshot::channel();
-    if asks.send(Asked::Client(body.to_vec(), answer)).is_err() {
+    let asked = Asked::Client(body.to_vec(), from, answer);
+    if faced.asks.send(asked).is_err() {
         return stopping();
     }
     match answered.await {
@@ -402,7 +441,10 @@ mod tests {
             for asked in asks {
                 match asked {
                     Asked::Servers(answer) => drop(answer.send(Vec::new())),
-                    Asked::Client(_, answer) => drop(answer.send(b"frame".to_vec())),
+                    Asked::Client(_, from, answer) => {
+                        let from = from.map_or_else(String::new, |from| from.to_string());
+                        drop(answer.send(format!("frame{from}").into_bytes()));
+                    }
                 }
             }
         });
@@ -459,6 +501,23 @@ mod tests {
             &request("GET", api::HEALTH, "https://store.example", ""),
         );
         assert!(head.contains("access-control-allow-origin: https://store.example"));
+    }
+
+    #[test]
+    fn a_client_behind_a_proxy_is_at_the_address_the_proxy_adds() {
+        let (address, _face) = face();
+        for (header, from) in [
+            ("X-Forwarded-For: 9.9.9.9, 10.0.0.7\r\n", "10.0.0.7"),
+            (
+                "X-Forwarded-For: 9.9.9.9\r\nX-Forwarded-For: 10.0.0.8\r\n",
+                "10.0.0.8",
+            ),
+            ("X-Forwarded-For: somewhere\r\n", ""),
+        ] {
+            let extra = format!("{header}Content-Length: 3\r\n");
+            let request = request("POST", api::JOIN, "https://store.example", &extra) + "abc";
+            assert_eq!(ask(address, &request).1, format!("frame{from}"));
+        }
     }
 
     #[test]

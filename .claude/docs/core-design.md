@@ -50,7 +50,8 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | [store-services.md](design/store-services.md) | Working on `DataStoreService`, `MemoryStoreService` or `MessagingService` in Luau, the encoding of their values, or which stores a game server is given |
 | [web-services.md](design/web-services.md) | Working on `HttpService`, `ContentProvider`, `Debris`, `TextService`, `EncodingService`, `SerializationService`, `ReflectionService`, secrets, the text filter, or what a game server may reach outside the game |
 | [localization.md](design/localization.md) | Working on `LocalizationService`, tables, translators, the interface's words in the player's language, or how that language is known |
-| [identity.md](design/identity.md) | Working on guests, guest keys, login or the login wire |
+| [identity.md](design/identity.md) | Working on the identity role: guest keys, accounts, sessions, user records or the login wire |
+| [login-screen.md](design/login-screen.md) | Working on the ways to log in, the login screen, Steam's and Google's pages, the kept login or Logoff, or setting them up for a game |
 | [server-executable.md](design/server-executable.md) | Working on `placewright-server`, its `run` command or the launcher's control lines |
 | [http-api.md](design/http-api.md) | Working on the coordinator's HTTP API or the game key |
 | [tier-guard.md](design/tier-guard.md) | Working on the tier check guard test, or on code it flags |
@@ -98,8 +99,8 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | `placewright-netstore` | datasql, native, roles, `sqlx` with Postgres, `tokio`, `redis`, `futures-util` | No |
 | `placewright-web` | roles, `ureq`, `url`, `rustls`, `flate2`, `serde_json`, `toml_edit` | No |
 | `placewright-ticket` | roles, transport, `ed25519-dalek`, `getrandom` | No |
-| `placewright-login` | roles, transport, `ed25519-dalek` without `rand_core` | Yes |
-| `placewright-identity` | roles, login, `getrandom` | No |
+| `placewright-login` | roles, transport, `ed25519-dalek` without `rand_core`, `sha2`, `base64` | Yes |
+| `placewright-identity` | roles, login, pack, `getrandom`, `argon2`, `sha2`, `base64`, `ring`, `ureq`, `rustls`, `serde_json` | No |
 | `placewright-packager` | core, classdata, place, rig, script, pack, assets, native, sound, video, mesh, http1, http, `serde_json`, `toml_edit`, `miniz_oxide`, `crc32fast`, `editpe` | No |
 | `placewright-download` | native, pack, `ureq`, `rustls`, `flate2`, `serde_json` | No |
 | `placewright-wizard` | packager, pack, download, native, roles, `eframe`, `egui`, `rfd`, `modern-egui`; on Windows and macOS, `keyring` | No |
@@ -111,7 +112,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | `placewright-view` | client, gui, pack, render, roles, scene, script, simulation | Yes |
 | `placewright-browser` | core, client, view, gui, render, scene, script, starter, transport, pack, rig, roles, login, sound, `wgpu`, `wasm-bindgen`, `wasm-bindgen-futures`, `js-sys`, `web-sys`, `getrandom`; for `wasm32` alone, and empty for any other target | Yes |
 | `placewright-server` | core, classdata, script, character, simulation, starter, transport, replication, roles, pack, native, store, netstore, web, ticket, quic, http, login, identity, `axum`, `tokio`, `tokio-rustls`, `rustls`, `serde_json`, `toml_edit`, `ctrlc`. Never render, scene, `wgpu` or `winit`; `scripts/check.sh` fails if they reach it | No |
-| `placewright-player` | core, classdata, script, place, render, scene, rig, starter, transport, replication, roles, store, web, ticket, server, client, view, gui, quic, http, login, identity, pack, assets, native, simulation, sound, `winit`, `cpal`, `arboard`, `gilrs`, `egui`, `pollster`, `rustls`, `toml_edit`; on Windows, `windows` and `windows-sys` | No |
+| `placewright-player` | core, classdata, script, place, render, scene, rig, starter, transport, replication, roles, store, web, ticket, server, client, view, gui, quic, http, login, identity, pack, assets, native, simulation, sound, `winit`, `cpal`, `arboard`, `gilrs`, `egui`, `pollster`, `rustls`, `toml_edit`, `getrandom`; on Windows, `windows` and `windows-sys` | No |
 | `placewright-dev` | nothing; runs the scripts in `scripts/` for the cargo aliases in `.cargo/config.toml` | No |
 | `placewright-testkit` | core, classdata, place, pack, transport, `rbx_binary`, `rbx_dom_weak`, `rbx_reflection_database`, `rbx_types`; with its `world` feature, script, physics and character. A dev-dependency only: nothing that ships links it | No |
 

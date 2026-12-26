@@ -3,4 +3,5 @@
 mod core_menu;
 mod first_person;
 mod loading;
+mod login;
 mod packaged;

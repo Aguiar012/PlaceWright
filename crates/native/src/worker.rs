@@ -16,8 +16,8 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
 
 use placewright_roles::{
-    Credential, DataError, DataResult, MemoryError, MessagingError, MessagingEvent, RequestId,
-    UserRecord, UserRecords,
+    DataError, DataResult, MemoryError, MessagingError, MessagingEvent, RequestId, UserAsk,
+    UserRecords, UserReply,
 };
 
 /// How a worker's thread says whether it could open what it works on.
@@ -266,19 +266,19 @@ impl<Q: Send + 'static, A: Answer + Send + 'static> RequestWorker<Q, A> {
     }
 }
 
-type UserJob = (Credential, Sender<Result<UserRecord, String>>);
+type UserJob = (UserAsk, Sender<Result<UserReply, String>>);
 
 /// The caller's side of user records kept by a thread. A call waits for its answer.
 pub struct UserWorker(Worker<UserJob>);
 
-/// The thread's side of a [`UserWorker`]: the credentials asked about.
+/// The thread's side of a [`UserWorker`]: what is asked of the records.
 pub struct UserRequests(Receiver<UserJob>);
 
 impl UserRequests {
     /// Answers each call in turn until the records are dropped.
-    pub fn answer_each(self, mut user_for: impl FnMut(&Credential) -> Result<UserRecord, String>) {
-        while let Ok((credential, reply)) = self.0.recv() {
-            let _ = reply.send(user_for(&credential));
+    pub fn answer_each(self, mut carry_out: impl FnMut(UserAsk) -> Result<UserReply, String>) {
+        while let Ok((ask, reply)) = self.0.recv() {
+            let _ = reply.send(carry_out(ask));
         }
     }
 }
@@ -294,10 +294,10 @@ impl UserWorker {
 }
 
 impl UserRecords for UserWorker {
-    fn user_for(&mut self, credential: &Credential) -> Result<UserRecord, String> {
+    fn ask(&mut self, ask: UserAsk) -> Result<UserReply, String> {
         let (reply, answer) = mpsc::channel();
         // A job the thread will not do is dropped with its reply, which ends the wait.
-        self.0.hand((credential.clone(), reply));
+        self.0.hand((ask, reply));
         answer
             .recv()
             .map_err(|_| "the user records' thread stopped".to_owned())?
@@ -309,7 +309,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
-    use placewright_roles::{DataReply, GuestPublicKey, Info, Version};
+    use placewright_roles::{Credential, DataReply, GuestPublicKey, Info, Version};
 
     fn stored(n: u64) -> DataResult {
         Ok(DataReply::Stored(Version(n), Info::default()))

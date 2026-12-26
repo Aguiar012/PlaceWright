@@ -1,11 +1,33 @@
-//! The identity role for guests: [`GuestIdentity`] gives out challenges, checks the
-//! proof a guest signs with its key, and keeps each user's record with the key
-//! attached as one credential, through a [`UserRecords`].
+//! The identity role.
+//!
+//! - [`GuestIdentity`] gives out challenges, checks the proof a guest signs with its key,
+//!   and keeps each user's record with the key attached as one credential, through a
+//!   [`UserRecords`].
+//! - [`AccountIdentity`] is that and the other ways a game may let its players log in: an
+//!   email with a password, a Steam account and a Google account. Each sign-in is
+//!   answered with a session.
+//! - [`Outside`] is how it asks Steam and Google; [`Https`] asks them, and a test gives
+//!   answers of its own.
 //!
 //! This crate is not client-safe: it draws challenges from the operating system's
-//! randomness. It reads no clock of its own; startup hands it a [`Clock`].
+//! randomness, and hashes passwords and asks providers on threads of its own. It reads
+//! no clock of its own; startup hands it a [`Clock`].
 //!
 //! The design is in `.claude/docs/design/identity.md`.
+
+mod accounts;
+mod attempts;
+mod crew;
+mod google;
+mod outside;
+mod password;
+mod steam;
+
+pub use accounts::{AccountIdentity, PAGE_CHALLENGE_LIFETIME_MS, SESSION_LIFETIME_MS};
+pub use attempts::{
+    MOST_BY_ADDRESS, MOST_BY_EMAIL, MOST_REGISTERED_BY_ADDRESS, WINDOW_MS as ATTEMPTS_WINDOW_MS,
+};
+pub use outside::{Https, Outside};
 
 use std::collections::HashMap;
 
@@ -40,9 +62,9 @@ struct Waiting {
 /// key is seen. A local login is not taken: nobody is "whoever is at this machine"
 /// to a coordinator others reach.
 pub struct GuestIdentity {
-    records: Box<dyn UserRecords>,
-    clock: Clock,
-    random: Random,
+    pub(crate) records: Box<dyn UserRecords>,
+    pub(crate) clock: Clock,
+    pub(crate) random: Random,
     waiting: HashMap<[u8; CHALLENGE_LEN], Waiting>,
 }
 

@@ -8,7 +8,7 @@ The test reads every manifest, build script and file under a crate's `src` and f
 
 | Rule | Finds |
 |---|---|
-| `concrete-role` | A role implementation by name: `InProcessCoordinator`, `InProcessLauncher`, `MemoryDataStore`, `SqliteDataStore`, `LocalIdentity`, `GuestIdentity`, `MemoryUserRecords`, the `Loopback` types, and any name starting `InProcess`, `Loopback`, `Sqlite`, `Quic`, `WebTransport`, `Postgres` or `Redis` |
+| `concrete-role` | A role implementation by name: `InProcessCoordinator`, `InProcessLauncher`, `MemoryDataStore`, `SqliteDataStore`, `LocalIdentity`, `GuestIdentity`, `AccountIdentity`, `DeskLink`, `MemoryUserRecords`, the `Loopback` types, and any name starting `InProcess`, `Loopback`, `Sqlite`, `Quic`, `WebTransport`, `Postgres` or `Redis` |
 | `tier-name` | A name made of words that name a tier or a way of deploying, in any spelling: `tier`, `single player`, `multiplayer`, `dedicated`, `listen server`, `one machine`, `many machines`, `is platform`, `offline mode`, `host mode` and the like |
 | `process-switch` | A bare yes or no about the process: `is_server`, `is_client`, `is_local`, `is_online` and the like. A predicate named for what it tests, as `is_server_source`, is fine |
 | `downcast` | `downcast`, `downcast_ref`, `as_any`, `type_id` and their kin |

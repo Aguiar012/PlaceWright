@@ -7,7 +7,7 @@ use std::process::Command;
 
 use placewright_http::{CoordinatorUrl, GamePublicKey, HttpsClient};
 use placewright_login::GuestKey;
-use placewright_roles::{GameId, JoinAnswer, PlaceId};
+use placewright_roles::{EnterAs, GameId, JoinAnswer, PlaceId};
 
 pub use placewright_testkit::process::Process;
 
@@ -64,7 +64,8 @@ impl Coordinator {
         }
     }
 
-    fn client(&self) -> HttpsClient {
+    /// A client of it, which trusts its key.
+    pub fn client(&self) -> HttpsClient {
         HttpsClient::new(self.url.clone(), self.key.clone()).unwrap()
     }
 
@@ -72,8 +73,9 @@ impl Coordinator {
     pub fn join(&self, seed: u8) -> Result<JoinAnswer, String> {
         let key = GuestKey::from_seed(&[seed; 32]);
         self.client()
-            .join(&key, GameId(0), PlaceId(0))
+            .join(&key, &EnterAs::Guest, GameId(0), PlaceId(0))
             .map(|(answer, _)| answer)
+            .map_err(|no| no.why)
     }
 
     /// How many game servers the coordinator knows, by its health check, which shows it

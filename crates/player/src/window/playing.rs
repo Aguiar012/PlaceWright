@@ -113,6 +113,7 @@ impl App {
                 button: runtime.has_top_bar(),
                 reset: runtime.can_reset(),
                 look: game.client.offers_look(),
+                logoff: self.login.is_some(),
             });
         }
         match self.draw_menu(&game.clock) {
@@ -145,6 +146,7 @@ impl App {
                 }
                 game.client.choose_look();
             }
+            Some(Choice::Logoff) => return self.log_off(*game),
             // As closing the window does.
             Some(Choice::Leave) => close = true,
         }

@@ -19,10 +19,12 @@ use crate::{
 pub mod data;
 pub mod memory;
 pub mod messaging;
+mod users;
 
 pub use data::*;
 pub use memory::BlockingMemory;
 pub use messaging::Endpoint;
+pub use users::user_records;
 
 /// A key of one game; the store, scope and key are the same for every game.
 pub fn key(game: u64) -> DataKey {

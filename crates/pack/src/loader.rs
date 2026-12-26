@@ -184,7 +184,7 @@ enum Outcome {
 #[derive(Debug)]
 enum IndexState {
     Waiting,
-    Ready(Index),
+    Ready(Box<Index>),
     Failed(LoadError),
 }
 
@@ -466,7 +466,7 @@ impl Loader {
                     if let Some(side) = self.side.filter(|side| !index.sides.has(*side)) {
                         return Outcome::Fail(LoadError::WrongSide(side));
                     }
-                    self.index = IndexState::Ready(index);
+                    self.index = IndexState::Ready(Box::new(index));
                     for id in self.asked.clone() {
                         self.route(id);
                     }

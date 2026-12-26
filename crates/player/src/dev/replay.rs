@@ -24,6 +24,15 @@
 //! 3.0 close
 //! ```
 //!
+//! A line that begins with `login` is for the login screen, of a game that has one: its
+//! second is counted over the frames in which that screen waits for the player, each time
+//! it is shown. It hears `move`, `button`, `text`, `key`, `screenshot` and `close`.
+//!
+//! ```text
+//! login 0.5 text ada@example.com
+//! login 0.6 key down Tab
+//! ```
+//!
 //! A key is named as its `KeyCode` item and a button is `Left`, `Right` or `Middle`.
 //! `move` is in pixels, to the right and down. `wheel` is in notches, away from the
 //! user. `text` types the rest of its line. `touch` is a finger by its number, `began`,
@@ -57,30 +66,48 @@ pub enum Action {
 pub struct Replay {
     /// Each with the simulated second it is due at; sorted, soonest last.
     waiting: Vec<(f64, Action)>,
+    /// The same, for the login screen.
+    login: Vec<(f64, Action)>,
 }
 
 impl Replay {
     /// Reads a file's text. An error names the line.
     pub fn parse(text: &str) -> Result<Replay, String> {
-        let mut waiting = Vec::new();
+        let (mut waiting, mut login) = (Vec::new(), Vec::new());
         for (index, line) in text.lines().enumerate() {
             let line = line.split('#').next().unwrap_or_default().trim();
             if line.is_empty() {
                 continue;
             }
+            let (events, line) = match line.strip_prefix("login ") {
+                Some(line) => (&mut login, line),
+                None => (&mut waiting, line),
+            };
             let event = parse_line(line).map_err(|error| format!("line {}: {error}", index + 1))?;
-            waiting.push(event);
+            events.push(event);
         }
-        // Stable, so events due at the same moment keep the file's order.
-        waiting.sort_by(|a, b| a.0.total_cmp(&b.0));
-        waiting.reverse();
-        Ok(Replay { waiting })
+        for events in [&mut waiting, &mut login] {
+            // Stable, so events due at the same moment keep the file's order.
+            events.sort_by(|a, b| a.0.total_cmp(&b.0));
+            events.reverse();
+        }
+        Ok(Replay { waiting, login })
+    }
+
+    /// Takes the login screen's part of it, if it has one.
+    pub fn take_login(&mut self) -> Option<Replay> {
+        let waiting = std::mem::take(&mut self.login);
+        (!waiting.is_empty()).then(|| Replay {
+            waiting,
+            login: Vec::new(),
+        })
     }
 
     /// Whether the file ends the run itself.
     pub fn closes(&self) -> bool {
         self.waiting
             .iter()
+            .chain(&self.login)
             .any(|(_, action)| *action == Action::Close)
     }
 
@@ -342,6 +369,18 @@ mod tests {
             ]
         );
         assert_eq!(replay.due(100.0), []);
+    }
+
+    #[test]
+    fn the_login_screen_has_lines_of_its_own() {
+        let text = "1 key down W\nlogin 0.5 text a b\nlogin 2 close\n";
+        let mut replay = Replay::parse(text).unwrap();
+        assert!(replay.closes());
+        let mut login = replay.take_login().unwrap();
+        assert!(replay.take_login().is_none() && !replay.closes());
+        assert_eq!(replay.due(9.0).len(), 1);
+        let due = login.due(9.0);
+        assert_eq!(due, [Action::Text("a b".to_owned()), Action::Close]);
     }
 
     #[test]

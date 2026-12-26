@@ -163,7 +163,13 @@ const RULES: &[Rule] = &[
             Allow {
                 path: "crates/identity/",
                 item: None,
-                why: "defines the identity role for guests",
+                why: "defines the identity role for guests and for those who log in",
+            },
+            Allow {
+                path: "crates/login/",
+                item: None,
+                why: "defines the client's link to an identity role in its own process, for a \
+                      game with a login screen",
             },
         ],
     },
@@ -325,6 +331,8 @@ const CONCRETE_ROLES: &[&str] = &[
     "SqliteDataStore",
     "LocalIdentity",
     "GuestIdentity",
+    "AccountIdentity",
+    "DeskLink",
     "MemoryUserRecords",
     "LoopbackNetwork",
     "LoopbackConnector",

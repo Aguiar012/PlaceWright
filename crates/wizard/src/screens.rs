@@ -854,38 +854,41 @@ fn game(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
                     style::help_mark(ui, help);
                 });
             };
-            option(
-                ui,
-                &mut options.fullscreen,
-                "Fullscreen default",
-                "The game starts filling the screen; otherwise it starts in a window. F11 \
+            // Two to a line, so that the step fits the window.
+            ui.columns(2, |sides| {
+                option(
+                    &mut sides[0],
+                    &mut options.fullscreen,
+                    "Fullscreen default",
+                    "The game starts filling the screen; otherwise it starts in a window. F11 \
                  goes from one to the other, with the core menu or without it. In a browser \
                  the page fills the screen at the player's first click, tap or key.",
-            );
-            option(
-                ui,
-                &mut options.hide_core_menu,
-                "Hide Core Menu",
-                "The core menu opens from the button at the top left of the game, or with \
+                );
+                option(
+                    &mut sides[0],
+                    &mut options.hide_core_menu,
+                    "Hide Core Menu",
+                    "The core menu opens from the button at the top left of the game, or with \
                  Escape. It has Resume, Leave and a switch for fullscreen. Hide it if your \
                  game has a menu of its own: the button goes, and Escape is your game's.",
-            );
-            option(
-                ui,
+                );
+                option(
+                &mut sides[1],
                 &mut options.chat,
                 "Chat",
                 "Players talk in a chat window and in bubbles, and a button in the top bar opens \
                  it. Turned off, the game has none of it and no button, and scripts cannot bring \
                  it back.",
             );
-            option(
-                ui,
-                &mut options.player_list,
-                "Player list",
-                "Who is in the game, at the top right, with their stats and teams. Tab and a \
+                option(
+                    &mut sides[1],
+                    &mut options.player_list,
+                    "Player list",
+                    "Who is in the game, at the top right, with their stats and teams. Tab and a \
                  button in the top bar open it. Turned off, the game has no list and no button, \
                  and scripts cannot bring it back.",
-            );
+                );
+            });
             option(
                 ui,
                 &mut choose,
@@ -898,6 +901,8 @@ fn game(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     );
     wizard.set_options(options);
     wizard.set_choose_look(choose);
+    style::space_group(ui);
+    style::card(ui, |ui| login(ui, wizard));
     style::space_group(ui);
     style::card(ui, |ui| {
         style::card_title(ui, "Saves");
@@ -920,6 +925,104 @@ fn game(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
             }
         });
     });
+}
+
+/// The ways the game's players may log in, and what Google asks for.
+fn login(ui: &mut Ui, wizard: &mut Wizard) {
+    let mut logins = wizard.project().logins.clone();
+    let chosen = logins.words().len();
+    ui.horizontal_wrapped(|ui| {
+        style::card_title(ui, "Login");
+        ui.add_space(12.0);
+        for (on, name, help) in [
+            (
+                &mut logins.guest,
+                "Guest Key",
+                "The player gives nothing. The game makes a key on their computer the first time, \
+                 and is known by it from then on. With Guest Key alone the game has no login \
+                 screen.",
+            ),
+            (
+                &mut logins.steam,
+                "Steam Login",
+                "The player logs in on Steam's own page, in their browser. It needs nothing of \
+                 you: no app id and no key.",
+            ),
+            (
+                &mut logins.google,
+                "Google Login",
+                "The player logs in on Google's own page, in their browser. It needs a client id \
+                 you make in Google Cloud.",
+            ),
+            (
+                &mut logins.email,
+                "Email/Password",
+                "The player makes an account with an email, a user name and a password, kept by \
+                 the game's server. No email is sent: nobody checks the address, and a forgotten \
+                 password cannot be reset.",
+            ),
+        ] {
+            // The last way in stays.
+            let last = *on && chosen == 1;
+            let only = "Players need a way to log in: choose another before you clear this one.";
+            ui.add_enabled(!last, egui::Checkbox::new(on, name))
+                .on_hover_text(help)
+                .on_disabled_hover_text(only);
+            style::help_mark(ui, help);
+            ui.add_space(8.0);
+        }
+    });
+    if logins.has_screen() {
+        let mut words = "Players log in on a screen of the game's, once, and log off in the core \
+                         menu."
+            .to_owned();
+        if wizard.project().options.hide_core_menu {
+            words.push_str(" With the core menu hidden they have no way to log off.");
+        }
+        style::muted(ui, &words);
+    }
+    if logins.google {
+        let web = wizard.project().outputs.browser;
+        for (shown, value, name, help) in [
+            (
+                true,
+                &mut logins.google_client,
+                "Google client id",
+                "In Google Cloud, under Google Auth Platform, make a client of the type Desktop \
+                 app and copy its client id here.",
+            ),
+            (
+                true,
+                &mut logins.google_secret,
+                "Google client secret",
+                "The client secret Google shows with that id. Google asks a desktop app for it \
+                 and does not count on it being secret. The hosted game keeps it on the server; \
+                 the single-player game has it in its files.",
+            ),
+            (
+                web,
+                &mut logins.google_web_client,
+                "Google web client id",
+                "For the game in a browser: a second client, of the type Web application, with \
+                 the address of the game's page as an authorised redirect URI. Without it the \
+                 page has no Google button.",
+            ),
+        ] {
+            if !shown {
+                continue;
+            }
+            style::setting(ui, name, SAVES_NAMES, help, |ui, label| {
+                let mut text = value.clone().unwrap_or_default();
+                let field = egui::TextEdit::singleline(&mut text).desired_width(f32::INFINITY);
+                let edit = ui.add(field).labelled_by(label.id).on_hover_text(help);
+                if edit.changed() {
+                    let text = text.trim();
+                    *value = (!text.is_empty()).then(|| text.to_owned());
+                }
+            });
+        }
+    }
+    wizard.set_logins(logins);
 }
 
 /// How wide the names of the settings are in the Details card, and in the Saves card.

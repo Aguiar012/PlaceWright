@@ -108,6 +108,9 @@ futures-util = { version = "0.3", default-features = false }
 # through `placewright-login`, without `rand_core`; it carries a ticket as bytes.
 ed25519-dalek = "3.0.0"
 getrandom = "0.4.4"
+# Hashes the passwords of players who log in with an email, with Argon2id. Pure Rust, MIT
+# or Apache-2.0. Linked by the identity role alone, never by the browser client.
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
 # The QUIC transport. Not linked by the browser client, which uses the browser's own
 # WebTransport.
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }

@@ -7,7 +7,9 @@ use crate::bundle::{Trailer, TRAILER_LEN};
 use crate::encoding;
 use crate::hash::Hash;
 use crate::image::Effort;
-use crate::index::{Asset, GameOptions, Index, Kind, Piece, Place, Saves, Side, Sides, VERSION};
+use crate::index::{
+    Asset, GameOptions, Index, Kind, Logins, Piece, Place, Saves, Side, Sides, VERSION,
+};
 use crate::{piece_path, INDEX_PATH};
 
 /// Gathers assets for a pack.
@@ -20,6 +22,7 @@ pub struct PackBuilder {
     places: Vec<Place>,
     saves: Option<Saves>,
     options: GameOptions,
+    logins: Logins,
     plain: bool,
     effort: Effort,
 }
@@ -94,6 +97,11 @@ impl PackBuilder {
     /// Says how the game's window is.
     pub fn set_options(&mut self, options: GameOptions) {
         self.options = options;
+    }
+
+    /// Says how players may log in. What Google knows the game by must each be one line.
+    pub fn set_logins(&mut self, logins: Logins) {
+        self.logins = logins;
     }
 
     /// Has `reference` stand for the asset `id`.
@@ -184,6 +192,7 @@ impl PackBuilder {
                 places: self.places.clone(),
                 saves: self.saves.clone(),
                 options: self.options,
+                logins: self.logins.clone(),
                 pieces,
                 assets,
                 aliases,

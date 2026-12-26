@@ -102,9 +102,10 @@ export function fillScreen(heard) {
   return screen;
 }
 
-/** The core menu. `playing` is whether the game is in sight, and `leave` leaves it. Where
+/** The core menu. `playing` is whether the game is in sight, `leave` leaves it, and
+ * `logOff` leaves it and forgets the player's login, in a game that asks for one. Where
  * the developer hid the menu there is none, and the game has every key. */
-export function coreMenu(canvas, client, screen, { playing, leave }) {
+export function coreMenu(canvas, client, screen, { playing, leave, logOff }) {
   const button = document.getElementById("core-menu-button");
   const box = document.getElementById("core-menu");
   if (!client.has_menu()) {
@@ -154,6 +155,9 @@ export function coreMenu(canvas, client, screen, { playing, leave }) {
   row.addEventListener("click", () => screen.toggle());
   document.getElementById("core-menu-resume").addEventListener("click", () => set(false));
   document.getElementById("core-menu-leave").addEventListener("click", () => leave());
+  const off = document.getElementById("core-menu-logoff");
+  off.hidden = !client.has_logoff();
+  off.addEventListener("click", () => logOff());
   const reset = document.getElementById("core-menu-reset");
   reset.addEventListener("click", () => {
     set(false);

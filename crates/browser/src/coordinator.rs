@@ -1,17 +1,21 @@
 //! The browser client's way to its coordinator: the coordinator's API asked through
-//! the page's `fetch`, logged in as the guest the page's key is.
+//! the page's `fetch`, as the guest the page's key is or as an account's user.
 //!
 //! An ask returns at once and its answer is polled for, as the native client's is, so
-//! no frame waits on the network. The two exchanges of a join, the challenge and then
-//! the join with its proof, are `POST`s of the login's wire frames to `/v1/join`.
+//! no frame waits on the network. The two exchanges of a guest's join, the challenge and
+//! then the join with its proof, and those of a login, are `POST`s of the login's wire
+//! frames to `/v1/join`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
 use placewright_login::wire::JOIN_PATH;
-use placewright_login::GuestKey;
-use placewright_roles::{CoordinatorLink, GameId, Joined, PlaceId, ServerId, UserId};
+use placewright_login::{GuestKey, NotJoined};
+use placewright_roles::{
+    CoordinatorLink, EnterAs, GameId, JoinAnswer, Joined, Login, LoginAsk, LoginReply, PlaceId,
+    ServerId, UserId, UserRecord,
+};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
@@ -21,7 +25,10 @@ pub struct FetchCoordinator {
     /// origin.
     base: String,
     key: Rc<GuestKey>,
+    entry: EnterAs,
     answers: Rc<RefCell<VecDeque<Joined>>>,
+    logins: Rc<RefCell<VecDeque<Result<LoginReply, String>>>>,
+    session_ended: Rc<Cell<bool>>,
     /// Whether the coordinator has answered the first exchange of the join under way.
     reached: Rc<Cell<bool>>,
 }
@@ -33,12 +40,20 @@ impl FetchCoordinator {
         FetchCoordinator {
             base: base.trim_end_matches('/').to_owned(),
             key: Rc::new(key),
+            entry: EnterAs::default(),
             answers: Rc::default(),
+            logins: Rc::default(),
+            session_ended: Rc::default(),
             reached: Rc::default(),
         }
     }
 
-    /// Whether the coordinator has answered the join's first exchange, the challenge:
+    /// Where its API is asked.
+    fn url(&self) -> String {
+        format!("{}{JOIN_PATH}", self.base)
+    }
+
+    /// Whether the coordinator has answered the join's first exchange, a guest's challenge:
     /// it can be reached, and what is left is its answer to the join itself.
     pub fn reached(&self) -> bool {
         self.reached.get()
@@ -58,14 +73,16 @@ impl FetchCoordinator {
 
 impl CoordinatorLink for FetchCoordinator {
     fn ask_join(&mut self, game: GameId, place: PlaceId) {
-        let url = format!("{}{JOIN_PATH}", self.base);
-        let key = Rc::clone(&self.key);
+        let url = self.url();
+        let (key, entry) = (Rc::clone(&self.key), self.entry.clone());
         let answers = Rc::clone(&self.answers);
+        let ended = Rc::clone(&self.session_ended);
         let reached = Rc::clone(&self.reached);
         reached.set(false);
         wasm_bindgen_futures::spawn_local(async move {
-            let joined = join(&url, &key, game, place, &reached).await;
-            answers.borrow_mut().push_back(joined);
+            let joined = join(&url, &key, entry, game, place, &reached).await;
+            ended.set(joined.as_ref().is_err_and(|no| no.session_ended));
+            answers.borrow_mut().push_back(joined.map_err(|no| no.why));
         });
     }
 
@@ -78,26 +95,61 @@ impl CoordinatorLink for FetchCoordinator {
     fn poll_left(&mut self, _: GameId, _: ServerId, _: UserId) -> bool {
         true
     }
+
+    fn enter_as(&mut self, entry: EnterAs) {
+        self.entry = entry;
+    }
+
+    fn session_ended(&self) -> bool {
+        self.session_ended.get()
+    }
+
+    fn ask_login(&mut self, ask: LoginAsk) {
+        let url = self.url();
+        let logins = Rc::clone(&self.logins);
+        wasm_bindgen_futures::spawn_local(async move {
+            let answer = exchange(&url, &placewright_login::login_request(ask)).await;
+            let answer = answer.map_err(unreachable);
+            let answer = answer.and_then(|answer| placewright_login::read_login(&answer));
+            logins.borrow_mut().push_back(answer);
+        });
+    }
+
+    fn poll_login(&mut self) -> Option<Result<LoginReply, String>> {
+        self.logins.borrow_mut().pop_front()
+    }
 }
 
-/// Logs in and asks to join: a challenge, then the join with the proof. An error is
-/// words for the player.
+fn unreachable(why: String) -> String {
+    placewright_client::limits::cannot_reach(&why)
+}
+
+/// Asks to join: as a guest, with a challenge and then the join with its proof; as a
+/// session's user, at once.
 async fn join(
     url: &str,
     key: &GuestKey,
+    entry: EnterAs,
     game: GameId,
     place: PlaceId,
     reached: &Cell<bool>,
-) -> Joined {
-    let unreachable = |why: String| placewright_client::limits::cannot_reach(&why);
-    let answer = exchange(url, &placewright_login::challenge_request(game))
-        .await
-        .map_err(unreachable)?;
-    reached.set(true);
-    let challenge = placewright_login::read_challenge(&answer)?;
-    let request = placewright_login::join_request(key, game, place, &challenge);
+) -> Result<(JoinAnswer, UserRecord), NotJoined> {
+    let login = match entry {
+        EnterAs::Guest => {
+            let request = placewright_login::challenge_request(game);
+            let answer = exchange(url, &request).await.map_err(unreachable)?;
+            reached.set(true);
+            key.login(game, &placewright_login::read_challenge(&answer)?)
+        }
+        EnterAs::Session(token) => Login::Session(token),
+    };
+    let request = placewright_login::join_request(login, game, place);
     let answer = exchange(url, &request).await.map_err(unreachable)?;
-    placewright_login::read_joined(&answer)
+    reached.set(true);
+    placewright_login::read_joined(&answer).map_err(|why| NotJoined {
+        why,
+        session_ended: placewright_login::wire::is_session_ended(&answer),
+    })
 }
 
 /// Sends a frame to the coordinator and returns the frame it answers with.
@@ -130,7 +182,7 @@ async fn exchange(url: &str, request: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 /// A JavaScript error's message.
-fn words(error: JsValue) -> String {
+pub(crate) fn words(error: JsValue) -> String {
     match error.dyn_ref::<js_sys::Error>() {
         Some(error) => String::from(error.message()),
         None => format!("{error:?}"),

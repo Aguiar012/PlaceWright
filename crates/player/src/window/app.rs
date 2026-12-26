@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
+use placewright_gui::Clipboard;
 use placewright_pack::GameOptions;
 use placewright_render::{Automatic, Detail};
 use placewright_rig::Clip;
@@ -22,11 +23,14 @@ use crate::dev::replay::Replay;
 use crate::dev::timings::{self, Timings};
 use crate::machine::gamepads::Gamepads;
 use crate::machine::graphics;
+use crate::machine::typing::TextEntry;
+use crate::screens::login::Pictures;
 use crate::screens::menu::{self, Menu};
 use crate::screens::screen::Choice;
 use crate::session::game::Game;
 use crate::session::join::{Fault, Join, Joined};
 use crate::session::leave::leave;
+use crate::session::login::{LogIn, Ways};
 use crate::session::pack;
 use crate::session::roles::Target;
 
@@ -77,6 +81,10 @@ pub enum Phase {
     /// The window has just opened: the join is asked once the loading screen has
     /// been drawn, so the window is never late.
     Opening,
+    /// The player has no login: the game's files are awaited before the login screen.
+    Readying,
+    /// The login screen.
+    LogIn(Box<LogIn>),
     /// A join is going on.
     Joining(Box<Join>),
     /// The player is let in, and the game's files are awaited before the game starts.
@@ -97,6 +105,18 @@ pub struct App {
     pub setup: Setup,
     pub coordinator: Box<dyn CoordinatorLink>,
     pub connector: Box<dyn Connector>,
+    /// The ways to log in, in a game with a login screen.
+    pub login: Option<Ways>,
+    /// Whether the end of a session was asked for and not yet answered.
+    pub signing_off: bool,
+    /// The providers' buttons, once they are drawn.
+    pub pictures: Pictures,
+    /// The clipboard and the on-screen keyboard, for the login screen.
+    pub clipboard: Option<Box<dyn Clipboard>>,
+    pub keyboard: TextEntry,
+    /// Recorded input to deliver to the login screen, and the time it has got to.
+    pub login_replay: Option<Replay>,
+    pub login_time: f64,
     /// Set when a script of the client writes an error.
     pub failed: Rc<Cell<bool>>,
     pub view: Option<View>,
@@ -157,6 +177,8 @@ impl App {
         let phase = std::mem::replace(&mut self.phase, Phase::Opening);
         let during = match &phase {
             Phase::Opening => "opening",
+            Phase::Readying => "loading",
+            Phase::LogIn(_) => "logging in",
             Phase::Joining(_) => "joining",
             Phase::Entering(_) => "entering",
             Phase::Playing(game) if game.shown => timings::PLAYING,
@@ -169,7 +191,11 @@ impl App {
         let mut fault = None;
         if matches!(
             phase,
-            Phase::Opening | Phase::Joining(_) | Phase::Entering(_)
+            Phase::Opening
+                | Phase::Readying
+                | Phase::LogIn(_)
+                | Phase::Joining(_)
+                | Phase::Entering(_)
         ) {
             if let Some(view) = self.view.as_mut() {
                 fault = view.renderer.prepare(&empty_frame(), &mut || false).err();
@@ -183,11 +209,10 @@ impl App {
             Phase::Opening => {
                 self.draw_loading(Step::Joining, None, &empty_frame());
                 self.timings.mark("drew the first frame");
-                let now = self.opened.elapsed().as_secs_f64();
-                let Target { game, place } = self.setup.target;
-                let join = Join::start(&mut *self.coordinator, game, place, now);
-                Phase::Joining(Box::new(join))
+                self.begin()
             }
+            Phase::Readying => self.readying(),
+            Phase::LogIn(log_in) => self.logging_in(log_in, event_loop),
             Phase::Joining(join) => self.joining(join),
             Phase::Entering(joined) => self.entering(joined),
             Phase::Playing(game) => self.playing(game, event_loop),
@@ -291,7 +316,7 @@ impl App {
         Phase::Joining(Box::new(Join::follow(departure, user)))
     }
 
-    fn close_menu(&mut self) {
+    pub fn close_menu(&mut self) {
         if let Some(menu) = &mut self.menu {
             menu.close();
         }

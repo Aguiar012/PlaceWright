@@ -67,6 +67,10 @@ A fetch that fails at once, as when nothing listens or the coordinator does not 
 
 `page/menu.js` has the button, the menu and the page's fullscreen, and `crates/browser/src/menu.rs` what the module is told of them: see [the core menu in a browser](core-menu.md#in-a-browser). The pack's index, read before the join, says whether the menu is hidden and how the game starts.
 
+## The login screen
+
+In a game with [more ways to log in](login-screen.md) than Guest Key, `start` is also given the page's login screen, `page/login.js`, and what a provider's page sent the page back with. `crates/browser/src/login.rs` shows the screen before the join when no login is kept, or when the kept one has ended. **Logoff** in the menu forgets the login, ends the session, and loads the page again.
+
 ## The guest key
 
 `LocalKeyStore` (`crates/browser/src/storage.rs`) is the `KeyStore` over the origin's `localStorage`, in the item `placewright.guest-key`, which holds the native key file's `plain` form: `placewright guest key 1 plain`, a line end, the seed in 64 lower-case hexadecimal digits and a line end. `keep` writes only when no key is there, then reads back what is there, so a tab that kept one first wins. An item that is there but does not read is an error, left as it is, and the page says to clear the site's data to play as a new guest. A page with no storage it may use, such as one with storage turned off, plays as a guest who lasts as long as the page, and says so on the console.

@@ -169,6 +169,7 @@ pub fn build_with(
         builder.set_saves(saves.clone());
     }
     builder.set_options(project.options);
+    builder.set_logins(project.logins.clone());
 
     say("making the client's and the server's packs");
     let mut game = builder

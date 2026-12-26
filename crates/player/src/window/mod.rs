@@ -5,5 +5,6 @@ pub(crate) mod app;
 mod drawing;
 mod events;
 mod loading;
+mod login;
 mod playing;
 pub(crate) mod view;

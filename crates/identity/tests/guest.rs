@@ -8,7 +8,7 @@ use std::sync::Arc;
 use placewright_identity::{Clock, GuestIdentity, CHALLENGE_LIFETIME_MS, MAX_WAITING};
 use placewright_login::wire::refusal;
 use placewright_login::{
-    challenge_request, join_request, read_challenge, read_joined, serve, FromCoordinator, GuestKey,
+    challenge_request, join_request, read_challenge, read_joined, Desk, FromCoordinator, GuestKey,
     ToCoordinator, LOGIN_PURPOSE,
 };
 use placewright_roles::{
@@ -266,6 +266,16 @@ fn coordinator() -> (InProcessCoordinator, Arc<AtomicU64>) {
     (coordinator, started)
 }
 
+/// The coordinator's answer to a request that is answered at once.
+fn serve(
+    identity: &mut GuestIdentity,
+    coordinator: &mut InProcessCoordinator,
+    request: &[u8],
+) -> Vec<u8> {
+    let answer = Desk::default().take(identity, coordinator, request, None, ());
+    answer.expect("an answer at once").1
+}
+
 /// The client's side as bytes, the coordinator's as [`serve`]: what an HTTPS request
 /// and its answer carry.
 fn join_over_bytes(
@@ -278,7 +288,7 @@ fn join_over_bytes(
     let answer = serve(
         identity,
         coordinator,
-        &join_request(key, GAME, PLACE, &challenge),
+        &join_request(key.login(GAME, &challenge), GAME, PLACE),
     );
     let (joined, user) = read_joined(&answer)?;
     assert!(!joined.ticket.0.is_empty());
@@ -351,7 +361,7 @@ fn another_build_is_refused_before_a_login_or_a_server() {
         build: "old-build".to_owned(),
         game: GAME,
         place: PLACE,
-        proof: key(1).prove(GAME, &good),
+        login: key(1).login(GAME, &good),
     };
     let message = refused(
         &mut identity,
@@ -404,12 +414,12 @@ fn a_request_this_build_cannot_read_is_refused_as_another_build() {
 fn a_bad_login_is_refused_with_the_login_code() {
     let mut identity = identity_on(MemoryUserRecords::new());
     let (mut coordinator, started) = coordinator();
-    let request = join_request(&key(1), GAME, PLACE, &Challenge([3; 32]));
+    let request = join_request(key(1).login(GAME, &Challenge([3; 32])), GAME, PLACE);
     let message = refused(&mut identity, &mut coordinator, &request, refusal::LOGIN);
     assert!(message.contains("challenge"), "{message}");
     // A place the coordinator does not know is the join's refusal.
     let challenge = identity.challenge(GAME).unwrap();
-    let request = join_request(&key(1), GAME, PlaceId(99), &challenge);
+    let request = join_request(key(1).login(GAME, &challenge), GAME, PlaceId(99));
     refused(&mut identity, &mut coordinator, &request, refusal::JOIN);
     assert_eq!(started.load(Ordering::Relaxed), 0);
 }

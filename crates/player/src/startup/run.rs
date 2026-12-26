@@ -15,10 +15,15 @@ use winit::event_loop::{ControlFlow, EventLoop};
 
 use super::files;
 use super::options::Options;
+use crate::dev::replay::Replay;
 use crate::dev::timings::Timings;
 use crate::machine::gamepads::Gamepads;
 use crate::machine::graphics;
+use crate::machine::pages::{NoPages, Pages, SystemPages};
+use crate::machine::typing::TextEntry;
+use crate::screens::login::Pictures;
 use crate::screens::menu::Menu;
+use crate::session::login::Ways;
 use crate::session::roles::{self, Roles, ServerSetup, Target};
 use crate::session::{pack, saves};
 use crate::window::app::{App, Coming, Phase, Setup};
@@ -124,7 +129,8 @@ pub fn run(options: &Options) -> Result<(), Failure> {
         clips.extend(files::own_default_animations(place)?);
     }
 
-    let replay = files::replay(options)?;
+    let mut replay = files::replay(options)?;
+    let login_replay = replay.as_mut().and_then(Replay::take_login);
     let server_scripts = files::scripts(&options.server_scripts)?;
 
     // The roles are wired here and nowhere else. The game starts the same way in
@@ -222,6 +228,18 @@ pub fn run(options: &Options) -> Result<(), Failure> {
             (roles, save)
         }
     };
+    // The ways to log in, of a game that shows a screen for them. A place file has none.
+    let logins = index.as_ref().filter(|_| options.place.is_none());
+    let logins = logins.map(|index| &index.logins);
+    let login = logins.filter(|logins| logins.has_screen()).map(|logins| {
+        let file = saves::login_file(&save, options.join.as_deref());
+        let pages: Box<dyn Pages> = match options.hidden {
+            true => Box::new(NoPages),
+            false => Box::new(SystemPages::default()),
+        };
+        let store = Box::new(placewright_store::LoginFile::new(file));
+        Ways::new(logins.clone(), store, pages)
+    });
     // The game's content that every join needs, the default clips before any script
     // asks for one, and the window's icon are read on a thread of their own while the
     // window opens: given no pack, the engine's own is made, which takes a while.
@@ -267,6 +285,13 @@ pub fn run(options: &Options) -> Result<(), Failure> {
         },
         coordinator: roles.coordinator,
         connector: roles.connector,
+        login,
+        signing_off: false,
+        pictures: Pictures::default(),
+        clipboard: TextEntry::new(options.hidden).clipboard(),
+        keyboard: TextEntry::new(options.hidden),
+        login_replay,
+        login_time: 0.0,
         failed: Rc::new(Cell::new(false)),
         view: None,
         phase: Phase::Opening,
@@ -307,6 +332,7 @@ pub fn run(options: &Options) -> Result<(), Failure> {
     {
         app.leave(*game);
     }
+    app.finish_sign_off();
     // Then the friends' game stops, and each friend still in it is told why.
     drop(hosting);
     ran?;

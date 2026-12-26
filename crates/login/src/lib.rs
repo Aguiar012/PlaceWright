@@ -7,7 +7,10 @@
 //! - [`GuestKey::prove`] signs a challenge from the identity role, for one game and
 //!   one purpose; [`verify`] checks it.
 //! - [`wire`] holds the request and answer frames between a client and its
-//!   coordinator, the coordinator's [`serve`], and the client's helpers.
+//!   coordinator, the coordinator's [`Desk`], and the client's helpers.
+//! - [`DeskLink`] is a client's link to a coordinator in its own process by those frames.
+//! - [`LoginStore`] is where a client keeps its login between runs.
+//! - [`pages`] makes the addresses of the providers' sign-in pages.
 //! - [`servers`] writes what a game server asks of its coordinator, and the answer, as
 //!   text for whatever carries it between their processes.
 //!
@@ -17,12 +20,17 @@
 //!
 //! The design is in `.claude/docs/design/identity.md`.
 
+mod desk;
+mod kept;
 mod key;
+pub mod pages;
 pub mod servers;
 pub mod wire;
 
+pub use desk::DeskLink;
+pub use kept::{from_text, to_text, LoginStore, MemoryLoginStore};
 pub use key::{proof_message, verify, GuestKey, KeyStore, MemoryKeyStore, LOGIN_PURPOSE, SEED_LEN};
 pub use wire::{
-    challenge_request, join_request, read_challenge, read_joined, serve, FromCoordinator,
-    ToCoordinator,
+    challenge_request, join, join_request, login_request, read_challenge, read_joined, read_login,
+    Desk, FromCoordinator, NotJoined, ToCoordinator,
 };

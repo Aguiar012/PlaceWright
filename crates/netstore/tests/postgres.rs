@@ -301,3 +301,12 @@ fn an_id_is_never_given_twice_even_after_a_user_is_removed() {
     assert!(third.user.0 > second.user.0);
     assert_eq!(records.user_for(&guest(3)).unwrap(), third);
 }
+
+#[test]
+fn postgres_user_records_pass_the_checks_of_every_store() {
+    let Some(url) = fresh_url() else {
+        return eprintln!("skipped: no Postgres to test against");
+    };
+    let mut records = PostgresUserRecords::connect(&url).unwrap();
+    placewright_roles::conformance::user_records(&mut records);
+}

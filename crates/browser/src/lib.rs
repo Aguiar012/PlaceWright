@@ -7,8 +7,9 @@
 //! renderer; what is the browser's own is where time, output and the surface come
 //! from, and the frame loop, which the page holds.
 //!
-//! Given a coordinator, the client logs in as a guest through the page's `fetch`,
-//! asks to join, and connects to the game server it is given over WebTransport with
+//! Given a coordinator, the client logs in through the page's `fetch`, as a guest or, in a
+//! game with other ways, as the player chooses on the page's [login screen](login), asks
+//! to join, and connects to the game server it is given over WebTransport with
 //! its ticket; the images its picture names and the sounds its scripts play come
 //! from the client pack through the pack loader over the page's
 //! [`fetch`](fetch::PageFetch), as they do for the native player. Sounds are heard
@@ -28,6 +29,7 @@ mod coordinator;
 mod devices;
 mod fetch;
 mod input;
+mod login;
 mod menu;
 mod scene;
 mod storage;
@@ -38,7 +40,7 @@ use coordinator::FetchCoordinator;
 use placewright_client::{limits, Client, Departure};
 use placewright_core::players;
 use placewright_login::{GuestKey, KeyStore, MemoryKeyStore, SEED_LEN};
-use placewright_pack::Index;
+use placewright_pack::{Index, Logins};
 use placewright_render::{Automatic, Presented, Renderer, WgpuRenderer};
 use placewright_roles::{CoordinatorLink, ServerAddress};
 use placewright_scene::images::ImageFeed;
@@ -122,6 +124,9 @@ pub struct BrowserClient {
     devices: devices::PageDevices,
     /// What the page has told of the core menu and of whether it fills the screen.
     window: menu::PageWindow,
+    /// In a game with a login screen, where the login is kept and the coordinator it is
+    /// with.
+    login: Option<(storage::LocalLoginStore, FetchCoordinator)>,
     /// The page's audio, started at the first key or button.
     audio: audio::PageAudio,
 }
@@ -282,7 +287,9 @@ fn client_of(
 ///
 /// With `coordinator`, `https://host:port` or the empty string for the one that served
 /// the page, it first joins the game through it, and takes images from the client
-/// pack at `pack`; `progress`, if given, is told how the join goes. Without, `pack`
+/// pack at `pack`; `progress`, if given, is told how the join goes, and `screen` shows the
+/// login screen, in a game that has one. `back` is what a provider's page sent the page back
+/// with. Without a coordinator, `pack`
 /// names a client pack to show the static scene of.
 /// The one place the browser client chooses what stands behind the client's
 /// connection and its coordinator.
@@ -292,6 +299,8 @@ pub async fn start(
     pack: Option<String>,
     coordinator: Option<String>,
     progress: Option<js_sys::Function>,
+    screen: Option<js_sys::Function>,
+    back: Option<String>,
 ) -> Result<BrowserClient, JsError> {
     c_runtime::initialise();
     std::panic::set_hook(Box::new(|info| {
@@ -311,30 +320,55 @@ pub async fn start(
         Box::new(placewright_transport::web::WebTransportConnector::new());
     let mut user_id = None;
     let mut options = menu::NO_GAME;
+    let mut login = None;
     let (connection, ticket, far_end) = match coordinator {
         Some(coordinator) => {
             // The game's build is in its client pack: read it before asking to join,
             // so that a coordinator of another build of the game refuses this one.
             // It gives the game's id and its start place's too.
             let mut target = Target::default();
+            let mut logins = Logins::default();
             if let Some(pack) = pack.as_deref() {
                 if let Some(index) = index_of(pack).await.map_err(|e| JsError::new(&e))? {
                     target = Target::of(Some(&index));
                     options = menu::options_of(&index);
+                    logins = index.logins.clone();
                     let build = &index.build;
                     placewright_roles::build::set_game(build).map_err(|e| JsError::new(&e))?;
                     log(&format!("placewright-browser: the game is build {build}"));
                 }
             }
             let mut link = FetchCoordinator::new(&coordinator, guest_key()?);
+            let mut ways = login::Ways::of(&logins, &coordinator, screen);
+            if let Some(ways) = &mut ways {
+                let entry = match ways.returned(&mut link, target.game, back).await {
+                    Ok(Some(entry)) => entry,
+                    none => {
+                        let notice = none.err().unwrap_or_default();
+                        let entry = ways.log_in(&mut link, target.game, notice).await;
+                        entry.map_err(|error| JsError::new(&error))?
+                    }
+                };
+                link.enter_as(entry);
+            }
             let clock = page_clock()?;
-            let asked = clock();
-            let wait = AnswerWait::from(asked);
+            let mut asked = clock();
+            let mut wait = AnswerWait::from(asked);
             link.ask_join(target.game, target.place);
             let mut told = None;
             let (answer, user) = loop {
-                if let Some(joined) = link.poll_join() {
-                    break joined.map_err(|error| JsError::new(&error))?;
+                match (link.poll_join(), &mut ways) {
+                    (Some(Err(why)), Some(ways)) if link.session_ended() => {
+                        // The login that was kept is good no longer.
+                        ways.forget();
+                        let entry = ways.log_in(&mut link, target.game, why).await;
+                        link.enter_as(entry.map_err(|error| JsError::new(&error))?);
+                        asked = clock();
+                        wait = AnswerWait::from(asked);
+                        link.ask_join(target.game, target.place);
+                    }
+                    (Some(joined), _) => break joined.map_err(|error| JsError::new(&error))?,
+                    (None, _) => {}
                 }
                 let unreached = (!link.reached()).then(|| link.address());
                 let step = wait
@@ -356,6 +390,7 @@ pub async fn start(
                 (clock() - asked) * 1000.0
             ));
             user_id = Some(user.user.0);
+            login = ways.map(|ways| (ways.store(), link));
             let connection = connect(&mut *connector, &answer.address)?;
             (connection, Some(answer.ticket), None)
         }
@@ -421,6 +456,7 @@ pub async fn start(
         pointer_drawn: false,
         devices: devices::PageDevices::default(),
         window,
+        login,
         audio,
     })
 }

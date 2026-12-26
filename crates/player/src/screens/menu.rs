@@ -1,5 +1,6 @@
 //! The core menu: the round button with the PlaceWright mark at the top left of the
-//! game, and the menu it opens over the game, with **Leave**, **Resume**, a switch for
+//! game, and the menu it opens over the game, with **Leave**, **Logoff** in a game with a
+//! login screen, **Resume**, a switch for
 //! fullscreen, the graphics quality and the player's look where the game lets it be chosen.
 //! It is laid out as the menu players know from Roblox, with nothing of
 //! Roblox's in it.
@@ -26,6 +27,8 @@ pub enum Choice {
     /// Chooses how the player looks.
     Look,
     Leave,
+    /// Logs the player off, back to the login screen.
+    Logoff,
     /// Fills the screen, or goes back to a window.
     Fullscreen,
     /// Draws in this much detail from now on.
@@ -59,6 +62,8 @@ pub struct Allowed {
     pub reset: bool,
     /// Whether the player may choose how it looks.
     pub look: bool,
+    /// Whether the player logged in, and so may log off.
+    pub logoff: bool,
 }
 
 impl Default for Allowed {
@@ -67,6 +72,7 @@ impl Default for Allowed {
             button: true,
             reset: false,
             look: false,
+            logoff: false,
         }
     }
 }
@@ -278,6 +284,9 @@ impl Menu {
         ];
         if self.allowed.reset {
             choices.insert(1, reset);
+        }
+        if self.allowed.logoff {
+            choices.insert(1, ("core-menu-logoff", "Logoff", None, Choice::Logoff));
         }
         let many = choices.len() as f32;
         let wide = (SIZE.x - 16.0 * (many - 1.0)) / many;
@@ -563,12 +572,29 @@ mod tests {
                 button: false,
                 reset: true,
                 look: false,
+                logoff: false,
             });
             let reset = click(&mut menu, size, middle + low);
             assert_eq!(reset, Some(Choice::Reset));
             assert_eq!(click(&mut menu, size, ON.into()), None, "no button");
             menu.toggle();
             assert!(!menu.takes(&InputEvent::MouseButtonDown(MouseButton::Left), ON, false));
+        }
+    }
+
+    #[test]
+    fn logoff_is_beside_leave_where_the_player_logged_in() {
+        let mut menu = Menu::default();
+        menu.toggle();
+        let size = [1280.0, 720.0];
+        for (reset, x) in [(false, 640.0), (true, 560.0)] {
+            menu.allow(Allowed {
+                reset,
+                logoff: true,
+                ..Allowed::default()
+            });
+            let at = Pos2::new(x, 462.0);
+            assert_eq!(click(&mut menu, size, at), Some(Choice::Logoff));
         }
     }
 

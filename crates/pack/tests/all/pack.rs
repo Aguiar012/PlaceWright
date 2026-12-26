@@ -6,7 +6,7 @@ use std::rc::Rc;
 use placewright_pack::bundle::{Trailer, TRAILER_LEN};
 use placewright_pack::{
     image, Fetch, GameOptions, Hash, Index, IndexError, Kind, LoadError, Loaded, Loader, Location,
-    MemoryFetch, Pack, PackBuilder, Place, Reply, Saves, Side, Sides, Span, INDEX_PATH,
+    Logins, MemoryFetch, Pack, PackBuilder, Place, Reply, Saves, Side, Sides, Span, INDEX_PATH,
     MAX_ATTEMPTS, RETRY_DELAYS,
 };
 
@@ -567,6 +567,38 @@ fn a_games_options_are_carried_to_the_client_and_its_window_not_to_the_server() 
         error.contains("options [hide-core-menu] [windowed]"),
         "{error}"
     );
+}
+
+#[test]
+fn how_players_log_in_is_carried_to_both_sides_and_a_secret_to_neither_alone() {
+    assert!(!whole().index.write().contains("\nlogin"));
+    let logins = Logins {
+        guest: false,
+        google: true,
+        email: true,
+        google_client: Some("desktop.example".to_owned()),
+        google_secret: Some("hidden".to_owned()),
+        google_web_client: Some("web.example".to_owned()),
+        ..Logins::default()
+    };
+    let mut chosen = builder();
+    chosen.set_logins(logins.clone());
+    let text = chosen.build(BUILD, Sides::BOTH).unwrap().index.write();
+    assert!(text.contains("\nlogin google email\n"), "{text}");
+    let read = Index::parse(text.as_bytes()).unwrap();
+    assert!(read.logins == logins && logins.has_screen());
+    for side in [Side::Client, Side::Server] {
+        let alone = read.subset(side);
+        assert!(!alone.write().contains("hidden"));
+        assert_eq!(alone.logins.google_client, logins.google_client);
+        assert!(!alone.logins.guest && alone.logins.email);
+    }
+    assert!(logins.on_a_page().google);
+    let unknown = Logins {
+        google_web_client: None,
+        ..logins
+    };
+    assert!(!unknown.on_a_page().google && !Logins::default().has_screen());
 }
 
 #[test]

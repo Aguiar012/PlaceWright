@@ -5,14 +5,18 @@
 //! It speaks only what the coordinator answers with, through `placewright_http1`: one
 //! request to a connection, closed after the answer. It is not a general HTTP client.
 
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use placewright_http1::Answer;
-use placewright_login::GuestKey;
-use placewright_roles::{CoordinatorLink, GameId, Joined, PlaceId, ServerId, UserId};
+use placewright_login::{GuestKey, NotJoined};
+use placewright_roles::{
+    CoordinatorLink, EnterAs, GameId, JoinAnswer, Joined, LoginAsk, LoginReply, PlaceId, ServerId,
+    UserId, UserRecord,
+};
 use rustls::pki_types::ServerName;
 
 use crate::api;
@@ -180,19 +184,31 @@ impl HttpsClient {
         }
     }
 
-    /// Logs in as the guest `key` is and asks to join `place` of `game`: asks for a
-    /// challenge, then joins with the proof. Waits for both answers. An error is
-    /// words for the player.
-    pub fn join(&self, key: &GuestKey, game: GameId, place: PlaceId) -> Joined {
-        let unreachable = |why: String| format!("Cannot reach the game's server: {why}");
-        let answer = self
-            .exchange(&placewright_login::challenge_request(game))
-            .map_err(unreachable)?;
-        let challenge = placewright_login::read_challenge(&answer)?;
-        let request = placewright_login::join_request(key, game, place, &challenge);
-        let answer = self.exchange(&request).map_err(unreachable)?;
-        placewright_login::read_joined(&answer)
+    /// Asks to join `place` of `game` as `entry` says: as the guest `key` is, by asking
+    /// for a challenge and joining with the proof, or as the user of a session. Waits
+    /// for the answers.
+    pub fn join(
+        &self,
+        key: &GuestKey,
+        entry: &EnterAs,
+        game: GameId,
+        place: PlaceId,
+    ) -> Result<(JoinAnswer, UserRecord), NotJoined> {
+        let exchange = |request: &[u8]| self.exchange(request).map_err(unreachable);
+        placewright_login::join(exchange, key, entry, game, place)
     }
+
+    /// Asks something of signing in and waits for the answer. An error is words for the
+    /// player.
+    pub fn ask_login(&self, ask: LoginAsk) -> Result<LoginReply, String> {
+        let request = placewright_login::login_request(ask);
+        let answer = self.exchange(&request).map_err(unreachable)?;
+        placewright_login::read_login(&answer)
+    }
+}
+
+fn unreachable(why: String) -> String {
+    format!("Cannot reach the game's server: {why}")
 }
 
 /// Sends a request on a stream and reads the answer.
@@ -229,48 +245,105 @@ fn send_failed(error: &std::io::Error) -> String {
     }
 }
 
+/// What the thread is asked.
+enum Ask {
+    Join(EnterAs, GameId, PlaceId),
+    Login(LoginAsk),
+}
+
+enum Answered {
+    Join(Box<Result<(JoinAnswer, UserRecord), NotJoined>>),
+    Login(Result<LoginReply, String>),
+}
+
 /// The coordinator's API, asked on a thread of its own: an ask returns at once and
-/// its answer is polled for, so no frame waits on the network. It logs in as the
-/// guest its key is.
+/// its answer is polled for, so no frame waits on the network.
 pub struct HttpsCoordinator {
-    asks: mpsc::Sender<(GameId, PlaceId)>,
-    answers: mpsc::Receiver<Joined>,
+    asks: mpsc::Sender<Ask>,
+    answers: mpsc::Receiver<Answered>,
+    entry: EnterAs,
+    joins: VecDeque<Joined>,
+    logins: VecDeque<Result<LoginReply, String>>,
+    session_ended: bool,
 }
 
 impl HttpsCoordinator {
-    /// Starts the thread that asks `client`'s coordinator, as the guest `key` is.
+    /// Starts the thread that asks `client`'s coordinator. The guest is the one `key` is.
     pub fn new(client: HttpsClient, key: GuestKey) -> Result<HttpsCoordinator, String> {
-        let (asks, asked) = mpsc::channel::<(GameId, PlaceId)>();
+        let (asks, asked) = mpsc::channel::<Ask>();
         let (answer, answers) = mpsc::channel();
         std::thread::Builder::new()
             .name("placewright-coordinator".to_owned())
             .spawn(move || {
                 // Ends when the link is dropped, after the ask it is on.
-                for (game, place) in asked {
-                    if answer.send(client.join(&key, game, place)).is_err() {
+                for ask in asked {
+                    let answered = match ask {
+                        Ask::Join(entry, game, place) => {
+                            Answered::Join(Box::new(client.join(&key, &entry, game, place)))
+                        }
+                        Ask::Login(ask) => Answered::Login(client.ask_login(ask)),
+                    };
+                    if answer.send(answered).is_err() {
                         return;
                     }
                 }
             })
             .map_err(|error| format!("cannot start a thread for the coordinator: {error}"))?;
-        Ok(HttpsCoordinator { asks, answers })
+        Ok(HttpsCoordinator {
+            asks,
+            answers,
+            entry: EnterAs::default(),
+            joins: VecDeque::new(),
+            logins: VecDeque::new(),
+            session_ended: false,
+        })
+    }
+
+    fn take_answers(&mut self) {
+        for answered in self.answers.try_iter() {
+            match answered {
+                Answered::Join(joined) => {
+                    self.session_ended = joined.as_ref().as_ref().is_err_and(|no| no.session_ended);
+                    self.joins.push_back(joined.map_err(|no| no.why));
+                }
+                Answered::Login(answer) => self.logins.push_back(answer),
+            }
+        }
     }
 }
 
 impl CoordinatorLink for HttpsCoordinator {
     fn ask_join(&mut self, game: GameId, place: PlaceId) {
         // The thread ends only when this is dropped.
-        let _ = self.asks.send((game, place));
+        let _ = self.asks.send(Ask::Join(self.entry.clone(), game, place));
     }
 
     fn poll_join(&mut self) -> Option<Joined> {
-        self.answers.try_recv().ok()
+        self.take_answers();
+        self.joins.pop_front()
     }
 
     /// The game server tells the coordinator of the leave itself: a client has
     /// nothing to wait for.
     fn poll_left(&mut self, _: GameId, _: ServerId, _: UserId) -> bool {
         true
+    }
+
+    fn enter_as(&mut self, entry: EnterAs) {
+        self.entry = entry;
+    }
+
+    fn session_ended(&self) -> bool {
+        self.session_ended
+    }
+
+    fn ask_login(&mut self, ask: LoginAsk) {
+        let _ = self.asks.send(Ask::Login(ask));
+    }
+
+    fn poll_login(&mut self) -> Option<Result<LoginReply, String>> {
+        self.take_answers();
+        self.logins.pop_front()
     }
 }
 

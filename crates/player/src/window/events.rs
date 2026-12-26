@@ -207,6 +207,11 @@ impl ApplicationHandler for App {
             _ => {}
         }
         match &mut self.phase {
+            Phase::LogIn(_) => {
+                if let WindowEvent::KeyboardInput { event: key, .. } = &event {
+                    self.login_key(key);
+                }
+            }
             Phase::Playing(game) if game.shown => {
                 let display = self.view.as_ref().map(|view| view.display);
                 game.window_event(&event, &mut self.menu, display.unwrap_or_default());

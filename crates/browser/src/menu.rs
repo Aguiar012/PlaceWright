@@ -6,11 +6,13 @@
 
 use placewright_client::Client;
 use placewright_gui::bar::TAKEN_BY_MENU;
+use placewright_login::LoginStore;
 use placewright_pack::{GameOptions, Index};
+use placewright_roles::{EnterAs, LoginAsk};
 use placewright_script::{InputEvent, Runtime};
 use wasm_bindgen::prelude::*;
 
-use crate::BrowserClient;
+use crate::{login, BrowserClient};
 
 /// What stands for a developer's choices where a pack holds no game, as in development:
 /// the page does not fill the screen by itself.
@@ -107,6 +109,29 @@ impl BrowserClient {
     /// Whether the player may reset the character now.
     pub fn can_reset(&self) -> bool {
         self.runtime().is_some_and(Runtime::can_reset)
+    }
+
+    /// Whether the player logged in on a login screen, and so may log off.
+    pub fn has_logoff(&self) -> bool {
+        self.login.is_some()
+    }
+
+    /// Logs the player off: the login is forgotten, and its session ended. The promise is
+    /// kept once the coordinator has answered, whatever it said. The page leaves the game
+    /// and loads again.
+    pub fn log_off(&mut self) -> js_sys::Promise {
+        self.leave();
+        let login = self.login.take();
+        wasm_bindgen_futures::future_to_promise(async move {
+            if let Some((mut store, mut link)) = login {
+                let entry = store.load();
+                store.forget();
+                if let Some(EnterAs::Session(token)) = entry {
+                    let _ = login::ask(&mut link, LoginAsk::SignOff(token)).await;
+                }
+            }
+            Ok(JsValue::UNDEFINED)
+        })
     }
 
     /// The player asked to reset the character.

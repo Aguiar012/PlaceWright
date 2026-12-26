@@ -6,13 +6,14 @@ The coordinator speaks HTTP/1.1, served through `axum` 0.8. It serves HTTPS itse
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `POST /v1/join` | A request of [the login wire](identity.md), `application/octet-stream`: a challenge request or a join with its proof | 200 and the coordinator's answer frame, a refusal among them |
+| `POST /v1/join` | A request of [the login wire](identity.md), `application/octet-stream`: a challenge request, a join with its proof or its session, a sign-in or a sign-off | 200 and the coordinator's answer frame, a refusal among them |
 | `GET /v1/health` | | 200 `{"servers": [{"game": 0, "place": 0, "server": 1, "players": 1, "max_players": 50, "closing": false}]}` |
 | `POST /v1/agent/...` | JSON | The [agents' paths](#agents), served by the `coordinator` command alone |
 
 - Every path starts with its version. A body over 64 KiB is refused with 413, a path that is not there with 404, and a request while stopping with 503, each with a line of text.
 - A refusal of the login or the join, another build's included, is in the answer frame, as words for the player.
 - There is no leave: the game server tells the coordinator itself, over the [control lines](server-executable.md#the-launchers-control-lines).
+- A sign-in is answered once the identity role has decided it, which may wait on Steam, on Google or on a password's hash; the coordinator answers others meanwhile. Attempts are counted by the client's address: the connection's over HTTPS, and with `--plain-http` the last address in `X-Forwarded-For`, which the proxy in front has to set.
 - `health` tells how many users each server holds, not who; it is JSON, through `serde_json`, and a field one side does not know is ignored.
 
 **The browser client's files.** With `--web-root <folder>`, a `GET` or `HEAD` of any other path is a file under that folder, `/` and a path ending in `/` its `index.html`, so the page and the API share one origin and the page needs no cross-origin access. Each segment of the path must be a plain name (letters, digits, `-`, `_`, `.`, not starting with `.`), so nothing outside the folder can be named; a file that is not there is 404. It is sent with its type by extension, `application/wasm` among them so the browser compiles a module as it arrives, and `Cache-Control: no-cache`. A browser trusts the coordinator's HTTPS only with a public authority's certificate (`--certificate`), or over plain HTTP on `localhost` or `127.0.0.1` for development, which it counts as a secure origin; the game key's own certificate is for native clients. **Proposed:** `--web-root`, and serving the page from the coordinator.
@@ -24,7 +25,7 @@ A page served elsewhere, such as from a static host or a store page, may use the
 - a preflight `OPTIONS` from an allowed origin with 204, `Access-Control-Allow-Origin` its origin, `Access-Control-Allow-Methods: GET, POST`, `Access-Control-Allow-Headers: content-type` (a join's `application/octet-stream` is not one a browser sends without asking first, so every join is preceded by a preflight) and `Access-Control-Max-Age: 600`; from any other origin with 403 and none of them;
 - any other request as it would be, with `Access-Control-Allow-Origin` its origin when the origin is allowed. Every answer carries `Vary: origin`.
 
-No credentials are involved: the guest's proof is in the body. A refused origin's request is still answered, as any program may ask; only a browser withholds the answer from the page. **Proposed:** the flag and the origin's form.
+No cookies are involved: the guest's proof, the session or the password is in the body. A refused origin's request is still answered, as any program may ask; only a browser withholds the answer from the page. **Proposed:** the flag and the origin's form.
 
 The client's end, in `placewright-http`, is no HTTP library: `HttpsClient` speaks one request to a connection over `rustls`, through `placewright-http1`, with `Connection: close`, and reads an answer sized by `Content-Length`, sent in chunks, or ended by the close, with at most 16 KiB of head and 1 MiB of body. A connect waits 5 seconds and an answer 60. It reads a coordinator address as `https://<host>[:<port>]`, or `http://` only for a host on this machine (`localhost` or a loopback address). A general client (`ureq`, `reqwest`) would bring dozens of crates and a root store for one fixed exchange, and would hide the certificate check the game key needs.
 

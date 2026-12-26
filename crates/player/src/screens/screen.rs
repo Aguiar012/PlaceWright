@@ -23,14 +23,14 @@ pub enum Choice {
     Close,
 }
 
-const BACKGROUND: Color32 = Color32::from_rgb(0x14, 0x17, 0x1c);
-const TEXT: Color32 = Color32::from_rgb(0xe8, 0xea, 0xee);
-const QUIET: Color32 = Color32::from_rgb(0xaa, 0xb2, 0xbf);
-const DETAIL: Color32 = Color32::from_rgb(0x7c, 0x85, 0x94);
-const TRACK: Color32 = Color32::from_rgb(0x2a, 0x2f, 0x38);
+pub(super) const BACKGROUND: Color32 = Color32::from_rgb(0x14, 0x17, 0x1c);
+pub(super) const TEXT: Color32 = Color32::from_rgb(0xe8, 0xea, 0xee);
+pub(super) const QUIET: Color32 = Color32::from_rgb(0xaa, 0xb2, 0xbf);
+pub(super) const DETAIL: Color32 = Color32::from_rgb(0x7c, 0x85, 0x94);
+pub(super) const TRACK: Color32 = Color32::from_rgb(0x2a, 0x2f, 0x38);
 /// The wizard's accent on its dark theme.
-const ACCENT: Color32 = Color32::from_rgb(0x4d, 0x74, 0xff);
-const FAULT: Color32 = Color32::from_rgb(0xd9, 0x53, 0x4f);
+pub(super) const ACCENT: Color32 = Color32::from_rgb(0x4d, 0x74, 0xff);
+pub(super) const FAULT: Color32 = Color32::from_rgb(0xd9, 0x53, 0x4f);
 
 const BAR: Vec2 = Vec2::new(320.0, 6.0);
 /// How long the moving part of the bar takes to cross it, in seconds.
@@ -52,14 +52,7 @@ pub fn draw(ui: &mut egui::Ui, name: &str, shown: &Shown, time: f64) -> Option<C
         BACKGROUND
     };
     painter.rect_filled(whole, CornerRadius::ZERO, fill);
-    let width = TEXT_WIDTH.min(whole.width() - 32.0).max(80.0);
-    // Each run of words is centred, line by line, on the middle of the screen.
-    let text = |words: &str, size: f32, colour: Color32| {
-        let mut job =
-            LayoutJob::simple(words.to_owned(), FontId::proportional(size), colour, width);
-        job.halign = Align::Center;
-        painter.layout_job(job)
-    };
+    let text = |words: &str, size: f32, colour| centred(&painter, whole, words, size, colour);
 
     // Everything is laid out first, so it can be put in the middle.
     let title = text(name, 28.0, TEXT);
@@ -144,6 +137,20 @@ pub fn draw(ui: &mut egui::Ui, name: &str, shown: &Shown, time: f64) -> Option<C
     choice
 }
 
+/// Words laid out to be centred, line by line, on the middle of the screen.
+pub(super) fn centred(
+    painter: &egui::Painter,
+    whole: Rect,
+    words: &str,
+    size: f32,
+    colour: Color32,
+) -> std::sync::Arc<egui::Galley> {
+    let width = TEXT_WIDTH.min(whole.width() - 32.0).max(80.0);
+    let mut job = LayoutJob::simple(words.to_owned(), FontId::proportional(size), colour, width);
+    job.halign = Align::Center;
+    painter.layout_job(job)
+}
+
 enum Row {
     Text(std::sync::Arc<egui::Galley>),
     Gap(f32),
@@ -165,6 +172,18 @@ impl Row {
 /// A flat button with white words. Whether it was clicked.
 fn button(ui: &mut egui::Ui, rect: Rect, words: &str, fill: Color32) -> bool {
     let response = ui.allocate_rect(rect, Sense::click());
+    draw_button(ui, rect, words, fill, &response);
+    response.clicked()
+}
+
+/// Draws a button as the pointer on it has it.
+pub(super) fn draw_button(
+    ui: &egui::Ui,
+    rect: Rect,
+    words: &str,
+    fill: Color32,
+    response: &egui::Response,
+) {
     let fill = if response.is_pointer_button_down_on() {
         fill.lerp_to_gamma(Color32::BLACK, 0.15)
     } else if response.hovered() {
@@ -181,5 +200,4 @@ fn button(ui: &mut egui::Ui, rect: Rect, words: &str, fill: Color32) -> bool {
         FontId::proportional(16.0),
         Color32::WHITE,
     );
-    response.clicked()
 }
