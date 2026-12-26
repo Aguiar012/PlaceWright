@@ -46,12 +46,22 @@ fn noise(at: vec3<f32>) -> f32 {
 // How much cloud there is at a point `up` of the way through the layer.
 fn cloud(at: vec3<f32>, up: f32) -> f32 {
     let p = (at + vec3<f32>(clouds.more.x, 0.0, clouds.more.y)) / LUMP;
-    let lumps = noise(p) * 0.52 + noise(p * 2.3 + 7.1) * 0.27 + noise(p * 5.1 + 3.7) * 0.14
-        + noise(p * 11.3 + 1.9) * 0.07;
     // Flat below and rounded above.
     let shape = smoothstep(0.0, 0.12, up) * (1.0 - smoothstep(0.35, 1.0, up) * 0.7);
     let least = mix(0.74, 0.24, clouds.color.w);
-    return smoothstep(least, least + 0.16, lumps * (0.55 + 0.45 * shape)) * shape;
+    let near = 0.55 + 0.45 * shape;
+    // The finer lumps are looked up only where they could still make cloud of it: where the
+    // sky is clear the largest say so alone, and the look-ups are what the clouds cost.
+    var lumps = noise(p) * 0.52;
+    if shape <= 0.0 || (lumps + 0.48) * near <= least {
+        return 0.0;
+    }
+    lumps += noise(p * 2.3 + 7.1) * 0.27;
+    if (lumps + 0.21) * near <= least {
+        return 0.0;
+    }
+    lumps += noise(p * 5.1 + 3.7) * 0.14 + noise(p * 11.3 + 1.9) * 0.07;
+    return smoothstep(least, least + 0.16, lumps * near) * shape;
 }
 
 @fragment
