@@ -50,6 +50,10 @@ A `Frame` is plain data describing one picture, with no `wgpu` type in it. Space
 - Blocks are drawn by two shaders made from the same source: one with the materials' patterns and a plain one without them, which compiles in a fraction of the time. A draw with a block of a material that has a pattern in it uses the first; any other uses the plain one, which draws it the same. `has_pattern` in `material.rs` says which materials have one, from the fineness of their patterns that the shader reads too. The pattern is worked out at three points, in a loop, and its noises one after another in a loop too, so the code of each is in the shader once: how long a browser takes over the shader is how much code there is once everything is written out.
 - Until the plain shader is ready only the sky is drawn; until the patterned one is, a material with a pattern is drawn plain. `WgpuRenderer::whole` says whether the last frame drew every block as it looks, and everything else it wanted. **Proposed.**
 
+### Far from the middle of the world
+
+A place 200,000 studs out is held to a 64th of a stud. So a shader never takes a vertex's place in the world to the picture: it takes the instance's place less the eye's, both as they are held, adds the vertex turned about the instance, and hands that to `clip_from_eye`, whose matrix has no move in it (`math::view_projection_from_eye`). What is far out is drawn as finely as what is near.
+
 ### An orthographic camera
 
 A camera with `parallel` sees along lines side by side, from the plane it stands on. Every pass draws it by the same matrices and shaders as any other: `globals.wgsl` holds the four questions whose answers differ, the way from a point to the eye (`way_to_eye`), how far ahead a point is (`ahead_of_eye`) or a stored depth says it is (`ahead_by_depth`), and the way one looks through a place in the picture (`looking`), and no other shader may work these out itself. On the processor `Camera::half_size` is what the picture takes in, and `Camera::seen_from` a point far behind the camera, for sorting and for turning beams, trails and particles. Distances in the light, such as the haze's, are from the camera's plane. **Proposed**, as no page says: the sky is all one colour, the one it has the way the camera looks; there are no sun rays; and the picture reaches 10,000 studs.
@@ -106,7 +110,7 @@ What a level gives particles, lights and post effects is in [effects](effects.md
 
 `gui` draws a frame's interfaces from `GuiLayer`s: plain rectangles, already laid out, with no knowledge of instances, fonts or buttons; [the interface](gui.md#painting) makes them. **Proposed:** all of this section; the public documentation says what an interface's properties do, not how they are drawn.
 
-- A layer is a `GuiPlace` and an `Rc<GuiShapes>`. `Screen` is over the finished picture, moved by an offset in pixels. `World` is a plane: the pixel (x, y) is at `origin + x * right + y * down`, seen from both sides, its colours times `light` in linear light, hidden by what is before it unless `on_top`. The same `Rc` as the last frame's says the shapes have not changed, and nothing of them is sent again; a layer that only moves costs its place.
+- A layer is a `GuiPlace` and an `Rc<GuiShapes>`. `Screen` is over the finished picture, moved by an offset in pixels. `World` is a plane: the pixel (x, y) is at `origin + x * right + y * down`, seen from both sides, hidden by what is before it unless `on_top`, in [the light of the world](#layers-in-the-world). The same `Rc` as the last frame's says the shapes have not changed, and nothing of them is sent again; a layer that only moves costs its place.
 - A `GuiQuad` is a centre, half a size and a turn in degrees clockwise; a clip, which does not turn; a colour in sRGB with straight alpha; a paint; four corner radii; an optional band, which draws only what lies between two distances outside the edge, as an outline with a round, bevelled or mitred join; and an optional gradient. Paint is solid, a glyph of the atlas, a part of an image, repeated or not, smooth or pixelated, a group, [a viewport](#pictures-within-the-picture), or a shadow: a rounded box blurred by a bell curve, whole, only outside another box, or falling into one.
 - A rounded corner's outline is round whatever its join.
 - A `GuiGradient` has colour stops and alpha stops of their own, and gives t for a point of the layer's plane, along a line, by the distance from a point as a circle or an ellipse, or by the angle about it. Past its ends it is held, repeated or mirrored.
@@ -115,10 +119,18 @@ What a level gives particles, lights and post effects is in [effects](effects.md
 - Every quad is one instance, and its shader works out how much of each pixel it covers from the distance to its edge, over one pixel of the picture whatever the turn, the scale or the slant. An edge on a whole pixel is exactly crisp. Quads in a row that read the same image, with any solid ones and glyphs among them, are one draw.
 - Screen layers are drawn after the picture is stretched, so at full resolution at every quality level, above the vignette and beneath the overlay. The mouse pointer is then drawn after them, in a pass of its own.
 - Screen layers and groups mix colours as sRGB numbers, so half-clear black over white is the middle grey. The picture is viewed for that in its format without the sRGB encoding; a device that cannot view a window's picture so mixes them in linear light. Layers in the world mix as the picture does.
-- Layers in the world are drawn after every see-through block, in the order given, those `on_top` last. They write no depth and lean a little towards the eye, so one that lies on a face is not hidden by it. Haze does not reach them.
+- Layers in the world are drawn after every see-through block, in the order given, those `on_top` last. They write no depth and lean a little towards the eye, so one that lies on a face is not hidden by it.
 - Where a glyph or a group is seen smaller than it is, up to 16 reads are spread over the pixel; it has no mipmaps.
 - An outline beside its own fill lets a little of what is behind through where both fade, on a turned or rounded edge. Drawn beneath an opaque fill, with its band starting a pixel inside the edge, it does not.
 - `Graphics::off_screen` readies a device with no window, which the tests in `crates/render/tests/all/gui.rs` take pictures with. Two more there are run by hand: one writes a sheet of everything a layer can hold, one says what 5,000 quads cost.
+
+### Layers in the world
+
+`gui_world.wgsl` draws a layer in the world, with the globals of the picture. In linear light:
+
+- Its colour is mixed, by `influence`, from its own times `light` and 1.55 to its own in the light a block's face has there. Studio's white `SurfaceGui` with no influence reads 222 to 224 of 255 near the eye, after the tone curve, which is where 1.55 comes from; with all of it, it reads as a part's face does.
+- The haze then lies over it as over a block, and the tone curve and the exposure come last. A dark image far off so takes the colour of the sky.
+- One `on_top` shows its own colours, with no haze and no tone curve. **Proposed**: Studio's screenshots leave such a layer out, so it was not compared.
 
 ### Pictures within the picture
 

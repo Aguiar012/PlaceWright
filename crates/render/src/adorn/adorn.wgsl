@@ -34,14 +34,14 @@ const LINE_NEAR: f32 = 0.05;
 @vertex
 fn vertex(in: AdornIn) -> AdornOut {
     var out: AdornOut;
-    out.clip = globals.view_projection * vec4<f32>(in.at, 1.0);
+    out.clip = in_clip(in.at);
     out.uv = in.uv;
     out.color = vec4<f32>(decode_srgb(in.color.rgb), in.color.a);
     out.world = in.at;
     out.normal = in.other;
     out.more = in.more;
     if in.more.x != 0.0 {
-        var other = globals.view_projection * vec4<f32>(in.other, 1.0);
+        var other = in_clip(in.other);
         let here = out.clip;
         if here.w < LINE_NEAR && other.w > LINE_NEAR {
             out.clip = mix(here, other, (LINE_NEAR - here.w) / (other.w - here.w));

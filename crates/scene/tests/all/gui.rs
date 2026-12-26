@@ -80,9 +80,7 @@ impl World {
             camera: None,
         };
         self.gui.refresh(&mut self.model, &view);
-        let lighting = Lighting::default();
-        self.painter
-            .paint(&mut self.gui, &mut self.images, &lighting)
+        self.painter.paint(&mut self.gui, &mut self.images)
     }
 
     /// Painted once every image has come.

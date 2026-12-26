@@ -6,12 +6,18 @@
 struct View {
     // The layer's pixels to clip space.
     matrix: mat4x4<f32>,
-    // rgb: what a colour is multiplied by, in linear light.
+    // For a layer in the world. rgb: what its own colour is multiplied by, in linear
+    // light, where the world's light leaves it alone. w: how much of it takes that light.
     light: vec4<f32>,
-    // x: what the target takes: 0 sRGB numbers, 1 linear light, 2 sRGB numbers after
-    // the light. y: how many of the layer's pixels a quad is drawn wider by for each
-    // unit of clip w, which leaves room for an edge to fade.
+    // x: what the target of a layer not in the world takes: 0 sRGB numbers, 1 linear
+    // light. y: how many of the layer's pixels a quad is drawn wider by for each
+    // unit of clip w, which leaves room for an edge to fade. z: 1 for a layer shown over
+    // the world, which neither the haze nor the tone curve reaches.
     how: vec4<f32>,
+    // For a layer in the world, where its first pixel is and one pixel right and down.
+    origin: vec4<f32>,
+    right: vec4<f32>,
+    down: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -300,8 +306,9 @@ fn gradient_at(index: u32, at: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(between_stops(stops.x, stops.y, t), between_stops(stops.z, stops.w, t).x);
 }
 
-@fragment
-fn fragment(in: Corner) -> @location(0) vec4<f32> {
+// What shows at a pixel: its colour in sRGB, not multiplied by its alpha, which counts
+// how much of the pixel is covered.
+fn painted(in: Corner) -> vec4<f32> {
     // Taken here, where every pixel comes, and never inside a branch.
     let dx = dpdx(in.at);
     let dy = dpdy(in.at);
@@ -352,13 +359,15 @@ fn fragment(in: Corner) -> @location(0) vec4<f32> {
     if in.what.w != NO_GRADIENT {
         colour *= gradient_at(in.what.w, in.at.xy);
     }
-    alpha *= colour.a;
-    var rgb = colour.rgb;
+    return vec4<f32>(colour.rgb, alpha * colour.a);
+}
+
+@fragment
+fn fragment(in: Corner) -> @location(0) vec4<f32> {
+    let shown = painted(in);
+    var rgb = shown.rgb;
     if view.how.x > 0.5 {
-        rgb = clamp(decode_srgb(rgb) * view.light.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-        if view.how.x > 1.5 {
-            rgb = encode_srgb(rgb);
-        }
+        rgb = decode_srgb(rgb);
     }
-    return vec4<f32>(rgb * alpha, alpha);
+    return vec4<f32>(rgb * shown.a, shown.a);
 }

@@ -36,10 +36,14 @@ fn block_local(in: VertexIn, instance: InstanceIn) -> vec3<f32> {
         + instance.round.x * (in.normal - 2.0 * in.corner);
 }
 
-// Such a corner in the world.
-fn block_world(local: vec3<f32>, instance: InstanceIn) -> vec3<f32> {
-    return instance.position.xyz
-        + instance.axis_x.xyz * local.x
+// Such a corner in the world, from the block's centre.
+fn block_turned(local: vec3<f32>, instance: InstanceIn) -> vec3<f32> {
+    return instance.axis_x.xyz * local.x
         + instance.axis_y.xyz * local.y
         + instance.axis_z.xyz * local.z;
+}
+
+// Such a corner in the world.
+fn block_world(local: vec3<f32>, instance: InstanceIn) -> vec3<f32> {
+    return instance.position.xyz + block_turned(local, instance);
 }

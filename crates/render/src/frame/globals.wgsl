@@ -3,6 +3,7 @@
 // `srgb.wgsl` is put before this file.
 
 struct Globals {
+    // From the eye's place to clip space: see `in_clip`.
     view_projection: mat4x4<f32>,
     // xyz: where the eye is. w: what the picture is multiplied by.
     eye: vec4<f32>,
@@ -86,6 +87,19 @@ struct Globals {
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d_array;
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
+
+// Where what is this many studs from the eye shows. Far from the middle of the world a
+// place is known only to a part of a stud, as coarse as a 64th 200,000 studs out, and a
+// matrix with the eye's place in it would lose more. So a corner is taken from its
+// thing's middle, less the eye's place, and no sum is made of the two places.
+fn clip_from_eye(from_eye: vec3<f32>) -> vec4<f32> {
+    return globals.view_projection * vec4<f32>(from_eye, 1.0);
+}
+
+// Where a point of the world shows.
+fn in_clip(world: vec3<f32>) -> vec4<f32> {
+    return clip_from_eye(world - globals.eye.xyz);
+}
 
 // A linear colour as the target wants it.
 fn to_target(linear: vec3<f32>) -> vec3<f32> {

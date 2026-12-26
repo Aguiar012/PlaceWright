@@ -260,7 +260,7 @@ impl WorldView {
         if let Some(images) = &mut self.images {
             frame.gui = meter.part("interface", || {
                 let mut gui = client.runtime.gui();
-                let layers = self.gui.paint(&mut gui, images, &frame.lighting);
+                let layers = self.gui.paint(&mut gui, images);
                 self.gui.deliver(renderer);
                 layers
             });

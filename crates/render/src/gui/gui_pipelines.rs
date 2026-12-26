@@ -3,8 +3,7 @@
 use crate::device::faults::{shader, Faults};
 use crate::device::make::pipeline_layout;
 use crate::device::pipeline::{depth, each_instance, picture_samples, strip, target, Recipe};
-use crate::device::shaders::GUI_SOURCE;
-use crate::gui::gui_painter::Setup;
+use crate::device::shaders::{gui_world_source, GUI_SOURCE};
 use crate::gui::quads::QUAD_BYTES;
 
 /// What a group is drawn into: sRGB numbers, alpha premultiplied.
@@ -20,12 +19,15 @@ pub(super) struct Pipelines {
 /// The pipelines that draw quads into each kind of target.
 pub(super) fn pipelines(
     device: &wgpu::Device,
-    layouts: &[wgpu::BindGroupLayout; 3],
-    setup: Setup,
+    layouts: &[wgpu::BindGroupLayout; 4],
+    [screen, world]: [wgpu::TextureFormat; 2],
     faults: &Faults,
 ) -> Pipelines {
-    let shader = shader(device, "gui", GUI_SOURCE, faults);
-    let layout = pipeline_layout(device, "gui", &layouts.each_ref());
+    let flat = shader(device, "gui", GUI_SOURCE, faults);
+    let lit = shader(device, "gui in the world", &gui_world_source(), faults);
+    let all = layouts.each_ref();
+    let flat_layout = pipeline_layout(device, "gui", &all[..3]);
+    let lit_layout = pipeline_layout(device, "gui in the world", &all);
     const QUAD: [wgpu::VertexAttribute; 8] = [
         attribute(0, wgpu::VertexFormat::Float32x4),
         attribute(1, wgpu::VertexFormat::Float32x4),
@@ -39,13 +41,17 @@ pub(super) fn pipelines(
     // `against` is what a target with depth compares, and which way it leans.
     let make = |label, format, against: Option<(wgpu::CompareFunction, wgpu::DepthBiasState)>| {
         let blend = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let (layout, shader, fragment) = match against {
+            None => (&flat_layout, &flat, "fragment"),
+            Some(_) => (&lit_layout, &lit, "fragment_in_world"),
+        };
         let mut recipe = Recipe {
-            fragment: Some("fragment"),
+            fragment: Some(fragment),
             buffers: &[each_instance(QUAD_BYTES, &QUAD)],
             // Seen from both sides.
             primitive: strip(),
             target: target(format, blend),
-            ..Recipe::new(label, &layout, &shader)
+            ..Recipe::new(label, layout, shader)
         };
         if let Some((compare, bias)) = against {
             recipe.depth = Some(wgpu::DepthStencilState {
@@ -64,16 +70,16 @@ pub(super) fn pipelines(
         clamp: 0.0,
     };
     Pipelines {
-        screen: make("gui screen", setup.screen, None),
+        screen: make("gui screen", screen, None),
         group: make("gui group", GROUP_FORMAT, None),
         world: make(
             "gui world",
-            setup.world,
+            world,
             Some((wgpu::CompareFunction::GreaterEqual, lean)),
         ),
         on_top: make(
             "gui on top",
-            setup.world,
+            world,
             Some((wgpu::CompareFunction::Always, Default::default())),
         ),
     }

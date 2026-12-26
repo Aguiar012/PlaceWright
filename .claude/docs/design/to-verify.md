@@ -134,7 +134,7 @@ Part of the [headless core design](../core-design.md): behaviour still to check 
 166. How much a button with `AutoButtonColor` darkens under the pointer and pressed, and whether its image and words do too. The design keeps 0.8 and 0.65 of the background and the image.
 167. Whether a `UICorner` hides the border of `BorderSizePixel`, whether that border fades with `BackgroundTransparency`, and how wide the outline of `TextStrokeTransparency` is. The design says yes, yes and 1 pixel.
 168. How a `UIGradient` at an angle spans its object, and which way `Offset` goes when it is turned.
-169. How a GUI in the world is lit: by day and night, in shadow, and with each `LightInfluence` and `Brightness`.
+169. How a GUI in the world is lit by night, in shadow, with a `LightInfluence` between 0 and 1 and with each `Brightness`, and whether haze and the tone curve lie over one that is `AlwaysOnTop`. The design is held to Studio by day, at a `LightInfluence` of 0 and 1, from 20 to 500 studs away.
 170. What a `MaxDistance` of 0 means, whether a `SurfaceGui` shows from behind its face, and what `ZOffset` adds in studs. The design says no limit, no, and 0.01 each.
 171. Which pixels `DistanceLowerLimit` and `DistanceUpperLimit` hold a `BillboardGui` at, and which of two that overlap is in front. The design puts the nearer one in front.
 172. Whether an interface with `ResetOnSpawn` on is there before `CharacterAdded` fires on the client, and whether one is copied to a player with no character (`CharacterAutoLoads` off). The design copies with the character and not before.

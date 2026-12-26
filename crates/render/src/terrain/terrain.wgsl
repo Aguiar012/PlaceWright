@@ -102,7 +102,7 @@ fn corner(in: CornerIn) -> CornerOut {
     if out.outside > 0.0 {
         shown += normalize(-way_to_eye(in.position)) * f32(2u << level);
     }
-    out.clip = globals.view_projection * vec4<f32>(shown, 1.0);
+    out.clip = in_clip(shown);
     out.world = in.position;
     out.normal = in.normal.xyz;
     out.near = vec3<f32>(
@@ -577,7 +577,7 @@ fn solid_ahead(pixel: vec2<f32>) -> f32 {
 // Where a point falls on the screen, in pixels, and how far along the look it is; w
 // below 0 when it is behind the eye.
 fn on_screen(world: vec3<f32>) -> vec4<f32> {
-    let clip = globals.view_projection * vec4<f32>(world, 1.0);
+    let clip = in_clip(world);
     let size = vec2<f32>(textureDimensions(solid));
     let ndc = clip.xy / max(clip.w, 0.0001);
     let pixel = vec2<f32>((ndc.x * 0.5 + 0.5) * size.x, (0.5 - ndc.y * 0.5) * size.y);

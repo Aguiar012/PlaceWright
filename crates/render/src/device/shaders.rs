@@ -215,6 +215,24 @@ pub(crate) const GUI_SOURCE: &str = concat!(
     "\n",
     include_str!("../gui/gui.wgsl")
 );
+/// The shader that draws interfaces in the world, with what it shares put first. The
+/// interface's own bind groups are 0 to 2, so what every shader is told is in 3.
+pub(crate) fn gui_world_source() -> String {
+    let shared = [
+        SHARED_SOURCE[0],
+        &shadow_constants(),
+        include_str!("../lighting/lit.wgsl"),
+        &local_lights::source(),
+    ]
+    .join("\n");
+    [
+        UNIFORMITY_OFF,
+        &shared.replace("@group(0)", "@group(3)"),
+        include_str!("../gui/gui.wgsl"),
+        include_str!("../gui/gui_world.wgsl"),
+    ]
+    .join("\n")
+}
 
 /// The shader that numbers what highlights mark.
 pub(crate) fn mark_source(bends: bool) -> String {
@@ -294,6 +312,7 @@ mod tests {
         check("clouds", &clouds_source());
         check("overlay", OVERLAY_SOURCE);
         check("gui", GUI_SOURCE);
+        check("gui in the world", &gui_world_source());
         check("highlight", HIGHLIGHT_SOURCE);
     }
 

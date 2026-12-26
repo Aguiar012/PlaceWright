@@ -20,7 +20,9 @@ use crate::Camera;
 
 /// What the interface is drawn into.
 #[derive(Clone, Copy)]
-pub(crate) struct Setup {
+pub(crate) struct Setup<'a> {
+    /// What the world's shaders are told of the frame.
+    pub globals: &'a wgpu::BindGroupLayout,
     /// The format the finished picture is viewed as when screen layers are drawn: one
     /// that takes sRGB numbers, where the device can view it so.
     pub screen: wgpu::TextureFormat,
@@ -31,7 +33,10 @@ pub(crate) struct Setup {
 /// Draws the frame's interfaces.
 pub(crate) struct GuiPainter {
     pipelines: Later<Pipelines>,
-    setup: Setup,
+    /// The format of the picture the world is drawn into.
+    world: wgpu::TextureFormat,
+    /// The format screen layers are drawn in.
+    screen: wgpu::TextureFormat,
     view_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
     pub(super) gradient_layout: wgpu::BindGroupLayout,
@@ -60,7 +65,7 @@ pub(crate) struct GuiPainter {
 }
 
 impl GuiPainter {
-    pub(crate) fn new(device: &wgpu::Device, setup: Setup, faults: &Faults) -> GuiPainter {
+    pub(crate) fn new(device: &wgpu::Device, setup: Setup<'_>, faults: &Faults) -> GuiPainter {
         let buffer = |visibility, ty, has_dynamic_offset| wgpu::BindGroupLayoutEntry {
             ty: wgpu::BindingType::Buffer {
                 ty,
@@ -135,12 +140,15 @@ impl GuiPainter {
                 view_layout.clone(),
                 texture_layout.clone(),
                 gradient_layout.clone(),
+                setup.globals.clone(),
             ];
-            Box::new(move || pipelines(&device, &layouts, setup, &faults))
+            let formats = [setup.screen, setup.world];
+            Box::new(move || pipelines(&device, &layouts, formats, &faults))
         };
         GuiPainter {
             pipelines: Later::new(work),
-            setup,
+            world: setup.world,
+            screen: setup.screen,
             view_layout,
             texture_layout,
             gradient_layout,
@@ -189,7 +197,7 @@ impl GuiPainter {
     /// Whether a viewport's picture is read as linear light: it is drawn in the world's
     /// format.
     pub(super) fn linear_views(&self) -> bool {
-        is_srgb(self.setup.world)
+        is_srgb(self.world)
     }
 
     /// The renderer now holds another image under this name.
@@ -306,26 +314,25 @@ impl GuiPainter {
         self.sync(device, queue, layers, image);
 
         let aspect = picture[0] as f32 / picture[1].max(1) as f32;
-        let world = math::view_projection(camera, aspect);
+        let world = math::view_projection_from_eye(camera, aspect);
+        let eye = camera.transform.position;
         // The world's units a pixel of the picture covers, one unit ahead of the eye.
         let pixel = 2.0 * camera.half_size(aspect)[1] / rows.max(1) as f32;
         let mut views = Vec::with_capacity(layers.len() * VIEW_STRIDE);
         for layer in layers {
             let view = match layer.place {
-                GuiPlace::Screen { offset } => screen_view(offset, picture, self.setup.screen),
+                GuiPlace::Screen { offset } => screen_view(offset, picture, self.screen),
                 GuiPlace::World {
                     origin,
                     right,
                     down,
+                    on_top,
                     light,
-                    ..
-                } => world_view(
-                    &world,
-                    pixel,
-                    [origin, right, down],
-                    light,
-                    self.setup.world,
-                ),
+                    influence,
+                } => {
+                    let plane = [origin, right, down];
+                    world_view(&world, eye, pixel, plane, light, influence, on_top)
+                }
             };
             push_view(&mut views, &view);
         }
@@ -404,8 +411,13 @@ impl GuiPainter {
     }
 
     /// Draws the layers in the world: those the world can hide, then those shown over
-    /// it, each in the order given.
-    pub(crate) fn draw_world(&self, pass: &mut wgpu::RenderPass<'_>, layers: &[GuiLayer]) {
+    /// it, each in the order given. `globals` is what the world's shaders are told.
+    pub(crate) fn draw_world(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        layers: &[GuiLayer],
+        globals: &wgpu::BindGroup,
+    ) {
         let Some(pipelines) = self.pipelines.get() else {
             return;
         };
@@ -421,6 +433,7 @@ impl GuiPainter {
                     } else {
                         &pipelines.world
                     });
+                    pass.set_bind_group(3, globals, &[]);
                     set = true;
                 }
                 self.draw(pass, held, &held.batches, (index * VIEW_STRIDE) as u32);
