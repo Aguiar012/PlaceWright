@@ -166,6 +166,7 @@ fn details(place: &Path) -> Details {
 /// What a host that draws nothing reads of the assets beside a place file while it runs:
 /// the meshes parts collide as, those of its unions among them, the animations, the models,
 /// and how long the sounds are.
+#[derive(Clone)]
 pub struct Beside {
     files: MemoryFetch,
     build: String,

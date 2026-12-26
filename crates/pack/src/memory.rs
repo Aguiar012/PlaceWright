@@ -1,14 +1,15 @@
 //! A [`Fetch`] over files held in memory: a pack made at startup, and tests.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::fetch::{Fetch, FetchError, Reply, Span};
 
-/// Serves files from memory, answering at once.
+/// Serves files from memory, answering at once. A clone of it shares the files, on
+/// whatever thread it is, so a loader more over them costs nothing.
 #[derive(Clone, Debug, Default)]
 pub struct MemoryFetch {
-    files: HashMap<String, Rc<[u8]>>,
+    files: Arc<HashMap<String, Arc<Vec<u8>>>>,
 }
 
 impl MemoryFetch {
@@ -18,7 +19,7 @@ impl MemoryFetch {
 
     /// Holds a file at a location.
     pub fn insert(&mut self, location: &str, bytes: Vec<u8>) {
-        self.files.insert(location.to_owned(), bytes.into());
+        Arc::make_mut(&mut self.files).insert(location.to_owned(), Arc::new(bytes));
     }
 
     /// Holds each of a folder's files at `<folder>/<path>`.

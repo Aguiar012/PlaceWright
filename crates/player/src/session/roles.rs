@@ -26,7 +26,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -153,11 +153,13 @@ pub struct Roles {
     pub connector: Box<dyn Connector>,
 }
 
-/// The memory store and messaging the game servers of this process share.
+/// What the game servers of this process share: the memory store, messaging, and the files
+/// beside a place played with no pack.
 #[derive(Clone)]
 struct Hubs {
     messaging: InProcessMessageHub,
     memory: InProcessMemoryHub,
+    beside: BesidePlace,
 }
 
 impl Hubs {
@@ -166,6 +168,7 @@ impl Hubs {
         Hubs {
             messaging: InProcessMessageHub::new(),
             memory: InProcessMemoryHub::new(Box::new(move || started.elapsed().as_millis() as u64)),
+            beside: BesidePlace::default(),
         }
     }
 }
@@ -499,6 +502,10 @@ fn coordinate(
     Ok(())
 }
 
+/// What the servers of a place played with no pack read of the files beside it, once the
+/// first has read them: they can be large, and each teleport starts a server.
+type BesidePlace = Arc<Mutex<Option<loose::Beside>>>;
+
 /// What every game server a launcher of this process starts is given.
 struct Servers {
     setup: ServerSetup,
@@ -596,7 +603,14 @@ fn start_server(
             for (name, why) in &unions.boxes {
                 eprintln!("placewright-player: warning: {name} is drawn as its box: {why}");
             }
-            let beside = loose::beside(path, &unions, BUILD_ID)?;
+            let mut known = hubs.beside.lock().map_err(|error| error.to_string())?;
+            let beside = match &*known {
+                Some(beside) => beside.clone(),
+                None => known
+                    .insert(loose::beside(path, &unions, BUILD_ID)?)
+                    .clone(),
+            };
+            drop(known);
             (model, Box::new(move || Ok(Some(beside.loader()))))
         }
         #[cfg(test)]

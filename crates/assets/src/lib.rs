@@ -85,7 +85,7 @@ pub fn built_in_files(
     build: &str,
     side: Side,
     add: impl FnOnce(&mut placewright_pack::PackBuilder) -> Result<(), String>,
-) -> Result<Vec<(String, Vec<u8>)>, String> {
+) -> Result<MemoryFetch, String> {
     let mut builder = content::engine_with(placewright_pack::image::Effort::Quick)?;
     builder.store_plain();
     add(&mut builder)?;
@@ -93,14 +93,17 @@ pub fn built_in_files(
     let pack = builder
         .build(build, side.into())
         .map_err(|error| error.to_string())?;
-    Ok(pack.folder())
+    let mut files = MemoryFetch::new();
+    files.insert_folder(BUILT_IN, pack.folder());
+    Ok(files)
 }
 
+/// The folder the engine's own pack is in, in memory.
+const BUILT_IN: &str = "built-in";
+
 /// A loader over files [`built_in_files`] made.
-pub fn built_in_over(build: &str, side: Side, files: Vec<(String, Vec<u8>)>) -> Loader {
-    let mut fetch = MemoryFetch::new();
-    fetch.insert_folder("built-in", files);
-    Loader::new(Box::new(fetch), Location::Folder("built-in".to_owned()))
+pub fn built_in_over(build: &str, side: Side, files: MemoryFetch) -> Loader {
+    Loader::new(Box::new(files), Location::Folder(BUILT_IN.to_owned()))
         .expect_build(build)
         .expect_side(side)
 }

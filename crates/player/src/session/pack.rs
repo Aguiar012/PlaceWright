@@ -4,13 +4,12 @@
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use placewright_assets::{disk, FileFetch, BUNDLE_EXTENSION};
 use placewright_native::loose;
 use placewright_pack::ids::{self, GAME_ICON, START_PLACE};
-use placewright_pack::{Fetch, Index, Loaded, Loader, Location, Saves, Side};
+use placewright_pack::{Fetch, Index, Loaded, Loader, Location, MemoryFetch, Saves, Side};
 use placewright_rig::{bundled, Clip};
 use placewright_roles::{PlaceId, BUILD_ID};
 
@@ -209,15 +208,12 @@ pub fn place(found: &Found, place: Option<PlaceId>) -> Result<Vec<u8>, String> {
     place.map_err(|error| format!("cannot read the game's {name}: {error}"))
 }
 
-/// A pack's files, each its path in the pack and its bytes.
-type Files = Vec<(String, Vec<u8>)>;
-
 /// What the window and every join need of the game's client content, read away
 /// from the window, on a thread of its own, as it opens: the engine's own pack when
 /// the game has none, the default clips and the game's icon.
 pub struct Content {
     /// The files of the engine's own pack, when the game has no pack of its own.
-    built_in: Option<Arc<Files>>,
+    built_in: Option<MemoryFetch>,
     /// The default clips the pack holds, each as its id and its text.
     clip_texts: Vec<(String, String)>,
     /// The game's icon, as RGBA pixels with its side, if its pack holds one.
@@ -234,14 +230,14 @@ impl Content {
         let started = Instant::now();
         let built_in = match found {
             Some(_) => None,
-            None => Some(Arc::new(placewright_assets::built_in_files(
+            None => Some(placewright_assets::built_in_files(
                 BUILD_ID,
                 Side::Client,
                 |builder| {
                     let classes = Rc::new(placewright_classdata::class_db());
                     place.map_or(Ok(()), |place| loose::add_place(builder, place, &classes))
                 },
-            )?)),
+            )?),
         };
         let mut content = Content {
             built_in,
@@ -279,7 +275,7 @@ impl Content {
             (None, Some(files)) => Ok(placewright_assets::built_in_over(
                 BUILD_ID,
                 Side::Client,
-                files.as_ref().clone(),
+                files.clone(),
             )),
             (None, None) => placewright_assets::built_in(BUILD_ID, Side::Client),
         }
