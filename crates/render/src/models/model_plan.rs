@@ -89,7 +89,7 @@ const MOST_ROUND: usize = 512;
 
 /// A key of where a model's bones are.
 fn pose_key(model: &Model, stretch: [f32; 3]) -> u64 {
-    let mut hasher = std::hash::DefaultHasher::new();
+    let mut hasher = FxHasher::default();
     stretch.map(f32::to_bits).hash(&mut hasher);
     for (control, share) in &model.face {
         (control, share.to_bits()).hash(&mut hasher);

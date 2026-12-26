@@ -1,6 +1,6 @@
 //! Bending a skinned mesh to where its bones are.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::face::steps;
 use crate::math::unit;
@@ -99,11 +99,11 @@ impl Mesh {
     /// has the bone, still at the mesh's own scale. A bone the pose does not name keeps
     /// its place on its parent, moved as the poses of the face have it.
     pub fn moved(&self, pose: &Pose) -> Vec<Frame> {
-        let mut named: HashMap<&str, &Frame> = HashMap::new();
+        let mut named: FxHashMap<&str, &Frame> = FxHashMap::default();
         for (name, frame) in &pose.bones {
             named.entry(name).or_insert(frame);
         }
-        let limbs: HashMap<&str, Frame> = pose
+        let limbs: FxHashMap<&str, Frame> = pose
             .limbs
             .iter()
             .map(|(name, step)| (&**name, pose.on_mesh(step)))
