@@ -394,6 +394,30 @@ fn font_and_font_face_change_together() {
 }
 
 #[test]
+fn a_font_size_is_the_text_size() {
+    let mut model = model();
+    let label = text_label(&mut model);
+    let classes = CLASSES.with(Rc::clone);
+    let info = classes.enum_info("FontSize").unwrap();
+    for item in info.items() {
+        let value = Value::enum_item("FontSize", item.value);
+        model.set(label, "FontSize", value.clone()).unwrap();
+        let size: f64 = item.name.strip_prefix("Size").unwrap().parse().unwrap();
+        assert_eq!(model.get(label, "TextSize"), Ok(Value::Number(size)));
+        assert_eq!(model.get(label, "FontSize"), Ok(value));
+    }
+    // One between two is the larger, as Studio has it.
+    for (size, item) in [(20.0, "Size24"), (100.0, "Size96")] {
+        model.set(label, "TextSize", Value::Number(size)).unwrap();
+        let item = info.items().iter().find(|known| &*known.name == item);
+        let value = Value::enum_item("FontSize", item.unwrap().value);
+        assert_eq!(model.get(label, "FontSize"), Ok(value));
+    }
+    model.set(label, "TextWrap", Value::Bool(true)).unwrap();
+    assert_eq!(model.get(label, "TextWrapped"), Ok(Value::Bool(true)));
+}
+
+#[test]
 fn each_font_item_reads_back_and_is_the_file_readers_face() {
     let classes = CLASSES.with(Rc::clone);
     let info = classes.enum_info("Font").unwrap();

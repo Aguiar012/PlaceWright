@@ -14,6 +14,8 @@
 //! - **Time of day.** `ClockTime` is a view of `TimeOfDay`, the one files store.
 //! - **Brick colours.** A part's `BrickColor` is the palette colour nearest its `Color`.
 //! - **Fonts.** `Font`, the older enum, is a view of `FontFace`.
+//! - **Text sizes and wrapping.** `FontSize` and `TextWrap` are the older names of
+//!   `TextSize` and `TextWrapped`.
 //! - **Screen insets.** `IgnoreGuiInset` is a view of `ScreenInsets`.
 //! - **Input sinks.** `InputSink` is a view of `Sink`, the one files store.
 //! - **Pivots.** A model's `WorldPivot` is a view of `WorldPivotData`, which files store
@@ -166,6 +168,18 @@ pub(crate) fn add_links(builder: &mut ClassDbBuilder) {
             PropertyLink::new("FontFace")
                 .with_view("Font", font_item, set_font_item)
                 .with_fires(["FontFace", "Font"]),
+        );
+        builder.add_link(
+            class,
+            PropertyLink::new("TextSize")
+                .with_view("FontSize", font_size, set_font_size)
+                .with_fires(["TextSize", "FontSize"]),
+        );
+        builder.add_link(
+            class,
+            PropertyLink::new("TextWrapped")
+                .with_view("TextWrap", same, set_flag)
+                .with_fires(["TextWrapped", "TextWrap"]),
         );
     }
     builder.add_link(
@@ -405,6 +419,10 @@ fn set_same_item(_: &Value, value: Value) -> Option<Value> {
     matches!(value, Value::Enum(_)).then_some(value)
 }
 
+fn set_flag(_: &Value, value: Value) -> Option<Value> {
+    matches!(value, Value::Bool(_)).then_some(value)
+}
+
 fn set_same(_: &Value, value: Value) -> Option<Value> {
     matches!(value, Value::Vector3(_)).then_some(value)
 }
@@ -443,6 +461,36 @@ fn font_item(face: &Value) -> Value {
 fn set_font_item(_: &Value, item: Value) -> Option<Value> {
     match item {
         Value::Enum(item) => font_of_item(item.value).map(Value::Font),
+        _ => None,
+    }
+}
+
+// ----- Text sizes -----
+
+/// The text size of each item of `FontSize`, by its number.
+const FONT_SIZES: [f64; 15] = [
+    8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 18.0, 24.0, 36.0, 48.0, 28.0, 32.0, 42.0, 60.0, 96.0,
+];
+
+/// The item of the least size that is no smaller than the text's, or else the largest.
+fn font_size(size: &Value) -> Value {
+    let size = match size {
+        Value::Number(size) => *size,
+        _ => 0.0,
+    };
+    let largest = FONT_SIZES.len() - 1;
+    let item = (0..largest)
+        .filter(|item| FONT_SIZES[*item] >= size)
+        .min_by(|a, b| FONT_SIZES[*a].total_cmp(&FONT_SIZES[*b]))
+        .unwrap_or(largest);
+    Value::enum_item("FontSize", item as u32)
+}
+
+fn set_font_size(_: &Value, item: Value) -> Option<Value> {
+    match item {
+        Value::Enum(item) => FONT_SIZES
+            .get(item.value as usize)
+            .map(|size| Value::Number(*size)),
         _ => None,
     }
 }
