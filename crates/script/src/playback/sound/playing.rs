@@ -182,6 +182,32 @@ pub(super) struct Record {
     /// Set until the length of a clip that began before it was heard of is known.
     late: bool,
     pub(super) plans: Vec<Plan>,
+    /// How everything was that the last look went by, if it found nothing to do.
+    settled: Option<Settled>,
+}
+
+/// What a look at a sound goes by, besides what its [`Record`] keeps from look to look.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Settled {
+    /// How often its own properties have changed, and anything has moved in the tree.
+    edits: u32,
+    moves: u64,
+    /// How many clips have loaded.
+    lengths: usize,
+    playing: bool,
+    plans: usize,
+}
+
+impl Settled {
+    fn of(state: &SoundState, model: &DataModel, id: InstanceId, record: &Record) -> Option<Self> {
+        Some(Settled {
+            edits: model.edits(id).ok()?,
+            moves: model.moves(),
+            lengths: state.lengths.borrow().len(),
+            playing: record.playing,
+            plans: record.plans.len(),
+        })
+    }
 }
 
 /// The parts of a clip a sound plays, in seconds.
@@ -249,6 +275,7 @@ impl Record {
             seen: None,
             late: false,
             plans: Vec::new(),
+            settled: None,
         }
     }
 
@@ -442,8 +469,8 @@ fn follow(
     (!first).then_some(cue.done)
 }
 
-/// Brings what is kept of one sound in line with the tree. Returns false for one that is
-/// gone for good.
+/// Brings what is kept of one sound in line with the tree, unless nothing it goes by has
+/// changed since the last look. Returns false for one that is gone for good.
 fn look(
     shared: &Shared,
     model: &mut DataModel,
@@ -451,10 +478,39 @@ fn look(
     record: &mut Record,
     news: &mut Vec<News>,
 ) -> bool {
-    let state = &shared.sound;
-    if !model.contains(id) || model.is_destroyed(id) != Ok(false) {
+    if model.is_destroyed(id) != Ok(false) {
         return false;
     }
+    let state = &shared.sound;
+    let now = Settled::of(state, model, id, record);
+    if let (Some(last), Some(now)) = (record.settled, now) {
+        let moved = last.moves != now.moves;
+        let rest = Settled {
+            moves: last.moves,
+            ..now
+        };
+        if rest == last && (!moved || in_game(model, id) == record.inside) {
+            record.settled = Some(now);
+            return true;
+        }
+    }
+    let told = news.len();
+    look_again(shared, model, id, record, news);
+    // What it did may ask for more at the next look.
+    let still = Settled::of(state, model, id, record) == now && news.len() == told;
+    record.settled = now.filter(|_| still);
+    true
+}
+
+/// As [`look`], whatever the last one found.
+fn look_again(
+    shared: &Shared,
+    model: &mut DataModel,
+    id: InstanceId,
+    record: &mut Record,
+    news: &mut Vec<News>,
+) {
+    let state = &shared.sound;
     let inside = in_game(model, id);
     let entered = inside && !record.inside;
     if entered {
@@ -466,7 +522,7 @@ fn look(
             record.loaded = false;
             set_if_changed(model, id, record.kind.loaded(), Value::Bool(false));
         }
-        return true;
+        return;
     }
     let content = content_of(model, id);
     if content != record.content {
@@ -540,7 +596,6 @@ fn look(
             catch_up(state, model, id, record, length);
         }
     }
-    true
 }
 
 /// Has a sound that began long before this side heard of it be where it is by now.

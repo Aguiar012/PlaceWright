@@ -127,6 +127,8 @@ pub struct DataModel {
     connections: FxHashMap<ConnectionId, InstanceId>,
     next_connection: u64,
     pending: Vec<PendingCall>,
+    /// Whether a property is being set that nobody is to be told of.
+    quiet: bool,
     next_seq: u64,
     /// How many times an instance has been moved in the tree.
     moves: u64,
@@ -172,6 +174,7 @@ impl DataModel {
             connections: FxHashMap::default(),
             next_connection: 0,
             pending: Vec::new(),
+            quiet: false,
             next_seq: 0,
             moves: 0,
             counts_below: Cell::new(false),
@@ -684,8 +687,15 @@ impl DataModel {
         property: &str,
         value: Value,
     ) -> Result<(), Error> {
+        self.quietly(|model| model.set(id, property, value))
+    }
+
+    /// Does something with none of the events it would queue.
+    fn quietly<R>(&mut self, act: impl FnOnce(&mut Self) -> R) -> R {
         let queued = self.pending.len();
-        let result = self.set(id, property, value);
+        self.quiet = true;
+        let result = act(self);
+        self.quiet = false;
         self.pending.truncate(queued);
         result
     }
@@ -715,10 +725,7 @@ impl DataModel {
         property: &str,
         value: Value,
     ) -> Result<(), Error> {
-        let queued = self.pending.len();
-        let result = self.set_unchecked(id, property, value);
-        self.pending.truncate(queued);
-        result
+        self.quietly(|model| model.set_unchecked(id, property, value))
     }
 
     /// Stores a value that has passed the checks, through the property's link if it
@@ -873,6 +880,9 @@ impl DataModel {
     /// Queues the signals of a change of the property. A value object's `Changed` tells
     /// of its `Value` alone, and gives the value and not its name.
     pub(crate) fn queue_changed(&mut self, id: InstanceId, property: &str) {
+        if self.quiet {
+            return;
+        }
         let Ok(instance) = self.inst(id) else { return };
         let told = !instance.connections.is_empty();
         let heard = self.listens(self.root, ITEM_CHANGED);
