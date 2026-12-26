@@ -35,6 +35,7 @@ use mlua::Lua;
 pub use output::{terminal_output, OutputLevel, OutputSink};
 pub use setup::Error;
 pub(crate) use shared::Shared;
+pub use stepping::OpenStep;
 pub use threads::Outcome;
 pub use watchdog::DEFAULT_SCRIPT_TIMEOUT;
 

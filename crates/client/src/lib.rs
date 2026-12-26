@@ -109,6 +109,8 @@ pub struct Client {
     dead_for: Option<f64>,
     /// How far the frame is into the step that is not yet due, from 0 to 1.
     into_next: f64,
+    /// How many steps the last frame that ran any ran.
+    last_steps: u32,
     /// How far the frame's own time is past the runtime's, in seconds: that stands still
     /// from one step to the next.
     past_steps: f64,
@@ -232,6 +234,7 @@ impl Client {
             join_sent: None,
             dead_for: None,
             into_next: 1.0,
+            last_steps: 1,
             past_steps: 0.0,
             between: between::Between::default(),
             fonts: None,
@@ -333,19 +336,8 @@ impl Client {
             (f64::from(steps) + self.into_next - 1.0) * Pace::step_length()
         };
         let talked = self.receive();
-        for left in (0..steps).rev() {
-            if left + 1 < steps {
-                self.between.forget_told();
-                self.advance_turns();
-            }
-            if left == 0 {
-                self.runtime.model().borrow_mut().record_places();
-            }
-            // An explosion the server told of has gone off there.
-            let mirror = &self.mirror;
-            simulation::step(&self.runtime, &|id| mirror.name(id).is_none());
-        }
         if steps > 0 {
+            self.run_steps(steps);
             self.take_step();
         }
         self.tell_look();
@@ -369,6 +361,25 @@ impl Client {
             (false, _) => None,
         };
         self.leave_if_kicked()
+    }
+
+    /// Runs the steps one frame owes, and records what moves in them.
+    fn run_steps(&mut self, steps: u32) {
+        let first = self.runtime.step_count();
+        self.last_steps = steps;
+        self.runtime.model().borrow_mut().record_places();
+        let mut step = simulation::open(&self.runtime, steps);
+        for ran in 0..steps {
+            if ran > 0 {
+                let mut model = self.runtime.model().borrow_mut();
+                let turns = &mut self.smooth.turns;
+                turns.advance(&mut model, &self.mirror, first + u64::from(ran));
+            }
+            self.runtime.simulate(&mut step);
+        }
+        // An explosion the server told of has gone off there.
+        let mirror = &self.mirror;
+        simulation::close(&self.runtime, step, &|id| mirror.name(id).is_none());
     }
 
     fn warn(&self, text: &str) {

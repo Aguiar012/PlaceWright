@@ -35,7 +35,7 @@ pub use placewright_rig::Priority;
 pub use playback::animation::{AnimationAsset, ClipTree, TrackMirror};
 pub use remote::session::{ExitReason, SoundPlayed};
 pub use runtime::{
-    compile, terminal_output, Error, Outcome, OutputLevel, OutputSink, Runtime,
+    compile, terminal_output, Error, OpenStep, Outcome, OutputLevel, OutputSink, Runtime,
     DEFAULT_SCRIPT_TIMEOUT,
 };
 pub use services::Outside;

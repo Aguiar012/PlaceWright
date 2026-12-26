@@ -87,13 +87,7 @@ fn place(model: &DataModel, id: InstanceId, property: &str) -> Option<CFrame> {
 }
 
 impl Between {
-    /// Has what the server's word moved before a step that is not the last of its frame
-    /// not shown on its way.
-    pub(crate) fn forget_told(&mut self) {
-        self.told.clear();
-    }
-
-    /// Takes what the last step moved, now that it has run.
+    /// Takes what the last frame's steps moved, now that they have run.
     fn take(&mut self, model: &mut DataModel, world: &World) {
         self.ways.clear();
         let mut moved = model.take_places();
@@ -355,7 +349,7 @@ impl Client {
     /// the last step has only just run, to 1, the next is due. The frame then shows
     /// whatever moved in the client's last step that far from where it was before to
     /// where the step put it, so that a display faster than the steps shows it moving
-    /// evenly. Until it is said, a frame shows everything where it is.
+    /// evenly. Several steps that one frame ran are gone through as one. Until it is said, a frame shows everything where it is.
     pub fn set_into_next(&mut self, into_next: f64) {
         self.into_next = into_next.clamp(0.0, 1.0);
     }
@@ -371,7 +365,9 @@ impl Client {
     /// else does.
     pub(crate) fn show_between(&mut self) {
         let mut model = self.runtime.model().borrow_mut();
-        self.between.show(&mut model, &self.world, self.into_next);
+        let steps = f64::from(self.last_steps);
+        let share = (steps - 1.0 + self.into_next) / steps;
+        self.between.show(&mut model, &self.world, share);
     }
 
     /// Puts what [`show_between`](Self::show_between) moved back where the simulation has

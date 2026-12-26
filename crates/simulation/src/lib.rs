@@ -22,7 +22,7 @@ use placewright_core::humanoid::HumanoidState;
 use placewright_core::{DataModel, InstanceId, Value};
 use placewright_interact as interact;
 use placewright_physics::{Answers, Physics};
-use placewright_script::Runtime;
+use placewright_script::{OpenStep, Runtime};
 
 pub use meshes::MeshFeed;
 use pace::Pace;
@@ -103,9 +103,26 @@ fn attach_with(
 /// off each `Explosion` that has entered `Workspace` and that `own` says is this side's
 /// (see [`Runtime::set_off_explosions`]).
 pub fn step(runtime: &Runtime, own: &dyn Fn(InstanceId) -> bool) {
-    interact::step(runtime.model(), Pace::step_length() as f32);
-    chat::step(runtime.model(), Pace::step_length() as f32);
-    runtime.step(Pace::step_length());
+    let mut step = open(runtime, 1);
+    runtime.simulate(&mut step);
+    close(runtime, step, own);
+}
+
+/// Begins the `steps` that one frame owes, as [`step`] does one. Scripts are told of them
+/// all at once, as Roblox tells them once a frame however long it was: work a script
+/// gives each `Heartbeat` is then not done over and over by a frame that is behind, which
+/// would keep it behind. The caller runs [`Runtime::simulate`] once for each, and
+/// [`close`].
+pub fn open(runtime: &Runtime, steps: u32) -> OpenStep {
+    let seconds = Pace::step_length() * f64::from(steps);
+    interact::step(runtime.model(), seconds as f32);
+    chat::step(runtime.model(), seconds as f32);
+    runtime.open_step(seconds, steps)
+}
+
+/// Ends what [`open`] began.
+pub fn close(runtime: &Runtime, step: OpenStep, own: &dyn Fn(InstanceId) -> bool) {
+    runtime.close_step(step);
     keep_viewport_cameras(&mut runtime.model().borrow_mut());
     runtime.set_off_explosions(own);
 }

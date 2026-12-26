@@ -62,8 +62,9 @@ part.Name = "Dropped"
 part.Position = Vector3.new(0, 50, 0)
 part.Parent = workspace
 local steps = 0
-game:GetService("RunService").Stepped:Connect(function()
-    steps += 1
+game:GetService("RunService").Stepped:Connect(function(_, dt)
+    -- One frame of a machine that is behind stands for several.
+    steps += math.round(dt * 60)
 end)
 task.delay(0.5, function()
     print(string.format("fell %s, stepped %s", tostring(part.Position.Y < 49), tostring(steps >= 25)))

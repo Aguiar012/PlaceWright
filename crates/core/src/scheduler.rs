@@ -247,13 +247,18 @@ impl<T> Scheduler<T> {
     /// with [`Scheduler::next_due`]. A task scheduled after this call is never part
     /// of this step's due tasks. Negative, NaN or infinite `dt` counts as zero.
     pub fn begin_step(&mut self, dt: f64) -> usize {
+        self.begin_steps(dt, 1)
+    }
+
+    /// As [`begin_step`](Self::begin_step), for a step that stands for `steps` of them.
+    pub fn begin_steps(&mut self, dt: f64, steps: u32) -> usize {
         let dt = sanitize_dt(dt);
         // Kahan summation, so that many small steps do not drift.
         let y = dt - self.time_error;
         let t = self.time + y;
         self.time_error = (t - self.time) - y;
         self.time = t;
-        self.steps += 1;
+        self.steps += u64::from(steps);
         self.defer_depth = 0;
 
         let now = self.time;
@@ -371,10 +376,23 @@ pub fn run_step<T, H: StepHost<T>>(
     host: &mut H,
     dt: f64,
 ) -> StepReport {
-    let mut report = StepReport::default();
-    let dt = sanitize_dt(dt);
+    let mut report = open_step(scheduler, host, dt, 1);
+    host.fire_step_signals(sanitize_dt(dt));
+    run_resumption_point(scheduler, host, &mut report);
+    report
+}
 
-    scheduler.borrow_mut().begin_step(dt);
+/// The first three phases of a step of `dt` seconds that is to be counted as `parts`
+/// steps. A host whose step has work between its signals calls this, does its fourth
+/// phase itself, and ends with a [`run_resumption_point`] given the same report.
+pub fn open_step<T, H: StepHost<T>>(
+    scheduler: &RefCell<Scheduler<T>>,
+    host: &mut H,
+    dt: f64,
+    parts: u32,
+) -> StepReport {
+    let mut report = StepReport::default();
+    scheduler.borrow_mut().begin_steps(dt, parts);
     host.time_advanced();
     loop {
         let next = scheduler.borrow_mut().next_due();
@@ -382,9 +400,6 @@ pub fn run_step<T, H: StepHost<T>>(
         report.due_resumed += 1;
         host.resume_due(due);
     }
-
-    run_resumption_point(scheduler, host, &mut report);
-    host.fire_step_signals(dt);
     run_resumption_point(scheduler, host, &mut report);
     report
 }

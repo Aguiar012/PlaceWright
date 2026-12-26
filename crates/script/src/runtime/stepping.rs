@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use placewright_core::scheduler::{run_resumption_point, run_step, Deferred, Due, DueKind};
+use placewright_core::scheduler::{open_step, run_resumption_point, Deferred, Due, DueKind};
 use placewright_core::scheduler::{StepHost, StepReport};
 use placewright_core::{DataModel, Value};
 
@@ -11,6 +11,16 @@ use crate::interface::input;
 use crate::runtime::simulating::{self, Phase};
 use crate::runtime::task::Task;
 use crate::runtime::{actors, parallel, signal, OutputLevel, Runtime, Shared};
+
+/// A step that [`Runtime::open_step`] began and [`Runtime::close_step`] ends.
+#[must_use = "a step that is begun must be ended"]
+pub struct OpenStep {
+    report: StepReport,
+    /// Its length in seconds, and how many parts of it are still to be simulated.
+    seconds: f64,
+    parts: u32,
+    left: u32,
+}
 
 impl Runtime {
     /// Runs a resumption point: the deferred threads and the signals queued so far.
@@ -46,6 +56,17 @@ impl Runtime {
     /// the threads that are due, runs deferred threads and signals, fires the per-step signals of
     /// `RunService`, and runs deferred threads and signals again.
     pub fn step(&self, dt: f64) -> StepReport {
+        let mut step = self.open_step(dt, 1);
+        self.simulate(&mut step);
+        self.close_step(step)
+    }
+
+    /// Runs what a step of `dt` seconds has before the simulation, up to `Stepped`. The
+    /// caller then runs [`simulate`](Self::simulate) `parts` times and ends with
+    /// [`close_step`](Self::close_step), so that a frame which is owed several steps
+    /// simulates each and tells scripts of all of them once.
+    pub fn open_step(&self, dt: f64, parts: u32) -> OpenStep {
+        let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
         self.shared.tweens.begin(dt);
         // What the stores answered resumes its threads in this step.
         crate::stores::poll(&self.shared, &self.lua);
@@ -58,9 +79,36 @@ impl Runtime {
         crate::world::streaming::poll(&self.shared, &self.lua);
         crate::runtime::actors::sweep(&self.shared);
         let mut host = StepDriver::new(&self.shared);
-        let report = run_step(&self.shared.scheduler, &mut host, dt);
-        self.report_limit(&report);
-        report
+        let report = open_step(&self.shared.scheduler, &mut host, dt, parts);
+        host.before_simulation(dt);
+        OpenStep {
+            report,
+            seconds: dt,
+            parts,
+            left: parts,
+        }
+    }
+
+    /// Runs the simulation for the next part of an open step. Once it has none left it
+    /// does nothing.
+    pub fn simulate(&self, step: &mut OpenStep) {
+        if step.left == 0 {
+            return;
+        }
+        step.left -= 1;
+        let part = step.seconds / f64::from(step.parts);
+        let now = self.shared.scheduler.borrow().time() - part * f64::from(step.left);
+        StepDriver::new(&self.shared).run_simulation(now, part);
+    }
+
+    /// Runs what a step has after the simulation: the server's turn, `PostSimulation`,
+    /// `Heartbeat` and the resumption point.
+    pub fn close_step(&self, mut step: OpenStep) -> StepReport {
+        let mut host = StepDriver::new(&self.shared);
+        host.after_simulation(step.seconds);
+        run_resumption_point(&self.shared.scheduler, &mut host, &mut step.report);
+        self.report_limit(&step.report);
+        step.report
     }
 
     /// Gives the runtime the host's simulation. Each step calls it with the tree and
@@ -179,6 +227,63 @@ impl<'a> StepDriver<'a> {
     }
 }
 
+impl StepDriver<'_> {
+    /// Fires a signal of `RunService`. A tree with none has nobody to tell, but is still
+    /// simulated.
+    fn tell(&self, name: &str, args: &[Value]) {
+        let run_service = self.shared.model.borrow().service("RunService");
+        if let Some(run_service) = run_service {
+            signal::fire(self.shared, run_service, name, args);
+        }
+    }
+
+    /// What a step of `seconds` does before it simulates.
+    fn before_simulation(&mut self, seconds: f64) {
+        let now = self.shared.scheduler.borrow().time();
+        let given = self.shared.given_primary.take();
+        placewright_core::model::forget_strays(&mut self.shared.model.borrow_mut(), given);
+        let dt = Value::Number(seconds);
+        // Animation comes before the simulation: the joints get their poses here and
+        // the parts are placed once the simulation has moved their roots.
+        self.tell("PreAnimation", std::slice::from_ref(&dt));
+        self.call_fixed(Phase::Animation, seconds);
+        crate::playback::animation::step(self.shared, seconds);
+        crate::playback::sound::step(self.shared, seconds);
+        self.tell("PreSimulation", std::slice::from_ref(&dt));
+        self.tell("Stepped", &[Value::Number(now), dt]);
+        self.call_fixed(Phase::Simulation, seconds);
+    }
+
+    /// Simulates `seconds`, up to the time `now`.
+    fn run_simulation(&mut self, now: f64, seconds: f64) {
+        // Taken out while it runs, so it may not be replaced from inside.
+        let simulation = self.shared.simulation.borrow_mut().take();
+        if let Some(mut simulation) = simulation {
+            simulation(&self.shared.model, seconds);
+            if let Some(lua) = self.shared.lua.try_upgrade() {
+                crate::world::contacts::step(self.shared, &lua, now - seconds);
+            }
+            signal::flush_if_immediate(self.shared);
+            self.shared
+                .simulation
+                .borrow_mut()
+                .get_or_insert(simulation);
+        }
+        // Every part a joint holds follows the part it is held to.
+        placewright_rig::assemble(&mut self.shared.model.borrow_mut());
+    }
+
+    /// What a step of `seconds` does once it has simulated them.
+    fn after_simulation(&mut self, seconds: f64) {
+        // The server's turn: health, death and respawning.
+        crate::characters::players::step(self.shared, seconds);
+        signal::flush_if_immediate(self.shared);
+        let dt = [Value::Number(seconds)];
+        self.tell("PostSimulation", &dt);
+        self.tell("Heartbeat", &dt);
+    }
+}
+
 impl StepHost<Task> for StepDriver<'_> {
     fn time_advanced(&mut self) {
         crate::playback::tween::advance(self.shared);
@@ -203,58 +308,8 @@ impl StepHost<Task> for StepDriver<'_> {
     }
 
     fn fire_step_signals(&mut self, dt: f64) {
-        self.phases = 0;
-        let run_service = self.shared.model.borrow().service("RunService");
-        let now = self.shared.scheduler.borrow().time();
-        let seconds = dt;
-        let given = self.shared.given_primary.take();
-        placewright_core::model::forget_strays(&mut self.shared.model.borrow_mut(), given);
-        // Animation comes before the simulation: the joints get their poses here and
-        // the parts are placed once the simulation has moved their roots.
-        if let Some(run_service) = run_service {
-            signal::fire(
-                self.shared,
-                run_service,
-                "PreAnimation",
-                &[Value::Number(seconds)],
-            );
-        }
-        self.call_fixed(Phase::Animation, seconds);
-        crate::playback::animation::step(self.shared, seconds);
-        crate::playback::sound::step(self.shared, seconds);
-        let dt = Value::Number(dt);
-        let moments: [(&str, &[Value]); 4] = [
-            ("PreSimulation", std::slice::from_ref(&dt)),
-            ("Stepped", &[Value::Number(now), dt.clone()]),
-            ("PostSimulation", std::slice::from_ref(&dt)),
-            ("Heartbeat", std::slice::from_ref(&dt)),
-        ];
-        for (name, args) in moments {
-            // A tree with no `RunService` has nobody to tell, but is still simulated.
-            if let Some(run_service) = run_service {
-                signal::fire(self.shared, run_service, name, args);
-            }
-            if name == "Stepped" {
-                self.call_fixed(Phase::Simulation, seconds);
-                // Taken out while it runs, so it may not be replaced from inside.
-                let simulation = self.shared.simulation.borrow_mut().take();
-                if let Some(mut simulation) = simulation {
-                    simulation(&self.shared.model, seconds);
-                    if let Some(lua) = self.shared.lua.try_upgrade() {
-                        crate::world::contacts::step(self.shared, &lua, now - seconds);
-                    }
-                    signal::flush_if_immediate(self.shared);
-                    self.shared
-                        .simulation
-                        .borrow_mut()
-                        .get_or_insert(simulation);
-                }
-                // Every part a joint holds follows the part it is held to.
-                placewright_rig::assemble(&mut self.shared.model.borrow_mut());
-                // The server's turn: health, death and respawning.
-                crate::characters::players::step(self.shared, seconds);
-                signal::flush_if_immediate(self.shared);
-            }
-        }
+        self.before_simulation(dt);
+        self.run_simulation(self.shared.scheduler.borrow().time(), dt);
+        self.after_simulation(dt);
     }
 }

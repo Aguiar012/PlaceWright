@@ -26,6 +26,10 @@ One step, in order:
 
 In step 4 the runtime also does the engine's own work of the step: animation before `PreSimulation`, and after `Stepped` the host's simulation, the placing of jointed parts and then [the server's step](players.md#one-step-of-the-server); see [one step of animation](rig-and-animation.md#one-step-of-animation). Step 3 and step 5 are the resumption points, and [parallel phases](parallel-luau.md#phases) are part of them. Input and the render signals are not part of a step: they belong to [one frame](input-and-camera.md#one-frame).
 
+### A frame owed several steps
+
+Physics steps 60 times a second whatever the frame rate. A frame, or a server's turn, that is owed several steps runs one step of the list above for all of them: the host calls `simulation::open(runtime, steps)`, `Runtime::simulate` once for each, and `simulation::close`. The simulation and the joints run once for each 1/60 of a second, and everything else once, with a `dt` of all of them together. This is as Roblox does, where `Heartbeat` fires once a frame with the time the frame took. A game that gives its `Heartbeat` a share of each frame then spends that share once: told of each step, a frame that fell behind would run it several times over and stay behind. `step_count` counts each 1/60 of a second.
+
 ## The Luau binding
 
 One Luau state per `DataModel`, in which each `Actor` has [an environment of its own](parallel-luau.md#actors). Scripts see instances, values and signals, and nothing of the host: no files, sockets, processes, environment or wall clock.

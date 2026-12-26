@@ -277,7 +277,7 @@ impl GameServer {
     /// As [`pump`](Self::pump), running no more than `most` of the steps that are due.
     pub fn pump_at_most(&mut self, now: f64, most: u32) {
         let steps = self.pace.steps_due(now).min(most);
-        self.pump_steps(steps);
+        self.turn(1, steps);
     }
 
     /// How long, in seconds, until the next step is due.
@@ -285,8 +285,14 @@ impl GameServer {
         self.pace.until_next()
     }
 
-    /// As [`pump`](Self::pump), with the number of steps given.
+    /// As [`pump`](Self::pump), with the number of steps given, each told to scripts as
+    /// that of a server which keeps up.
     pub fn pump_steps(&mut self, steps: u32) {
+        self.turn(steps, 1);
+    }
+
+    /// One turn, of so many frames of so many steps.
+    fn turn(&mut self, frames: u32, steps: u32) {
         // Before anybody is let in, who may look as the pack says.
         self.details.run(&self.runtime, self.runtime.time());
         self.receive();
@@ -294,9 +300,14 @@ impl GameServer {
         self.animations.run(&self.runtime, self.runtime.time());
         self.sounds.run(&self.runtime, self.runtime.time());
         self.load_meshes();
-        for _ in 0..steps {
+        let frames = if steps == 0 { 0 } else { frames };
+        for _ in 0..frames {
             self.decide_owners();
-            simulation::step(&self.runtime, &|_| true);
+            let mut step = simulation::open(&self.runtime, steps);
+            for _ in 0..steps {
+                self.runtime.simulate(&mut step);
+            }
+            simulation::close(&self.runtime, step, &|_| true);
         }
         self.send();
         self.run_teleports();

@@ -77,7 +77,7 @@ fn an_anchored_part_a_script_moves_is_shown_between_steps_and_is_back_before_the
     pair.run(
         r#"
         local platform = workspace.Platform
-        local steps, told = 0, 0
+        local steps, told, changes = 0, 0, 0
         platform:GetPropertyChangedSignal("CFrame"):Connect(function() told += 1 end)
         game:GetService("RunService").Stepped:Connect(function()
             -- What was shown is not what it finds, nor what a ray does.
@@ -85,17 +85,18 @@ fn an_anchored_part_a_script_moves_is_shown_between_steps_and_is_back_before_the
             if platform.CFrame ~= wanted then print("astray", platform.CFrame, wanted) end
             local hit = workspace:Raycast(wanted.Position + Vector3.yAxis * 5, Vector3.yAxis * -10)
             if not hit or hit.Instance ~= platform then print("no hit") end
-            if told ~= steps then print("told", told, steps) end
+            if told ~= changes then print("told", told, changes) end
         end)
-        game:GetService("RunService").Heartbeat:Connect(function()
-            steps += 1
+        game:GetService("RunService").Heartbeat:Connect(function(dt)
+            steps += math.round(dt * 60)
+            changes += 1
             platform.CFrame = CFrame.new(20 + steps / 2, 0.5, 0) * CFrame.Angles(0, steps / 20, 0)
         end)
         "#,
     );
     for _ in 0..5 {
         goes_evenly(&mut pair, &["Platform"], 0.4);
-        // Several steps in a frame, of which the last counts.
+        // Several steps in a frame are gone through as one.
         let before = pair.at("Platform").position[0];
         pair.shown(3, 0.5);
         let went = pair.at("Platform").position[0] - before;
@@ -262,7 +263,9 @@ fn who_stands_on_a_moving_platform_is_shown_on_it() {
         end)
         "#,
     );
-    pair.shown(120, 1.0);
+    for _ in 0..120 {
+        pair.shown(1, 1.0);
+    }
     let gap = |pair: &Pair| {
         let [root, on] = ["Ada.HumanoidRootPart", "Platform"].map(|path| pair.at(path).position[1]);
         assert!(root > 8.0, "it carries her: {root}");

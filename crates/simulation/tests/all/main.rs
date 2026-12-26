@@ -3,6 +3,7 @@
 mod characters;
 mod controllers;
 mod driven;
+mod frames;
 mod groups;
 mod meshes;
 mod models;
