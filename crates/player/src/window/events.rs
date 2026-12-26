@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use placewright_render::{Renderer, WgpuRenderer};
+use placewright_render::{Renderer, Threaded, WgpuRenderer};
 use placewright_view::Display;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
@@ -100,8 +100,17 @@ impl App {
         let display = self.display(window.scale_factor());
         let cursors = Cursor::all(event_loop, display);
         let ui = Ui::new(display.scale());
-        let view = View {
-            renderer: Box::new(renderer),
+        // It draws on a thread of its own, or here where none can be started.
+        let clock = self.opened;
+        let clock = Arc::new(move || clock.elapsed().as_secs_f64());
+        let (renderer, beside): (Box<dyn Renderer>, bool) =
+            match Threaded::new(renderer, &graphics::runner(), clock) {
+                Ok(threaded) => (Box::new(threaded), true),
+                Err(renderer) => (Box::new(renderer), false),
+            };
+        let mut view = View {
+            renderer,
+            beside,
             window,
             display,
             cursors,
@@ -114,9 +123,16 @@ impl App {
         // A display that shows fewer than 60 pictures a second gives each frame longer.
         let display = view.window.current_monitor();
         let rate = display.and_then(|display| display.refresh_rate_millihertz());
-        if let Some(rate) = rate {
-            self.automatic.set_display(1000.0 / f64::from(rate));
+        let period = rate.map(|rate| 1000.0 / f64::from(rate));
+        if let Some(period) = period {
+            self.automatic.set_display(period);
         }
+        view.renderer
+            .set_display(match (self.setup.hidden, self.setup.unpaced) {
+                (false, _) => period.or(Some(HIDDEN_FRAME.as_secs_f64())),
+                (true, false) => Some(HIDDEN_FRAME.as_secs_f64()),
+                (true, true) => None,
+            });
         self.view = Some(view);
     }
 }
@@ -281,6 +297,13 @@ impl ApplicationHandler for App {
         if !left.is_zero() {
             std::thread::sleep(left);
             self.timings.paced(now.elapsed());
+        }
+        // The wait for a picture to draw to comes before the input that has come meanwhile is
+        // taken, so that what the next frame shows of it is as new as can be.
+        if let Some(view) = self.view.as_mut().filter(|_| !event_loop.exiting()) {
+            let now = Instant::now();
+            view.renderer.acquire();
+            self.timings.waited(now.elapsed());
         }
     }
 

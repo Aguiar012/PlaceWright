@@ -32,7 +32,7 @@ pub use adorn::{Adorn, AdornCorner, AdornDepth};
 pub use device::graphics::{Attached, Gpu, Graphics, Instance, Present, WindowSurface};
 pub use device::later::{Job, Runner};
 #[cfg(not(target_arch = "wasm32"))]
-pub use device::threaded::Threaded;
+pub use device::threaded::{Clock, Threaded};
 pub use device::wgpu_renderer::WgpuRenderer;
 pub use effects::{
     EffectBatch, EffectKind, Effects, LightShape, LocalLight, Ribbon, RibbonEnd, Sprite,
@@ -102,6 +102,18 @@ pub enum Presented {
     Skipped,
 }
 
+/// What each part of a frame cost the device, in milliseconds, in the order drawn.
+pub type PassTimes = Vec<(&'static str, f64)>;
+
+/// What a frame took on the thread its renderer draws on, where that is not the host's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Beside {
+    /// What it was at work on, and how many seconds over each.
+    pub work: Vec<(&'static str, f64)>,
+    /// How many it waited for the display.
+    pub waited: f64,
+}
+
 /// A renderer. One implementation exists, [`WgpuRenderer`]; the interface is what
 /// leaves room for others.
 pub trait Renderer {
@@ -148,8 +160,43 @@ pub trait Renderer {
         true
     }
 
+    /// How long the display shows each picture, in seconds, or `None` where no frame waits for
+    /// one. A renderer that draws beside the host goes by it to say when a frame is best
+    /// [begun](Self::acquire).
+    fn set_display(&mut self, period: Option<f64>) {
+        let _ = period;
+    }
+
     /// Draws a frame and shows it.
     fn render(&mut self, frame: &Frame) -> Presented;
+
+    /// As [`render`](Self::render), of a frame the host needs no more.
+    fn show(&mut self, frame: Frame) -> Presented {
+        self.render(&frame)
+    }
+
+    /// Whether another image or mesh is taken now without the host waiting for it.
+    fn has_room(&self) -> bool {
+        true
+    }
+
+    /// From now on a renderer that draws beside the host readies there what
+    /// [`prepare`](Self::prepare) is asked to, for at most `seconds` a frame, and answers with
+    /// how much waited after the frame before; or with `None`, answers as any other.
+    fn ready_beside(&mut self, seconds: Option<f64>) {
+        let _ = seconds;
+    }
+
+    /// What the last frame drawn took on a thread of the renderer's own, told once. `None`
+    /// where it draws on the host's.
+    fn beside(&mut self) -> Option<Beside> {
+        None
+    }
+
+    /// Whether it has stopped for good and draws nothing any more, a fault screen neither.
+    fn stopped(&self) -> bool {
+        false
+    }
 
     /// Readies what drawing `frame` needs, for as long as `more` says so, asked
     /// before each piece: its pipelines, its terrain's chunks on the device and the
@@ -192,11 +239,11 @@ pub trait Renderer {
     /// once.
     fn finish(&mut self) {}
 
-    /// What each part of the last frame cost the device, in milliseconds, in the order
-    /// drawn, waiting for the device if need be; for a host that measures. Empty
+    /// What each part cost the device, in milliseconds, in the order drawn, of each frame it
+    /// has told of since the last call, without waiting; for a host that measures. Empty
     /// unless the device was asked for with [`Graphics::request_timed`] and offers
     /// what that needs.
-    fn pass_times(&mut self) -> Vec<(&'static str, f64)> {
+    fn pass_times(&mut self) -> Vec<PassTimes> {
         Vec::new()
     }
 

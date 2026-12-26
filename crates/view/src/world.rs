@@ -80,6 +80,8 @@ pub struct WorldView {
     turn: Option<Work>,
     /// Whether the client held its steps as the last frame began.
     held: bool,
+    /// Whether all but the interface of a teleport was ready as the last frame began.
+    arrived: bool,
     /// When the interface of a teleport was first shown over this world.
     arriving_since: Option<f64>,
     /// How many pieces of what the last picture needed the renderer had still to
@@ -108,6 +110,7 @@ impl WorldView {
             last_turn: Work::Graphics,
             turn: None,
             held: false,
+            arrived: false,
             arriving_since: None,
             // Not known to be ready until a picture has been.
             graphics_left: 1,
@@ -157,7 +160,10 @@ impl WorldView {
         let since = *self.arriving_since.get_or_insert(now);
         let images = self.images_left() > 0 && now - since <= IMAGE_WAIT;
         let held = self.held || client.holds_steps();
-        if !images && !held && self.terrain_left(client) == 0 && self.graphics_left == 0 {
+        let ready = !images && !held && self.terrain_left(client) == 0 && self.graphics_left == 0;
+        // Twice in turn, as a renderer that draws beside the host says what waited after the
+        // frame before.
+        if std::mem::replace(&mut self.arrived, ready) && ready {
             client.runtime.arriving_gui_done();
         }
     }

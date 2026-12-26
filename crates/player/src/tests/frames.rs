@@ -2,7 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use crate::dev::timings::{Timings, DEVICE, PLAYING, SCREENSHOT};
+use placewright_render::Beside;
+
+use crate::dev::timings::{Timings, DRAWING, PLAYING, SCREENSHOT};
 
 const MS: fn(u64) -> Duration = Duration::from_millis;
 
@@ -59,12 +61,12 @@ fn work_is_told_from_waiting() {
     let mut timings = Timings::new(true);
     let start = Instant::now();
     for n in 0..11 {
-        // A frame begins every 40 ms: 5 ms of work, 15 more in the last, and the device's
-        // 12; then 20 ms asleep, and what is left goes to the window's events.
+        // A frame begins every 40 ms: 5 ms of work, 15 more in the last, and a wait
+        // of 12 for the last to be drawn; then 20 ms asleep, and what is left goes to the window's events.
         let last = n == 10;
         let began = start + MS(40 * n);
         timings.took("client", MS(if last { 20 } else { 5 }));
-        timings.took(DEVICE, MS(12));
+        timings.took(DRAWING, MS(12));
         let picture = MS(if last { 300 } else { 0 });
         timings.took(SCREENSHOT, picture);
         // One frame could not be shown.
@@ -74,6 +76,7 @@ fn work_is_told_from_waiting() {
         let took = MS(if last { 32 } else { 17 }) + picture;
         timings.frame(began, began + took, PLAYING);
         timings.paced(MS(20));
+        timings.waited(MS(1));
     }
     let summary = timings.take_summary("the world");
     // Ten frames came after another, nine of them shown, over 415 ms.
@@ -87,8 +90,43 @@ fn work_is_told_from_waiting() {
     );
     assert_eq!(row(&summary, "frame")[3], "32.00");
     assert_eq!(row(&summary, "work")[1..], ["5.00", "20.00", "20.00"]);
-    assert_eq!(row(&summary, "wait: device")[0], "12.00");
+    assert_eq!(row(&summary, "wait: the last drawing")[0], "12.00");
     assert_eq!(row(&summary, "from frame to frame")[1], "40.00");
     assert_eq!(row(&summary, "wait: pace")[1], "20.00");
-    assert_eq!(row(&summary, "between frames")[1], "3.00");
+    assert_eq!(row(&summary, "wait: picture")[1], "1.00");
+    assert_eq!(row(&summary, "between frames")[1], "2.00");
+}
+
+/// What the renderer's own thread and the device do is told apart from the frame, over the
+/// frames each was told of.
+#[test]
+fn what_is_done_beside_the_frame_is_summed_up_apart() {
+    let mut timings = Timings::new(true);
+    let mut at = Instant::now();
+    for n in 1..=10 {
+        timings.took("client", MS(5));
+        // The first is told of a frame later.
+        if n > 1 {
+            timings.beside(Some(Beside {
+                work: vec![("readying", 0.001), ("draw", 0.001 * f64::from(n))],
+                waited: 0.004,
+            }));
+            let passes = vec![vec![("grass", 1.0), ("sky", 2.0)]];
+            timings.device(Some(0.003), passes);
+        }
+        timings.frame(at, at + MS(5), PLAYING);
+        at += MS(5);
+    }
+    let summary = timings.take_summary("the world");
+    assert_eq!(
+        summary[1],
+        "over 16 ms: 0 frames, 0 by work alone, 0 of drawing; over 33 ms: 0, 0 by work alone, 0 of drawing"
+    );
+    assert_eq!(row(&summary, "work")[3], "5.00");
+    let drawing = row(&summary, "drawing, on its own thread");
+    assert_eq!(drawing, ["7.00", "7.00", "11.00", "11.00"]);
+    assert_eq!(row(&summary, "draw")[0], "6.00");
+    assert_eq!(row(&summary, "wait: display")[0], "4.00");
+    assert_eq!(row(&summary, "on the device")[0], "3.00");
+    assert_eq!(row(&summary, "sky")[0], "2.00");
 }

@@ -29,8 +29,8 @@ use crate::parts::block_pipelines::Blocks;
 use crate::post::PostPainter;
 use crate::terrain::terrain_painter::TerrainPainter;
 use crate::{
-    Detail, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Overlay, Patch, Presented,
-    RenderError, Renderer,
+    Detail, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Overlay, PassTimes, Patch,
+    Presented, RenderError, Renderer,
 };
 
 /// The `wgpu` renderer, drawing to one window or canvas.
@@ -410,7 +410,7 @@ impl Renderer for WgpuRenderer {
         let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
     }
 
-    fn pass_times(&mut self) -> Vec<(&'static str, f64)> {
+    fn pass_times(&mut self) -> Vec<PassTimes> {
         match &mut self.stamps {
             Some(stamps) => stamps.read(&self.device),
             None => Vec::new(),

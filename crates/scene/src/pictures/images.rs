@@ -589,14 +589,14 @@ impl ImageFeed {
     }
 
     /// As [`deliver`](Self::deliver), giving images for as long as `more` says so,
-    /// asked before each. The rest wait for the next call.
+    /// asked before each, and the renderer has room. The rest wait for the next call.
     ///
     /// What scripts drew and what videos show is given whatever `more` says, so that it
     /// shows at once.
     pub fn deliver_within(&mut self, renderer: &mut dyn Renderer, more: &mut dyn FnMut() -> bool) {
         self.drawn.deliver(&self.game, renderer);
         self.videos.deliver(renderer);
-        while !self.ready.is_empty() && more() {
+        while !self.ready.is_empty() && renderer.has_room() && more() {
             match self.ready.pop_front() {
                 Some((name, Made::Image(image))) => renderer.set_image(&name, &image),
                 Some((name, Made::Mesh(mesh))) => {
