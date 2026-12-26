@@ -121,4 +121,4 @@ The core owns its value type, its class data structures and its tree. `rbx-dom` 
 
 A crate with several topics keeps a folder in `src` for each: the file with the folder's own name is its `mod.rs`, a shader lies beside the code it belongs to, and `lib.rs` re-exports what the crate offers, so a path outside the crate names no folder. A small crate stays flat.
 
-Each game and each side of it is single-threaded. Shared state is `Rc<RefCell<..>>`; nothing needs `Send`. A game server and a client share none of it, and the player runs each server on a thread of its own; see [client and server](design/client-and-server.md).
+Each game and each side of it is single-threaded. Shared state is `Rc<RefCell<..>>`; nothing needs `Send`. A game server and a client share none of it, and the player runs each server on a thread of its own, and draws on another; what is long and needs no tree, such as decoding, meshing and making pipelines, a crate hands to the threads its host gives it (`Runner`). See [client and server](design/client-and-server.md).

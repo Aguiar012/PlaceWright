@@ -15,9 +15,9 @@ Nothing the window's thread does from then until the world is shown is long: the
 `placewright-view` holds what the player and the browser client do alike in a frame. `WorldView::step` runs the client's frame with the steps that are due, and `WorldView::picture` makes the picture of its tree and gives the renderer what it needs; between the two the host sets its camera and its pointer. The work in them that grows with the place has a budget, `Budget`, on the host's clock. There are four kinds of it (`Work`), done in this order in a frame:
 
 1. Building the [body of the terrain](client-and-server.md#one-frame-of-both-sides), during which the client runs no steps.
-2. Meshing the terrain for the renderer, nearest the camera first ([`TerrainCache::read_within`](rendering.md#the-scene)).
+2. Meshing the terrain for the renderer, nearest the camera first ([`TerrainCache::read_within`](rendering.md#the-scene)). The player's is meshed on other threads, so that only sending it there and taking it in is in the frame.
 3. Decoding images and handing them to the renderer (`ImageFeed::poll_within` and `deliver_within`).
-4. Readying the picture on the graphics device, [`Renderer::prepare`](rendering.md#the-renderers-start): the pipelines the threads have made taken in, the terrain's chunks put on the device and the grass near the camera sown.
+4. Readying the picture on the graphics device, [`Renderer::prepare`](rendering.md#the-renderers-start): the pipelines the threads have made taken in, the terrain's chunks put on the device and the grass near the camera sown. In play the player has [the drawing's thread](rendering.md#the-renderers-start) do this, with a budget of its own as long as the frame's.
 
 Those with work take turns at the budget, a frame each. A kind later in the frame has what the one whose turn it is leaves, once that one has nothing left. The kind whose turn it is does one piece even when the budget is spent.
 
@@ -50,7 +50,7 @@ A player who is [teleported](teleports.md) sees the screen again from `Connectin
 
 ## Its timeline
 
-`--timings` prints the load's timeline on standard error, in seconds from the start: when the pack's index is read, the roles started, the window opened, the graphics device made, on its thread, the renderer made, the first frame drawn, each step the screen shows, the player let in, the game's files read, the steps held and run again, and the world shown; and every frame over 50 ms, with what it spent its time on (`join`, `terrain body`, `client`, `picture and terrain mesh`, `images`, `images to the renderer`, `graphics`, `draw`, `device`, `screenshot`); and what the frames of play cost, part by part ([how](rendering.md#what-the-timings-say)). So anyone can see where a load spends its time without changing code.
+`--timings` prints the load's timeline on standard error, in seconds from the start: when the pack's index is read, the roles started, the window opened, the graphics device made, on its thread, the renderer made, the first frame drawn, each step the screen shows, the player let in, the game's files read, the steps held and run again, and the world shown; and every frame over 50 ms, with what it spent its time on (`join`, `terrain body`, `client`, `picture and terrain mesh`, `images`, `images to the renderer`, `graphics`, `the last drawing`, `screenshot`); and what the frames of play cost, part by part ([how](rendering.md#what-the-timings-say)). So anyone can see where a load spends its time without changing code.
 
 ## Faults
 
