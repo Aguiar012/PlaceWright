@@ -146,6 +146,7 @@ impl App {
         // Images are decoded on threads of their own, leaving some for the game.
         let threads = std::thread::available_parallelism().map_or(1, usize::from);
         images.set_runner(graphics::runner(), (threads / 2).clamp(1, 8));
+        images.take_blocks((self.view.as_ref()).is_some_and(|view| view.renderer.takes_blocks()));
         let typing = TextEntry::new(self.setup.hidden);
         if let Some(clipboard) = typing.clipboard() {
             client.runtime.gui().clipboard = Some(clipboard);

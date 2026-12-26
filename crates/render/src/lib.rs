@@ -16,6 +16,7 @@ mod frame;
 mod gui;
 mod highlight;
 mod image;
+mod kept;
 mod lighting;
 mod live;
 pub mod math;
@@ -51,6 +52,7 @@ pub use gui::{
 };
 pub use highlight::MOST_HIGHLIGHTS;
 pub use image::Image;
+pub use kept::{is_texture, BlockKind, BlockTexture, Encoder, Texture};
 pub use live::{LiveImage, Patch};
 pub use models::model::ModelMesh;
 pub use models::model_map::{MapKind, ModelMap};
@@ -111,6 +113,18 @@ pub trait Renderer {
     /// Gives the renderer the image that surfaces name as `name`, replacing any image
     /// already held under that name. A surface naming an image never given is not drawn.
     fn set_image(&mut self, name: &str, image: &Image);
+
+    /// Whether the device takes images in [blocks](Texture). Where it does not, each is
+    /// given as pixels.
+    fn takes_blocks(&self) -> bool {
+        false
+    }
+
+    /// Gives the renderer an image in blocks, as [`set_image`](Self::set_image) does one in
+    /// pixels. Only one that [takes them](Self::takes_blocks) is given any.
+    fn set_block_image(&mut self, name: &str, image: BlockTexture) {
+        let _ = (name, image);
+    }
 
     /// Gives the renderer the custom mesh that [models](Model) name as `name`, or says
     /// with `None` that it cannot be had. A renderer that draws none ignores it.

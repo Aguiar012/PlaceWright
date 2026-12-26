@@ -11,7 +11,9 @@ use crate::adorn::AdornPainter;
 use crate::device::draw::Planned;
 use crate::device::faults::{fault_of, Faults};
 use crate::device::graphics::{device_for, Attached, Gpu, Present};
-use crate::device::images::{fits_live, hold, hold_live, write_patches, BoundSky, Held};
+use crate::device::images::{
+    fits_live, hold, hold_blocks, hold_live, write_patches, BoundSky, Held,
+};
 use crate::device::later::{Away, Later};
 use crate::device::targets::Targets;
 use crate::device::viewports::Viewports;
@@ -29,8 +31,8 @@ use crate::parts::block_pipelines::Blocks;
 use crate::post::PostPainter;
 use crate::terrain::terrain_painter::TerrainPainter;
 use crate::{
-    Detail, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Overlay, Patch, Presented,
-    RenderError, Renderer,
+    BlockTexture, Detail, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Overlay, Patch,
+    Presented, RenderError, Renderer,
 };
 
 /// The `wgpu` renderer, drawing to one window or canvas.
@@ -226,6 +228,15 @@ impl WgpuRenderer {
         self.away = Some(runner);
         self.start_pipelines(true);
     }
+
+    fn hold_image(&mut self, name: &str, held: Held) {
+        self.images.insert(name.to_owned(), held);
+        self.gui.image_changed(name);
+        // The sky may have been bound without it.
+        self.sky_changed();
+        // Terrain may hold an older image of this name.
+        self.terrain.offer(name);
+    }
 }
 
 impl Renderer for WgpuRenderer {
@@ -285,12 +296,19 @@ impl Renderer for WgpuRenderer {
             &self.sampler,
             image,
         );
-        self.images.insert(name.to_owned(), held);
-        self.gui.image_changed(name);
-        // The sky may have been bound without it.
-        self.sky_changed();
-        // Terrain may hold an older image of this name.
-        self.terrain.offer(name);
+        self.hold_image(name, held);
+    }
+
+    fn takes_blocks(&self) -> bool {
+        let features = self.device.features();
+        features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+    }
+
+    fn set_block_image(&mut self, name: &str, image: BlockTexture) {
+        self.given += 1;
+        let (layout, sampler) = (&self.image_layout, &self.sampler);
+        let held = hold_blocks(&self.device, &self.queue, layout, sampler, &image);
+        self.hold_image(name, held);
     }
 
     fn set_mesh(&mut self, name: &str, mesh: Option<ModelMesh>) {

@@ -13,8 +13,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::{
-    Detail, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Overlay, Patch, Presented,
-    RenderError, Renderer, Runner,
+    BlockTexture, Detail, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Overlay, Patch,
+    Presented, RenderError, Renderer, Runner,
 };
 
 /// The most images and meshes given that may wait to be taken in. A host gives them under a
@@ -84,6 +84,7 @@ pub struct Threaded {
     tasks: Option<Sender<Task>>,
     shared: Arc<Shared>,
     description: String,
+    blocks: bool,
     /// Whether the host has asked how long frames take the device.
     times: Arc<AtomicBool>,
 }
@@ -95,7 +96,7 @@ impl Threaded {
     pub fn new<R: Renderer + Send + 'static>(renderer: R, runner: &Runner) -> Result<Threaded, R> {
         let (tasks, todo): (Sender<Task>, Receiver<Task>) = channel();
         let shared = Arc::new(Shared::default());
-        let description = renderer.description();
+        let (description, blocks) = (renderer.description(), renderer.takes_blocks());
         let (stops, here) = (Stops(Arc::clone(&shared)), std::thread::current().id());
         let back = Arc::new(Mutex::new(None));
         let given_back = Arc::clone(&back);
@@ -120,6 +121,7 @@ impl Threaded {
             tasks: Some(tasks),
             shared,
             description,
+            blocks,
             times: Arc::default(),
         })
     }
@@ -181,6 +183,15 @@ impl Renderer for Threaded {
     fn set_image(&mut self, name: &str, image: &Image) {
         let (name, image) = (name.to_owned(), image.clone());
         self.give(move |renderer| renderer.set_image(&name, &image));
+    }
+
+    fn takes_blocks(&self) -> bool {
+        self.blocks
+    }
+
+    fn set_block_image(&mut self, name: &str, image: BlockTexture) {
+        let name = name.to_owned();
+        self.give(move |renderer| renderer.set_block_image(&name, image));
     }
 
     fn set_mesh(&mut self, name: &str, mesh: Option<ModelMesh>) {

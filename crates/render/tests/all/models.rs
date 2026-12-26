@@ -8,7 +8,7 @@ use placewright_mesh::{Bone, FacePose, Frame as Rest, Mesh, Vertex};
 use placewright_render::{
     Adorn, AdornCorner, AdornDepth, AlphaMode, Block, Blocks, Camera, Color, Face, Fidelity, Fit,
     Frame, Image, Lay, Lighting, MapKind, Maps, Material, Model, ModelMap, ModelMesh, Placing,
-    Renderer, Shade, Shape, Skin, Surface, Tiling, Transform, WgpuRenderer,
+    Renderer, Shade, Shape, Skin, Surface, Texture, Tiling, Transform, WgpuRenderer,
 };
 
 const SIZE: u32 = 400;
@@ -143,6 +143,7 @@ fn models_are_drawn_as_they_are_asked_for() {
     a_pixelated_image_keeps_its_pixels_and_a_glowing_one_gives_light(&mut device);
     what_is_hidden_from_this_player_alone_still_casts_its_shadow(&mut device);
     what_stands_in_the_open_is_lit_as_the_open_down_to_its_foot(&mut device);
+    an_image_in_blocks_is_drawn_as_its_pixels_are(&mut device);
     what_is_kept_from_the_last_frame_is_drawn_as_if_laid_out_anew(&mut device);
     shadows_kept_while_some_move_are_as_if_all_were_drawn_anew(&mut device, &mut processor);
 }
@@ -205,6 +206,58 @@ fn shadows_kept_while_some_move_are_as_if_all_were_drawn_anew(
             assert_eq!(differs(&picture, &whole), 0, "at turn {turn}");
         }
     }
+}
+
+/// A smooth image on a block's face and over a mesh, given as pixels and then in blocks.
+fn an_image_in_blocks_is_drawn_as_its_pixels_are(renderer: &mut WgpuRenderer) {
+    if !renderer.takes_blocks() {
+        return;
+    }
+    let image = Image::from_fn(256, 256, |x, y| [x as u8, y as u8, 128, 255]);
+    let uses = [None, Some(MapKind::Over)];
+    let texture = Texture::new(&image, &uses, &mut |_, width, height, data| {
+        let settings = intel_tex_2::bc7::opaque_basic_settings();
+        let surface = intel_tex_2::RgbaSurface {
+            data,
+            width,
+            height,
+            stride: width * 4,
+        };
+        intel_tex_2::bc7::compress_blocks(&settings, &surface)
+    });
+    let texture = Texture::read(&texture.unwrap().write()).unwrap();
+    let mesh = placewright_mesh::Solid::block().into_mesh();
+    renderer.set_mesh("in blocks", Some(ModelMesh::new(mesh)));
+    let mut plain = block("", [2.0; 3]);
+    plain.model = None;
+    plain.transform.position = [-1.2, 0.0, -5.0];
+    let mut meshed = block("in blocks", [2.0; 3]);
+    meshed.transform.position = [1.2, 0.0, -5.0];
+    for block in [&mut plain, &mut meshed] {
+        block.surfaces = vec![Surface {
+            face: Face::Back,
+            image: "picture".into(),
+            tiling: Tiling::Stretch,
+            tint: Color::WHITE,
+            transparency: 0.0,
+            placing: Placing::default(),
+            order: 1,
+            maps: None,
+            pixelated: false,
+        }];
+    }
+    let shown = frame(vec![plain, meshed], Vec::new());
+    let bare = draw(renderer, &shown);
+    let map = ModelMap::new(MapKind::Over, image.clone());
+    renderer.set_image("picture", &image);
+    renderer.set_map("picture", MapKind::Over, Some(map));
+    let pixels = draw(renderer, &shown);
+    assert!(differs(&bare, &pixels) > 5000, "the image shows");
+    renderer.set_block_image("picture", texture.whole().unwrap());
+    renderer.set_map("picture", MapKind::Over, texture.map(MapKind::Over));
+    let blocks = draw(renderer, &shown);
+    assert_eq!(differs(&pixels, &blocks), 0);
+    renderer.forget("picture");
 }
 
 fn what_is_kept_from_the_last_frame_is_drawn_as_if_laid_out_anew(renderer: &mut WgpuRenderer) {
