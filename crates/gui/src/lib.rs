@@ -170,6 +170,8 @@ pub struct Gui {
     player: Option<InstanceId>,
     view: View,
     generation: u64,
+    /// The scale its words were last laid out for.
+    laid_at: f32,
     steps: HashMap<usize, Steps>,
     input: input::Input,
     typing: Option<typing::Session>,
@@ -201,6 +203,7 @@ impl Default for Gui {
                 camera: None,
             },
             generation: 0,
+            laid_at: 1.0,
             steps: HashMap::new(),
             input: input::Input::default(),
             typing: None,
@@ -334,13 +337,15 @@ impl Gui {
     fn arrange(&mut self, model: &mut DataModel, view: &View) {
         self.look_for_words(model);
         let hand = world::held_tool(model, self.player);
-        if self.generation != self.fonts.generation() {
+        if self.generation != self.fonts.generation() || self.laid_at != self.scale {
             self.generation = self.fonts.generation();
+            self.laid_at = self.scale;
             self.tree.fonts_came();
         }
         let mut solver = Solver {
             fonts: &mut self.fonts,
             pages: &mut self.pages,
+            pixels: self.scale,
             focus: self
                 .typing
                 .as_ref()
@@ -408,7 +413,8 @@ impl Gui {
             node.place = place;
             solver.placed.push(index);
             let at = [origin[0] + edges[0], origin[1] + edges[1]];
-            solver.fill(index, at, solve::within(size, edges), place);
+            let space = solve::Space::closed(solve::within(size, edges));
+            solver.fill(index, at, space, place);
         }
         let placed = solver.placed;
         self.follow_caret();

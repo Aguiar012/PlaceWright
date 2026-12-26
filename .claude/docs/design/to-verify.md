@@ -127,7 +127,6 @@ Part of the [headless core design](../core-design.md): behaviour still to check 
 159. How far a notch of the wheel scrolls, whether it moves smoothly, and what it does on a frame that scrolls only across. The design moves 100 pixels at once, and scrolls across.
 160. How the bars of a `ScrollingFrame` look with the default images, how short a thumb gets, and when the insets take room.
 161. What `UIScale` does to offsets, words, corners and strokes inside, what `AbsoluteSize` reads under it, and what one directly in a `ScreenGui` does. The design scales all of them, and not the `ScreenGui`'s own size.
-162. The order `AutomaticSize`, `UISizeConstraint` and `UIAspectRatioConstraint` apply in, and how `AutomaticSize` treats a child sized by scale.
 163. Whether a layout leaves out a hidden object, and one inside a folder. The design leaves out both.
 164. The room between the pages of a `UIPageLayout`, what `CurrentPage` reads during a turn, and when `PageEnter`, `PageLeave` and `Stopped` fire.
 165. How `UITableLayout` shares out what is left with its two fills, and how `UIFlexItem` ratios divide a line.

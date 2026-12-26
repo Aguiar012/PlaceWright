@@ -60,6 +60,25 @@ Each object is worked out from its parent's box:
 - Text is fitted by [the text crate](text.md); `TextScaled` picks the largest whole size that fits, up to 100 or the `UITextSizeConstraint`.
 - Where two components do the same job, the first counts. Every `UIStroke` is drawn.
 
+### Automatic sizes
+
+These follow what Studio does with the same objects; `crates/gui/tests/all/automatic.rs` holds the measurements.
+
+An object with `AutomaticSize` is measured twice on its open axes. First its children are given a room: all there is if a list, a grid or another layout that places in turn is among them, and its own `Size` if not. It takes the size they then need. Then they are given that size as their room, and it grows to what they need now, but does not shrink. It is not measured a third time, so a child of `{1, 0}` beside one of 100 in a row leaves the row 100 wider than its share.
+
+- **All the room there is** is what the parent has. An automatic parent has what its own parent has, and so on up. It is less where `Position` and `AnchorPoint` put the object, is limited by the `MaxSize` of each on the way, and is multiplied by its `UIScale`.
+- **`MaxSize`** limits `Size`, the room and the object's own words. What is in the object may still take it past the limit.
+- **With no layout,** a child counts as far as it reaches, and so does what sticks out of a child, but for what a `ScrollingFrame` scrolls. A child sized by scale on an open axis counts by what is in it.
+- **With a list,** only the items' own sizes count.
+- An object automatic both ways takes no notice of its `UIAspectRatioConstraint`.
+
+### Flexible lists
+
+- `Fill` and `UIFlexItem` keep to each item's `UISizeConstraint`, and what one item cannot take goes to the others. An automatic list shrinks its items to its room and does not grow them.
+- Across the list, `Fill` makes an item as wide as the room, wider or narrower. An item with a `UIAspectRatioConstraint` is left as it is. `ItemLineAlignment` `Stretch` makes it as thick as its line.
+- An item whose length changed is measured again across, so wrapped words are as tall as their new width needs.
+- A list that wraps, and a grid, break at all the room there is when their parent is automatic.
+
 ## Drawing order
 
 `Gui::steps` gives a layer's objects in the order to draw. Under `Sibling` an object is above its parent and, among siblings, goes by `ZIndex` and then by tree order. Under `Global` `ZIndex` counts over the whole layer. A `CanvasGroup` is drawn as one picture.

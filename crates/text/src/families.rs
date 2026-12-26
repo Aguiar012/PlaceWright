@@ -362,7 +362,17 @@ pub(crate) struct Choice {
     pub width: u16,
     /// Whether an upright file is slanted to stand for an italic.
     pub slant: bool,
+    /// Whether a lighter file is thickened to stand for a bold.
+    pub bold: bool,
     pub line: Option<(f32, f32)>,
+}
+
+/// The least weight that is a bold, for which a file lighter than it is thickened.
+pub(crate) const BOLD: u16 = 600;
+
+/// Whether a family is the one of `Enum.Font.Legacy`.
+pub(crate) fn is_legacy(address: &str) -> bool {
+    address.ends_with("/LegacyArial.json")
 }
 
 /// What draws a face: the family's nearest weight, in the style asked for if it has a
@@ -384,6 +394,7 @@ pub(crate) fn choose(address: &str, weight: u16, italic: bool) -> Choice {
         weight: clamp(cut),
         width: family.width,
         slant: italic && !has_italic,
+        bold: weight >= BOLD && clamp(cut) < BOLD,
         line: family.line,
     }
 }
@@ -406,7 +417,10 @@ mod tests {
             choose(&address("Merriweather"), 600, false).file,
             ours(File::MerriweatherBold)
         );
-        assert_eq!(choose(&address("Bangers"), 900, false).weight, 400);
+        let bangers = choose(&address("Bangers"), 900, false);
+        assert_eq!((bangers.weight, bangers.bold), (400, true));
+        assert!(!choose(&address("Bangers"), 500, false).bold);
+        assert!(!source.bold);
         assert_eq!(choose(&address("RobotoCondensed"), 400, false).width, 75);
         assert_eq!(
             choose("rbxassetid://1", 400, false).file,

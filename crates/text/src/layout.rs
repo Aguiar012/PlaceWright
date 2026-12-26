@@ -8,7 +8,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::caret::Stop;
 use crate::face::Face;
-use crate::families::Choice;
+use crate::families::{self, Choice};
 use crate::fonts::Fonts;
 use crate::raster::{GlyphKey, StrokeJoin, STEPS};
 use crate::rich::{self, Caps, Rich, Style};
@@ -25,6 +25,9 @@ const TAB: f32 = 4.0;
 /// exact.
 const SLACK: f32 = 0.01;
 
+/// How much larger than its text size the oldest font is drawn, as Roblox draws it.
+const LEGACY: f32 = 1.5;
+
 const ELLIPSIS: &str = "...";
 
 /// What to lay out.
@@ -36,6 +39,9 @@ pub struct Request<'a> {
     pub face: &'a Face,
     /// The height of a line, in pixels, as `TextSize` gives it.
     pub size: f32,
+    /// How many of the window's pixels one of these is. Letters are drawn at a whole size
+    /// of the window's, and widths are counted in its pixels.
+    pub pixels: f32,
     /// How far apart lines are, as a multiple of their height.
     pub line_height: f32,
     /// The box the text is for, in pixels. Either side may be infinite. Without one the
@@ -65,6 +71,7 @@ impl<'a> Request<'a> {
             rich: false,
             face,
             size,
+            pixels: 1.0,
             line_height: 1.0,
             bounds: None,
             wrapped: false,
@@ -114,7 +121,7 @@ pub enum Direction {
 /// Text laid out. Places are in pixels from the box's top left corner, y down.
 #[derive(Clone, Debug)]
 pub struct TextLayout {
-    /// The width and height the text takes: `TextBounds`.
+    /// The width and height the text takes, in whole pixels: `TextBounds`.
     pub size: [f32; 2],
     /// The size it is drawn at, which `scaled` chose if it was given.
     pub text_size: f32,
@@ -186,7 +193,7 @@ pub struct Line {
     pub end: usize,
     pub x: f32,
     pub y: f32,
-    /// Without the spaces at its end.
+    /// Without the spaces at its end if it was broken there to fit.
     pub width: f32,
     pub height: f32,
     pub baseline: f32,
@@ -203,6 +210,7 @@ struct Run {
     measures: Measures,
     /// Its own size in pixels, or its share of the text's.
     size: Size,
+    pixels: f32,
     right_to_left: bool,
 }
 
@@ -220,9 +228,23 @@ impl Run {
         }
     }
 
-    /// The em, for which the ascent and descent together are the text size.
+    /// The em its letters are drawn at. They are a pixel of the window larger than the
+    /// whole pixels of the text size, as Roblox was seen to draw them.
     fn em(&self, base: f32) -> f32 {
-        self.size(base) / (self.measures.ascent + self.measures.descent)
+        let size = self.size(base);
+        if size <= 0.0 {
+            return 0.0;
+        }
+        let drawn = ((size * self.pixels + 0.001).floor() + 1.0) / self.pixels;
+        drawn / (self.measures.ascent + self.measures.descent)
+    }
+
+    /// How far below a line's top its baseline is.
+    fn ascent(&self, base: f32) -> f32 {
+        let Measures {
+            ascent, descent, ..
+        } = self.measures;
+        self.size(base) * ascent / (ascent + descent)
     }
 }
 
@@ -253,6 +275,7 @@ struct Prepared<'a> {
     glyphs: Vec<ShapedGlyph>,
     bidi: Option<BidiInfo<'a>>,
     pending: bool,
+    pixels: f32,
 }
 
 /// A line as the clusters on it.
@@ -293,7 +316,12 @@ impl Fonts {
             spans: vec![(request.text.len(), Style::plain(request.face))],
         });
         self.feature(request.features);
-        let prepared = self.prepare(&content, spans, request.direction);
+        let pixels = if request.pixels.is_finite() && request.pixels > 0.0 {
+            request.pixels
+        } else {
+            1.0
+        };
+        let prepared = self.prepare(&content, spans, request.direction, pixels);
         let bounds = request.bounds.unwrap_or([f32::INFINITY; 2]);
         let line_height = if request.line_height.is_finite() {
             request.line_height.max(0.0)
@@ -306,6 +334,7 @@ impl Fonts {
             Some(range) if request.bounds.is_some() => {
                 prepared.largest(range, bounds, line_height, request.size)
             }
+            _ if families::is_legacy(&request.face.family) => request.size * LEGACY,
             _ => request.size,
         };
         let size = if size.is_finite() { size.max(0.0) } else { 0.0 };
@@ -338,7 +367,7 @@ impl Fonts {
         }
         if request.truncate != Truncate::None {
             for line in &mut lines {
-                line.dots |= line.width > bounds[0] + SLACK;
+                line.dots |= prepared.whole(line.width) > bounds[0] + SLACK;
                 if line.dots {
                     fits = false;
                     prepared.shorten(self, line, size, bounds[0], request.truncate);
@@ -367,14 +396,15 @@ impl Fonts {
             height += if at == 0 { tall } else { tall * line_height };
             layout.size[0] = layout.size[0].max(line.width);
         }
-        layout.size[1] = height;
-        layout.fits &= layout.size[0] <= bounds[0] + SLACK && height <= bounds[1] + SLACK;
+        layout.fits &=
+            prepared.whole(layout.size[0]) <= bounds[0] + SLACK && height <= bounds[1] + SLACK;
 
         let room = |axis: usize| match request.bounds {
             Some(bounds) if bounds[axis].is_finite() => bounds[axis],
-            _ => layout.size[axis],
+            _ => [layout.size[0], height][axis],
         };
         let (across, down) = (room(0), room(1));
+        layout.size = [prepared.whole(layout.size[0]), height].map(|n| (n - SLACK).ceil());
         let mut top = offset(request.y_align, down - height);
         for (at, line) in lines.iter().enumerate() {
             let (tall, ascent) = prepared.height(line, size);
@@ -403,6 +433,7 @@ impl Fonts {
         content: &'a str,
         spans: Vec<(usize, Style)>,
         direction: Direction,
+        pixels: f32,
     ) -> Prepared<'a> {
         let level = match direction {
             Direction::Auto => None,
@@ -418,6 +449,7 @@ impl Fonts {
             glyphs: Vec::with_capacity(content.len()),
             bidi: mixed.then(|| BidiInfo::new(content, level)),
             pending: false,
+            pixels,
         };
         let mut start = 0;
         for (index, (end, style)) in spans.iter().enumerate() {
@@ -449,6 +481,7 @@ impl Fonts {
         let face = &style.face;
         let (choice, cut) = self.primary(&face.family, face.weight, face.italic);
         prepared.pending |= cut.is_none();
+        let pixels = prepared.pixels;
         let level_at = |prepared: &Prepared, at: usize| {
             prepared
                 .bidi
@@ -471,6 +504,7 @@ impl Fonts {
                     Some(size) => Size::Own(size * share),
                     None => Size::Share(share),
                 },
+                pixels,
                 right_to_left,
             }
         };
@@ -618,14 +652,30 @@ struct Place {
 }
 
 impl Prepared<'_> {
+    /// How far a cluster moves the pen: whole 64ths of a pixel of the window, as font
+    /// software counts.
     fn advance(&self, cluster: &Cluster, size: f32) -> f32 {
-        cluster.advance * self.runs[cluster.run].em(size)
+        let steps = 64.0 * self.pixels;
+        (cluster.advance * self.runs[cluster.run].em(size) * steps + 0.001).floor() / steps
+    }
+
+    /// A width in whole pixels of the window, the nearest.
+    fn whole(&self, width: f32) -> f32 {
+        (width * self.pixels).round() / self.pixels
     }
 
     /// The lines at a size, broken to a width, and whether a word had to be split.
     fn lines(&self, size: f32, limit: f32) -> (Vec<Broken>, bool) {
         let mut lines = Vec::new();
         let mut split = false;
+        // The spaces at the end of a line that was not broken there count, as far as
+        // there is room.
+        let ended = |line: Broken, at: usize, taken: f32| Broken {
+            to: at,
+            seen: at,
+            width: line.width.max(taken.min(limit)),
+            ..line
+        };
         let mut line = Broken::from(0);
         // The room taken so far, spaces and all, and the last place to break.
         let mut taken = 0.0;
@@ -634,7 +684,7 @@ impl Prepared<'_> {
         while at < self.clusters.len() {
             let cluster = &self.clusters[at];
             if cluster.kind == Kind::Newline {
-                lines.push(Broken { to: at, ..line });
+                lines.push(ended(line, at, taken));
                 at += 1;
                 line = Broken::from(at);
                 taken = 0.0;
@@ -651,7 +701,7 @@ impl Prepared<'_> {
                 if cluster.breaks {
                     place = Some(here);
                 }
-                if taken + self.advance(cluster, size) > limit + SLACK {
+                if self.whole(taken + self.advance(cluster, size)) > limit + SLACK {
                     let broken = place.take().unwrap_or_else(|| {
                         split = true;
                         here
@@ -670,13 +720,13 @@ impl Prepared<'_> {
                 line.width = taken;
             }
         }
-        lines.push(Broken { to: at, ..line });
+        lines.push(ended(line, at, taken));
         (lines, split)
     }
 
     /// A line's height, and how far its baseline is below its top.
     fn height(&self, line: &Broken, size: f32) -> (f32, f32) {
-        let measure = |run: &Run| (run.size(size), run.measures.ascent * run.em(size));
+        let measure = |run: &Run| (run.size(size), run.ascent(size));
         let clusters = &self.clusters[line.from..line.to];
         // A line with nothing on it is as tall as what is next to it.
         let Some(first) = clusters
@@ -719,7 +769,9 @@ impl Prepared<'_> {
             }
             !split
                 && height <= bounds[1] + SLACK
-                && lines.iter().all(|line| line.width <= bounds[0] + SLACK)
+                && lines
+                    .iter()
+                    .all(|line| self.whole(line.width) <= bounds[0] + SLACK)
         };
         let (mut low, mut high) = (least.ceil() as u32, greatest.floor() as u32);
         if low > high || !fits(low as f32) {
@@ -925,6 +977,7 @@ impl Prepared<'_> {
                     weight: run.choice.weight,
                     width: run.choice.width,
                     slant: run.choice.slant,
+                    bold: run.choice.bold,
                     em: GlyphKey::em_of(em),
                     step: (quarters - whole * STEPS) as u8,
                     stroke: 0,

@@ -186,6 +186,7 @@ impl Fonts {
             weight: key.weight,
             width: key.width,
             slant: key.slant,
+            bold: key.bold,
             line: None,
         };
         self.featured = 0;
@@ -279,6 +280,7 @@ impl Fonts {
             weight,
             width: 100,
             slant: italic && !is_italic,
+            bold: false,
             line: None,
         };
         self.want(choice.file);
