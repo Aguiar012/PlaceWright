@@ -2,7 +2,7 @@
 //! holds and where each piece is.
 //!
 //! ```text
-//! placewright-pack 2
+//! placewright-pack 3
 //! build dev-0.0.0-wire1
 //! sides client server
 //! game <name>
@@ -24,15 +24,16 @@
 //! by reference, so one pack always writes the same index. `end` is the SHA-256 of
 //! every byte before its line: an index cut short or changed is refused.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 
 use crate::hash::Hash;
-use crate::ids::Thumbnail;
+use crate::ids::{Form, Thumbnail};
 
-/// The newest index this build reads. An index of a later version is refused with
-/// [`IndexError::Newer`].
-pub const VERSION: u32 = 2;
+/// The version of the index this build reads. An index of another is refused with
+/// [`IndexError::Newer`] or [`IndexError::Older`].
+pub const VERSION: u32 = 3;
 
 const MAGIC: &str = "placewright-pack";
 
@@ -44,6 +45,12 @@ pub enum Kind {
     Image,
     /// A mesh file, of any version the mesh crate reads. Client only.
     Mesh,
+    /// An image as the renderer takes it, beside the image. Client only.
+    Texture,
+    /// A mesh as the renderer takes it, beside the mesh. Client only.
+    DrawnMesh,
+    /// The hulls a mesh collides as, beside the mesh. Both sides.
+    Hulls,
     /// A sound: a WAV, Ogg or MP3 file. Client only.
     Sound,
     /// How long each sound is, which a server is told in its place. Server only.
@@ -78,11 +85,13 @@ pub enum Kind {
 
 impl Kind {
     /// Every kind, in the order of their names.
-    pub const ALL: [Kind; 14] = [
+    pub const ALL: [Kind; 17] = [
         Kind::Animation,
         Kind::ClientScript,
         Kind::Details,
+        Kind::DrawnMesh,
         Kind::Font,
+        Kind::Hulls,
         Kind::Image,
         Kind::Mesh,
         Kind::Model,
@@ -92,6 +101,7 @@ impl Kind {
         Kind::ServerScript,
         Kind::Sound,
         Kind::SoundLengths,
+        Kind::Texture,
         Kind::Video,
     ];
 
@@ -100,6 +110,9 @@ impl Kind {
         match self {
             Kind::Image => "image",
             Kind::Mesh => "mesh",
+            Kind::Texture => "texture",
+            Kind::DrawnMesh => "drawn-mesh",
+            Kind::Hulls => "hulls",
             Kind::Sound => "sound",
             Kind::SoundLengths => "sound-lengths",
             Kind::Video => "video",
@@ -123,12 +136,21 @@ impl Kind {
     /// The sides whose pack carries an asset of this kind.
     pub fn sides(self) -> Sides {
         match self {
-            Kind::Image | Kind::Sound | Kind::Video | Kind::Font | Kind::PlaceView => Sides::CLIENT,
+            Kind::Image
+            | Kind::Texture
+            | Kind::DrawnMesh
+            | Kind::Sound
+            | Kind::Video
+            | Kind::Font
+            | Kind::PlaceView => Sides::CLIENT,
             Kind::ServerScript | Kind::Place | Kind::Model | Kind::SoundLengths => Sides::SERVER,
             // A server draws no mesh; its parts collide as theirs.
-            Kind::Mesh | Kind::Rig | Kind::Animation | Kind::ClientScript | Kind::Details => {
-                Sides::BOTH
-            }
+            Kind::Mesh
+            | Kind::Hulls
+            | Kind::Rig
+            | Kind::Animation
+            | Kind::ClientScript
+            | Kind::Details => Sides::BOTH,
         }
     }
 
@@ -493,6 +515,8 @@ pub struct Index {
 pub enum IndexError {
     /// The index is of a later version than this build reads.
     Newer { version: u32 },
+    /// The index is of an earlier version than this build reads.
+    Older { version: u32 },
     /// The index ends before its `end` line, or its `end` does not match.
     Damaged(String),
     /// A line is wrong. Lines count from 1.
@@ -508,6 +532,12 @@ impl fmt::Display for IndexError {
                  copy of the game reads (up to {VERSION}). Get the current version of the \
                  game and try again"
             ),
+            IndexError::Older { version } => write!(
+                f,
+                "the game's files are an older version (pack version {version}) than this \
+                 copy of the game reads ({VERSION}). They were made by an older PlaceWright: \
+                 build the game again, or get its current version"
+            ),
             IndexError::Damaged(what) => write!(f, "the pack's index is damaged: {what}"),
             IndexError::Malformed { line, what } => {
                 write!(f, "the pack's index is wrong at line {line}: {what}")
@@ -518,6 +548,17 @@ impl fmt::Display for IndexError {
 
 impl std::error::Error for IndexError {}
 
+impl IndexError {
+    /// Refuses a version this build does not read.
+    pub(crate) fn of_version(version: u32) -> Result<(), IndexError> {
+        match version.cmp(&VERSION) {
+            Ordering::Greater => Err(IndexError::Newer { version }),
+            Ordering::Less => Err(IndexError::Older { version }),
+            Ordering::Equal => Ok(()),
+        }
+    }
+}
+
 impl Index {
     /// The place players who join the game start in; `None` for a pack not made for a
     /// game.
@@ -527,8 +568,13 @@ impl Index {
 
     /// The asset a content id or a reference names, with the id it is held under. A
     /// thumbnail, `rbxthumb://`, is one the pack has a picture for, whatever its size: its
-    /// own, the image it is of, the game's icon, or our figure for a person.
+    /// own, the image it is of, the game's icon, or our figure for a person. An id of a
+    /// [`Form`] names that form, or in a pack without it the asset itself.
     pub fn resolve<'a>(&'a self, id: &'a str) -> Option<(&'a str, &'a Asset)> {
+        if let (of, Some(form)) = Form::split(id) {
+            let own = self.resolve(of)?;
+            return self.named(&form.of(own.0)).or(Some(own));
+        }
         self.named(id).or_else(|| {
             let thumbnail = Thumbnail::read(id)?;
             self.named(&thumbnail.reference()).or_else(|| {
@@ -626,8 +672,7 @@ impl Index {
         let first = std::str::from_utf8(first).unwrap_or_default();
         match first.strip_prefix(MAGIC).map(str::trim) {
             Some(number) => match number.parse::<u32>() {
-                Ok(version) if version > VERSION => return Err(IndexError::Newer { version }),
-                Ok(_) => {}
+                Ok(version) => IndexError::of_version(version)?,
                 Err(_) => return Err(malformed(1, "the version is not a number")),
             },
             None => {
@@ -794,10 +839,15 @@ impl Index {
     /// The part of the index one side's pack holds: the assets of the kinds that side
     /// carries, the pieces they name and the aliases to them.
     pub fn subset(&self, side: Side) -> Index {
+        self.subset_of(side, &|_| true)
+    }
+
+    /// [`subset`](Self::subset) of the kinds `wanted` says.
+    pub fn subset_of(&self, side: Side, wanted: &dyn Fn(Kind) -> bool) -> Index {
         let assets: BTreeMap<String, Asset> = self
             .assets
             .iter()
-            .filter(|(_, asset)| asset.kind.sides().has(side))
+            .filter(|(_, asset)| asset.kind.sides().has(side) && wanted(asset.kind))
             .map(|(id, asset)| (id.clone(), asset.clone()))
             .collect();
         let named: BTreeSet<Hash> = assets.values().map(|asset| asset.piece).collect();

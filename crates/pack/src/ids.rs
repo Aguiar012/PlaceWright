@@ -51,6 +51,39 @@ pub fn named(reference: &str) -> String {
     format!("{SCHEME}named/{}", &hash[..32])
 }
 
+/// What the packager makes of an asset beside the asset itself, so that a player need not
+/// make it each time it loads. It is asked for by the asset's id with the form's suffix;
+/// see [`Loader::request`](crate::Loader::request).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Form {
+    /// An image or a mesh as the renderer takes it.
+    Drawn,
+    /// The hulls a mesh collides as.
+    Hulls,
+}
+
+impl Form {
+    fn suffix(self) -> &'static str {
+        match self {
+            Form::Drawn => "#drawn",
+            Form::Hulls => "#hulls",
+        }
+    }
+
+    /// The id of this form of the asset `id`.
+    pub fn of(self, id: &str) -> String {
+        format!("{id}{}", self.suffix())
+    }
+
+    /// The asset an id is of, and which form of it, if it is of one.
+    pub fn split(id: &str) -> (&str, Option<Form>) {
+        [Form::Drawn, Form::Hulls]
+            .into_iter()
+            .find_map(|form| Some((id.strip_suffix(form.suffix())?, Some(form))))
+            .unwrap_or((id, None))
+    }
+}
+
 /// Our own figure, which stands for the picture of any person: no player's own avatar is
 /// fetched.
 pub const PERSON: &str = "placewright://thumbnails/person";

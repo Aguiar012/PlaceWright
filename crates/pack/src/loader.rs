@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::bundle::{Trailer, TRAILER_LEN};
-use crate::encoding;
-use crate::fetch::{Fetch, FetchError, Reply, Span};
+use crate::fetch::{cut, Came, Fetch, FetchError, Reply, Span, Unsound};
 use crate::fetches::Fetches;
 use crate::hash::Hash;
-use crate::index::{Index, IndexError, Piece, Side, VERSION};
+use crate::ids::Form;
+use crate::index::{Index, IndexError, Piece, Side};
 use crate::{piece_path, INDEX_PATH};
 
 /// How long one try at a fetch may take, in seconds, before it is given up and tried
@@ -196,7 +196,7 @@ enum IndexState {
 /// and hash before they are handed over. A fetch that fails, comes short, comes
 /// damaged or takes longer than [`ATTEMPT_TIMEOUT`] is tried again after
 /// [`RETRY_DELAYS`], [`MAX_ATTEMPTS`] times in all; a file that is not there, an index
-/// of a newer version and a pack of another build are not.
+/// of another version and a pack of another build are not.
 pub struct Loader {
     fetch: Box<dyn Fetch>,
     location: Location,
@@ -279,13 +279,15 @@ impl Loader {
     }
 
     /// Asks for the asset a content id or a reference names. It is handed over by a
-    /// later poll, once, however many times it is asked for meanwhile.
+    /// later poll, once, however many times it is asked for meanwhile. An id with the
+    /// suffix of a [`Form`] names what the packager made of the asset, or the asset
+    /// itself in a pack that has none; the bytes tell which.
     pub fn request(&mut self, id: &str) {
         if !self.asked.insert(id.to_owned()) {
             return;
         }
-        self.fetches.begun(id);
-        if let Some(bytes) = self.fetches.take(id) {
+        self.fetches.begun(Form::split(id).0);
+        if let Some(bytes) = self.fetches.take(id, self.index()) {
             return self.finish(id.to_owned(), Ok(bytes));
         }
         match &self.index {
@@ -317,7 +319,10 @@ impl Loader {
         for mut job in jobs.drain(..) {
             let answer = match &job.state {
                 State::Flying { reply, since } => match reply.take() {
-                    Some(answer) => Some(answer.map_err(|error| (error, false))),
+                    Some(answer) => Some(match answer {
+                        Came::Answer(answer) => answer.map(Ok).map_err(|error| (error, false)),
+                        Came::Piece(piece) => Ok(Err(piece)),
+                    }),
                     None if now - since > ATTEMPT_TIMEOUT => {
                         Some(Err((FetchError::Failed(String::new()), true)))
                     }
@@ -337,7 +342,11 @@ impl Loader {
             job.tries += 1;
             let location = self.location_of(job.target).0;
             let outcome = match answer {
-                Ok(bytes) => self.take(job.target, bytes, job.tries),
+                Ok(Ok(bytes)) => self.take(job.target, bytes, job.tries),
+                Ok(Err(came)) => match job.target {
+                    Target::Piece(hash) => self.take_piece(hash, location, came, job.tries),
+                    _ => Outcome::Done,
+                },
                 Err((_, true)) => Outcome::Retry(LoadError::TimedOut {
                     location,
                     tries: job.tries,
@@ -391,7 +400,11 @@ impl Loader {
             }
             if matches!(job.state, State::Ready) {
                 let (location, span) = self.location_of(job.target);
-                let reply = Reply::new();
+                let piece = match job.target {
+                    Target::Piece(hash) => self.piece(hash).cloned(),
+                    _ => None,
+                };
+                let reply = piece.map_or_else(Reply::new, Reply::for_piece);
                 self.fetch.fetch(&location, span, reply.clone());
                 job.state = State::Flying { reply, since: now };
                 flying += 1;
@@ -431,12 +444,10 @@ impl Loader {
         let bytes = cut(bytes, span);
         match target {
             Target::Trailer => match Trailer::read(&bytes) {
-                Some(trailer) if u32::from(trailer.version) > VERSION => {
-                    Outcome::Fail(LoadError::Index(IndexError::Newer {
-                        version: u32::from(trailer.version),
-                    }))
-                }
                 Some(trailer) => {
+                    if let Err(error) = IndexError::of_version(u32::from(trailer.version)) {
+                        return Outcome::Fail(LoadError::Index(error));
+                    }
                     self.jobs.push(Job {
                         target: Target::Index(Some(Span::At {
                             start: trailer.index_offset,
@@ -479,40 +490,42 @@ impl Loader {
                 }),
                 Err(error) => Outcome::Fail(LoadError::Index(error)),
             },
-            Target::Piece(hash) => {
-                let Some(piece) = self.piece(hash).cloned() else {
-                    return Outcome::Done;
-                };
-                let got = bytes.len() as u64;
-                if got < piece.stored_size {
-                    return Outcome::Retry(LoadError::Truncated {
-                        location,
-                        expected: piece.stored_size,
-                        got,
-                        tries,
-                    });
+            // Its reply checks it, and gives it to `take_piece`.
+            Target::Piece(_) => Outcome::Done,
+        }
+    }
+
+    /// Hands a piece that came to all that wait for it.
+    fn take_piece(
+        &mut self,
+        hash: Hash,
+        location: String,
+        came: Result<Vec<u8>, Unsound>,
+        tries: u32,
+    ) -> Outcome {
+        match came {
+            Ok(bytes) => {
+                let mut ids = self.waiting.remove(&hash).unwrap_or_default();
+                let last = ids.pop();
+                for id in ids {
+                    self.finish(id, Ok(bytes.clone()));
                 }
-                if got > piece.stored_size || Hash::of(&bytes) != hash {
-                    return Outcome::Retry(LoadError::Corrupt {
-                        location,
-                        why: "its bytes are not the ones the index names".to_owned(),
-                        tries,
-                    });
+                if let Some(id) = last {
+                    self.finish(id, Ok(bytes));
                 }
-                match encoding::decode(bytes, piece.encoding, piece.size) {
-                    Ok(bytes) => {
-                        for id in self.waiting.remove(&hash).unwrap_or_default() {
-                            self.finish(id, Ok(bytes.clone()));
-                        }
-                        Outcome::Done
-                    }
-                    Err(why) => Outcome::Retry(LoadError::Corrupt {
-                        location,
-                        why,
-                        tries,
-                    }),
-                }
+                Outcome::Done
             }
+            Err(Unsound::Short { got }) => Outcome::Retry(LoadError::Truncated {
+                location,
+                expected: self.piece(hash).map_or(0, |piece| piece.stored_size),
+                got,
+                tries,
+            }),
+            Err(Unsound::Damaged(why)) => Outcome::Retry(LoadError::Corrupt {
+                location,
+                why,
+                tries,
+            }),
         }
     }
 
@@ -560,7 +573,7 @@ impl Loader {
 
     fn finish(&mut self, id: String, result: Result<Vec<u8>, LoadError>) {
         self.asked.remove(&id);
-        self.fetches.ended(&id, result.is_ok());
+        self.fetches.ended(Form::split(&id).0, result.is_ok());
         self.done.push(Loaded { id, result });
     }
 }
@@ -568,17 +581,4 @@ impl Loader {
 /// A location inside a pack's folder.
 fn join(base: &str, path: &str) -> String {
     format!("{}/{path}", base.trim_end_matches('/'))
-}
-
-/// The span asked for, out of what came: a host that cannot serve spans sends the
-/// whole file.
-fn cut(bytes: Vec<u8>, span: Option<Span>) -> Vec<u8> {
-    let len = bytes.len() as u64;
-    match span {
-        Some(Span::At { start, len: want }) if len > want && len >= start + want => {
-            bytes[start as usize..(start + want) as usize].to_vec()
-        }
-        Some(Span::Last { len: want }) if len > want => bytes[(len - want) as usize..].to_vec(),
-        _ => bytes,
-    }
 }

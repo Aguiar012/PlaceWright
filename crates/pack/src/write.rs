@@ -8,14 +8,14 @@ use crate::encoding;
 use crate::hash::Hash;
 use crate::image::Effort;
 use crate::index::{
-    Asset, GameOptions, Index, Kind, Logins, Piece, Place, Saves, Side, Sides, VERSION,
+    Asset, Encoding, GameOptions, Index, Kind, Logins, Piece, Place, Saves, Side, Sides, VERSION,
 };
 use crate::{piece_path, INDEX_PATH};
 
 /// Gathers assets for a pack.
 #[derive(Clone, Debug, Default)]
 pub struct PackBuilder {
-    assets: BTreeMap<String, (Kind, Vec<u8>)>,
+    assets: BTreeMap<String, (Kind, Contents)>,
     aliases: BTreeMap<String, String>,
     game: Option<String>,
     game_id: u64,
@@ -25,6 +25,40 @@ pub struct PackBuilder {
     logins: Logins,
     plain: bool,
     effort: Effort,
+}
+
+/// What an asset holds.
+#[derive(Clone, Debug)]
+enum Contents {
+    Bytes(Vec<u8>),
+    Stored(Stored),
+}
+
+/// A piece as a pack stores it. Compressing one takes a while, and a host with threads
+/// may make many at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stored {
+    pub bytes: Vec<u8>,
+    pub encoding: Encoding,
+    /// How large the piece is once decoded.
+    pub size: u64,
+}
+
+impl Stored {
+    /// Compresses a piece where that is worth it.
+    pub fn new(bytes: &[u8], kind: Kind, effort: Effort) -> Stored {
+        Stored::made(bytes, kind.is_compressed(), effort)
+    }
+
+    fn made(bytes: &[u8], as_it_is: bool, effort: Effort) -> Stored {
+        let size = bytes.len() as u64;
+        let (bytes, encoding) = encoding::encode(bytes, as_it_is, effort);
+        Stored {
+            bytes,
+            encoding,
+            size,
+        }
+    }
 }
 
 /// Why a pack cannot be made.
@@ -63,7 +97,14 @@ impl PackBuilder {
 
     /// Adds an asset under a content id, replacing one of the same id.
     pub fn add(&mut self, id: &str, kind: Kind, bytes: Vec<u8>) {
-        self.assets.insert(id.to_owned(), (kind, bytes));
+        self.assets
+            .insert(id.to_owned(), (kind, Contents::Bytes(bytes)));
+    }
+
+    /// Adds an asset as [`add`](Self::add) does, its piece made already.
+    pub fn add_stored(&mut self, id: &str, kind: Kind, piece: Stored) {
+        self.assets
+            .insert(id.to_owned(), (kind, Contents::Stored(piece)));
     }
 
     /// Stores every piece as it is, uncompressed: for a pack made in memory as a program
@@ -109,14 +150,18 @@ impl PackBuilder {
         self.aliases.insert(reference.to_owned(), id.to_owned());
     }
 
-    /// The assets of one kind it has so far, each by every name it goes by.
+    /// The assets of one kind it has so far, each by every name it goes by. One added with
+    /// its piece made already is not among them.
     pub fn named(&self, kind: Kind) -> impl Iterator<Item = (Vec<&str>, &[u8])> {
         let of_kind = self.assets.iter().filter(move |(_, asset)| asset.0 == kind);
-        of_kind.map(|(id, (_, bytes))| {
+        of_kind.filter_map(|(id, (_, contents))| {
+            let Contents::Bytes(bytes) = contents else {
+                return None;
+            };
             let aliases = self.aliases.iter().filter(move |(_, to)| *to == id);
             let mut names = vec![id.as_str()];
             names.extend(aliases.map(|(name, _)| name.as_str()));
-            (names, bytes.as_slice())
+            Some((names, bytes.as_slice()))
         })
     }
 
@@ -136,27 +181,31 @@ impl PackBuilder {
         {
             return Err(WriteError::Id(saves.folder().to_owned()));
         }
-        for (id, (kind, bytes)) in &self.assets {
+        for (id, (kind, contents)) in &self.assets {
             if !writable(id) {
                 return Err(WriteError::Id(id.clone()));
             }
             if !kind.sides().meet(sides) {
                 continue;
             }
-            let (bytes_stored, encoding) =
-                encoding::encode(bytes, self.plain || kind.is_compressed(), self.effort);
-            let hash = Hash::of(&bytes_stored);
+            let piece = match contents {
+                Contents::Stored(piece) => piece.clone(),
+                Contents::Bytes(bytes) => {
+                    Stored::made(bytes, self.plain || kind.is_compressed(), self.effort)
+                }
+            };
+            let hash = Hash::of(&piece.bytes);
             pieces.insert(
                 hash,
                 Piece {
                     hash,
-                    stored_size: bytes_stored.len() as u64,
-                    encoding,
-                    size: bytes.len() as u64,
+                    stored_size: piece.bytes.len() as u64,
+                    encoding: piece.encoding,
+                    size: piece.size,
                     offset: None,
                 },
             );
-            stored.insert(hash, bytes_stored);
+            stored.insert(hash, piece.bytes);
             assets.insert(
                 id.clone(),
                 Asset {
@@ -212,7 +261,12 @@ pub struct Pack {
 impl Pack {
     /// The pack one side is given.
     pub fn subset(&self, side: Side) -> Pack {
-        let index = self.index.subset(side);
+        self.subset_of(side, &|_| true)
+    }
+
+    /// The pack one side is given, of the kinds `wanted` says.
+    pub fn subset_of(&self, side: Side, wanted: &dyn Fn(Kind) -> bool) -> Pack {
+        let index = self.index.subset_of(side, wanted);
         let pieces = self
             .pieces
             .iter()

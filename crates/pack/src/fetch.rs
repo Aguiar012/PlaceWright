@@ -3,6 +3,10 @@
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
+use crate::encoding;
+use crate::hash::Hash;
+use crate::index::Piece;
+
 /// Which bytes of a file to fetch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Span {
@@ -41,8 +45,29 @@ impl fmt::Display for FetchError {
 /// Where a fetch puts its answer. A host keeps it until the answer comes and sends
 /// it from wherever it is, another thread included; the loader looks at each poll.
 /// An answer sent after the loader gave up waiting is dropped.
+///
+/// The answer for a piece of a pack is checked and decompressed as it is sent, so on the
+/// host's thread and not on that of whoever polls the loader.
 #[derive(Clone, Debug, Default)]
-pub struct Reply(Arc<Mutex<Option<Answer>>>);
+pub struct Reply {
+    slot: Arc<Mutex<Option<Came>>>,
+    piece: Option<Piece>,
+}
+
+/// What came of a fetch.
+#[derive(Debug)]
+pub(crate) enum Came {
+    Answer(Answer),
+    /// A piece, or what is wrong with the bytes that came for it.
+    Piece(Result<Vec<u8>, Unsound>),
+}
+
+/// Why bytes are not the piece they were fetched for.
+#[derive(Debug)]
+pub(crate) enum Unsound {
+    Short { got: u64 },
+    Damaged(String),
+}
 
 /// What a fetch gives: the bytes, or why not.
 pub type Answer = Result<Vec<u8>, FetchError>;
@@ -53,23 +78,67 @@ impl Reply {
         Reply::default()
     }
 
+    /// An empty reply for a piece.
+    pub(crate) fn for_piece(piece: Piece) -> Reply {
+        Reply {
+            slot: Arc::default(),
+            piece: Some(piece),
+        }
+    }
+
     /// Gives the answer. Only the first is kept.
     pub fn send(&self, answer: Answer) {
+        let came = match (answer, &self.piece) {
+            (Ok(bytes), Some(piece)) => Came::Piece(read_piece(bytes, piece)),
+            (answer, _) => Came::Answer(answer),
+        };
         let mut slot = self
-            .0
+            .slot
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if slot.is_none() {
-            *slot = Some(answer);
+            *slot = Some(came);
         }
     }
 
     /// The answer, once, if it has come.
-    pub(crate) fn take(&self) -> Option<Answer> {
-        self.0
+    pub(crate) fn take(&self) -> Option<Came> {
+        self.slot
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take()
+    }
+}
+
+/// A piece from the bytes that came for it, or for the whole file it is in.
+fn read_piece(bytes: Vec<u8>, piece: &Piece) -> Result<Vec<u8>, Unsound> {
+    let span = piece.offset.map(|start| Span::At {
+        start,
+        len: piece.stored_size,
+    });
+    let bytes = cut(bytes, span);
+    let got = bytes.len() as u64;
+    if got < piece.stored_size {
+        return Err(Unsound::Short { got });
+    }
+    if got > piece.stored_size || Hash::of(&bytes) != piece.hash {
+        return Err(Unsound::Damaged(
+            "its bytes are not the ones the index names".to_owned(),
+        ));
+    }
+    encoding::decode(bytes, piece.encoding, piece.size).map_err(Unsound::Damaged)
+}
+
+/// The span asked for, out of what came: a host that cannot serve spans sends the
+/// whole file.
+pub(crate) fn cut(bytes: Vec<u8>, span: Option<Span>) -> Vec<u8> {
+    let len = bytes.len() as u64;
+    match span {
+        Some(Span::At { start, len: want }) if len > want && len >= start + want => {
+            bytes[start as usize..(start + want) as usize].to_vec()
+        }
+        Some(Span::Last { len: want }) if len > want => bytes[(len - want) as usize..].to_vec(),
+        _ => bytes,
     }
 }
 

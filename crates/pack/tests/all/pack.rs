@@ -248,11 +248,25 @@ fn a_truncated_piece_and_a_missing_piece_each_say_so() {
 }
 
 #[test]
+fn an_index_of_an_older_version_is_refused_with_a_clear_message() {
+    let text = whole().index.write();
+    let text = text.replacen("placewright-pack 3", "placewright-pack 2", 1);
+    let error = Index::parse(text.as_bytes()).unwrap_err();
+    assert_eq!(error, IndexError::Older { version: 2 });
+    assert_eq!(
+        error.to_string(),
+        "the game's files are an older version (pack version 2) than this copy of the game \
+         reads (3). They were made by an older PlaceWright: build the game again, or get its \
+         current version"
+    );
+}
+
+#[test]
 fn an_index_of_a_newer_version_is_refused_with_a_clear_message() {
     let mut text = whole()
         .index
         .write()
-        .replacen("placewright-pack 2", "placewright-pack 7", 1);
+        .replacen("placewright-pack 3", "placewright-pack 7", 1);
     // Whatever else a newer index changed, it is named by its version.
     text.push_str("something new\n");
     assert_eq!(
@@ -269,7 +283,7 @@ fn an_index_of_a_newer_version_is_refused_with_a_clear_message() {
     assert_eq!(
         error.to_string(),
         "the game's files are a newer version (pack version 7) than this copy of the game \
-         reads (up to 2). Get the current version of the game and try again"
+         reads (up to 3). Get the current version of the game and try again"
     );
     assert_eq!(loader.failure(), Some(&error));
 
@@ -277,7 +291,7 @@ fn an_index_of_a_newer_version_is_refused_with_a_clear_message() {
     let mut bundle = whole().bundle();
     let at = bundle.len() - TRAILER_LEN as usize;
     let mut trailer = Trailer::read(&bundle[at..]).unwrap();
-    trailer.version = 3;
+    trailer.version = 9;
     bundle[at..].copy_from_slice(&trailer.to_bytes());
     let mut fetch = MemoryFetch::new();
     fetch.insert("game.pwpack", bundle);
@@ -285,7 +299,7 @@ fn an_index_of_a_newer_version_is_refused_with_a_clear_message() {
     loader.request("placewright://rigs/default");
     assert_eq!(
         settle(&mut loader)[0].result,
-        Err(LoadError::Index(IndexError::Newer { version: 3 }))
+        Err(LoadError::Index(IndexError::Newer { version: 9 }))
     );
 }
 
@@ -560,7 +574,7 @@ fn a_games_options_are_carried_to_the_client_and_its_window_not_to_the_server() 
     let read = Index::parse(text.as_bytes()).unwrap();
     assert!(!read.options.chat && !read.options.player_list && !read.options.fullscreen);
     assert_eq!(read.subset(Side::Server).options, bare);
-    let bad = "placewright-pack 2\nbuild b\nsides client\noptions tiny\n";
+    let bad = "placewright-pack 3\nbuild b\nsides client\noptions tiny\n";
     let bad = format!("{bad}end {}\n", Hash::of(bad.as_bytes()));
     let error = Index::parse(bad.as_bytes()).unwrap_err().to_string();
     assert!(
@@ -632,7 +646,7 @@ fn where_a_game_saves_is_carried_to_the_client_and_not_the_server() {
     wrong.set_saves(Saves::Beside("two\nlines".to_owned()));
     assert!(wrong.build(BUILD, Sides::BOTH).is_err());
     // A malformed line is refused with the line's form.
-    let bad = "placewright-pack 1\nbuild b\nsides client\nsaves elsewhere x\n";
+    let bad = "placewright-pack 3\nbuild b\nsides client\nsaves elsewhere x\n";
     let bad = format!("{bad}end {}\n", Hash::of(bad.as_bytes()));
     let error = Index::parse(bad.as_bytes()).unwrap_err().to_string();
     assert!(error.contains("saves data <folder>"), "{error}");
@@ -682,4 +696,42 @@ fn a_thumbnail_is_the_picture_the_pack_has_for_it() {
     ] {
         assert_eq!(of(reference), id, "{reference}");
     }
+}
+
+#[test]
+fn an_id_of_a_form_names_what_was_made_of_the_asset_or_the_asset() {
+    use placewright_pack::ids::Form;
+    use placewright_pack::image::Effort;
+    use placewright_pack::{FetchState, Fetches, Stored};
+    let mut builder = PackBuilder::new();
+    builder.add("placewright://a", Kind::Mesh, vec![1]);
+    builder.add("placewright://b", Kind::Mesh, vec![2]);
+    let hulls = Stored::new(&[3; 900], Kind::Hulls, Effort::Quick);
+    assert!(hulls.bytes.len() < 900);
+    builder.add_stored(&Form::Hulls.of("placewright://a"), Kind::Hulls, hulls);
+    builder.alias("rbxassetid://1", "placewright://a");
+    let pack = builder.build("b", Sides::BOTH).unwrap();
+    let fetches = Fetches::default();
+    let mut fetch = MemoryFetch::new();
+    fetch.insert_folder("p", pack.folder());
+    let loader = Loader::new(Box::new(fetch), Location::Folder("p".to_owned()));
+    let mut loader = loader.report_to(&fetches);
+    let mut had = |id: &str| {
+        loader.request(id);
+        loader.poll(0.0).remove(0).result
+    };
+    assert_eq!(had(&Form::Hulls.of("rbxassetid://1")), Ok(vec![3; 900]));
+    assert_eq!(had(&Form::Drawn.of("rbxassetid://1")), Ok(vec![1]));
+    assert_eq!(had(&Form::Hulls.of("placewright://b")), Ok(vec![2]));
+    assert!(had(&Form::Hulls.of("placewright://c")).is_err());
+    // It is the asset that is told of, and not its form.
+    assert_eq!(fetches.state("rbxassetid://1"), Some(FetchState::Come));
+    assert_eq!(fetches.pending(), 0);
+    // What was kept ahead is given for a form only where it is what the form names.
+    fetches.keep("rbxassetid://1".to_owned(), vec![9]);
+    assert_eq!(had(&Form::Hulls.of("rbxassetid://1")), Ok(vec![3; 900]));
+    assert_eq!(had(&Form::Drawn.of("placewright://a")), Ok(vec![9]));
+    // A pack for a browser is without them.
+    let plain = pack.subset_of(Side::Client, &|kind| kind != Kind::Hulls);
+    assert_eq!(plain.index.assets.len(), 2);
 }

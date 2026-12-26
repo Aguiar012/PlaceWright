@@ -5,6 +5,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
+use crate::index::Index;
+
 /// The most the assets fetched ahead of need may hold, in bytes, before the one fetched
 /// first is let go.
 const MOST_AHEAD: usize = 128 * 1024 * 1024;
@@ -61,10 +63,17 @@ impl Fetches {
         }
     }
 
-    /// Takes an asset that was fetched ahead of need.
-    pub(crate) fn take(&self, id: &str) -> Option<Vec<u8>> {
+    /// Takes an asset that was fetched ahead of need, by the same id or by another that
+    /// `index` says is of the same bytes.
+    pub(crate) fn take(&self, id: &str, index: Option<&Index>) -> Option<Vec<u8>> {
         let mut told = self.0.borrow_mut();
-        let at = told.ahead.iter().position(|(kept, _)| kept == id)?;
+        if told.ahead.is_empty() {
+            return None;
+        }
+        let piece = |id: &str| Some(index?.resolve(id)?.1.piece);
+        let own = piece(id);
+        let same = |kept: &str| kept == id || own.is_some() && piece(kept) == own;
+        let at = told.ahead.iter().position(|(kept, _)| same(kept))?;
         let (_, bytes) = told.ahead.remove(at)?;
         told.held -= bytes.len();
         Some(bytes)
@@ -161,7 +170,7 @@ mod tests {
         // The first kept is let go first.
         fetches.keep("x".to_owned(), vec![0; MOST_AHEAD]);
         fetches.keep("y".to_owned(), vec![0; 10]);
-        assert_eq!(fetches.take("x"), None);
-        assert_eq!(fetches.take("y"), Some(vec![0; 10]));
+        assert_eq!(fetches.take("x", None), None);
+        assert_eq!(fetches.take("y", None), Some(vec![0; 10]));
     }
 }
