@@ -1,0 +1,167 @@
+[
+ {
+  "name": "footstep",
+  "seconds": 1,
+  "seeds": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "prompt": "A single soft footstep of a shoe on a hard plastic floor, close and dry, no echo, no other sound.",
+  "part": true,
+  "want": 0.2
+ },
+ {
+  "name": "climb",
+  "seconds": 1,
+  "seeds": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "prompt": "A single soft knock of a hand gripping a wooden ladder rung, close and dry, no echo.",
+  "part": true,
+  "want": 0.2
+ },
+ {
+  "name": "swim",
+  "seconds": 2,
+  "seeds": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "prompt": "One slow arm stroke through calm water, a gentle swish and trickle, close, no voices.",
+  "part": true,
+  "whole": true
+ },
+ {
+  "name": "falling",
+  "seconds": 5,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "Steady wind rushing past the ears while falling through the air, constant and even, no gusts, no other sound.",
+  "part": true,
+  "whole": true
+ },
+ {
+  "name": "jumping",
+  "seconds": 1,
+  "seeds": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "prompt": "A short light whoosh of a person jumping up, a quick rush of air and cloth, no voice.",
+  "want": 0.35
+ },
+ {
+  "name": "landing",
+  "seconds": 1,
+  "seeds": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "prompt": "A short dull thud of two feet landing on a hard floor after a jump, close and dry, no voice.",
+  "want": 0.4
+ },
+ {
+  "name": "splash",
+  "seconds": 2,
+  "seeds": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "prompt": "A person dropping into a pool of water, one splash followed by a few bubbles, no voices.",
+  "want": 1.1
+ },
+ {
+  "name": "getting_up",
+  "seconds": 1,
+  "seeds": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "prompt": "A short rustle of clothing as a person gets up from the floor, close, no voice.",
+  "want": 0.5
+ },
+ {
+  "name": "running",
+  "build": {
+   "kind": "steps",
+   "of": "footstep",
+   "seconds": 1.2,
+   "speed": 1.85,
+   "each": 0.25,
+   "at": [
+    [
+     0.02,
+     1.0
+    ],
+    [
+     0.62,
+     0.85
+    ]
+   ]
+  }
+ },
+ {
+  "name": "climbing",
+  "build": {
+   "kind": "steps",
+   "of": "climb",
+   "seconds": 1.0,
+   "each": 0.2,
+   "at": [
+    [
+     0.02,
+     1.0
+    ],
+    [
+     0.27,
+     0.8
+    ],
+    [
+     0.52,
+     0.95
+    ],
+    [
+     0.77,
+     0.75
+    ]
+   ]
+  }
+ },
+ {
+  "name": "swimming",
+  "build": {
+   "kind": "loop",
+   "of": "swim",
+   "seconds": 2.0,
+   "speed": 1.6,
+   "cross": 0.3
+  }
+ },
+ {
+  "name": "falling",
+  "build": {
+   "kind": "loop",
+   "of": "falling",
+   "seconds": 3.0,
+   "cross": 0.6
+  }
+ }
+]

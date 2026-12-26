@@ -249,28 +249,43 @@ Roblox's own defaults have a run and two idle variants ([using animations][using
 
 ## Character sounds
 
-All are in `assets/sounds/`, mono, 16-bit WAV. `sounds.luau` plays them; [when](design/sound.md#the-characters-sounds) is as seen in Studio, and the clips are made from scratch: no Roblox sound was copied, recorded or matched by ear.
+All are in `assets/sounds/`, mono, 16-bit WAV at 44,100 samples a second, and [one loudness](#how-the-sounds-are-made). `sounds.luau` plays them; [when](design/sound.md#the-characters-sounds) is as seen in Studio, and the clips are made from scratch: no Roblox sound was copied, recorded or matched by ear.
 
 | File | Loops | Length | What it is |
 |---|---|---|---|
-| `running.wav` | Yes | 1.2 seconds, played at 1.85 times the speed | Two footsteps, a little unlike |
+| `running.wav` | Yes | 1.2 seconds, played at 1.85 times the speed | Two footsteps, a little unlike, made that much slower and lower |
 | `climbing.wav` | Yes | 1 second | Four soft knocks |
-| `swimming.wav` | Yes | 2 seconds, played at 1.6 times the speed | Two strokes through water |
+| `swimming.wav` | Yes | 2 seconds, played at 1.6 times the speed | A stroke through water, made that much slower and lower |
 | `falling.wav` | Yes | 3 seconds | Wind |
-| `jumping.wav` | No | 0.32 seconds | A light rush of air |
-| `landing.wav` | No | 0.4 seconds | A thud |
-| `splash.wav` | No | 1.1 seconds | A splash and bubbles |
-| `getting_up.wav` | No | 0.45 seconds | A rustle |
-| `death.wav` | No | 0.32 seconds | Made with a sound-effect model and trimmed |
+| `jumping.wav` | No | 0.56 seconds | A light rush of air |
+| `landing.wav` | No | 0.52 seconds | A thud |
+| `splash.wav` | No | 1.76 seconds | A splash and bubbles |
+| `getting_up.wav` | No | 0.8 seconds | A rustle |
+| `death.wav` | No | 0.32 seconds | A short cry |
 
-**Proposed:** every clip but the death sound is made from noise and tones by `assets/source/make_sounds.py`, as a stand-in until the owner makes or picks others. A file of the same name takes its place.
+**Proposed:** which take each clip is. A file of the same name takes its place.
+
+### How the sounds are made
+
+Every sound here and in [the defaults library](#the-defaults-library) is generated from a line of text of our own by MOSS-SoundEffect 2.0, an openly licensed (Apache 2.0) sound-effect model, with no recording and no sound of another's as a reference. `assets/source/sounds/` holds what made them:
+
+| File | What it is |
+|---|---|
+| `character.json`, `defaults.json` | Each clip's name, the text it was made from, the seeds of its takes and the length wanted |
+| `generate.py` | Makes the takes with the model |
+| `finish.py` | Cuts each take to the part that sounds, fades its ends, chooses one, and writes it |
+
+- **One loudness.** `finish.py` sets every clip to the same loudness: the mean square of its loudest fifth of a second, weighted as the ear hears, at -20 dB, with no peak above -1 dB. A click too short to reach that under the ceiling is as loud as the ceiling lets it be. How loud a sound is in a game is its `Volume` alone.
+- **Loops are put together.** The running and climbing loops are single steps and knocks laid at set times; the falling and swimming loops are a take with its end cross-faded into its start.
+- **A clip played faster is made slower.** The running and swimming loops are made 1.85 and 1.6 times as long and as much lower, so that at the speed the engine plays them they sound as the takes do.
+- **The take is chosen by measure,** where `"take"` in the list names none: it starts soon, is one event of about the wanted length, and ends in quiet.
+
 
 ## The defaults library
 
-The originals that stand for the images and sounds Roblox ships with its programs, in `assets/defaults`; [the packager](packager.md#the-defaults-library) says which stands for what. `assets/source/make_default_images.py` draws every image and `assets/source/make_default_sounds.py` makes every sound.
+The originals that stand for the images and sounds Roblox ships with its programs, in `assets/defaults`; [the packager](packager.md#the-defaults-library) says which stands for what. `assets/source/make_default_images.py` draws every image, and the sounds are [made as the character's are](#how-the-sounds-are-made).
 
 - **From the name alone.** Each is made from what the default is called and what it is documented to be for. The files in a Studio install are never opened, viewed, measured or played; only their names are read.
-- **The sounds are quick stand-ins.** The table at the top of their script gives each clip's file name, length, whether it loops and a line on what it is, for making a better one.
 - **One original serves many defaults.** A cross is a cross, whichever of twenty close buttons a game names.
 
 | Group | Size | Look |
@@ -280,7 +295,7 @@ The originals that stand for the images and sounds Roblox ships with its program
 | `cursors` | 64 x 64 | White edged in dark, the point at the image's middle, where [`Mouse.Icon`](https://create.roblox.com/docs/reference/engine/classes/Mouse#Icon) puts it |
 | `particles` | 256 x 256 | White with the shape in the alpha, clear at the edge. The colour ramps are 64 x 8 |
 | `shapes` | 8 to 128 a side | Panels are 32 with corners of 8 |
-| `sounds` | 0.08 to 1.5 seconds | Mono, 16-bit WAV at 22,050 samples a second, from noise and tones |
+| `sounds` | 0.04 to 1.6 seconds | Mono, 16-bit WAV at 44,100 samples a second, at one loudness |
 
 **Proposed:** all of it, as stand-ins until the owner makes or picks others. A file of the same name takes its place.
 

@@ -1,0 +1,310 @@
+[
+ {
+  "name": "explosion",
+  "seconds": 2,
+  "want": 1.5,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "A large explosion: a sharp blast, then a deep rumble and falling debris. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "collide",
+  "seconds": 2,
+  "want": 0.9,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "Two heavy objects colliding with a deep, dull crash. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "rocket",
+  "seconds": 2,
+  "want": 1.2,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "A rocket launched from a shoulder launcher, a burst and a whoosh flying away. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "click",
+  "seconds": 1.0,
+  "want": 0.08,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "A single short click of a plastic button. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "tick",
+  "seconds": 1.0,
+  "want": 0.08,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "A single tiny, light tick of a volume slider moving one step. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "switch",
+  "seconds": 1.0,
+  "want": 0.14,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "A small mechanical switch flicked over, two quick clicks. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "click-fast",
+  "seconds": 1.0,
+  "want": 0.12,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "Two very fast, sharp clicks, as of a timer about to run out. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "ping",
+  "seconds": 1.0,
+  "want": 0.45,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "A short, clear electronic ping, one high note. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "flash",
+  "seconds": 1.0,
+  "want": 0.3,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "A camera flashbulb going off, a bright pop and a fizz. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "swoosh",
+  "seconds": 1.0,
+  "want": 0.35,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "A quick, light swoosh of air, as something is swung or jumps past. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "sword-slash",
+  "seconds": 1.0,
+  "want": 0.4,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "A sword slashing fast through the air with a faint ring of steel. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "sword-lunge",
+  "seconds": 1.0,
+  "want": 0.55,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "A sword thrust forward, a rising rush of air and a ring of steel. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "sword-draw",
+  "seconds": 1.0,
+  "want": 0.7,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "A steel sword drawn from its sheath, a metal scrape that ends in a ring. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "page",
+  "seconds": 1.0,
+  "want": 0.4,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "One paper page of a book being turned. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "bass",
+  "seconds": 2,
+  "want": 0.9,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "One low plucked note of a bass guitar. Clean, no voices, no background noise."
+ },
+ {
+  "name": "rubber-band",
+  "seconds": 1.0,
+  "want": 0.4,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "A rubber band stretched and let go, a springy twang. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "snap",
+  "seconds": 1.0,
+  "want": 0.12,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "One crisp snap, as of fingers or a twig. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "hit",
+  "seconds": 1.0,
+  "want": 0.25,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "One solid punch or blunt hit, short and dull. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "splat",
+  "seconds": 1.0,
+  "want": 0.45,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "Something wet and soft splatting against a wall. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "kerplunk",
+  "seconds": 1.0,
+  "want": 0.6,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "A stone dropped into deep water, a round plunk with a bubble. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "glass-break",
+  "seconds": 2,
+  "want": 1.0,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "A pane of glass shattering, with shards tinkling down. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "knock-wood",
+  "seconds": 1.0,
+  "want": 0.22,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "One knock of a wooden block on a hard surface. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "knock-plastic",
+  "seconds": 1.0,
+  "want": 0.22,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "One tap of a hard hollow plastic brick on another. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "knock-metal",
+  "seconds": 1.0,
+  "want": 0.5,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "One clank of a metal bar struck by something hard, ringing briefly. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "knock-stone",
+  "seconds": 1.0,
+  "want": 0.22,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "One dull clack of two stones knocked together. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "knock-ice",
+  "seconds": 1.0,
+  "want": 0.22,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "One sharp, glassy tap on a block of ice. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "knock-grass",
+  "seconds": 1.0,
+  "want": 0.22,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "One soft thud of something landing on grass. Close and dry, no echo, no voices, no music, no background noise."
+ },
+ {
+  "name": "victory",
+  "seconds": 2,
+  "want": 1.5,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "prompt": "A short, bright victory fanfare of four rising notes, the last held. Clean, no voices, no background noise."
+ }
+]
