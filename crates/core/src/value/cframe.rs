@@ -452,6 +452,21 @@ impl CFrame {
         frame(wide(self.position), transpose([right, up, back]))
     }
 
+    /// The frame as it is while its rotation is one but for rounding, and else
+    /// [`orthonormalized`](Self::orthonormalized).
+    pub fn kept_rigid(self) -> CFrame {
+        /// How far the directions of a rotation may be off by rounding.
+        const ROUNDING: f64 = 1e-5;
+        let own = self.wide_rotation();
+        let off = |i: usize, j: usize| (dot(own[i], own[j]) - f64::from(u8::from(i == j))).abs();
+        let is_rigid = (0..3).all(|i| (i..3).all(|j| off(i, j) <= ROUNDING));
+        if is_rigid {
+            self
+        } else {
+            self.orthonormalized()
+        }
+    }
+
     /// A rotation of `angle` radians about `axis`, which need not be of unit length.
     /// No translation.
     pub fn from_axis_angle(axis: [f32; 3], angle: f64) -> CFrame {

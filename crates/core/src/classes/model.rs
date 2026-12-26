@@ -158,11 +158,14 @@ fn place(model: &mut DataModel, id: InstanceId, frame: CFrame) -> Result<(), Err
 }
 
 /// Moves an instance, with every part and model under it, so that its pivot is at
-/// `target`.
+/// `target`. A target scripts work out from where the instance is now brings what is wrong
+/// with its rotation back twofold, and tens of moves later that is all there is, so the
+/// rotation is put right first.
 pub fn pivot_to(model: &mut DataModel, id: InstanceId, target: CFrame) -> Result<(), Error> {
     if model.read(id).is("Camera") {
         return model.set(id, "CFrame", Value::CFrame(target));
     }
+    let target = target.kept_rigid();
     let moved = parts(model, id);
     let from = pivot(model, id).inverse();
     let kept = model.attached::<RefCell<Placed>>(id)?;
