@@ -78,7 +78,8 @@ pub(crate) struct Tracked {
 }
 
 /// Which parts are welded to which and move by what, as the last sync found it: it holds
-/// until a weld, a claim or a part that stands for others changes.
+/// until a weld, a claim or a part that stands for others changes, and is then found again
+/// for the parts welds connect to that one.
 #[derive(Debug, Default)]
 pub(crate) struct Arranged {
     /// The claimed parts that something moves, and those that go where they are welded.
@@ -87,9 +88,10 @@ pub(crate) struct Arranged {
     /// The parts that are no body of their own: claimed, held by a motor to one that is,
     /// or welded to one.
     led: BTreeSet<InstanceId>,
-    groups: Vec<Assembly>,
+    /// Each by its root.
+    groups: BTreeMap<InstanceId, Assembly>,
     /// Which group each part welded to another is in.
-    group_of: BTreeMap<InstanceId, usize>,
+    group_of: BTreeMap<InstanceId, InstanceId>,
     /// The parts motors hold or hold to.
     turned: BTreeSet<InstanceId>,
 }
@@ -118,10 +120,9 @@ pub struct Physics<W: PhysicsWorld = RapierWorld> {
     pub(crate) unsettled: BTreeSet<InstanceId>,
     /// None until the first sync, and when everything is to be looked at again.
     pub(crate) arranged: Option<Arranged>,
-    /// The parts to look at again though the tree says nothing of them, and whether what
-    /// is welded to what is.
+    /// The parts to look at again though the tree says nothing of them, with what they are
+    /// welded to.
     pub(crate) stirred: BTreeSet<InstanceId>,
-    pub(crate) rearrange: bool,
     pub(crate) terrain: Option<TerrainBody>,
     /// The terrain's collision group.
     pub(crate) ground_group: Option<u8>,
@@ -208,7 +209,6 @@ impl<W: PhysicsWorld> Physics<W> {
             unsettled: BTreeSet::new(),
             arranged: None,
             stirred: BTreeSet::new(),
-            rearrange: false,
             terrain: None,
             ground_group: None,
             mesher: Mesher::new(),
@@ -273,7 +273,6 @@ impl<W: PhysicsWorld> Physics<W> {
             self.solids.forget_trees();
             self.stirred
                 .extend(self.claimed.symmetric_difference(&claimed));
-            self.rearrange = true;
             self.claimed = claimed;
         }
     }
@@ -308,7 +307,6 @@ impl<W: PhysicsWorld> Physics<W> {
             (Followed::AllBut(was), Followed::AllBut(now))
             | (Followed::Only(was), Followed::Only(now)) => {
                 self.stirred.extend(was.symmetric_difference(now));
-                self.rearrange = true;
             }
             _ => self.arranged = None,
         }
@@ -396,6 +394,9 @@ impl<W: PhysicsWorld> Physics<W> {
             .refresh(model, workspace, leaves_the_rest, &self.reseated);
         let Fresh { parts, remade } = self.solids.take_fresh();
         let mut stirred = std::mem::take(&mut self.stirred);
+        // The parts that what is welded to what is to be found again for.
+        let mut unsure = stirred.clone();
+        unsure.extend(remade.into_iter().filter(|part| self.welds.holds(*part)));
         stirred.extend(parts);
         stirred.extend(&self.reseated);
         // Of the parts a character claims, only its root part is moved by it, with
@@ -405,48 +406,41 @@ impl<W: PhysicsWorld> Physics<W> {
                 let id = BodyId::Instance(**id);
                 self.world.contains(id) || self.riders.iter().any(|rider| rider.root == id)
             });
-        let rearrange = std::mem::take(&mut self.rearrange);
-        let last = self.arranged.take();
-        let holds = last.as_ref().is_some_and(|last| {
-            // A limb a motor turns is placed by whoever turns it.
-            let of_limb = |weld: &assembly::Weld| {
-                weld.motor && weld.parts.iter().any(|part| last.led.contains(part))
-            };
-            let same_welds = match &welds {
-                Changed::Turned(turned) => turned.iter().all(of_limb),
-                Changed::Anew => false,
-            };
-            !rearrange
-                && same_welds
-                && last.moved == moved
-                && last.idle == idle
-                && !remade.iter().any(|part| self.welds.holds(*part))
-        });
-        let arranged = match last {
-            Some(last) if holds => last,
-            last => {
-                let now = self.arrange(moved, idle);
-                match last {
-                    Some(last) => {
-                        for one in [&last, &now] {
-                            stirred.extend(&one.led);
-                            stirred.extend(one.group_of.keys());
-                        }
-                    }
-                    None => {
-                        stirred.extend(self.solids.ids());
-                        stirred.extend(self.tracked.keys());
-                    }
-                }
-                now
+        let mut arranged = match (self.arranged.take(), welds) {
+            (Some(last), Changed::Some { turned, parts }) => {
+                unsure.extend(parts);
+                // A limb a motor turns is placed by whoever turns it.
+                let limb = |weld: &assembly::Weld| {
+                    weld.motor && weld.parts.iter().any(|part| last.led.contains(part))
+                };
+                let turned = turned.iter().filter(|weld| !limb(weld));
+                unsure.extend(turned.flat_map(|weld| weld.parts));
+                last
+            }
+            _ => {
+                stirred.extend(self.solids.ids());
+                stirred.extend(self.tracked.keys());
+                unsure.extend(self.welds.iter().flat_map(|weld| weld.parts));
+                unsure.extend(&self.claimed);
+                self.hanging.clear();
+                Arranged::default()
             }
         };
-        let groups: BTreeSet<usize> = stirred
+        unsure.extend(arranged.moved.symmetric_difference(&moved));
+        unsure.extend(arranged.idle.symmetric_difference(&idle));
+        arranged.moved = moved;
+        arranged.idle = idle;
+        if !unsure.is_empty() {
+            let (parts, welds) = self.welds.around(unsure);
+            self.arrange(&mut arranged, &parts, welds);
+            stirred.extend(parts);
+        }
+        let groups: BTreeSet<InstanceId> = stirred
             .iter()
             .filter_map(|id| arranged.group_of.get(id).copied())
             .collect();
         for group in groups {
-            self.mirror(model, &arranged.groups[group].members, &arranged.turned);
+            self.mirror(model, &arranged.groups[&group].members, &arranged.turned);
         }
         let mut gone = Vec::new();
         for id in stirred {
@@ -462,22 +456,35 @@ impl<W: PhysicsWorld> Physics<W> {
         self.arranged = Some(arranged);
     }
 
-    /// Finds which parts are of one body, and which go where another does.
-    fn arrange(&mut self, moved: BTreeSet<InstanceId>, idle: BTreeSet<InstanceId>) -> Arranged {
-        let welds: Vec<assembly::Weld> = self.welds.iter().copied().collect();
+    /// Finds which of some parts are of one body, and which go where another does. The
+    /// welds are all that hold any of the parts, and hold no others.
+    fn arrange(
+        &mut self,
+        arranged: &mut Arranged,
+        those: &BTreeSet<InstanceId>,
+        welds: Vec<assembly::Weld>,
+    ) {
+        for part in those {
+            arranged.led.remove(part);
+            arranged.turned.remove(part);
+            if let Some(root) = arranged.group_of.remove(part) {
+                arranged.groups.remove(&root);
+            }
+        }
+        self.hanging.retain(|(_, part, _)| !those.contains(part));
+        let of = |parts: &BTreeSet<InstanceId>| parts.intersection(those).copied().collect();
+        let claimed: BTreeSet<InstanceId> = of(&self.claimed);
+        let idle: BTreeSet<InstanceId> = of(&arranged.idle);
         // A limb a motor holds to a character goes where that one goes: whoever
         // places jointed parts moves it, and it is no box of its own.
-        let mut led = assembly::limbs(&self.claimed, &welds);
-        led.extend(&moved);
+        let mut led = assembly::limbs(&claimed, &welds);
+        led.extend(arranged.moved.intersection(those));
         // Neither is one welded to such a part.
         let plain: Vec<_> = welds.iter().filter(|weld| !weld.motor).copied().collect();
-        self.hanging = if plain.is_empty() {
-            Vec::new()
-        } else {
-            assembly::followers(&led, &idle, &plain)
-        };
-        led.extend(&self.claimed);
-        led.extend(self.hanging.iter().map(|(_, part, _)| *part));
+        let hanging = assembly::followers(&led, &idle, &plain);
+        led.extend(&claimed);
+        led.extend(hanging.iter().map(|(_, part, _)| *part));
+        self.hanging.extend(hanging);
         // Where the server puts each part, a client leaves it: it welds only its own.
         let welds: Vec<_> = if self.follows.leaves_the_rest() {
             let own = |weld: &assembly::Weld| !weld.parts.iter().any(|id| self.follows.has(*id));
@@ -485,22 +492,18 @@ impl<W: PhysicsWorld> Physics<W> {
         } else {
             welds
         };
-        let parts: BTreeMap<InstanceId, Part> = (self.welds.parts().iter())
-            .filter(|id| !led.contains(id))
+        let parts: BTreeMap<InstanceId, Part> = (those.iter())
+            .filter(|id| self.welds.holds(**id) && !led.contains(id))
             .filter_map(|id| Some((*id, *self.solids.part(*id)?)))
             .collect();
-        let groups = assembly::group(&parts, &welds);
-        let group_of = (groups.iter().enumerate())
-            .flat_map(|(at, group)| group.members.iter().map(move |(id, _)| (*id, at)))
-            .collect();
-        let motors = welds.iter().filter(|weld| weld.motor);
-        Arranged {
-            moved,
-            idle,
-            led,
-            groups,
-            group_of,
-            turned: motors.flat_map(|weld| weld.parts).collect(),
+        for group in assembly::group(&parts, &welds) {
+            let root = group.members[0].0;
+            let members = group.members.iter().map(|(id, _)| (*id, root));
+            arranged.group_of.extend(members);
+            arranged.groups.insert(root, group);
         }
+        arranged.led.extend(led);
+        let motors = welds.iter().filter(|weld| weld.motor);
+        arranged.turned.extend(motors.flat_map(|weld| weld.parts));
     }
 }

@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use placewright_core::mechanism::mechanisms;
+use placewright_core::mechanism;
 use placewright_core::players;
 use placewright_core::value::CFrame;
 use placewright_core::{DataModel, InstanceId};
@@ -158,8 +158,9 @@ pub(crate) struct Units {
     characters: HashMap<InstanceId, InstanceId>,
     /// The units that move together.
     pub(crate) groups: Vec<Vec<InstanceId>>,
-    /// Whether a joint or a constraint changed since the groups were found.
-    joints_changed: bool,
+    /// Which mechanisms they were found from, and whether a unit came or went since.
+    grouped: Option<u64>,
+    changed: bool,
     /// What became a unit, or no unit, or came to be under others since the last turn, and
     /// what became a model that comes with its parts, or none.
     pub(crate) touched: Vec<InstanceId>,
@@ -168,23 +169,6 @@ pub(crate) struct Units {
     moved: HashSet<InstanceId>,
     shaken: HashSet<InstanceId>,
     people: bool,
-}
-
-/// The properties that say what a joint or a constraint holds.
-const TIES: [&str; 7] = [
-    "Part0",
-    "Part1",
-    "Attachment0",
-    "Attachment1",
-    "Enabled",
-    "Anchored",
-    "IsKinematic",
-];
-
-fn is_joint(model: &DataModel, id: InstanceId) -> bool {
-    ["JointInstance", "WeldConstraint", "Constraint"]
-        .iter()
-        .any(|class| model.is_a(id, class) == Ok(true))
 }
 
 fn is_part(model: &DataModel, id: InstanceId) -> bool {
@@ -205,7 +189,6 @@ impl Units {
     pub(crate) fn of(model: &DataModel) -> Units {
         let mut units = Units {
             improved: is_improved(model),
-            joints_changed: true,
             ..Units::default()
         };
         units.find_characters(model);
@@ -268,9 +251,6 @@ impl Units {
             "ModelStreamingBehavior" if is_improved(model) != self.improved => {
                 self.improved = !self.improved;
                 self.moved.extend(model.service("Workspace"));
-            }
-            _ if TIES.contains(&property) => {
-                self.joints_changed |= property == "Anchored" || is_joint(model, id);
             }
             _ => {}
         }
@@ -395,7 +375,6 @@ impl Units {
                 piece_of = Some(id);
                 below = above.iter().copied().chain([id]).collect();
             } else {
-                self.joints_changed |= is_joint(model, id);
                 if let Some(unit) = piece_of.and_then(|unit| self.units.get_mut(&unit)) {
                     unit.weight += 1;
                 }
@@ -425,7 +404,6 @@ impl Units {
                 parts.push(inner);
                 self.of.insert(inner, id);
             } else {
-                self.joints_changed |= is_joint(model, inner);
                 // One that is always there is there only with what it is in.
                 if self.hold_of(model, inner) == Some(Hold::Always) {
                     unit.hold = Hold::Always;
@@ -452,6 +430,7 @@ impl Units {
             }
         }
         self.units.insert(id, unit);
+        self.changed = true;
         self.touched.push(id);
     }
 
@@ -459,6 +438,7 @@ impl Units {
         let Some(unit) = self.units.remove(&id) else {
             return;
         };
+        self.changed = true;
         self.touched.push(id);
         for model in unit.above.iter() {
             if let Some(count) = self.models.get_mut(model) {
@@ -471,20 +451,23 @@ impl Units {
         }
     }
 
-    /// Finds the units that move together, if a joint or a constraint changed: the parts of
+    /// Finds the units that move together, if any may be others than before: the parts of
     /// one mechanism that is free to move, which a client has all of or none.
     pub(crate) fn join(&mut self, model: &DataModel) {
-        if !std::mem::take(&mut self.joints_changed) {
+        let Some(mechanisms) = mechanism::kept(model) else {
+            return;
+        };
+        let mechanisms = mechanisms.borrow();
+        let same = self.grouped.replace(mechanisms.revision()) == Some(mechanisms.revision());
+        if !std::mem::take(&mut self.changed) && same {
             return;
         }
-        for unit in self.units.values_mut() {
-            unit.group = None;
-        }
-        self.groups.clear();
-        for mechanism in mechanisms(model) {
-            if mechanism.anchored {
-                continue;
+        for unit in std::mem::take(&mut self.groups).into_iter().flatten() {
+            if let Some(unit) = self.units.get_mut(&unit) {
+                unit.group = None;
             }
+        }
+        for mechanism in mechanisms.iter().filter(|one| !one.anchored) {
             let mut units: Vec<InstanceId> = Vec::new();
             for part in mechanism.assemblies.iter().flatten() {
                 if let Some(unit) = self.of.get(part).filter(|unit| !units.contains(unit)) {
