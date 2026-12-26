@@ -175,7 +175,7 @@ impl ApplicationHandler for App {
                 return;
             }
             WindowEvent::RedrawRequested => {
-                self.frame(event_loop);
+                self.run_frame(event_loop);
                 return;
             }
             WindowEvent::Focused(focused) => self.focused = *focused,
@@ -236,7 +236,7 @@ impl ApplicationHandler for App {
             return;
         }
         let started = Instant::now();
-        self.frame(event_loop);
+        self.run_frame(event_loop);
         // The window is shown once its first frame is drawn.
         if !self.visible {
             self.visible = true;

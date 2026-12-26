@@ -144,6 +144,8 @@ pub struct App {
     /// Why the run failed, if it did, and whether the player was shown it in the
     /// window.
     pub failure: Option<(String, bool)>,
+    /// What a frame panicked with, if one did.
+    pub panicked: Option<Box<dyn std::any::Any + Send>>,
     /// Whether the seat of a game given up after a lost connection was not freed.
     pub left: Result<(), String>,
     /// The load's timeline, told with `--timings`.
@@ -169,7 +171,21 @@ pub enum Coming {
 }
 
 impl App {
-    pub fn frame(&mut self, event_loop: &ActiveEventLoop) {
+    /// Runs a [frame](Self::frame). One that panics ends the run, which then panics with
+    /// the same: the window system's loop keeps a panic until the window's next message,
+    /// and a hidden window may never get one.
+    pub fn run_frame(&mut self, event_loop: &ActiveEventLoop) {
+        if self.panicked.is_some() {
+            return;
+        }
+        let frame = std::panic::AssertUnwindSafe(|| self.frame(event_loop));
+        if let Err(panic) = std::panic::catch_unwind(frame) {
+            self.panicked = Some(panic);
+            event_loop.exit();
+        }
+    }
+
+    fn frame(&mut self, event_loop: &ActiveEventLoop) {
         // A run that is ending draws no more.
         if self.view.is_none() || self.failure.is_some() || event_loop.exiting() {
             return;

@@ -310,6 +310,7 @@ pub fn run(options: &Options) -> Result<(), Failure> {
         focused: false,
         frames_left: options.frames,
         failure: None,
+        panicked: None,
         left: Ok(()),
         timings,
         detail: Automatic::of(options.quality).level().detail(),
@@ -322,6 +323,9 @@ pub fn run(options: &Options) -> Result<(), Failure> {
     let ran = event_loop
         .run_app(&mut app)
         .map_err(|error| format!("the window failed: {error}"));
+    if let Some(panic) = app.panicked.take() {
+        std::panic::resume_unwind(panic);
+    }
     app.timings.tell_summary();
     // Closing the window closes the client's connection, and the run waits until the
     // coordinator is done with the seat.
