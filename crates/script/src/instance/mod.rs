@@ -10,6 +10,9 @@ mod worked_out;
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::LazyLock;
+
+use rustc_hash::FxHashMap;
 
 use crate::runtime::Code;
 use mlua::{Lua, Table, UserData, UserDataFields, UserDataMethods, Value as LuaValue};
@@ -150,6 +153,30 @@ pub(crate) fn scriptable(model: &DataModel, id: InstanceId, name: &str) -> Optio
     (!info.tags.not_scriptable).then(|| info.value_type.clone())
 }
 
+/// The classes that have each signal but those every instance has, gone through once and
+/// not each time a script names one.
+static SIGNAL_CLASSES: LazyLock<FxHashMap<&str, Vec<&str>>> = LazyLock::new(|| {
+    let all = SERVICE_SIGNALS
+        .iter()
+        .chain(crate::interface::gui::SIGNALS)
+        .chain(crate::interface::SIGNALS)
+        .chain(crate::interface::reaching::SIGNALS)
+        .chain(crate::chat::SIGNALS)
+        .chain([&crate::camera::SIGNALS])
+        .chain(&crate::remote::SIGNALS)
+        .chain(&crate::teleport::SIGNALS)
+        .chain(crate::playback::animation::SIGNALS)
+        .chain(&crate::playback::sound::SIGNALS)
+        .chain(crate::characters::SIGNALS);
+    let mut classes: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
+    for (class, names) in all {
+        for name in *names {
+            classes.entry(name).or_default().push(class);
+        }
+    }
+    classes
+});
+
 pub(crate) fn signal_named(model: &DataModel, id: InstanceId, name: &str) -> Option<Signal> {
     Some(match name {
         "Changed" => Signal::Changed,
@@ -160,21 +187,10 @@ pub(crate) fn signal_named(model: &DataModel, id: InstanceId, name: &str) -> Opt
         "AncestryChanged" => Signal::AncestryChanged,
         "Destroying" => Signal::Destroying,
         _ => {
-            let all = SERVICE_SIGNALS
-                .iter()
-                .chain(crate::interface::gui::SIGNALS)
-                .chain(crate::interface::SIGNALS)
-                .chain(crate::interface::reaching::SIGNALS)
-                .chain(crate::chat::SIGNALS)
-                .chain([&crate::camera::SIGNALS])
-                .chain(&crate::remote::SIGNALS)
-                .chain(&crate::teleport::SIGNALS)
-                .chain(crate::playback::animation::SIGNALS)
-                .chain(&crate::playback::sound::SIGNALS)
-                .chain(crate::characters::SIGNALS);
-            let fires = all.into_iter().any(|(class, names)| {
-                names.contains(&name) && model.is_a(id, class).unwrap_or(false)
-            });
+            let classes = SIGNAL_CLASSES.get(name).into_iter().flatten();
+            let fires = classes
+                .copied()
+                .any(|class| model.is_a(id, class).unwrap_or(false));
             if !fires && !crate::playback::sound::fires_wiring(model, id, name) {
                 return None;
             }

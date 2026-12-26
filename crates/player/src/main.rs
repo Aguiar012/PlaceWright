@@ -38,6 +38,10 @@ use screens::notice;
 use startup::options::{parse, USAGE};
 use startup::run::{run, Failure};
 
+/// Scripts take and give back memory with every call, and Luau's own comes from here too.
+#[global_allocator]
+static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
     notice::attach_console();
     let args: Vec<String> = std::env::args().skip(1).collect();

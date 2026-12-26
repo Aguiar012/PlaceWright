@@ -7,6 +7,9 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+use std::sync::LazyLock;
+
+use rustc_hash::FxHashMap;
 
 use mlua::{Function, Lua, Table, Value as LuaValue};
 use placewright_core::input::{InputEvent, Key, MouseBehavior, MouseButton, PadButton};
@@ -38,7 +41,15 @@ const CLASS_METHODS: [(&str, &str); 8] = [
 /// method of every instance. Two classes may each have a method of one name, as a
 /// `Sound` and an `AnimationTrack` both have `Play`.
 pub(crate) fn has_class_method(model: &DataModel, id: InstanceId, method: &str) -> Option<bool> {
-    let mut classes = CLASS_METHODS
+    let classes = METHOD_CLASSES.get(method)?;
+    let has = |class: &&str| model.is_a(id, class).unwrap_or(false);
+    Some(classes.iter().any(has))
+}
+
+/// The classes that have each method some classes have. A script names one with every
+/// call it makes, so the lists are gone through once and not for each.
+static METHOD_CLASSES: LazyLock<FxHashMap<&str, Vec<&str>>> = LazyLock::new(|| {
+    let all = CLASS_METHODS
         .iter()
         .chain(crate::playback::animation::METHODS.iter())
         .chain(crate::playback::effects::METHODS.iter())
@@ -68,13 +79,13 @@ pub(crate) fn has_class_method(model: &DataModel, id: InstanceId, method: &str) 
         .chain(crate::teleport::methods())
         .chain(crate::interface::methods())
         .chain(crate::camera::methods())
-        .chain(crate::solid::methods())
-        .filter(|(name, _)| *name == method)
-        .map(|(_, class)| class)
-        .peekable();
-    classes.peek()?;
-    Some(classes.any(|class| model.is_a(id, class).unwrap_or(false)))
-}
+        .chain(crate::solid::methods());
+    let mut classes: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
+    for (method, class) in all {
+        classes.entry(method).or_default().push(class);
+    }
+    classes
+});
 
 /// A function bound to the render step.
 struct Binding {

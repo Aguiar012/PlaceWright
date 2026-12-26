@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+mimalloc.workspace = true
 placewright-core.workspace = true
 placewright-gui.workspace = true
 placewright-classdata.workspace = true

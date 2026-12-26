@@ -10,6 +10,7 @@ publish.workspace = true
 # Nothing here may link the renderer or the window: `scripts/check.sh` fails if
 # `wgpu`, `winit`, `placewright-render` or `placewright-scene` reach this crate.
 [dependencies]
+mimalloc.workspace = true
 placewright-core.workspace = true
 placewright-classdata.workspace = true
 placewright-pack.workspace = true

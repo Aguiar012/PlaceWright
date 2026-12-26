@@ -16,6 +16,10 @@ use commands::{place, run, start};
 
 use std::process::ExitCode;
 
+/// Scripts take and give back memory with every call, and Luau's own comes from here too.
+#[global_allocator]
+static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 const USAGE: &str = "usage: placewright-server <command> [arguments]
 
 commands:

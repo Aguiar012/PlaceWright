@@ -58,6 +58,9 @@ placewright-testkit = { path = "crates/testkit" }
 # The tree's maps, which every read of a property goes through: a quick hash for keys that
 # are the engine's own. MIT or Apache-2.0; `wgpu` links it already.
 rustc-hash = "2.1.5"
+# What the executables take memory from: scripts make and drop small values with every
+# call, which the Windows heap is slow at. MIT.
+mimalloc = { version = "0.1.52", default-features = false }
 rbx_types = "3.2.0"
 rbx_reflection = "7.0.1"
 # The feature makes every use of the database, ours and the place readers', the bundled
