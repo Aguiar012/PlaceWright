@@ -226,7 +226,9 @@ impl Replicator {
                 view.referring.remove(id);
             }
         }
-        if !view.unresolved.is_empty() {
+        let moves = Some(model.moves());
+        if view.unresolved_as_of != moves && !view.unresolved.is_empty() {
+            view.unresolved_as_of = moves;
             view.unresolved
                 .retain(|target, _| model.is_destroyed(*target) == Ok(false));
         }
