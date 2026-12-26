@@ -33,7 +33,7 @@ fn shown(
     all
 }
 
-const CLASSES: [&str; 14] = [
+const CLASSES: [&str; 16] = [
     "Part",
     "Part",
     "MeshPart",
@@ -48,7 +48,46 @@ const CLASSES: [&str; 14] = [
     "Shirt",
     "Humanoid",
     "Highlight",
+    "CylinderMesh",
+    "Motor6D",
 ];
+
+/// A place, turned a quarter about one of the axes or not at all.
+fn place(dice: &mut Dice) -> CFrame {
+    let mut at = CFrame::from_position([dice.roll(100) as f32, 0.0, 0.0]);
+    at.rotation = [
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
+        [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]],
+    ][dice.roll(3)];
+    at
+}
+
+/// Two limbs with meshes, a joint between them, and bones in one of them; and a part with a mesh
+/// that lies off it.
+fn body(model: &mut DataModel, of: InstanceId) -> Vec<InstanceId> {
+    let [one, two] = ["Left Arm", "Torso"].map(|name| {
+        let limb = tree::child(model, "MeshPart", of);
+        model.set(limb, "Name", Value::string(name)).unwrap();
+        let mesh = Value::Content(Some("rbxassetid://9".into()));
+        model.set_unchecked(limb, "MeshContent", mesh).unwrap();
+        limb
+    });
+    let joint = tree::child(model, "Motor6D", two);
+    model
+        .set(joint, "Part0", Value::Instance(Some(two)))
+        .unwrap();
+    model
+        .set(joint, "Part1", Value::Instance(Some(one)))
+        .unwrap();
+    let upper = tree::child(model, "Bone", one);
+    let lower = tree::child(model, "Bone", upper);
+    let part = tree::child(model, "Part", of);
+    let mesh = tree::child(model, "CylinderMesh", part);
+    let offset = Value::Vector3([1.0, 2.0, 3.0]);
+    model.set(mesh, "Offset", offset).unwrap();
+    vec![one, two, joint, upper, lower, part, mesh]
+}
 
 fn change(
     model: &mut DataModel,
@@ -60,7 +99,7 @@ fn change(
     let name = |n| Value::string(["Torso", "Head", "Left Arm", "Rock"][n]);
     let image = Value::string("rbxassetid://7");
     // Most of these fail for a class without the property, which changes nothing.
-    let _ = match dice.roll(12) {
+    let _ = match dice.roll(18) {
         0..=2 => {
             let made = model.create(CLASSES[dice.roll(CLASSES.len())]).unwrap();
             all.push(made);
@@ -73,9 +112,16 @@ fn change(
             model.set_parent(one, Some(other))
         }
         6 => model.destroy(one),
-        7 => {
-            let at = CFrame::from_position([dice.roll(100) as f32, 0.0, 0.0]);
-            model.set_quietly(one, "CFrame", Value::CFrame(at))
+        7 | 12 | 13 => model.set_quietly(one, "CFrame", Value::CFrame(place(dice))),
+        14 | 15 => model.set_quietly(one, "Transform", Value::CFrame(place(dice))),
+        16 => {
+            let offset = Value::Vector3([dice.roll(3) as f32, 0.0, 1.0]);
+            model.set(one, "Offset", offset)
+        }
+        17 => {
+            let end = ["Part0", "Part1"][dice.roll(2)];
+            let other = all[dice.roll(all.len())];
+            model.set(one, end, Value::Instance(Some(other)))
         }
         8 => model.set(one, "Name", name(dice.roll(4))),
         9 => model.set(one, "Visible", Value::Bool(dice.roll(2) == 0)),
@@ -99,6 +145,7 @@ fn kept_blocks_are_those_of_the_whole_tree() {
         let workspace = model.create_service("Workspace").unwrap();
         let first = tree::child(&mut model, "Model", workspace);
         let mut all = vec![first];
+        all.extend(body(&mut model, first));
         for turn in 0..60 {
             for _ in 0..dice.roll(6) {
                 change(&mut model, &mut dice, &mut all, workspace);

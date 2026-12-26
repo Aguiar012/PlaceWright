@@ -53,7 +53,7 @@ fn frame(mesh: &Arc<TerrainMesh>, image: TerrainImage, lighting: Lighting) -> Fr
         highlights: Vec::new(),
         terrain: Some(Terrain {
             mesh: Arc::clone(mesh),
-            materials,
+            materials: materials.into(),
             water: Water::default(),
             grass: None,
         }),

@@ -1,9 +1,9 @@
 //! The passes that draw what casts shadows into the shadow maps.
 
-use crate::device::draw::{Mark, ShadowDraws, Timed};
+use crate::device::draw::{Mark, Timed};
 use crate::device::wgpu_renderer::WgpuRenderer;
 use crate::frame::plan::INSTANCE_FLOATS;
-use crate::lighting::shadow::{self, Drawn, Redraw};
+use crate::lighting::shadow::{self, Casters, Drawn, Moves, Redraw};
 use crate::lighting::shadow_maps::SHADOW_SIZE;
 use crate::lighting::{keys, local_lights};
 
@@ -14,73 +14,67 @@ impl WgpuRenderer {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         (first, maps): (usize, &[shadow::Cascade]),
-        instances: &[f32],
-        shadow_draws: &ShadowDraws,
         timed: &mut Timed<'_, '_>,
         mark: &mut Mark<'_>,
     ) {
         let Some((shadow_pipeline, clear_pipeline)) = self.shadow.get() else {
             return;
         };
-        let ground = self.terrain.ground_key();
-        let blocks = shadow::casters_key(instances, INSTANCE_FLOATS, shadow_draws);
-        let all = keys::key([blocks, self.models.shadows(), 0]);
+        let (instances, shadow_draws) = (&self.planned.plan.instances, &self.planned.shadow_draws);
+        let blocks = |map: &shadow::Cascade| {
+            let maps = std::slice::from_ref(map);
+            let found = shadow::casts(instances, INSTANCE_FLOATS, shadow_draws, maps, SHADOW_SIZE);
+            found.into_iter().flatten().collect()
+        };
+        let casters = Casters {
+            ground: self.terrain.ground_moves(),
+            meshes: self.models.moves(),
+            all: self.planned.casters_key,
+            blocks: &blocks,
+        };
         for ((map, held), drawn) in maps
             .iter()
             .zip(&self.shadow_maps[first..])
             .zip(&mut self.drawn_maps[first..])
         {
             // A map is drawn again only where what it would show has changed.
-            let mut now = Drawn::of(map, ground, all);
-            if now.asks_casts(drawn.as_ref()) {
-                let maps = std::slice::from_ref(map);
-                let mut casts =
-                    shadow::casts(instances, INSTANCE_FLOATS, shadow_draws, maps, SHADOW_SIZE);
-                self.models.casts(maps, SHADOW_SIZE, &mut casts);
-                now = now.with(casts.pop().unwrap_or_default());
-            }
-            let part = match shadow::redraw(drawn.as_ref(), &now, SHADOW_SIZE) {
-                Redraw::Nothing => {
-                    // Known as of now, so that it is not looked into again.
-                    if now.knows_casts() {
-                        *drawn = Some(now);
-                    }
-                    continue;
-                }
-                Redraw::All => None,
-                Redraw::Part {
-                    x,
-                    y,
-                    width,
-                    height,
-                } => Some([x, y, width, height]),
-            };
+            let (redraw, now) = Drawn::follow(drawn.as_ref(), map, &casters, SHADOW_SIZE);
             *drawn = Some(now);
+            let parts = match redraw {
+                Redraw::Nothing => continue,
+                Redraw::All => Vec::new(),
+                Redraw::Parts(parts) => parts,
+            };
             held.send(&self.queue, &map.matrix);
-            let mut pass = held.pass(encoder, "shadow map", part.is_some(), timed(false));
+            let mut pass = held.pass(encoder, "shadow map", !parts.is_empty(), timed(false));
             mark(&mut pass, "between passes");
             pass.set_bind_group(0, &held.group, &[]);
-            // Only the part is cleared and drawn, and only what can reach it.
-            let reach = match part {
-                Some([x, y, width, height]) => {
+            // Only the parts are cleared and drawn, and only what can reach each.
+            let reaches = parts.iter().map(|part| {
+                let reach = shadow::part_matrix(&map.matrix, SHADOW_SIZE, *part);
+                (Some(*part), reach)
+            });
+            let whole = parts.is_empty().then_some((None, map.matrix));
+            for (part, reach) in reaches.chain(whole) {
+                if let Some([x, y, width, height]) = part {
                     pass.set_scissor_rect(x, y, width, height);
                     pass.set_pipeline(clear_pipeline);
                     pass.draw(0..3, 0..1);
-                    shadow::part_matrix(&map.matrix, SHADOW_SIZE, [x, y, width, height])
                 }
-                None => map.matrix,
-            };
-            pass.set_pipeline(shadow_pipeline);
-            pass.set_vertex_buffer(0, self.mesh.slice(..));
-            pass.set_vertex_buffer(1, self.instances.slice(..));
-            for (vertices, instances) in shadow_draws {
-                pass.draw(vertices.clone(), instances.clone());
+                if !shadow_draws.is_empty() {
+                    pass.set_pipeline(shadow_pipeline);
+                    pass.set_vertex_buffer(0, self.mesh.slice(..));
+                    pass.set_vertex_buffer(1, self.instances.slice(..));
+                }
+                for (vertices, instances) in shadow_draws {
+                    pass.draw(vertices.clone(), instances.clone());
+                }
+                mark(&mut pass, "shadow: blocks");
+                self.models.cast(&mut pass, &reach, map.texel / 2.0);
+                mark(&mut pass, "shadow: models");
+                self.terrain.cast(&mut pass, &reach);
+                mark(&mut pass, "shadow: terrain");
             }
-            mark(&mut pass, "shadow: blocks");
-            self.models.cast(&mut pass, &reach, map.texel / 2.0);
-            mark(&mut pass, "shadow: models");
-            self.terrain.cast(&mut pass, &reach);
-            mark(&mut pass, "shadow: terrain");
         }
     }
 
@@ -90,19 +84,19 @@ impl WgpuRenderer {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         maps: &[local_lights::Map],
-        instances: &[f32],
-        shadow_draws: &ShadowDraws,
         timed: &mut Timed<'_, '_>,
         mark: &mut Mark<'_>,
     ) {
         let Some((shadow_pipeline, _)) = self.shadow.get() else {
             return;
         };
+        let (instances, shadow_draws) = (&self.planned.plan.instances, &self.planned.shadow_draws);
         for map in maps {
             let (blocks, blocks_key) =
                 local_lights::casters(instances, INSTANCE_FLOATS, shadow_draws, map);
             let models = self.models.cast_key(map.middle, map.range);
-            let key = keys::key([blocks_key, models, self.terrain.ground_key()]);
+            let ground = self.terrain.ground_moves().map_or(u64::MAX, Moves::now);
+            let key = keys::key([blocks_key, models, ground]);
             if !self.local_lights.changed(map.layer, key) {
                 continue;
             }

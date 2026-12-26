@@ -8,14 +8,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use placewright_core::humanoid::ROOT_VELOCITY;
 use placewright_core::streaming::Distant;
 use placewright_core::{material, DataModel, Follower, InstanceId, TreeChange};
-use placewright_render::{Block, Blocks, Highlight};
+use placewright_render::{Block, Blocks, Highlight, Transform};
+use rustc_hash::FxHashMap;
 
 use crate::parts::highlights::Highlights;
 use crate::parts::jointed::Jointed;
 use crate::parts::look::{self, Variants};
 use crate::parts::worn::Worn;
-use crate::parts::{clothing, constraints};
-use crate::{block, force_field, stand_in};
+use crate::parts::{clothing, constraints, models};
+use crate::{block, force_field, stand_in, transform, Lies};
 
 /// What a simulation writes of a part that no picture shows.
 const UNSEEN: [&str; 2] = [ROOT_VELOCITY, "AssemblyAngularVelocity"];
@@ -27,7 +28,12 @@ pub(crate) struct Kept {
     /// A block for each of `ids`, then what the last picture had beside them.
     blocks: Blocks,
     ids: Vec<InstanceId>,
-    at: BTreeMap<InstanceId, usize>,
+    lies: Vec<Lies>,
+    at: FxHashMap<InstanceId, usize>,
+    /// What is drawn by each instance that was changed and is no part, while nothing is moved
+    /// in the tree or named otherwise.
+    owners: FxHashMap<InstanceId, Owner>,
+    moves: Option<u64>,
     /// The pins of the parts that have any.
     pins: BTreeMap<InstanceId, Vec<Block>>,
     /// The `ForceField`s, and the constraints and attachments that are to be seen.
@@ -42,13 +48,50 @@ pub(crate) struct Kept {
     joints: Option<u64>,
 }
 
+/// What an instance is drawn by, or has a part in.
+#[derive(Clone, Copy, Debug)]
+enum Owner {
+    None,
+    /// The part it is in, and whether it is a bone that bends that.
+    Part(InstanceId, bool),
+    /// A part and the other limbs of what it is in.
+    Limb(InstanceId, Option<InstanceId>),
+    /// The limbs of a character.
+    Wearer(InstanceId),
+    /// Every part.
+    All,
+}
+
 /// What is to be read again.
 #[derive(Default)]
 struct Dirty {
     parts: BTreeSet<InstanceId>,
+    /// Parts that moved, or that one that bends them did, and no more.
+    moved: BTreeSet<InstanceId>,
+    /// Parts whose own bones moved, and no more.
+    bent: BTreeSet<InstanceId>,
     /// The characters whose limbs are.
     wearers: BTreeSet<InstanceId>,
     all: bool,
+}
+
+impl Dirty {
+    fn take(&mut self, owner: Owner) {
+        match owner {
+            Owner::None => {}
+            Owner::Part(part, _) => {
+                self.parts.insert(part);
+            }
+            Owner::Limb(part, wearer) => {
+                self.parts.insert(part);
+                self.wearers.extend(wearer);
+            }
+            Owner::Wearer(wearer) => {
+                self.wearers.insert(wearer);
+            }
+            Owner::All => self.all = true,
+        }
+    }
 }
 
 /// Whether how the limbs of a character look may go by the instance: what it wears and
@@ -104,12 +147,16 @@ impl Kept {
         let all = &mut blocks;
         let tail = all.split_off(self.ids.len());
 
+        if self.moves != Some(model.moves()) {
+            self.moves = Some(model.moves());
+            self.owners.clear();
+        }
         let mut dirty = Dirty::default();
         for change in changes.into_iter().flatten() {
             if let TreeChange::Property { id, property } = &change {
                 // It bends those beside it.
                 if &**property == "CFrame" {
-                    dirty.parts.extend(jointed.beside(*id));
+                    dirty.moved.extend(jointed.beside(*id));
                 }
             }
             self.sort(model, change, &mut dirty, all);
@@ -119,6 +166,7 @@ impl Kept {
             *self = Kept {
                 follower: self.follower,
                 workspace,
+                moves: self.moves,
                 ..Kept::default()
             };
             all.clear();
@@ -151,6 +199,15 @@ impl Kept {
             self.jointed = jointed.parts().into_iter().collect();
             dirty.parts.extend(&self.jointed);
         }
+        for id in dirty.moved.union(&dirty.bent) {
+            // A pin goes where its part does.
+            if dirty.parts.contains(id) || self.pins.contains_key(id) {
+                dirty.parts.insert(*id);
+            } else if known && !dirty.all {
+                let bent = dirty.bent.contains(id);
+                self.bend(model, *id, bent, &jointed, all);
+            }
+        }
         parts.extend(dirty.parts);
 
         let variants = Variants::default();
@@ -161,7 +218,7 @@ impl Kept {
             } else {
                 None
             };
-            let Some(made) = made else {
+            let Some((made, lies)) = made else {
                 self.remove(id, all);
                 continue;
             };
@@ -173,10 +230,14 @@ impl Kept {
                 self.pins.insert(id, pins);
             }
             match self.at.get(&id) {
-                Some(at) => all.set(*at, made),
+                Some(at) => {
+                    self.lies[*at] = lies;
+                    all.set(*at, made);
+                }
                 None => {
                     self.at.insert(id, all.len());
                     self.ids.push(id);
+                    self.lies.push(lies);
                     all.push(made);
                 }
             }
@@ -202,6 +263,30 @@ impl Kept {
         (blocks, highlights)
     }
 
+    /// Moves the block of a part to where that is, and bends its mesh as what bends it is: as
+    /// reading the part again would, where nothing else of it changed. Its own bones are looked at
+    /// if they are `bent`.
+    fn bend(
+        &self,
+        model: &DataModel,
+        id: InstanceId,
+        bent: bool,
+        jointed: &Jointed,
+        all: &mut Blocks,
+    ) {
+        let (Some(at), Some(part)) = (self.at.get(&id), transform(model, id)) else {
+            return;
+        };
+        let lies = &self.lies[*at];
+        let limbs = lies.bends.then(|| jointed.moved(model, id));
+        let pose = (bent && lies.bends).then(|| {
+            let mut pose = Vec::new();
+            models::bones(model, id, &Transform::IDENTITY, &mut pose, 0);
+            pose
+        });
+        all.bend(*at, lies.on(part), pose, limbs);
+    }
+
     /// Finds what one change is to have read again.
     fn sort(&mut self, model: &DataModel, change: TreeChange, dirty: &mut Dirty, all: &mut Blocks) {
         match change {
@@ -209,7 +294,14 @@ impl Kept {
                 if UNSEEN.contains(&&*property) {
                     return;
                 }
+                if &*property == "Name" {
+                    self.owners.clear();
+                }
                 if self.at.contains_key(&id) {
+                    if &*property == "CFrame" {
+                        dirty.moved.insert(id);
+                        return;
+                    }
                     dirty.parts.insert(id);
                     // How its image is cut goes by the limb's other parts.
                     if matches!(&*property, "Size" | "Name") {
@@ -221,11 +313,24 @@ impl Kept {
                 if &*property == "Visible" && self.workspace.is_some_and(inside) {
                     self.note(model, id);
                 }
-                self.owner(model, Some(id), is_worn(model, id), dirty);
+                let owner = match self.owners.get(&id) {
+                    Some(owner) => *owner,
+                    None => {
+                        let owner = self.owner(model, Some(id), is_worn(model, id));
+                        self.owners.insert(id, owner);
+                        owner
+                    }
+                };
+                match owner {
+                    Owner::Part(part, true) if matches!(&*property, "Transform" | "CFrame") => {
+                        dirty.bent.insert(part);
+                    }
+                    owner => dirty.take(owner),
+                }
             }
             TreeChange::Parent { id, from } => {
                 let worn = is_worn(model, id);
-                self.owner(model, from, worn, dirty);
+                dirty.take(self.owner(model, from, worn));
                 if !model.contains(id) {
                     self.forget(id, all);
                     return;
@@ -242,50 +347,44 @@ impl Kept {
                         self.note(model, one);
                     }
                 }
-                self.owner(model, Some(id), worn, dirty);
+                dirty.take(self.owner(model, Some(id), worn));
                 let decides = |class: std::rc::Rc<str>| &*class == "MaterialVariant";
                 dirty.all |= model.class_name(id).is_ok_and(decides);
             }
         }
     }
 
-    /// Has what an instance is drawn by read again: the part it is in, or the limbs of the
-    /// character it is on, if what changed is `worn`.
-    fn owner(&self, model: &DataModel, id: Option<InstanceId>, worn: bool, dirty: &mut Dirty) {
+    /// What an instance is drawn by: the part it is in, or the limbs of the character it is on,
+    /// if it is `worn`.
+    fn owner(&self, model: &DataModel, id: Option<InstanceId>, worn: bool) -> Owner {
         let mut next = id;
+        // Whether it is a bone, and in nothing but bones up to what it is in.
+        let mut bones = None;
         while let Some(id) = next {
             if Some(id) == self.workspace {
-                return;
+                return Owner::None;
             }
             let Ok(class) = model.class_name(id) else {
-                return;
+                return Owner::None;
             };
             if self.at.contains_key(&id) || model.is_a(id, "BasePart") == Ok(true) {
-                dirty.parts.insert(id);
-                if worn {
-                    dirty.wearers.extend(model.parent(id).ok().flatten());
-                }
-                return;
+                return if worn {
+                    Owner::Limb(id, model.parent(id).ok().flatten())
+                } else {
+                    Owner::Part(id, bones == Some(true))
+                };
             }
+            bones = Some(bones != Some(false) && &*class == "Bone");
             match &*class {
-                "MaterialVariant" => {
-                    dirty.all = true;
-                    return;
-                }
-                class if class == material::SERVICE => {
-                    dirty.all = true;
-                    return;
-                }
-                "Model" | "Tool" | "Actor" => {
-                    if worn {
-                        dirty.wearers.insert(id);
-                    }
-                    return;
-                }
+                "MaterialVariant" => return Owner::All,
+                class if class == material::SERVICE => return Owner::All,
+                "Model" | "Tool" | "Actor" if worn => return Owner::Wearer(id),
+                "Model" | "Tool" | "Actor" => return Owner::None,
                 _ => {}
             }
             next = model.parent(id).ok().flatten();
         }
+        Owner::None
     }
 
     /// Takes in an instance of the world that is no part.
@@ -313,6 +412,7 @@ impl Kept {
         self.pins.remove(&id);
         all.swap_remove(at);
         self.ids.swap_remove(at);
+        self.lies.swap_remove(at);
         if let Some(moved) = self.ids.get(at) {
             self.at.insert(*moved, at);
         }

@@ -27,6 +27,7 @@ impl WgpuRenderer {
         }
         // It is the same whatever was drawn before it.
         self.kept_maps = Default::default();
+        self.kept_roofs = None;
         self.draw(frame, &texture);
 
         // Rows in the buffer are padded to the alignment a copy needs.

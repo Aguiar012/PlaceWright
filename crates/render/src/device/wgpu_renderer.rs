@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use crate::adorn::AdornPainter;
+use crate::device::draw::Planned;
 use crate::device::faults::{fault_of, Faults};
 use crate::device::graphics::{device_for, Attached, Gpu, Present};
 use crate::device::images::{fits_live, hold, hold_live, write_patches, BoundSky, Held};
@@ -123,6 +124,9 @@ pub struct WgpuRenderer {
     pub(super) drawn_maps: [Option<Drawn>; MAPS],
     /// The sun's maps the last frame looked in, which the next may look in again.
     pub(super) kept_maps: [Option<Cascade>; CASCADES],
+    /// And the roofs' map.
+    pub(super) kept_roofs: Option<Cascade>,
+    pub(super) planned: Planned,
     /// The window's picture the next frame is drawn to, if it has been waited for.
     pub(super) acquired: Option<wgpu::SurfaceTexture>,
 }

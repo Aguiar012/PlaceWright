@@ -15,7 +15,7 @@ use crate::device::shaders::{PICTURE_BEND, SHADOW_BEND};
 use crate::math::{Mat4, Sides};
 use crate::models::bend::Bones;
 use crate::models::held::{hold_map, hold_mesh, HeldMesh};
-use crate::models::layout::{Draw, Key, Laid, Layout, Shown};
+use crate::models::layout::{Draw, Key, Laid, Layout};
 use crate::models::model_pipelines::{shadow_pipelines, Drawing, Maker, Pass, Variant};
 use crate::parts::material::has_pattern;
 use crate::{
@@ -33,6 +33,8 @@ pub(crate) enum Stand {
     Clear,
     /// Nothing is drawn until its mesh has come.
     Waits,
+    /// It cannot be seen, and nor can anything on it.
+    Unseen,
 }
 
 /// Which of a variant's pipelines.
@@ -94,17 +96,14 @@ pub(crate) struct ModelPainter {
     pub(super) free_groups: Vec<u32>,
     /// What is laid out of the picture being drawn: of the viewport `of`, or of the world.
     pub(super) layout: Layout,
-    /// What is in view, as the device is told of it, and the room to gather it in.
-    pub(super) shown: Shown,
-    seen: Vec<f32>,
     of: Option<Arc<str>>,
     /// What is laid out of the others.
     others: HashMap<Option<Arc<str>>, Layout>,
     /// Room to lay a block out in.
     pub(super) scratch: Vec<Laid>,
-    /// Keys of the shadows cast round lights, by where they are and how far they reach,
-    /// and the shadows they were made of.
-    pub(super) round: (u64, HashMap<[u32; 4], u64>),
+    /// Keys of the shadows cast round lights, by where they are and how far they reach, each
+    /// after how many changes of the shadows it was made at.
+    pub(super) round: HashMap<[u32; 4], (u64, u64)>,
     /// How many corners each level of each mesh has, by the mesh's number.
     pub(super) corners: HashMap<(u32, usize), usize>,
     pub(super) next_mesh: u32,
@@ -196,8 +195,6 @@ impl ModelPainter {
             groups: Vec::new(),
             free_groups: Vec::new(),
             layout: Layout::default(),
-            shown: Shown::default(),
-            seen: Vec::new(),
             of: None,
             others: HashMap::default(),
             scratch: Vec::new(),
@@ -323,6 +320,9 @@ impl ModelPainter {
     /// What becomes of a block, by what has been given so far. A mesh cut out by an
     /// image waits for that too, or leaves would first show as the cards they are on.
     fn find_stand(&self, block: &Block) -> Stand {
+        if !block.shows() {
+            return Stand::Unseen;
+        }
         let Some(model) = &block.model else {
             return Stand::Block;
         };
@@ -385,6 +385,12 @@ impl ModelPainter {
     /// last [followed](Self::follow).
     pub fn stand(&self, at: usize) -> Stand {
         self.layout.stand(at)
+    }
+
+    /// A number that changes whenever what [`standing`](Self::standing) gives does, or any of
+    /// those blocks.
+    pub fn standing_changes(&self) -> u64 {
+        self.layout.plain_changes()
     }
 
     /// The places of the blocks drawn as they are or seen through, in order, and which of the
@@ -592,12 +598,9 @@ impl ModelPainter {
             return;
         };
         let sides = Sides::new(to_map);
-        let draws = self.layout.draws(
-            |_| true,
-            |item| item.casts.is_some(),
-            |item| sides.hold(item.low, item.high),
-            |key| self.spare(key),
-        );
+        let draws = self
+            .layout
+            .casts_in(|low, high| sides.hold(low, high), |key| self.spare(key));
         let Some(instances) = self.layout.buffer() else {
             return;
         };
@@ -621,22 +624,26 @@ impl ModelPainter {
             return true;
         };
         let sides = Sides::new(view);
-        let mut told = std::mem::take(&mut self.seen);
-        told.clear();
-        let mut draws = self.layout.seen(
+        let mut seen = std::mem::take(&mut self.layout.view);
+        self.layout.look(
+            &mut seen,
+            view,
+            &sight,
             |key| key.variant.pass != Pass::Clear,
             |item| sides.hold(item.low, item.high),
-            &sight,
-            &mut told,
         );
-        let sent = self.shown.send(device, queue, &told);
-        self.seen = told;
-        let Some((instances, first)) = sent else {
-            return true;
-        };
-        for draw in &mut draws {
-            draw.instances = draw.instances.start + first..draw.instances.end + first;
-        }
+        let instances = seen.send(device, queue);
+        let whole = instances.is_none_or(|instances| self.draw_seen(pass, &instances, &seen.draws));
+        self.layout.view = seen;
+        whole
+    }
+
+    fn draw_seen(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        instances: &wgpu::Buffer,
+        draws: &[Draw],
+    ) -> bool {
         // The depth of what is cut out and large before the light of anything, which then falls
         // only on what is nearest.
         let twice = |draw: &Draw| draw.large && draw.key.variant.pass == Pass::Cut;
@@ -649,10 +656,10 @@ impl ModelPainter {
                 _ => made.lit.clone(),
             })
         };
-        self.draw(pass, &instances, &large, PICTURE_BEND, 0.0, |draw| {
+        self.draw(pass, instances, &large, PICTURE_BEND, 0.0, |draw| {
             of(draw.key.variant, Which::Depth)
         });
-        self.draw(pass, &instances, &draws, PICTURE_BEND, 0.0, |draw| {
+        self.draw(pass, instances, draws, PICTURE_BEND, 0.0, |draw| {
             let which = if twice(draw) { Which::Left } else { Which::Lit };
             of(draw.key.variant, which)
         })

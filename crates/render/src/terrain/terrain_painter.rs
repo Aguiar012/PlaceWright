@@ -11,16 +11,28 @@ use crate::device::faults::Faults;
 use crate::device::images::Held;
 use crate::device::later::{Away, Later};
 use crate::device::make::{bind, bytes, group_layout, image_entry, samples_entry, uniform_buffer};
+use crate::lighting::shadow::{Moved, Moves};
 use crate::math::{Mat4, Sides};
 use crate::terrain::blades::{blade_box, plant, Blades, BLADE_CORNERS};
-use crate::terrain::chunks::{Buffers, Slot};
+use crate::terrain::chunks::{Buffers, Part, Slot};
 use crate::terrain::grass::{box_distance, grass_floats, Lawn, Reach, BLADE_BYTES};
 use crate::terrain::group::{group, ripple_texture, terrain_layout, Made, TERRAIN_FLOATS};
 use crate::terrain::layers::{Stack, FIRST_LAYERS, FIRST_MAP_LAYERS, IMAGE_SIDE, MAP_SIDE};
 use crate::terrain::material::material_floats;
 use crate::terrain::terrain_pipelines::{PipelineMaker, Pipelines};
 use crate::terrain::water::{WaveClock, Waves};
-use crate::terrain::{Terrain, TerrainChunk, TerrainMesh};
+use crate::terrain::{Terrain, TerrainChunk, TerrainMaterial, TerrainMesh, TERRAIN_MATERIALS};
+
+/// Notes that the shadow of a chunk's ground, if it has any, came or went.
+fn moved(moves: &mut Moves, ground: Option<&Part>) {
+    if let Some(Part { low, high, .. }) = ground {
+        moves.push(Moved {
+            low: *low,
+            high: *high,
+            strays: f32::INFINITY,
+        });
+    }
+}
 
 /// What the painter is made with.
 pub(crate) struct Setup<'a> {
@@ -38,6 +50,15 @@ pub(crate) struct Setup<'a> {
     pub source: String,
     pub shadow_source: &'static str,
     pub faults: &'a Faults,
+}
+
+/// What the shader is told of the materials, kept until something it is made of changes.
+struct Told {
+    materials: Arc<Vec<TerrainMaterial>>,
+    used: [bool; TERRAIN_MATERIALS],
+    /// How many images had been given.
+    given: u64,
+    floats: Vec<f32>,
 }
 
 pub(crate) struct TerrainPainter {
@@ -75,9 +96,11 @@ pub(crate) struct TerrainPainter {
     grass_on: bool,
     /// The waves' clock, which `WaterWaveSpeed` runs faster or slower.
     waves: WaveClock,
-    /// How many times the ground on the device has changed: a chunk's put on, taken
-    /// off or changed, or all let go.
-    changes: u64,
+    /// The changes of the shadows the ground casts: where a chunk's was put on, taken off or
+    /// changed.
+    moves: Moves,
+    /// What the shader is told of the materials, and what that was made of.
+    told: Option<Told>,
 }
 
 impl TerrainPainter {
@@ -135,7 +158,8 @@ impl TerrainPainter {
             lawn: Lawn::default(),
             grass_on: false,
             waves: WaveClock::default(),
-            changes: 0,
+            moves: Moves::default(),
+            told: None,
         }
     }
 
@@ -178,14 +202,10 @@ impl TerrainPainter {
         self.drawing().is_some() && self.grounds > 0
     }
 
-    /// A number that changes whenever the ground [`cast`](Self::cast) would draw into
-    /// a shadow map does, so a map need not be drawn again while it stays the same.
-    pub fn ground_key(&self) -> u64 {
-        if self.has_ground() {
-            self.changes
-        } else {
-            u64::MAX
-        }
+    /// The changes of the shadows the ground casts, so a map need not be drawn again while there
+    /// are none, if there is ground.
+    pub fn ground_moves(&self) -> Option<&Moves> {
+        self.has_ground().then_some(&self.moves)
     }
 
     /// Whether there is water to draw that `view` can see: the box of some chunk's
@@ -214,11 +234,10 @@ impl TerrainPainter {
         more: &mut dyn FnMut() -> bool,
     ) -> usize {
         let Some(terrain) = terrain else {
-            if self.seen.is_some() || !self.chunks.is_empty() {
-                self.changes += 1;
-            }
             self.seen = None;
-            self.chunks.clear();
+            for slot in std::mem::take(&mut self.chunks).into_values() {
+                moved(&mut self.moves, slot.ground.as_ref());
+            }
             self.todo.clear();
             self.grounds = 0;
             self.waters = 0;
@@ -287,10 +306,10 @@ impl TerrainPainter {
                 return;
             }
         }
-        self.changes += 1;
         let (ground, water) = match self.chunks.remove(&at) {
             Some(slot) => {
                 self.grounds -= usize::from(slot.ground.is_some());
+                moved(&mut self.moves, slot.ground.as_ref());
                 self.waters -= usize::from(slot.water.is_some());
                 (slot.ground, slot.water)
             }
@@ -311,6 +330,7 @@ impl TerrainPainter {
                 .upload(device, queue, &chunk.water, at, chunk.level, water),
         };
         self.grounds += usize::from(slot.ground.is_some());
+        moved(&mut self.moves, slot.ground.as_ref());
         self.waters += usize::from(slot.water.is_some());
         self.chunks.insert(at, slot);
     }
@@ -362,15 +382,15 @@ impl TerrainPainter {
     }
 
     /// Readies a frame's terrain to be drawn as far as [`upload`](Self::upload) has
-    /// brought it: the images that have come, and what the shader is told. With no
-    /// terrain, nothing is drawn.
+    /// brought it: the images that have come, of which so many have been `given`, and what the
+    /// shader is told. With no terrain, nothing is drawn.
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         terrain: Option<&Terrain>,
-        images: &HashMap<String, Held>,
+        (images, given): (&HashMap<String, Held>, u64),
         time: f64,
     ) {
         self.drawn = terrain.is_some();
@@ -385,13 +405,32 @@ impl TerrainPainter {
             let views = views.map(wgpu::BindingResource::TextureView);
             self.depth_group = Some(bind(device, "water depth", &self.depth_layout, views));
         }
-        let (at, maps_at) = self.place_images(device, encoder, terrain, images);
-        let Some(made) = &self.made else {
+        let used = terrain.mesh.used_materials();
+        let same = |told: &Told| {
+            Arc::ptr_eq(&told.materials, &terrain.materials)
+                && told.used == used
+                && told.given == given
+        };
+        if !self.told.as_ref().is_some_and(same) {
+            let (at, maps_at) = self.place_images(device, encoder, terrain, images);
+            let floats = material_floats(terrain, &|name| at.get(name).copied(), &|name| {
+                maps_at.get(name).copied()
+            });
+            self.told = Some(Told {
+                materials: Arc::clone(&terrain.materials),
+                used,
+                given,
+                floats,
+            });
+        }
+        let (Some(made), Some(told)) = (&self.made, &mut self.told) else {
             return;
         };
-        let mut floats = material_floats(terrain, &|name| at.get(name).copied(), &|name| {
-            maps_at.get(name).copied()
-        });
+        let mut floats = told.floats.clone();
+        if self.pipelines.waits() {
+            // An image of another size waits for what fits it.
+            told.used = [false; TERRAIN_MATERIALS];
+        }
         let water = &terrain.water;
         floats.extend(water.color.linear());
         floats.push(1.0 - water.transparency.clamp(0.0, 1.0));

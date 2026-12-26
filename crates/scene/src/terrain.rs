@@ -12,6 +12,7 @@
 use crate::names::{shared, Named};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -150,6 +151,8 @@ pub struct TerrainCache {
     drawn: Drawn,
     mesh: Arc<TerrainMesh>,
     mesher: Mesher,
+    /// The materials' looks, with the slots and a key of the variants they were read from.
+    looks: Option<(Slots, u64, Arc<Vec<TerrainMaterial>>)>,
     /// What went wrong reading the grid, until it is taken.
     warning: Option<String>,
     /// How many chunks have been meshed, for tests.
@@ -168,6 +171,7 @@ impl Default for TerrainCache {
             drawn: Drawn::default(),
             mesh: Default::default(),
             mesher: Mesher::default(),
+            looks: None,
             warning: None,
             made: 0,
         }
@@ -252,13 +256,26 @@ impl TerrainCache {
         if self.mesh.is_empty() {
             return None;
         }
-        let materials = materials(model, live.borrow().slots());
+        let materials = self.materials(model, live.borrow().slots());
         Some(Terrain {
             mesh: Arc::clone(&self.mesh),
             materials,
             water: water(model, id),
             grass: grass(model, id),
         })
+    }
+
+    /// How each slot is drawn, read again only when the slots or the variants change.
+    fn materials(&mut self, model: &DataModel, slots: &Slots) -> Arc<Vec<TerrainMaterial>> {
+        let key = variants_key(model);
+        if let Some((of, was, looks)) = &self.looks {
+            if *was == key && of == slots {
+                return Arc::clone(looks);
+            }
+        }
+        let looks = Arc::new(materials(model, slots));
+        self.looks = Some((slots.clone(), key, Arc::clone(&looks)));
+        looks
     }
 
     /// Takes in the chunks of the grid `drawn` makes of `live` whose mesh changed since the last read, and those
@@ -442,6 +459,21 @@ fn color(rgb: [u8; 3]) -> Color {
         f32::from(rgb[1]) / 255.0,
         f32::from(rgb[2]) / 255.0,
     )
+}
+
+/// A number that changes whenever a `MaterialVariant` or a `TerrainDetail` does, or which of
+/// them stands in for a material.
+fn variants_key(model: &DataModel) -> u64 {
+    let mut hasher = rustc_hash::FxHasher::default();
+    if let Some(service) = model.service(material::SERVICE) {
+        model.edits(service).ok().hash(&mut hasher);
+        for id in model.descendants(service).unwrap_or_default() {
+            let kept = (id, model.edits(id).ok(), model.parent(id).ok());
+            kept.hash(&mut hasher);
+            model.name(id).ok().hash(&mut hasher);
+        }
+    }
+    hasher.finish()
 }
 
 /// How each slot from 2 to 63 is drawn, by its number less two.

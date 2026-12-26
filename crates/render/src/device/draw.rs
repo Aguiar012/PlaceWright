@@ -22,8 +22,22 @@ use crate::Frame;
 pub(super) type Timed<'a, 't> = dyn FnMut(bool) -> Option<wgpu::RenderPassTimestampWrites<'t>> + 'a;
 /// Stamps what the time up to now was spent on.
 pub(super) type Mark<'a> = dyn FnMut(&mut wgpu::RenderPass<'_>, &'static str) + 'a;
-/// The corners and instances of each draw of the blocks that cast shadows.
-pub(super) type ShadowDraws = [(Range<u32>, Range<u32>)];
+
+/// The plan of the world's blocks, kept from frame to frame.
+#[derive(Default)]
+pub(super) struct Planned {
+    /// What it was made of: the painter's standing changes, and how many images and meshes had
+    /// been given.
+    of: Option<(u64, u64)>,
+    eye: [u32; 3],
+    pub(super) plan: Plan,
+    /// The corners and instances of each draw of the blocks that cast shadows.
+    pub(super) shadow_draws: Vec<(Range<u32>, Range<u32>)>,
+    /// A key of the blocks that cast shadows.
+    pub(super) casters_key: u64,
+    /// Whether the device has its instances.
+    pub(super) sent: bool,
+}
 
 impl WgpuRenderer {
     /// Puts the blocks' instances on the device, for the draws after it.
@@ -35,6 +49,30 @@ impl WgpuRenderer {
         }
         self.queue
             .write_buffer(&self.instances, 0, &bytes(instances));
+    }
+
+    /// Plans the blocks of a frame that are drawn as their own shapes, if any of them or what they
+    /// are planned by has changed.
+    fn plan_blocks(&mut self, frame: &Frame) {
+        let eye = frame.camera.seen_from().map(f32::to_bits);
+        let of = (self.models.standing_changes(), self.given);
+        let was = &self.planned;
+        // Only the order of those seen through goes by where they are seen from.
+        let ordered = was.plan.clear_from == was.plan.draws.len() || was.eye == eye;
+        if was.of == Some(of) && ordered {
+            return;
+        }
+        let has_image = |name: &str| self.images.contains_key(name);
+        let plan = plan::plan(frame, &has_image, self.models.standing());
+        let shadow_draws: Vec<_> = plan.shadow_draws().collect();
+        self.planned = Planned {
+            of: Some(of),
+            eye,
+            casters_key: shadow::casters_key(&plan.instances, INSTANCE_FLOATS, &shadow_draws),
+            shadow_draws,
+            plan,
+            sent: false,
+        };
     }
 
     /// Draws a frame to a texture of the picture's size and format.
@@ -84,16 +122,7 @@ impl WgpuRenderer {
             &view_projection,
             drawn,
         );
-        let has_image = |name: &str| self.images.contains_key(name);
-        let planned = plan::plan(frame, &has_image, self.models.standing());
-        let shadow_draws: Vec<_> = planned.shadow_draws().collect();
-        let Plan {
-            instances,
-            draws,
-            casters,
-            clear_from,
-            ..
-        } = planned;
+        self.plan_blocks(frame);
         let mut encoder = self.device.create_command_encoder(&Default::default());
         // Stamps of what each part costs the device, where it was asked to measure.
         let mut stamps = self.stamps.take();
@@ -110,7 +139,7 @@ impl WgpuRenderer {
             &self.queue,
             &mut encoder,
             frame.terrain.as_ref(),
-            &self.images,
+            (&self.images, self.given),
             frame.time,
         );
         // Whether all the frame wants is drawn as it is meant to be.
@@ -137,12 +166,15 @@ impl WgpuRenderer {
         let maps = shadow::keep(&self.kept_maps, maps, SHADOW_SIZE);
         self.kept_maps = maps.map(Some);
         let shadows = lit.shadow > 0.0
-            && (!casters.is_empty() || self.models.casts_any() || self.terrain.has_ground())
+            && (!self.planned.plan.casters.is_empty()
+                || self.models.casts_any()
+                || self.terrain.has_ground())
             && lit.light.iter().any(|c| *c > 0.0);
         // What stands under a roof is told apart only where it is lit otherwise.
         let roofs = lit
             .indoors
-            .map(|_| shadow::roofs(&frame.camera, SHADOW_SIZE));
+            .map(|_| shadow::keep_roofs(self.kept_roofs.as_ref(), &frame.camera, SHADOW_SIZE));
+        self.kept_roofs = roofs;
         whole &= !(shadows || roofs.is_some()) || self.shadow.get().is_some();
         let shadows = shadows && self.shadow.get().is_some();
         let roofs = roofs.filter(|_| self.shadow.get().is_some());
@@ -226,46 +258,32 @@ impl WgpuRenderer {
         // The pointer is no part of what is changed.
         let pointer_last = (over || finish.is_some()) && frame.pointer.is_some();
 
-        self.send_instances(&instances);
+        if !self.planned.sent {
+            // Taken out while they are sent, and put back.
+            let planned = std::mem::take(&mut self.planned);
+            self.send_instances(&planned.plan.instances);
+            self.planned = Planned {
+                sent: true,
+                ..planned
+            };
+        }
 
         let first = if shadows { 0 } else { CASCADES };
         let looked_in: Vec<_> = maps.into_iter().filter(|_| shadows).chain(roofs).collect();
         if !looked_in.is_empty() {
-            self.draw_sun_shadows(
-                &mut encoder,
-                (first, &looked_in),
-                &instances,
-                &shadow_draws,
-                &mut timed,
-                &mut mark,
-            );
+            self.draw_sun_shadows(&mut encoder, (first, &looked_in), &mut timed, &mut mark);
         }
-        self.draw_light_shadows(
-            &mut encoder,
-            &light_maps,
-            &instances,
-            &shadow_draws,
-            &mut timed,
-            &mut mark,
-        );
+        self.draw_light_shadows(&mut encoder, &light_maps, &mut timed, &mut mark);
         let world = World {
             frame,
             view: &view_projection,
-            instances: &instances,
             target,
             highlit,
             last: small.is_none() && !over && !pointer_last && finish.is_none(),
             encodes,
             pointer: !pointer_last,
         };
-        whole &= self.draw_world(
-            &mut encoder,
-            &world,
-            draws,
-            clear_from,
-            &mut timed,
-            &mut mark,
-        );
+        whole &= self.draw_world(&mut encoder, &world, &mut timed, &mut mark);
         if finish.is_some() {
             let last = small.is_none() && !over && !pointer_last;
             self.post.run(&mut encoder, finished, timed(last));

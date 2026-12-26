@@ -183,6 +183,7 @@ impl State {
         };
         for change in changes {
             match change {
+                TreeChange::Property { property, .. } if &**property == "Transform" => {}
                 TreeChange::Property { id, property } => {
                     // The place of a part is written at every step, and is none of these.
                     if READ.contains(&&**property)

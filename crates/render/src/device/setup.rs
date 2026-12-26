@@ -384,6 +384,8 @@ impl WgpuRenderer {
             detail: Detail::FULL,
             drawn_maps: Default::default(),
             kept_maps: Default::default(),
+            kept_roofs: None,
+            planned: Default::default(),
             acquired: None,
         };
         // A browser compiles away from the page from the start.

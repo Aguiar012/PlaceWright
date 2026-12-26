@@ -23,6 +23,7 @@ use placewright_core::DataModel;
 use placewright_pack::{image, Loaded, Loader};
 use placewright_render::{
     Block, Blocks, Frame, Image, Lighting, MapKind, ModelMap, ModelMesh, Renderer, Runner, Terrain,
+    TerrainMaterial, TERRAIN_MATERIALS,
 };
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
@@ -90,6 +91,9 @@ pub struct ImageFeed {
     sizes: HashMap<Arc<str>, [u32; 2]>,
     /// The blocks of the last frame, then of each picture within it.
     seen: Vec<Seen>,
+    /// The terrain's materials and which of them were used when their images were last asked
+    /// for, unless one names what the running game makes.
+    ground: Option<(Arc<Vec<TerrainMaterial>>, [bool; TERRAIN_MATERIALS])>,
 }
 
 /// The blocks of a picture whose images and meshes have been asked for.
@@ -212,6 +216,7 @@ impl ImageFeed {
             videos: Videos::default(),
             sizes: HashMap::default(),
             seen: Vec::new(),
+            ground: None,
         }
     }
 
@@ -372,15 +377,24 @@ impl ImageFeed {
             return;
         };
         let used = terrain.mesh.used_materials();
+        let same = |(materials, was): &(Arc<_>, _)| {
+            Arc::ptr_eq(materials, &terrain.materials) && *was == used
+        };
+        if self.ground.as_ref().is_some_and(same) {
+            return;
+        }
         let wanted = terrain
             .materials
             .iter()
             .zip(used)
             .filter(|(_, used)| *used)
             .flat_map(|(material, _)| material.images());
+        let mut made = false;
         for name in wanted {
+            made |= name.starts_with(SCHEME);
             self.ask_whole(name);
         }
+        self.ground = (!made).then(|| (Arc::clone(&terrain.materials), used));
     }
 
     /// Asks for the custom meshes the blocks show, and the images over them, that have
@@ -406,9 +420,16 @@ impl ImageFeed {
         }
         let mut seen = std::mem::take(&mut self.seen[which]);
         let count = blocks.len();
-        seen.stamps.resize(count, 0);
         seen.made.split_off(&count);
-        for (at, (stamp, last)) in blocks.stamps().iter().zip(&mut seen.stamps).enumerate() {
+        let same = seen.stamps == blocks.stamps();
+        seen.stamps.resize(count, 0);
+        for (at, (stamp, last)) in blocks
+            .stamps()
+            .iter()
+            .zip(&mut seen.stamps)
+            .enumerate()
+            .filter(|_| !same)
+        {
             if stamp == last {
                 continue;
             }

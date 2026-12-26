@@ -257,11 +257,13 @@ impl State {
         let of = |id: &InstanceId| self.watched.get(id).copied();
         for change in changes {
             match change {
+                // What moves is told of at every step, and is none of these.
+                TreeChange::Property { property, .. }
+                    if matches!(&**property, "CFrame" | "Transform") => {}
                 TreeChange::Property { property, .. } if **property == *LAYERED => {
                     dirty.extend(self.parts.keys());
                 }
                 TreeChange::Property { id, property } => {
-                    // The place of a part is written at every step, and is none of these.
                     if let Some(wearer) = of(id).filter(|_| READ.contains(&&**property)) {
                         dirty.insert(wearer);
                     }

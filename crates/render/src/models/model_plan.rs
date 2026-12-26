@@ -12,11 +12,11 @@ use placewright_mesh::Mesh;
 use crate::device::make::bind;
 use crate::frame::plan::drawable;
 use crate::lighting::keys;
-use crate::lighting::shadow::{self, Cascade, Cast};
+use crate::lighting::shadow::{Moved, Moves};
 use crate::math;
 use crate::models::bend::{pose_of, tell, BONE_FLOATS};
 use crate::models::held::hold_mesh;
-use crate::models::layout::{Item, Key, Laid, Reach};
+use crate::models::layout::{Item, Key, Laid, Reach, Shadow};
 use crate::models::level::{off, Sight, Steps};
 use crate::models::model_painter::{shows_pattern, wanted, Look, ModelPainter, Numbered, Stand};
 use crate::models::model_pipelines::{Pass, INSTANCE_FLOATS};
@@ -83,6 +83,9 @@ pub(crate) fn shader_constants() -> String {
 
 /// For how many frames a bent mesh that no frame draws is kept.
 const KEPT_BENT: u64 = 120;
+
+/// How many places of lights are remembered.
+const MOST_ROUND: usize = 512;
 
 /// A key of where a model's bones are.
 fn pose_key(model: &Model, stretch: [f32; 3]) -> u64 {
@@ -217,7 +220,6 @@ impl ModelPainter {
     /// Counts a frame, all of whose plans come after this.
     pub fn next_frame(&mut self) {
         self.frame += 1;
-        self.shown.begin();
     }
 
     /// Lays out what changed of a frame's meshes since the last, for the draws after it.
@@ -231,20 +233,18 @@ impl ModelPainter {
         marks: &[u32],
     ) {
         self.follow(blocks);
+        self.layout.begin();
         let mut bones = std::mem::take(&mut self.told);
         bones.clear();
         let gone = self.layout.going.on(sight);
         let going = self.layout.going;
         let another = |reach: &mut Reach| {
-            if gone < reach.until {
-                return false;
-            }
             let (level, spare) = reach.steps.level(&sight, reach.low, reach.high);
             reach.until = going.after(spare);
             level != reach.level
         };
         let mut laid = std::mem::take(&mut self.scratch);
-        for index in self.layout.due(blocks.stamps(), marks, another) {
+        for index in self.layout.due(blocks.stamps(), marks, gone, another) {
             let block = &blocks[index];
             laid.clear();
             self.layout.keep(index, None, false);
@@ -390,15 +390,22 @@ impl ModelPainter {
             scale,
             mark,
         };
+        // How far the level strays from the full mesh, for those made here.
+        let strayed = level.checked_sub(1).and_then(|at| strays.get(at));
+        let strayed = strayed.map_or(0.0, |strays| strays * scale);
         // What moves or reshapes the shadow; the look only where it cuts.
         let shadow = |key: &Key| {
             let cut = (key.variant.pass == Pass::Cut).then_some(key.look);
             let mut hasher = FxHasher::default();
-            (key.mesh, key.level, pose, cut).hash(&mut hasher);
+            let level = if strays.is_empty() { key.level } else { 0 };
+            (key.mesh, level, pose, cut).hash(&mut hasher);
             for number in &instance[..15] {
                 number.to_bits().hash(&mut hasher);
             }
-            Some(hasher.finish())
+            Some(Shadow {
+                key: hasher.finish(),
+                strays: strayed,
+            })
         };
 
         let visible = 1.0 - block.transparency.clamp(0.0, 1.0);
@@ -511,37 +518,30 @@ impl ModelPainter {
         self.layout.casts_any()
     }
 
-    /// A number that changes whenever the shadows the meshes cast do.
-    pub fn shadows(&self) -> u64 {
-        self.layout.shadows
+    /// The changes of the shadows the meshes cast.
+    pub fn moves(&self) -> &Moves {
+        self.layout.moves()
     }
 
-    /// Adds to each shadow map's casts the meshes that can cast into it.
-    pub fn casts(&self, maps: &[Cascade], side: u32, casts: &mut [Vec<Cast>]) {
-        for item in self.layout.casters() {
-            let place = [0, 1, 2].map(|i| (item.low[i] + item.high[i]) / 2.0);
-            let radius = 0.5 * math::away(item.high, item.low);
-            let key = item.casts.unwrap_or_default();
-            shadow::cast_into(maps, side, key, place, radius, casts);
-        }
-    }
-
-    /// A key of the meshes that cast a shadow within `range` of `middle`: which they
-    /// are and where.
+    /// A number that changes whenever the shadows do that meshes within `range` of `middle` cast.
     pub fn cast_key(&mut self, middle: [f32; 3], range: f32) -> u64 {
-        let (of, round) = &mut self.round;
-        if *of != self.layout.shadows {
-            *of = self.layout.shadows;
-            round.clear();
-        }
         let light = [middle[0], middle[1], middle[2], range].map(f32::to_bits);
-        *round.entry(light).or_insert_with(|| {
-            let casters = self.layout.casters();
-            let near = casters.filter(|item| off(middle, item.low, item.high) <= range);
-            // Whatever order they are in.
-            near.fold(0, |key, item| {
-                key.wrapping_add(keys::stir(keys::KEY, item.casts.unwrap_or_default()))
-            })
-        })
+        let moves = self.layout.moves();
+        if self.round.len() > MOST_ROUND {
+            // Mostly of where lights were.
+            self.round.clear();
+        }
+        let mut hasher = FxHasher::default();
+        light.hash(&mut hasher);
+        let (seen, key) = self.round.entry(light).or_insert((0, hasher.finish()));
+        let near = |moved: &Moved| off(middle, moved.low, moved.high) <= range;
+        if moves
+            .since(*seen)
+            .is_none_or(|since| since.iter().any(near))
+        {
+            *key = keys::stir(*key, moves.now());
+        }
+        *seen = moves.now();
+        *key
     }
 }

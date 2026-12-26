@@ -391,7 +391,7 @@ mod tests {
         materials.push(worn);
         let terrain = Terrain {
             mesh: Arc::default(),
-            materials,
+            materials: materials.into(),
             water: Water::default(),
             grass: None,
         };

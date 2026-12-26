@@ -153,6 +153,8 @@ impl WgpuRenderer {
         let has_image = |name: &str| self.images.contains_key(name);
         let planned = plan::plan(frame, &has_image, self.models.standing());
         self.send_instances(&planned.instances);
+        // The world's are in the same buffer.
+        self.planned.sent = false;
 
         let lit = Lit::new(&Lighting {
             plain: Some(frame.lighting.plain.unwrap_or(PlainLight::NONE)),
@@ -259,12 +261,12 @@ impl WgpuRenderer {
         }
         let mut solid = planned.draws;
         let clear = solid.split_off(planned.clear_from.min(solid.len()));
-        let mut whole = self.draw_blocks(&mut pass, solid);
+        let mut whole = self.draw_blocks(&mut pass, &solid);
         whole &= self
             .models
             .draw_solid((&self.device, &self.queue), &mut pass, &to_clip);
         pass.set_bind_group(1, &self.white.group, &[]);
-        whole &= self.draw_blocks(&mut pass, clear);
+        whole &= self.draw_blocks(&mut pass, &clear);
         drop(pass);
         self.queue.submit([encoder.finish()]);
         // A mesh still on its way is given later, which draws this again.

@@ -35,8 +35,9 @@ pub struct Terrain {
     /// mesh and changes it, rather than handing over a new one.
     pub mesh: Arc<TerrainMesh>,
     /// Each material's look, by its number: its slot less two. One with no look
-    /// is drawn in its default's colour alone, or grass's past the defaults.
-    pub materials: Vec<TerrainMaterial>,
+    /// is drawn in its default's colour alone, or grass's past the defaults. The renderer keeps
+    /// what it made of them while it is given the same list, so a host keeps that too.
+    pub materials: Arc<Vec<TerrainMaterial>>,
     pub water: Water,
     /// The blades of grass on the grass material, or `None` where
     /// `Terrain.Decoration` is false.

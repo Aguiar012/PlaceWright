@@ -497,6 +497,11 @@ pub enum Shape {
 }
 
 impl Block {
+    /// Whether anything of it is drawn: itself, its shadow or an image on it.
+    pub(crate) fn shows(&self) -> bool {
+        self.transparency < 1.0 || self.casts_faded() || !self.surfaces.is_empty()
+    }
+
     /// Whether it casts a shadow though it is not drawn solid.
     pub(crate) fn casts_faded(&self) -> bool {
         self.faded_here && self.cast_shadow && self.material != Material::ForceField
