@@ -7,6 +7,7 @@
 mod error;
 mod journal;
 mod lookup;
+mod properties;
 mod signals;
 
 use std::any::{Any, TypeId};
@@ -29,6 +30,7 @@ pub use signals::{
     flush, flush_with_limit, ConnectionId, Listener, PendingCall, Signal, FLUSH_DEPTH_LIMIT,
 };
 
+use properties::Properties;
 use signals::Connection;
 
 /// The class name of the root instance.
@@ -92,7 +94,7 @@ pub(super) struct Instance {
     name: Rc<str>,
     parent: Option<InstanceId>,
     children: Vec<InstanceId>,
-    properties: BTreeMap<Rc<str>, Value>,
+    properties: Properties,
     /// How many times a property other than those of [`MOTION`] changed.
     settings: u64,
     /// How many times something below it, or it itself, was told to
@@ -218,7 +220,7 @@ impl DataModel {
             name,
             parent: None,
             children: Vec::new(),
-            properties: BTreeMap::new(),
+            properties: Properties::default(),
             settings: 0,
             below: 0,
             connections: Vec::new(),
