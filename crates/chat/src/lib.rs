@@ -140,7 +140,7 @@ pub struct Switches {
     /// Whether `StarterGui:SetCoreGuiEnabled` turned the chat off.
     pub off: Cell<bool>,
     /// `StarterGui:SetCore("ChatActive")`: whether the window is open. None until a
-    /// script or the player says, and then it is, but for on a small touch screen.
+    /// script or the player says: see [`starts_open`].
     pub active: Cell<Option<bool>>,
 }
 

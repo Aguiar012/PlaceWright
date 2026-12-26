@@ -444,7 +444,13 @@ pub(crate) fn is_open(s: &Shared) -> bool {
         return false;
     }
     let set = switches.active.get();
-    set.unwrap_or_else(|| chat::starts_open(is_touch, crate::interface::navigation::screen(&model)))
+    set.unwrap_or_else(|| {
+        chat::starts_open(
+            &model,
+            is_touch,
+            crate::interface::navigation::screen(&model),
+        )
+    })
 }
 
 /// `SetCore("ChatMakeSystemMessage")`: a line in the system's channel that looks as the
