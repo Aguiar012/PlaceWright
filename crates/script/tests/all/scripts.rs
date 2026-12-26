@@ -171,3 +171,50 @@ fn a_syntax_error_is_found_when_compiling() {
     let error = placewright_script::compile("local = 1").unwrap_err();
     assert!(error.contains("Expected identifier"), "{error}");
 }
+
+#[test]
+fn what_can_change_is_read_each_time_it_is_named() {
+    // Luau reads what a global library holds once, as the script is loaded.
+    let w = World::new();
+    let workspace = w.service("Workspace");
+    let (first, second) = (
+        w.add("Folder", "First", workspace),
+        w.add("Folder", "Second", workspace),
+    );
+    let script = w.add("Script", "Moves", first);
+    let source = "
+        local function where() return script.Parent.Name, workspace.Second.Name, _G.word end
+        print(where())
+        script.Parent, workspace.Second.Name, _G.word = workspace.Second, 'Other', 'set'
+        workspace.Other.Name = 'Second'
+        print(where())
+        math.floor(1)
+        getfenv().math = { floor = function() return 'mine' end }
+        print(math.floor(1))";
+    for bytes in [false, true] {
+        let source = if bytes {
+            Value::Bytes(placewright_script::compile(source).unwrap().into())
+        } else {
+            Value::string(source)
+        };
+        let mut model = w.model.borrow_mut();
+        let copy = model.create_unchecked("Script").unwrap();
+        model.set_unchecked(copy, "Source", source).unwrap();
+        model.set_parent(copy, Some(first)).unwrap();
+        model.take_pending();
+    }
+    w.model.borrow_mut().destroy(script).unwrap();
+    assert_eq!(w.runtime.start_scripts(), 2);
+    assert_eq!(
+        w.of(OutputLevel::Print),
+        [
+            "First Second nil",
+            "Second Second set",
+            "mine",
+            "First Second set",
+            "Second Second set",
+            "mine"
+        ]
+    );
+    let _ = second;
+}

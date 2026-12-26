@@ -1,6 +1,6 @@
 //! `Actor`: the environment its scripts share, and the messages sent to it.
 //!
-//! Every actor's scripts have globals of their own, `_G` and `shared` among them, and run
+//! Every actor's scripts have a `_G` and a `shared` of their own, and run
 //! their own copy of each module they require. The Luau state is one for all, so nothing
 //! else tells a script of one actor from another's: what is handed from actor to actor is
 //! copied on its way, and a function does not cross.
@@ -16,7 +16,6 @@ use crate::remote::carry::Arguments;
 use crate::runtime::call::{cannot_cast, fail, missing, Args};
 use crate::runtime::parallel::{Call, Source};
 use crate::runtime::running::RunId;
-use crate::runtime::sandbox::SHARED_TABLES;
 use crate::runtime::services::{nothing, Does, ServiceMethod};
 use crate::runtime::signal::ConnectionRef;
 use crate::runtime::Shared;
@@ -47,8 +46,8 @@ struct Message {
 
 #[derive(Default)]
 pub(crate) struct ActorState {
-    /// What the scripts of each actor read their globals through.
-    globals: RefCell<HashMap<InstanceId, Table>>,
+    /// The tables the scripts of each actor share, and of those outside them all.
+    shared: RefCell<HashMap<Option<InstanceId>, [Table; 2]>>,
     bound: RefCell<Vec<Bound>>,
     last: Cell<u64>,
     mail: RefCell<VecDeque<Message>>,
@@ -68,38 +67,33 @@ pub(super) fn above(model: &DataModel, id: InstanceId) -> Option<InstanceId> {
 }
 
 impl Shared {
-    /// The globals the scripts of an actor read through: those of every script, with `_G`
-    /// and `shared` of their own.
-    pub(super) fn globals_of(&self, lua: &Lua, actor: Option<InstanceId>) -> mlua::Result<Table> {
-        let Some(actor) = actor else {
-            return Ok(self.base_env.clone());
-        };
-        if let Some(globals) = self.actors.globals.borrow().get(&actor) {
-            return Ok(globals.clone());
+    /// The tables the scripts of an actor share, or those outside every actor, in the order
+    /// of [`SHARED_TABLES`](crate::runtime::sandbox::SHARED_TABLES).
+    pub(super) fn shared_by(
+        &self,
+        lua: &Lua,
+        actor: Option<InstanceId>,
+    ) -> mlua::Result<[Table; 2]> {
+        if let Some(tables) = self.actors.shared.borrow().get(&actor) {
+            return Ok(tables.clone());
         }
-        let globals = lua.create_table()?;
-        for pair in self.base_env.pairs::<LuaValue, LuaValue>() {
-            let (name, value) = pair?;
-            globals.raw_set(name, value)?;
-        }
-        for name in SHARED_TABLES {
-            globals.raw_set(name, lua.create_table()?)?;
-        }
-        globals.set_readonly(true);
-        let kept = globals.clone();
-        self.actors.globals.borrow_mut().insert(actor, kept);
-        Ok(globals)
+        let tables = [lua.create_table()?, lua.create_table()?];
+        self.actors
+            .shared
+            .borrow_mut()
+            .insert(actor, tables.clone());
+        Ok(tables)
     }
 }
 
 /// Drops what is kept for the actors that were destroyed.
 pub(super) fn sweep(shared: &Shared) {
-    let mut globals = shared.actors.globals.borrow_mut();
+    let mut tables = shared.actors.shared.borrow_mut();
     let model = shared.model.borrow();
     let is_gone = |actor: InstanceId| model.is_destroyed(actor) != Ok(false);
-    let before = globals.len();
-    globals.retain(|actor, _| !is_gone(*actor));
-    if globals.len() != before {
+    let before = tables.len();
+    tables.retain(|actor, _| !actor.is_some_and(is_gone));
+    if tables.len() != before {
         shared.modules.forget(is_gone);
     }
 }

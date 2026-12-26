@@ -8,8 +8,8 @@
 
 local raw = ...
 local yield = coroutine.yield
-local getfenv, type, gcinfo, setmetatable = getfenv, type, gcinfo, setmetatable
-local traceback = debug.traceback
+local type, gcinfo, setmetatable = type, gcinfo, setmetatable
+local traceback, info = debug.traceback, debug.info
 local error, tostring, pcall = error, tostring, pcall
 local getmetatable = getmetatable
 
@@ -325,8 +325,7 @@ local globals = {
 		-- A path starts from the script the caller's code is in.
 		local here
 		if type(target) == "string" then
-			local ok, env = pcall(getfenv, 3)
-			here = if ok then env else nil
+			here = info(2, "f")
 		end
 		local ready, value = check(require(target, here))
 		if ready then
@@ -335,8 +334,7 @@ local globals = {
 		return check(yield())
 	end,
 	loadstring = function(contents, name)
-		local ok, env = pcall(getfenv, 3)
-		return check(load(contents, name, if ok then env else nil))
+		return check(load(contents, name, (info(2, "f"))))
 	end,
 	tick = raw.tick,
 	time = raw.time,

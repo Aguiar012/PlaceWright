@@ -11,6 +11,7 @@ use placewright_core::{InstanceId, Value};
 
 use crate::runtime::call::error_message;
 use crate::runtime::running::RunId;
+use crate::runtime::sandbox::SHARED_TABLES;
 use crate::runtime::task::{ResumeWith, Task};
 use crate::runtime::{actors, require, Code, Shared};
 
@@ -276,8 +277,8 @@ impl Shared {
         }
     }
 
-    /// A new environment for one chunk: its own globals over those its `Actor`'s scripts
-    /// share, with `script` set if the chunk belongs to an instance.
+    /// A new environment for one chunk: its own globals over those of every script, with
+    /// the tables its `Actor`'s scripts share and `script` set if the chunk belongs to an instance.
     fn environment(
         &self,
         lua: &Lua,
@@ -288,11 +289,18 @@ impl Shared {
         if let Some(id) = script {
             env.raw_set("script", self.instance(lua, id)?)?;
         }
+        for (name, table) in SHARED_TABLES.into_iter().zip(self.shared_by(lua, actor)?) {
+            env.raw_set(name, table)?;
+        }
         let meta = lua.create_table()?;
-        meta.raw_set("__index", self.globals_of(lua, actor)?)?;
+        meta.raw_set("__index", &self.base_env)?;
         meta.raw_set("__metatable", "The metatable is locked")?;
         meta.set_readonly(true);
         env.set_metatable(Some(meta))?;
+        // Nothing but its own code writes to it, until a script takes hold of it with
+        // `getfenv`: Luau then reads what the globals hold once, and calls its own
+        // functions straight.
+        env.set_safeenv(true);
         Ok(env)
     }
 

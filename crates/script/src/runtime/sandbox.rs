@@ -30,7 +30,9 @@ const REMOVED: [&str; 7] = [
     "package",
 ];
 
-/// The tables scripts share.
+/// The tables scripts share. They are in the environment of each script and not in the
+/// globals: Luau looks a name up in the globals once, as it loads a script, and an
+/// `Actor`'s scripts have others.
 pub(super) const SHARED_TABLES: [&str; 2] = ["_G", "shared"];
 
 /// What `version()` gives. Its first number is never that of the engine a game was made
@@ -57,11 +59,8 @@ pub(crate) fn new_state() -> mlua::Result<Lua> {
     for name in REMOVED {
         globals.raw_set(name, LuaValue::Nil)?;
     }
-    // `_G` and `shared` are tables scripts share and may write to, not the global table
-    // itself.
-    for name in SHARED_TABLES {
-        globals.raw_set(name, lua.create_table()?)?;
-    }
+    // `_G` is a table scripts share, not the global table itself.
+    globals.raw_set("_G", LuaValue::Nil)?;
     // Luau seeds its random numbers from the clock; the runtime must not depend on it.
     let math: Table = globals.raw_get("math")?;
     math.raw_get::<Function>("randomseed")?.call::<()>(0)?;
@@ -130,13 +129,17 @@ pub(crate) fn register_os(lua: &Lua, shared: &Rc<Shared>, libraries: &Table) -> 
 
 /// Turns on Luau's sandbox mode. Call once every global is in place.
 pub(crate) fn seal(lua: &Lua) -> mlua::Result<()> {
-    let globals = lua.globals();
     lua.sandbox(true)?;
-    // Sandbox mode made every table in the globals read-only; these stay writable.
-    for name in SHARED_TABLES {
-        globals.raw_get::<Table>(name)?.set_readonly(false);
-    }
+    lua.set_compiler(super::compiler(super::Optimised::ToDebug));
     Ok(())
+}
+
+/// The environment of a function a script called from.
+pub(super) fn environment_of(caller: &LuaValue) -> LuaValue {
+    match caller {
+        LuaValue::Function(caller) => caller.environment().map_or(LuaValue::Nil, LuaValue::Table),
+        _ => LuaValue::Nil,
+    }
 }
 
 /// Whether this place lets scripts load code from text, which only a server ever does:
@@ -219,7 +222,9 @@ pub(crate) fn register_globals(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> m
                 .load(source)
                 .set_mode(ChunkMode::Text)
                 .set_name(format!("={name}"));
-            if let LuaValue::Table(env) = args.get(2) {
+            if let LuaValue::Table(env) = environment_of(args.get(2)) {
+                // Another chunk may now set the globals this one's code reads.
+                env.set_safeenv(false);
                 chunk = chunk.set_environment(env.clone());
             }
             Ok(match chunk.into_function() {

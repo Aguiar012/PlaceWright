@@ -45,13 +45,48 @@ pub(crate) enum Code {
     Bytecode(Rc<[u8]>),
 }
 
+/// The globals whose fields are read each time they are named, as they may change. Those
+/// of any other are read once.
+const MUTABLE_GLOBALS: [&str; 8] = [
+    "Game",
+    "Workspace",
+    "_G",
+    "game",
+    "plugin",
+    "script",
+    "shared",
+    "workspace",
+];
+
+/// How far Luau goes to make a script fast.
+#[derive(Clone, Copy)]
+enum Optimised {
+    /// As in Studio: every call has its line in a traceback.
+    ToDebug,
+    /// As a published game: a small function may be put where it is called, and then has
+    /// no line of its own.
+    ToPlay,
+}
+
+fn compiler(optimised: Optimised) -> mlua::chunk::Compiler {
+    mlua::chunk::Compiler::new()
+        .set_optimization_level(match optimised {
+            Optimised::ToDebug => 1,
+            Optimised::ToPlay => 2,
+        })
+        .set_vector_ctor("Vector3.new")
+        .set_mutable_globals(MUTABLE_GLOBALS)
+        // Ours know the types of the host, which Luau's own do not.
+        .set_disabled_builtins(["typeof", "getmetatable"])
+}
+
 /// Compiles Luau source to the bytecode this build's Luau runs, as the packager does
 /// for every script it bakes. Bytecode is read only by a Luau whose bytecode
 /// versions include the one it was written in, and Luau does not check bytecode for
 /// safety, so it is only ever loaded from a pack of the same build. A syntax error
 /// is returned in Luau's words.
 pub fn compile(source: &str) -> Result<Vec<u8>, String> {
-    mlua::chunk::Compiler::new()
+    compiler(Optimised::ToPlay)
         .compile(source)
         .map_err(|error| error.to_string())
 }

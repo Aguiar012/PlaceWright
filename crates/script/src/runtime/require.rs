@@ -195,8 +195,8 @@ fn required(lua: &Lua, s: &Rc<Shared>, id: InstanceId) -> mlua::Result<(bool, Lu
 fn asked_for(shared: &Shared, args: &Args) -> mlua::Result<InstanceId> {
     match args.get(0) {
         LuaValue::String(path) => {
-            let from = match args.get(1) {
-                LuaValue::Table(env) => shared.running.script_in(env),
+            let from = match super::sandbox::environment_of(args.get(1)) {
+                LuaValue::Table(env) => shared.running.script_in(&env),
                 _ => shared.running.current_script(),
             };
             at_path(&shared.model.borrow(), from, &path.to_string_lossy())
