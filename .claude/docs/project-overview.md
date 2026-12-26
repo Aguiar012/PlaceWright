@@ -216,7 +216,7 @@ These keep the four tiers one codebase.
 4. **Namespace everything by game id from day one.** Data keys, registry entries and tickets all carry it.
 5. **Scripts get no host access.** The Luau API exposes no file system, sockets or process calls.
 6. **No tier checks outside startup.** Code never asks which tier it is in; it calls an interface.
-7. **Separate script states.** Server and client each get their own Luau VM and DataModel, even in one process.
+7. **Separate script states.** Server and client each get their own Luau VM and DataModel, even in one process. Within one, the scripts of each `Actor` have globals and modules of their own, and the parallel phase of [parallel Luau](design/parallel-luau.md) runs its actors one after another. **Proposed:** real threads for it, as a later step.
 
 ## What the runtime has to implement
 

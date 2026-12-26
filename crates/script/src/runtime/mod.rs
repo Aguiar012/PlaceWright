@@ -1,5 +1,6 @@
 //! The runtime a host drives: one Luau state over one `DataModel`.
 
+pub(crate) mod actors;
 pub(crate) mod call;
 pub(crate) mod clock;
 pub(crate) mod closing;
@@ -7,6 +8,7 @@ pub(crate) mod given;
 mod hosting;
 pub(crate) mod log;
 mod output;
+pub(crate) mod parallel;
 mod players;
 mod presenting;
 pub(crate) mod require;

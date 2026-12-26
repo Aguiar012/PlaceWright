@@ -8,6 +8,7 @@ use mlua::{Value as LuaValue, Variadic};
 use placewright_core::{ConnectionId, InstanceId, Listener, Signal, Value};
 
 use crate::runtime::call::{fail, guard, not_its_method, or_fail, Args};
+use crate::runtime::parallel::{Call, Source};
 use crate::runtime::{OutputLevel, Shared};
 use crate::values::glue_meta;
 
@@ -20,6 +21,9 @@ const ROUND_LIMIT: u32 = 80;
 /// level costs about 30 kB of it in an unoptimised build, so the limit is kept well
 /// under what a 1 MB stack holds.
 const NESTING_LIMIT: u32 = 16;
+
+/// Why a script outside every actor cannot connect in parallel.
+const NEEDS_ACTOR: &str = "The script must be a descendant of an Actor to connect in parallel";
 
 /// One signal of one instance.
 pub(crate) struct SignalRef {
@@ -66,6 +70,8 @@ pub(crate) enum ConnectionRef {
     Contacts(u64),
     /// One that `BindToSimulation` and its like gave.
     Bound(u64),
+    /// One that `Actor:BindToMessage` and its like gave.
+    Message(u64),
     /// One that `UIDragDetector:AddConstraintFunction` gave.
     Drag(u64),
     /// One that `DragDetector:AddConstraintFunction` gave.
@@ -149,7 +155,8 @@ fn event_name(shared: &Shared, args: &Args) -> mlua::Result<String> {
 /// In immediate mode, delivers queued events until none are left. A host function
 /// calls this after it changed the tree, so listeners run before the script goes on.
 pub(crate) fn flush_if_immediate(shared: &Shared) {
-    if !shared.model.borrow().has_pending() || !is_immediate(shared) {
+    // No listener runs inside a parallel phase: what it queues waits for the serial one.
+    if shared.parallel.is_now() || !shared.model.borrow().has_pending() || !is_immediate(shared) {
         return;
     }
     let depth = shared.flush_depth.get();
@@ -227,6 +234,41 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
         })?,
     )?;
 
+    // The listener only notes the call, which a parallel phase makes.
+    let s = shared.clone();
+    raw.raw_set(
+        "connect_parallel",
+        guard(lua, "ConnectParallel", move |lua, args| {
+            let function = args.function(1)?;
+            let event: Rc<str> = event_name(&s, &args)?.into();
+            let run = s.running.of_function(&function);
+            if s.running.actor_of(run).is_none() {
+                return fail(NEEDS_ACTOR);
+            }
+            let weak = Rc::downgrade(&s);
+            let own = Rc::new(Cell::new(None));
+            let slot = own.clone();
+            let listener: Listener = Rc::new(move |values: &[Value]| {
+                let (Some(shared), Some(connection)) = (weak.upgrade(), slot.get()) else {
+                    return;
+                };
+                if shared.refusing.get() {
+                    return report_refused(&shared, &event, &function);
+                }
+                shared.parallel.call_later(Call {
+                    function: function.clone(),
+                    run,
+                    args: values.to_vec(),
+                    source: Source::Signal(connection, event.clone()),
+                });
+            });
+            let connection = connect(&s, &args, listener)?;
+            own.set(Some(connection));
+            s.own_connection(run, connection);
+            lua.create_userdata(ConnectionRef::Signal(connection))
+        })?,
+    )?;
+
     let s = shared.clone();
     raw.raw_set(
         "once",
@@ -265,6 +307,7 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
         guard(lua, "Wait", move |lua, args| {
             let thread = s.waiting_thread(lua);
             let run = s.run_of_thread(&thread);
+            let parallel = s.parallel.is_now();
             let weak = Rc::downgrade(&s);
             let own = Rc::new(Cell::new(None));
             let slot = own.clone();
@@ -276,7 +319,11 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
                 let Some(lua) = shared.lua.try_upgrade() else {
                     return;
                 };
-                match crate::remote::carry::expand(&shared, &lua, values) {
+                let to = shared.running.actor_of(run);
+                match crate::remote::carry::expand(&shared, &lua, values, to) {
+                    Ok(args) if parallel => {
+                        shared.parallel.resume_later(thread.clone(), args);
+                    }
                     Ok(args) => {
                         shared.resume(&thread, args);
                     }
@@ -299,6 +346,7 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
                 Some(Connection::Subscription(id)) => crate::stores::unsubscribe(&s, id),
                 Some(Connection::Contacts(id)) => crate::world::contacts::unbind(&s, id),
                 Some(Connection::Bound(id)) => crate::runtime::simulating::unbind(&s, id),
+                Some(Connection::Message(id)) => crate::runtime::actors::unbind(&s, id),
                 Some(Connection::Drag(id)) => crate::interface::drags::unbind(&s, id),
                 Some(Connection::Constraint(detector, id)) => {
                     crate::interface::reaching::unbind(&s, detector, id);
@@ -319,6 +367,7 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
                 Some(Connection::Subscription(id)) => crate::stores::subscribed(&s, id),
                 Some(Connection::Contacts(id)) => crate::world::contacts::is_bound(&s, id),
                 Some(Connection::Bound(id)) => crate::runtime::simulating::is_bound(&s, id),
+                Some(Connection::Message(id)) => crate::runtime::actors::is_bound(&s, id),
                 Some(Connection::Drag(id)) => crate::interface::drags::is_bound(&s, id),
                 Some(Connection::Constraint(detector, id)) => {
                     crate::interface::reaching::is_bound(&s, detector, id)
@@ -335,6 +384,7 @@ enum Connection {
     Subscription(u64),
     Contacts(u64),
     Bound(u64),
+    Message(u64),
     Drag(u64),
     Constraint(InstanceId, u64),
 }
@@ -349,6 +399,7 @@ fn connection_of(value: &LuaValue) -> Option<Connection> {
         ConnectionRef::Subscription(id) => Connection::Subscription(*id),
         ConnectionRef::Contacts(id) => Connection::Contacts(*id),
         ConnectionRef::Bound(id) => Connection::Bound(*id),
+        ConnectionRef::Message(id) => Connection::Message(*id),
         ConnectionRef::Drag(id) => Connection::Drag(*id),
         ConnectionRef::Constraint(detector, id) => Connection::Constraint(*detector, *id),
     })

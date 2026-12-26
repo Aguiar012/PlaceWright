@@ -25,6 +25,9 @@ const FEW_CONNECTIONS: usize = 32;
 struct Run {
     /// The script or module, or `None` for a chunk of source the host ran.
     script: Option<InstanceId>,
+    /// The `Actor` whose environment the code runs in. A module's is that of the script
+    /// that required it.
+    actor: Option<InstanceId>,
     /// Whether it ends with its script. A module's run never ends.
     stops: bool,
     connections: Vec<ConnectionId>,
@@ -71,6 +74,7 @@ impl Running {
         &self,
         env: &Table,
         script: Option<InstanceId>,
+        actor: Option<InstanceId>,
         stops: bool,
     ) -> mlua::Result<RunId> {
         let run = self.last.get() + 1;
@@ -79,6 +83,7 @@ impl Running {
             run,
             Run {
                 script,
+                actor,
                 stops,
                 connections: Vec::new(),
                 room: FEW_CONNECTIONS,
@@ -100,6 +105,16 @@ impl Running {
     /// The script or module whose code runs now.
     pub(crate) fn current_script(&self) -> Option<InstanceId> {
         self.runs.borrow().get(&self.current.get()?)?.script
+    }
+
+    /// The `Actor` a run is of, or `None` for one that is outside every actor.
+    pub(crate) fn actor_of(&self, run: Option<RunId>) -> Option<InstanceId> {
+        self.runs.borrow().get(&run?)?.actor
+    }
+
+    /// The `Actor` of the code that runs now.
+    pub(crate) fn current_actor(&self) -> Option<InstanceId> {
+        self.actor_of(self.current.get())
     }
 
     fn known(&self, thread: &Thread) -> Option<RunId> {

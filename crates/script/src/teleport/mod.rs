@@ -223,6 +223,7 @@ fn finish(shared: &Shared, thread: Thread, outcome: Result<Vec<LuaValue>, String
         thread,
         args,
         resume: ResumeWith::Args,
+        parallel: false,
     };
     shared.schedule(task, |scheduler, task| scheduler.defer(task));
 }

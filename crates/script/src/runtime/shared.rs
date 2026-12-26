@@ -42,6 +42,11 @@ pub(crate) struct Shared {
     pub(super) scheduled: RefCell<HashMap<usize, (TaskHandle, Option<RunId>)>>,
     /// Which script each thread and function belongs to.
     pub(crate) running: Running,
+    /// The phases of a frame in which scripts run in parallel, and what waits for one.
+    pub(crate) parallel: crate::runtime::parallel::ParallelState,
+    /// The globals of each `Actor`'s scripts, and the messages sent to them.
+    pub(crate) actors: crate::runtime::actors::ActorState,
+    pub(crate) shared_tables: crate::values::shared_table::SharedTables,
     pub(crate) flush_depth: Cell<u32>,
     pub(super) native_depth: Cell<u32>,
     /// Set while events are dropped at the re-entrancy limit: a listener that is a

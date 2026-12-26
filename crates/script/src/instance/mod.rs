@@ -21,7 +21,7 @@ use placewright_core::{Listener, Signal, Value, ValueType};
 use crate::runtime::call::{fail, guard, instance_of, key_text, or_fail, Args};
 use crate::runtime::signal::{flush_if_immediate, SignalRef};
 use crate::runtime::task::{HostAction, Task};
-use crate::runtime::{OutputLevel, Shared};
+use crate::runtime::{parallel, OutputLevel, Shared};
 use crate::values::{from_lua, glue_meta, script_type_name};
 
 /// Seconds a `WaitForChild` without a timeout waits before it warns.
@@ -340,6 +340,9 @@ pub(crate) fn register(
             if let Some(why) = refused::of(&s.model.borrow(), id, key, "read") {
                 return fail(why);
             }
+            if s.parallel.is_now() {
+                parallel::check_read(&s, id, key)?;
+            }
             if crate::interface::gui::is_worked_out(key) {
                 crate::interface::gui::refresh(&s);
             }
@@ -423,6 +426,9 @@ pub(crate) fn register(
             let key = newer_name(&s, id, key_text(args.get(1)));
             if let Some(why) = refused::of(&s.model.borrow(), id, &key, "write") {
                 return fail(why);
+            }
+            if s.parallel.is_now() {
+                parallel::check_write(&s, id, &key)?;
             }
             if crate::chat::is_message(&s.model.borrow(), id) {
                 return or_fail(Err(TreeError::ReadOnly { property: key }));
@@ -620,6 +626,7 @@ pub(crate) fn register(
             let mut model = s.model.borrow_mut();
             let id = or_fail(model.create(&class))?;
             if parent.is_some() {
+                parallel::check_parent(&s)?;
                 or_fail(model.set_parent(id, parent))?;
             }
             id

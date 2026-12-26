@@ -192,6 +192,7 @@ def main():
                 flags += "p" if saw("parallel", name, own) is not None else "-"
                 flags += "-" if "NotScriptable" in tags else "r"
                 flags += "-" if {"NotScriptable", "ReadOnly"} & set(filter(is_text, tags)) else "w"
+                flags += "u" if member["ThreadSafety"] == "Unsafe" else ""
                 lines.append("\t".join([
                     "P", own, flags, type_text(member["ValueType"], of_property=True),
                     needs(name, own, "read", security["Read"], capabilities.get("Read")),

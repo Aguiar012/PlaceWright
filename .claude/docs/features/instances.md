@@ -14,7 +14,7 @@ Everything here is Built unless its note says otherwise. None of it has been com
 | `FindFirstChild`, `FindFirstChildOfClass`, `FindFirstChildWhichIsA`, `FindFirstAncestor`, `FindFirstAncestorOfClass`, `FindFirstAncestorWhichIsA` | `FindFirstDescendant` raises, as on Roblox |
 | `WaitForChild(name, timeout)` | Also resumes for a child that is renamed to the name |
 | `GetChildren`, `GetDescendants`, `QueryDescendants(selector)` | Selectors by class, `.tag`, `#name`, `[property]`, `[$attribute]`, `:not`, `:has`, `:in-radius`, `>` and `>>` |
-| `IsA`, `IsAncestorOf`, `IsDescendantOf`, `GetFullName`, `GetActor` | No `Actor` runs in parallel, so `GetActor` only finds the ancestor |
+| `IsA`, `IsAncestorOf`, `IsDescendantOf`, `GetFullName`, `GetActor` | `GetActor` finds the closest [`Actor`](scripts.md#parallel-luau), the instance itself among them |
 | `Clone`, `Destroy`, `ClearAllChildren`, `Remove` | |
 | `AddTag`, `RemoveTag`, `HasTag`, `GetTags` | Tags load from place files and replicate |
 | `GetAttribute`, `SetAttribute`, `GetAttributes`, `GetAttributeChangedSignal` | Of every type an attribute may have, `TweenInfo` and `Path2DControlPoint` among them |

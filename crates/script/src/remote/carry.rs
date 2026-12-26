@@ -13,7 +13,7 @@ use mlua::{Lua, Table, Value as LuaValue};
 use placewright_core::made::{self, Made};
 use placewright_core::remote::{Argument, Carried, RemoteLeaf, MOST_DEPTH, MOST_VALUES};
 use placewright_core::value::OtherValue;
-use placewright_core::{DataModel, EnumKey, Value};
+use placewright_core::{DataModel, EnumKey, InstanceId, Value};
 
 use crate::runtime::call::{fail, instance_of};
 use crate::runtime::Shared;
@@ -22,11 +22,17 @@ use crate::values::{from_lua, EnumRef};
 /// The arguments of one event, as the runtime queues them for its listeners: each
 /// listener is given tables of its own.
 pub(crate) enum Arguments {
-    /// What stays in this runtime, whose functions and threads cross as they are.
-    Local(Vec<Carried<LuaValue>>),
+    /// What stays in this runtime. Functions and threads cross as they are between the
+    /// scripts of one actor, and between those outside every actor; to any other they are
+    /// nil.
+    Local {
+        args: Vec<Carried<LuaValue>>,
+        /// The actor whose script sent them.
+        from: Option<InstanceId>,
+    },
     /// What came from the other side, after the player it came from.
     Remote {
-        player: Option<placewright_core::InstanceId>,
+        player: Option<InstanceId>,
         args: Vec<Argument>,
     },
 }
@@ -50,17 +56,59 @@ impl Arguments {
     /// About how many bytes the arguments from the other side take.
     pub(crate) fn weight(&self) -> usize {
         match self {
-            Arguments::Local(_) => 0,
+            Arguments::Local { .. } => 0,
             Arguments::Remote { args, .. } => args.iter().map(Argument::weight).sum(),
         }
     }
 
-    pub(crate) fn to_lua(&self, shared: &Shared, lua: &Lua) -> mlua::Result<Vec<LuaValue>> {
+    /// Copies arguments that stay in this runtime, from the script that runs now.
+    pub(crate) fn local(shared: &Shared, lua: &Lua, values: &[LuaValue]) -> mlua::Result<Self> {
+        let from = shared.running.current_actor();
+        Self::local_from(shared, lua, values, from)
+    }
+
+    /// The same for a message to an actor, in which no function goes, not even to the
+    /// actor it is of.
+    pub(crate) fn message(shared: &Shared, lua: &Lua, values: &[LuaValue]) -> mlua::Result<Self> {
+        let from = shared.running.current_actor();
+        let args = carry_all(shared, lua, values, &|value| match value {
+            LuaValue::Function(_) | LuaValue::Thread(_) => None,
+            value => Some(value.clone()),
+        })?;
+        Ok(Arguments::Local { args, from })
+    }
+
+    /// The same, from a script of the actor `from`.
+    pub(crate) fn local_from(
+        shared: &Shared,
+        lua: &Lua,
+        values: &[LuaValue],
+        from: Option<InstanceId>,
+    ) -> mlua::Result<Self> {
+        let args = carry_all(shared, lua, values, &|value| Some(value.clone()))?;
+        Ok(Arguments::Local { args, from })
+    }
+
+    /// The arguments for a script of the actor `to`.
+    pub(crate) fn to_lua(
+        &self,
+        shared: &Shared,
+        lua: &Lua,
+        to: Option<InstanceId>,
+    ) -> mlua::Result<Vec<LuaValue>> {
         match self {
-            Arguments::Local(args) => args
-                .iter()
-                .map(|arg| uncarry(lua, arg, &|leaf: &LuaValue| Ok(leaf.clone())))
-                .collect(),
+            Arguments::Local { args, from } => {
+                let leaf = |leaf: &LuaValue| {
+                    Ok(match leaf {
+                        LuaValue::Function(_) | LuaValue::Thread(_) if *from != to => LuaValue::Nil,
+                        LuaValue::Buffer(bytes) => {
+                            LuaValue::Buffer(lua.create_buffer(bytes.to_vec())?)
+                        }
+                        leaf => leaf.clone(),
+                    })
+                };
+                args.iter().map(|arg| uncarry(lua, arg, &leaf)).collect()
+            }
             Arguments::Remote { player, args } => {
                 let mut all = Vec::with_capacity(args.len() + 1);
                 if let Some(player) = player {
@@ -75,26 +123,23 @@ impl Arguments {
     }
 }
 
-/// What a listener is called with for the values its signal was fired with.
-pub(crate) fn expand(shared: &Shared, lua: &Lua, values: &[Value]) -> mlua::Result<Vec<LuaValue>> {
+/// What a listener is called with, for the values its signal was fired with. `to` is the
+/// actor the listener is of.
+pub(crate) fn expand(
+    shared: &Shared,
+    lua: &Lua,
+    values: &[Value],
+    to: Option<InstanceId>,
+) -> mlua::Result<Vec<LuaValue>> {
     if let [Value::Other(only)] = values {
         if let Some(arguments) = only.payload::<Arguments>() {
-            return arguments.to_lua(shared, lua);
+            return arguments.to_lua(shared, lua, to);
         }
     }
     values
         .iter()
         .map(|value| shared.to_lua(lua, value))
         .collect()
-}
-
-/// Copies arguments that stay in this runtime.
-pub(crate) fn local(
-    shared: &Shared,
-    lua: &Lua,
-    values: &[LuaValue],
-) -> mlua::Result<Vec<Carried<LuaValue>>> {
-    carry_all(shared, lua, values, &|value| Some(value.clone()))
 }
 
 /// Copies arguments for the other side. What has no meaning there, such as a function

@@ -30,22 +30,26 @@ enum Module {
     Failed(&'static str),
 }
 
+/// A module as one actor has it, or as the scripts outside every actor do: each runs the
+/// module's code for itself.
+type Copy = (Option<InstanceId>, InstanceId);
+
 /// Every module that was required.
 #[derive(Default)]
 pub(crate) struct Modules {
-    all: RefCell<HashMap<InstanceId, Module>>,
+    all: RefCell<HashMap<Copy, Module>>,
     /// The modules that load now, by the address of their thread. The thread is kept so
     /// that the address stays its own.
-    threads: RefCell<HashMap<usize, (Thread, InstanceId)>>,
+    threads: RefCell<HashMap<usize, (Thread, Copy)>>,
     /// The module each loading module waits for.
-    needs: RefCell<HashMap<InstanceId, InstanceId>>,
+    needs: RefCell<HashMap<Copy, Copy>>,
     /// The module of each asset that was required by its id.
     of_assets: RefCell<HashMap<i64, InstanceId>>,
 }
 
 impl Modules {
     /// Whether `module` waits, itself or through others, for `other` to load.
-    fn waits_for(&self, module: InstanceId, other: InstanceId) -> bool {
+    fn waits_for(&self, module: Copy, other: Copy) -> bool {
         let needs = self.needs.borrow();
         let mut at = Some(module);
         while let Some(module) = at {
@@ -57,8 +61,15 @@ impl Modules {
         false
     }
 
-    fn is_loading(&self, module: InstanceId) -> bool {
+    fn is_loading(&self, module: Copy) -> bool {
         matches!(self.all.borrow().get(&module), Some(Module::Loading(_)))
+    }
+
+    /// Drops what the actors that are gone have loaded.
+    pub(super) fn forget(&self, is_gone: impl Fn(InstanceId) -> bool) {
+        self.all.borrow_mut().retain(|(actor, _), module| {
+            matches!(module, Module::Loading(_)) || !actor.is_some_and(&is_gone)
+        });
     }
 }
 
@@ -90,10 +101,12 @@ fn by_asset(lua: &Lua, s: &Rc<Shared>, asset: i64) -> mlua::Result<(bool, LuaVal
         return required(lua, s, module);
     }
     let thread = s.waiting_thread(lua);
+    let actor = s.running.current_actor();
     models::when(s, lua, vec![asset], move |s, lua| {
         // The thread waits already, for the model, and may go on to wait for the module.
         let module = main_module(s, asset);
         let ready = module.and_then(|module| {
+            let module = (actor, module);
             if !s.modules.all.borrow().contains_key(&module) {
                 begin(lua, s, module);
             }
@@ -146,9 +159,12 @@ fn required(lua: &Lua, s: &Rc<Shared>, id: InstanceId) -> mlua::Result<(bool, Lu
     if s.model.borrow().is_a(id, "ModuleScript") != Ok(true) {
         return fail(INVALID_ARGUMENT);
     }
+    let actor = s.running.current_actor();
+    let id = (actor, id);
     let asker = s
         .running
         .current_script()
+        .map(|asker| (actor, asker))
         .filter(|asker| s.modules.is_loading(*asker));
     let is_new = !s.modules.all.borrow().contains_key(&id);
     if is_new {
@@ -230,7 +246,8 @@ fn at_path(model: &DataModel, from: Option<InstanceId>, path: &str) -> mlua::Res
 
 /// Starts a module's code. Its state is `Loading` until its thread ends, which may be at
 /// once.
-fn begin(lua: &Lua, shared: &Rc<Shared>, id: InstanceId) {
+fn begin(lua: &Lua, shared: &Rc<Shared>, copy: Copy) {
+    let (actor, id) = copy;
     let (name, source) = {
         let model = shared.model.borrow();
         (
@@ -239,17 +256,17 @@ fn begin(lua: &Lua, shared: &Rc<Shared>, id: InstanceId) {
         )
     };
     let modules = &shared.modules;
-    match shared.load(lua, &name, &source, Some(id), false) {
+    match shared.load(lua, &name, &source, Some(id), actor, false) {
         Ok(thread) => {
             let address = thread.to_pointer() as usize;
             modules
                 .all
                 .borrow_mut()
-                .insert(id, Module::Loading(Vec::new()));
+                .insert(copy, Module::Loading(Vec::new()));
             modules
                 .threads
                 .borrow_mut()
-                .insert(address, (thread.clone(), id));
+                .insert(address, (thread.clone(), copy));
             shared.resume(&thread, Vec::new());
         }
         Err(error) => {
@@ -257,7 +274,7 @@ fn begin(lua: &Lua, shared: &Rc<Shared>, id: InstanceId) {
             modules
                 .all
                 .borrow_mut()
-                .insert(id, Module::Failed(LOAD_ERROR));
+                .insert(copy, Module::Failed(LOAD_ERROR));
         }
     }
 }

@@ -14,6 +14,7 @@ local status, create, resume = coroutine.status, coroutine.create, coroutine.res
 local type, error, tostring, setmetatable = type, error, tostring, setmetatable
 local sub, clone, find, remove, clear = string.sub, table.clone, table.find, table.remove, table.clear
 local warn, is_live = raw.warn, raw.is_live
+local phase, may_call = raw.phase, raw.may_call
 
 -- What each collection holds, by the collection a script has; and all that are in use.
 local states = setmetatable({}, { __mode = "k" })
@@ -327,7 +328,10 @@ local meta = {
 	end,
 }
 
-methods.CreateCollection = function(_, selector, root)
+methods.CreateCollection = function(self, selector, root)
+	if phase.parallel then
+		check(may_call("CreateCollection", self))
+	end
 	if type(selector) ~= "string" then
 		error(`invalid argument #1 to 'CreateCollection' (string expected, got {type(selector)})`, 2)
 	end
@@ -359,7 +363,10 @@ methods.CreateCollection = function(_, selector, root)
 	return collection
 end
 
-methods.GetCollections = function(_, instance)
+methods.GetCollections = function(self, instance)
+	if phase.parallel then
+		check(may_call("GetCollections", self))
+	end
 	local found = {}
 	for _, state in clone(all) do
 		update(state)

@@ -6,9 +6,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use mlua::{Function, IntoLuaMulti, Lua, MultiValue, Value as LuaValue};
-use placewright_core::{DataModel, InstanceId, Value};
+use placewright_core::{InstanceId, Value};
 
 use crate::runtime::call::{cannot_cast, fail, instance_of, missing, Args};
+use crate::runtime::parallel::{self, Call, Source};
 use crate::runtime::running::RunId;
 use crate::runtime::services::{nothing, Does, ServiceMethod};
 use crate::runtime::signal::ConnectionRef;
@@ -95,12 +96,8 @@ fn bind((lua, shared, args): Given, phase: Phase, parallel: bool) -> mlua::Resul
         _ => args.cast_number(3)?,
     };
     let run = shared.running.of_function(&function);
-    if parallel {
-        let model = shared.model.borrow();
-        let script = shared.running.current_script();
-        if !script.is_some_and(|script| in_actor(&model, script)) {
-            return fail("The script must be a descendant of an Actor to bind in parallel");
-        }
+    if parallel && shared.running.actor_of(run).is_none() {
+        return fail("The script must be a descendant of an Actor to bind in parallel");
     }
     let state = &shared.fixed;
     let id = state.last.get() + 1;
@@ -116,17 +113,6 @@ fn bind((lua, shared, args): Given, phase: Phase, parallel: bool) -> mlua::Resul
     });
     lua.create_userdata(ConnectionRef::Bound(id))?
         .into_lua_multi(lua)
-}
-
-fn in_actor(model: &DataModel, script: InstanceId) -> bool {
-    let mut at = Some(script);
-    while let Some(id) = at {
-        if model.is_a(id, "Actor") == Ok(true) {
-            return true;
-        }
-        at = model.parent(id).ok().flatten();
-    }
-    false
 }
 
 fn animation(l: &Lua, s: &Rc<Shared>, _: InstanceId, args: &Args) -> mlua::Result<MultiValue> {
@@ -186,8 +172,10 @@ pub(crate) fn unbind(s: &Shared, id: u64) {
     s.fixed.bound.borrow_mut().retain(|bound| bound.id != id);
 }
 
-/// Calls the functions of a phase that are due, `seconds` after its last turn.
-pub(crate) fn step(s: &Shared, lua: &Lua, phase: Phase, seconds: f64) {
+/// Calls the functions of a phase that are due, `seconds` after its last turn: those of
+/// the serial kind, and then the others in a parallel phase of their own, which ends once
+/// each has ended or waits for something else.
+pub(crate) fn step(s: &Rc<Shared>, lua: &Lua, phase: Phase, seconds: f64) {
     if s.fixed.bound.borrow().is_empty() {
         return;
     }
@@ -208,7 +196,7 @@ pub(crate) fn step(s: &Shared, lua: &Lua, phase: Phase, seconds: f64) {
         }
     }
     due.sort_by_key(|(order, ..)| *order);
-    for (_, id, period, times) in due {
+    for ((in_parallel, ..), id, period, times) in due {
         for _ in 0..times {
             let found = {
                 let all = s.fixed.bound.borrow();
@@ -216,7 +204,18 @@ pub(crate) fn step(s: &Shared, lua: &Lua, phase: Phase, seconds: f64) {
                 bound.map(|bound| (bound.function.clone(), bound.run))
             };
             let Some((function, run)) = found else { break };
-            s.call_of_run(lua, run, &function, &[Value::Number(period)]);
+            let args = [Value::Number(period)];
+            if in_parallel {
+                s.parallel.call_later(Call {
+                    function,
+                    run,
+                    args: args.to_vec(),
+                    source: Source::Bound(id),
+                });
+            } else {
+                s.call_of_run(lua, run, &function, &args);
+            }
         }
     }
+    parallel::finish(s, lua);
 }

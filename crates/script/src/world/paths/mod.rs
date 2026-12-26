@@ -305,6 +305,7 @@ fn give(s: &Rc<Shared>, job: Job, answer: Answer) {
         thread: job.thread,
         args: results,
         resume: ResumeWith::Args,
+        parallel: false,
     };
     s.schedule(task, |scheduler, task| scheduler.defer(task));
 }

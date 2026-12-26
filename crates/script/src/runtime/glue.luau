@@ -40,15 +40,27 @@ end
 -- Makes the coroutine that is about to wait the running script's, if it is nobody's.
 local adopt = raw.adopt
 
+-- `phase.parallel` is whether a parallel phase runs now, in which `may_call` says which
+-- methods may be called.
+local phase, may_call = raw.phase, raw.may_call
+
 local methods = {}
 for name, f in raw.methods do
-	methods[name] = wrap(f)
+	methods[name] = function(...)
+		if phase.parallel then
+			check(may_call(name, ...))
+		end
+		return check(f(...))
+	end
 end
 
 -- Methods that ask something of the host and yield until it answers: the host
 -- resumes the thread with `true` and the results, or `false` and a message.
 for name, start in raw.yielding do
 	methods[name] = function(...)
+		if phase.parallel then
+			check(may_call(name, ...))
+		end
 		check(start(...))
 		adopt()
 		return check(yield())
@@ -63,6 +75,9 @@ local thrown_meta = {
 }
 for name, f in raw.log_throwing do
 	methods[name] = function(...)
+		if phase.parallel then
+			check(may_call(name, ...))
+		end
 		local message, template, context = check(f(...))
 		if message then
 			local thrown = {
@@ -78,6 +93,9 @@ end
 
 local wait_for_child = raw.wait_for_child
 methods.WaitForChild = function(self, name, timeout)
+	if phase.parallel then
+		check(may_call("WaitForChild", self))
+	end
 	local found, child = check(wait_for_child(self, name, timeout))
 	if found then
 		return child
@@ -111,6 +129,7 @@ local collection_meta, update_collections = raw.collections(raw, {
 local signal_wait = raw.signal_wait
 local signal_methods = {
 	Connect = wrap(raw.connect),
+	ConnectParallel = wrap(raw.connect_parallel),
 	Once = wrap(raw.once),
 	Wait = function(self)
 		check(signal_wait(self))
@@ -216,6 +235,35 @@ local enum_meta = {
 	end,
 }
 
+-- Shared tables
+
+local st_get, st_set, st_next, st_swap = raw.st_get, raw.st_set, raw.st_next, raw.st_swap
+local function next_element(self, key)
+	return check(st_next(self, key))
+end
+local shared_table_meta = {
+	__index = function(self, key)
+		return check(st_get(self, key))
+	end,
+	__newindex = function(self, key, value)
+		check(st_set(self, key, value))
+	end,
+	__iter = function(self)
+		return next_element, self
+	end,
+}
+
+-- The function is called again if the element changed while it ran.
+local function update_element(self, key, change)
+	if type(change) ~= "function" then
+		error(`invalid argument #3 to 'update' (function expected, got {type(change)})`, 2)
+	end
+	local before = check(st_get(self, key))
+	while not check(st_swap(self, key, before, change(before))) do
+		before = check(st_get(self, key))
+	end
+end
+
 -- Objects that are not of the tree
 
 local random_methods = wrap_all(raw.random_methods)
@@ -255,6 +303,7 @@ local object_meta = {
 
 local LOCKED = "The metatable is locked"
 local task_wait, legacy_wait = raw.task_wait, raw.legacy_wait
+local desynchronize, synchronize = raw.desynchronize, raw.synchronize
 local require, load, version = raw.require, raw.loadstring, raw.version
 local print = wrap(raw.print)
 local legacy_delay = wrap(raw.legacy_delay)
@@ -270,6 +319,9 @@ local globals = {
 	print = print,
 	warn = wrap(raw.warn),
 	require = function(target)
+		if phase.parallel then
+			error("Function require is not safe to call in parallel", 2)
+		end
 		-- A path starts from the script the caller's code is in.
 		local here
 		if type(target) == "string" then
@@ -333,11 +385,22 @@ local globals = {
 		defer = wrap(raw.defer),
 		delay = wrap(raw.delay),
 		cancel = wrap(raw.cancel),
+		desynchronize = function()
+			if check(desynchronize()) then
+				yield()
+			end
+		end,
+		synchronize = function()
+			if check(synchronize()) then
+				yield()
+			end
+		end,
 	},
 }
 for library, functions in raw.libraries do
 	globals[library] = wrap_all(functions)
 end
+globals.SharedTable.update = update_element
 
 return {
 	update_collections = update_collections,
@@ -354,6 +417,7 @@ return {
 		connection = connection_meta,
 		value = value_meta,
 		object = object_meta,
+		shared_table = shared_table_meta,
 		enum = enum_meta,
 		vector = vector_meta,
 		random = random_meta,

@@ -65,15 +65,23 @@ fn only_a_script_of_an_actor_binds_in_parallel() {
     let mut model = world.model.borrow_mut();
     model.set_parent(actor, Some(scripts)).unwrap();
     drop(model);
-    let source = "_G[script.Name] = pcall(function()
-        game:GetService('RunService'):BindToSimulationParallel(function() _G.ran = true end)
-    end)";
+    let source = "script:SetAttribute('Bound', pcall(function()
+        game:GetService('RunService'):BindToSimulationParallel(function()
+            task.synchronize()
+            script:SetAttribute('Ran', true)
+        end)
+    end))";
     world.add_script("Script", "Within", actor, source);
     world.add_script("Script", "Without", scripts, source);
     world.runtime.start_scripts();
     world.steps(3);
-    let said = world.printed("print(_G.Within, _G.Without, _G.ran)");
-    assert_eq!(said, ["true false true"]);
+    let said = world.printed(
+        "for _, name in { 'Within', 'Without' } do
+            local found = game.ServerScriptService:FindFirstChild(name, true)
+            print(found:GetAttribute('Bound'), found:GetAttribute('Ran'))
+        end",
+    );
+    assert_eq!(said, ["true true", "false nil"]);
 }
 
 #[test]

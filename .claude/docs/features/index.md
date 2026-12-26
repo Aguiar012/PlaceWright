@@ -83,7 +83,7 @@ Few games need these, and some stand on Roblox's own platform.
 | Feature | Status | What works, and what is missing | Detail |
 |---|---|---|---|
 | Platform services | Not built | Badges, groups, friends, `SocialService`, `PolicyService`, `AnalyticsService` | [platform](platform.md) |
-| Parallel Luau | Not built | `Actor`, `task.desynchronize`, `SharedTable` | |
+| Parallel Luau | Built | Each `Actor` has its own globals and modules; `task.desynchronize` and `synchronize`, `ConnectParallel`, `RunService`'s parallel bindings, messages between actors, `SharedTable` and its registry, and the thread safety of every member. The parallel phase runs its actors one after another, so it brings no speed. **Proposed:** real threads, as a later step | [scripts](scripts.md#parallel-luau), [design](../design/parallel-luau.md) |
 | Viewports and video | Built | `ViewportFrame` is built. `VideoFrame` plays WebM files. `EditableMesh` and `EditableImage` are with [parts](parts.md#editablemesh) | [gui](gui.md#viewportframe), [video](gui.md#videoframe) |
 | Faces and inverse kinematics | Partial | A face moves with [animation](animation.md) where a script gave its poses. `IKControl` is not built | |
 | Voice and VR | Not built | Voice chat, `VRService` | [platform](platform.md#virtual-reality-and-voice) |

@@ -9,10 +9,11 @@ use placewright_core::remote::{RemoteMessage, RemoteTarget};
 use placewright_core::{DataModel, InstanceId};
 
 use super::{
-    carry, decides, has_a_player, is_full, post, report_dropped, Invocation, BINDABLE_FUNCTION,
-    ON_CLIENT_INVOKE, ON_INVOKE, ON_SERVER_INVOKE, REMOTE_FUNCTION,
+    carry, decides, has_a_player, is_full, post, report_dropped, Arguments, Invocation,
+    BINDABLE_FUNCTION, ON_CLIENT_INVOKE, ON_INVOKE, ON_SERVER_INVOKE, REMOTE_FUNCTION,
 };
 use crate::runtime::call::{error_message, fail};
+use crate::runtime::services::settle;
 use crate::runtime::task::Task;
 use crate::runtime::{Outcome, OutputLevel, Shared};
 
@@ -118,7 +119,11 @@ fn answer(shared: &Rc<Shared>, id: InstanceId, name: &'static str) {
         let threads = shared.remote.unanswered.borrow_mut().remove(&id);
         for thread in threads.unwrap_or_default() {
             if let Some(callback) = callback(shared, id, name) {
-                shared.resume(&thread, vec![LuaValue::Function(callback)]);
+                let of = |run| shared.running.actor_of(run);
+                let across =
+                    of(shared.running.of_function(&callback)) != of(shared.run_of_thread(&thread));
+                let given = vec![LuaValue::Function(callback), LuaValue::Boolean(across)];
+                shared.resume(&thread, given);
             }
         }
         return;
@@ -177,12 +182,46 @@ pub(super) fn run_callback(
         Ok(())
     };
     let failed = run_function(shared, name, callback, finish, |lua| {
-        invocation.arguments.to_lua(shared, lua)
+        invocation.arguments.to_lua(shared, lua, None)
     });
     if let Some(message) = failed.filter(|_| !done.replace(true)) {
         let result = Err(message);
         post(shared, target, RemoteMessage::Return { call, result });
     }
+}
+
+/// Invokes a callback of another actor's script: in a thread of its own, which is of that
+/// actor. The thread that runs now is resumed with what it gives, as the glue takes it.
+pub(super) fn invoke_across(
+    shared: &Rc<Shared>,
+    lua: &Lua,
+    callback: Function,
+    values: &[LuaValue],
+) -> mlua::Result<()> {
+    let of = |run| shared.running.actor_of(run);
+    let here = shared.running.current_actor();
+    let there = of(shared.running.of_function(&callback));
+    let arguments = Arguments::local_from(shared, lua, values, here)?;
+    let waiting = shared.waiting_thread(lua);
+    let done = Rc::new(Cell::new(false));
+    let (weak, finished, thread) = (Rc::downgrade(shared), done.clone(), waiting.clone());
+    let finish = move |lua: &Lua, values: MultiValue| {
+        let Some(shared) = weak.upgrade().filter(|_| !finished.replace(true)) else {
+            return Ok(());
+        };
+        let result = outcome(ON_INVOKE, values).or_else(fail).and_then(|values| {
+            Arguments::local_from(&shared, lua, &values, there)?.to_lua(&shared, lua, here)
+        });
+        settle(&shared, lua, thread.clone(), result);
+        Ok(())
+    };
+    let failed = run_function(shared, ON_INVOKE, callback, finish, |lua| {
+        arguments.to_lua(shared, lua, there)
+    });
+    if let Some(message) = failed.filter(|_| !done.replace(true)) {
+        settle(shared, lua, waiting, fail(message));
+    }
+    Ok(())
 }
 
 /// Runs a script's function in a thread of its own, and calls `finish` once it has
@@ -205,12 +244,16 @@ pub(super) fn run_function(
             .runner
             .get()
             .ok_or_else(|| mlua::Error::runtime("remotes are not set up"))?;
+        // What it does in an actor depends on whose it is.
+        let run = shared.running.of_function(&function);
+        let run = run.filter(|run| shared.running.actor_of(Some(*run)).is_some());
         let mut all = vec![
             LuaValue::Function(function),
             LuaValue::Function(lua.create_function(finish)?),
         ];
         all.extend(args(&lua)?);
         let thread = lua.create_thread(runner.clone())?;
+        shared.running.own(&thread, run);
         Ok::<Outcome, mlua::Error>(shared.resume(&thread, all))
     })();
     // A function stopped for running too long takes the runner with it.
