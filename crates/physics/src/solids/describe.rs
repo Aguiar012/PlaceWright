@@ -131,7 +131,6 @@ impl Solids {
             touches: read.flag("CanTouch", true),
             grouped,
             varied,
-            meshed,
             belt,
         })
     }
