@@ -28,7 +28,7 @@ use rapier3d::prelude::MassProperties;
 
 use crate::assembly::Part;
 use crate::rapier::pose;
-use crate::shape::{self, HullId, Hulls, MeshShape};
+use crate::shape::{self, CutMesh, Fit, HullId, Hulls};
 use crate::sync::{ANGULAR_VELOCITY, LINEAR_VELOCITY};
 use crate::world::{Form, Motion};
 pub(crate) use describe::{of_variant, surface_of};
@@ -526,19 +526,35 @@ impl Solids {
             .collect()
     }
 
-    /// Gives the mesh of a content name, or none for one that cannot be had: parts
-    /// made from it are their boxes.
-    pub(crate) fn give_mesh(
+    /// How closely parts are to collide as a mesh that nobody has given yet.
+    pub(crate) fn wanted_fits(&self, content: &str) -> impl Iterator<Item = Fit> + '_ {
+        let content = content.to_owned();
+        let wanted = self.meshes.iter();
+        wanted
+            .filter(move |((name, _), mesh)| **name == *content && matches!(mesh, Mesh::Wanted))
+            .map(|((_, fit), _)| *fit)
+    }
+
+    /// Gives the hulls of the mesh of a content name, or none for one that cannot be had:
+    /// parts made from it are their boxes. A fit that is wanted and not among them goes on
+    /// being wanted.
+    pub(crate) fn give_hulls(
         &mut self,
         model: &DataModel,
         content: &str,
-        mesh: Option<MeshShape<'_>>,
+        cuts: Option<&[(Fit, CutMesh)]>,
     ) {
         self.given += 1;
         for ((name, fit), kept) in &mut self.meshes {
-            if &**name == content && matches!(kept, Mesh::Wanted) {
-                let hulls = mesh.and_then(|mesh| self.hulls.make(mesh, *fit));
-                *kept = Mesh::Told(hulls);
+            if &**name != content || !matches!(kept, Mesh::Wanted) {
+                continue;
+            }
+            let Some(cuts) = cuts else {
+                *kept = Mesh::Told(None);
+                continue;
+            };
+            if let Some((_, cut)) = cuts.iter().find(|(cut_as, _)| cut_as == fit) {
+                *kept = Mesh::Told(self.hulls.keep(cut.clone()));
             }
         }
         self.refresh(model);

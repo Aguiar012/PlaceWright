@@ -12,7 +12,7 @@ use rapier3d::prelude::MassProperties;
 
 use crate::constraint::body_of;
 use crate::rapier::{array, vector};
-use crate::shape::MeshShape;
+use crate::shape::{CutMesh, Fit, MeshShape};
 use crate::solids::joints::{Held, Together};
 use crate::solids::{Solid, Solids};
 use crate::sync::{Physics, ANGULAR_VELOCITY, LINEAR_VELOCITY};
@@ -289,9 +289,35 @@ impl<W: PhysicsWorld> Physics<W> {
     /// Gives the mesh of a content name, or none for one that cannot be had. A part made from it is a box until it is given, and stays
     /// one if there is none.
     pub fn give_mesh(&mut self, model: &DataModel, content: &str, mesh: Option<MeshShape<'_>>) {
-        self.solids.give_mesh(model, content, mesh);
+        let cuts = mesh.map(|mesh| {
+            let fits = self.wanted_fits(content).into_iter();
+            fits.map(|fit| (fit, CutMesh::new(mesh, fit)))
+                .collect::<Vec<_>>()
+        });
+        self.give_hulls(model, content, cuts.as_deref());
+    }
+
+    /// How closely parts are to collide as a mesh that nobody has given yet, for a host
+    /// that has its [hulls](CutMesh) made elsewhere.
+    pub fn wanted_fits(&self, content: &str) -> BTreeSet<Fit> {
+        let all = self.models.values().map(|(solids, _)| solids);
+        std::iter::once(&self.solids)
+            .chain(all)
+            .flat_map(|solids| solids.wanted_fits(content))
+            .collect()
+    }
+
+    /// As [`give_mesh`](Self::give_mesh), with the mesh cut already, at each of the fits
+    /// given.
+    pub fn give_hulls(
+        &mut self,
+        model: &DataModel,
+        content: &str,
+        cuts: Option<&[(Fit, CutMesh)]>,
+    ) {
+        self.solids.give_hulls(model, content, cuts);
         for (solids, _) in self.models.values_mut() {
-            solids.give_mesh(model, content, mesh);
+            solids.give_hulls(model, content, cuts);
         }
     }
 

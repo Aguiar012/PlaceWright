@@ -66,8 +66,16 @@ pub struct Hulls {
     solids: RefCell<Sized>,
 }
 
+/// A mesh cut into the hulls it collides as, for [`Physics::give_hulls`]. It is made from
+/// the mesh alone, so a host may have it made on another thread: a large mesh takes most
+/// of a second.
+///
+/// [`Physics::give_hulls`]: crate::Physics::give_hulls
+#[derive(Clone, Debug)]
+pub struct CutMesh(Option<Made>);
+
 /// One mesh's hulls and what it encloses, in a box from -1 to 1.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Made {
     /// The corners of each hull.
     hulls: Vec<Vec<Vector>>,
@@ -76,11 +84,15 @@ struct Made {
     is_box: bool,
 }
 
-impl Hulls {
-    /// Makes the hulls of a mesh.
-    /// The box round the mesh is what a part's `Size` stretches. `None` for a mesh
-    /// that encloses nothing.
-    pub fn make(&self, mesh: MeshShape<'_>, fit: Fit) -> Option<HullId> {
+impl CutMesh {
+    /// Cuts a mesh as closely as `fit` says.
+    pub fn new(mesh: MeshShape<'_>, fit: Fit) -> CutMesh {
+        CutMesh(Made::new(mesh, fit))
+    }
+}
+
+impl Made {
+    fn new(mesh: MeshShape<'_>, fit: Fit) -> Option<Made> {
         let MeshShape { corners, triangles } = mesh;
         let (corners, size) = in_unit_box(corners)?;
         let whole = hull_points(&corners)?;
@@ -106,12 +118,27 @@ impl Hulls {
                 }
             }
         };
-        let mut made = self.made.borrow_mut();
-        made.push(Some(Made {
+        Some(Made {
             hulls,
             bulk: Bulk::of(&corners, triangles, size),
             is_box: fit == Fit::Box,
-        }));
+        })
+    }
+}
+
+impl Hulls {
+    /// Makes the hulls of a mesh.
+    /// The box round the mesh is what a part's `Size` stretches. `None` for a mesh
+    /// that encloses nothing.
+    pub fn make(&self, mesh: MeshShape<'_>, fit: Fit) -> Option<HullId> {
+        self.keep(CutMesh::new(mesh, fit))
+    }
+
+    /// Keeps hulls that have been made. `None` for a mesh that encloses nothing.
+    pub fn keep(&self, cut: CutMesh) -> Option<HullId> {
+        let made_now = cut.0?;
+        let mut made = self.made.borrow_mut();
+        made.push(Some(made_now));
         Some(HullId(made.len() as u32 - 1))
     }
 

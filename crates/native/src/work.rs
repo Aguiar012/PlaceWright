@@ -1,0 +1,28 @@
+//! Work done on threads of its own, away from the frames and the steps that need it.
+
+use std::sync::{Arc, Mutex};
+
+/// Work a crate that starts no thread hands its host.
+pub type Job = Box<dyn FnOnce() + Send>;
+
+/// Runs each job it is given on a thread of its own, named `name`. A job whose thread
+/// cannot be started is run where it is given.
+pub fn runner(name: &'static str) -> Box<dyn Fn(Job)> {
+    Box::new(move |job: Job| {
+        let job = Arc::new(Mutex::new(Some(job)));
+        let theirs = Arc::clone(&job);
+        let take = |job: &Mutex<Option<Job>>| job.lock().ok().and_then(|mut job| job.take());
+        let started = std::thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || {
+                if let Some(job) = take(&theirs) {
+                    job();
+                }
+            });
+        if started.is_err() {
+            if let Some(job) = take(&job) {
+                job();
+            }
+        }
+    })
+}

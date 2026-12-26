@@ -1,6 +1,8 @@
 //! What the host gives a client to load from the game's pack: fonts, meshes, animations,
 //! sounds and videos. And whether the loading screen may go before they have come.
 
+use std::rc::Rc;
+
 use placewright_pack::{FetchState, Fetches, Loader};
 use placewright_sound::Output;
 
@@ -16,8 +18,8 @@ impl Client {
     ///
     /// `open` makes a loader of the pack, once for each of them, and each tells
     /// [`fetches`](Self::fetches) what it fetches. The sounds are heard through `output`;
-    /// with none the client has no sounds to hear. `runner` decodes the videos, if the
-    /// host has somewhere to do that between the frames.
+    /// with none the client has no sounds to hear. `runner` decodes the videos and cuts the
+    /// meshes into hulls, if the host has somewhere to do that between the frames.
     pub fn set_pack<E>(
         &mut self,
         open: impl Fn() -> Result<Loader, E>,
@@ -29,15 +31,17 @@ impl Client {
         if let Some(output) = output {
             self.set_sounds(Sounds::new(open()?, output));
         }
-        let mut videos = Videos::new(open()?);
-        if let Some(runner) = runner {
-            videos.set_runner(runner);
+        let (mut videos, mut meshes) = (Videos::new(open()?), MeshFeed::new(open()?));
+        if let Some(runner) = runner.map(Rc::new) {
+            let cuts = Rc::clone(&runner);
+            videos.set_runner(Box::new(move |job| runner(job)));
+            meshes = meshes.with_runner(Box::new(move |job| cuts(job)));
         }
         self.set_videos(videos);
         self.set_fonts(FontFeed::new(open()?));
         self.set_animations(AnimationFeed::new(open()?));
         self.set_details(DetailFeed::new(open()?));
-        self.set_meshes(MeshFeed::new(open()?));
+        self.set_meshes(meshes);
         self.set_content(ContentFeed::new(open()?));
         Ok(())
     }

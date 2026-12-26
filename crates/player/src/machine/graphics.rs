@@ -7,10 +7,10 @@
 //! thread.
 
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 
-use placewright_render::{Attached, Gpu, Graphics, Instance, Job, Present, Runner, WindowSurface};
+use placewright_render::{Attached, Gpu, Graphics, Instance, Present, Runner, WindowSurface};
 use winit::window::Window;
 
 /// What the graphics thread sends.
@@ -112,21 +112,5 @@ impl Coming {
 /// shaders the driver compiles are made side by side and away from the frames. A job
 /// whose thread cannot be started is run where it is given.
 pub fn runner() -> Runner {
-    Box::new(|job: Job| {
-        let job = Arc::new(Mutex::new(Some(job)));
-        let theirs = Arc::clone(&job);
-        let take = |job: &Mutex<Option<Job>>| job.lock().ok().and_then(|mut job| job.take());
-        let started = std::thread::Builder::new()
-            .name("graphics work".to_owned())
-            .spawn(move || {
-                if let Some(job) = take(&theirs) {
-                    job();
-                }
-            });
-        if started.is_err() {
-            if let Some(job) = take(&job) {
-                job();
-            }
-        }
-    })
+    placewright_native::work::runner("graphics work")
 }

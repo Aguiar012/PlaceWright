@@ -363,7 +363,8 @@ pub fn run(options: &Options) -> Result<(), String> {
     let mut served = Served::start(model, listener, door, stores, sink, &scripts, || {
         failed.set(true)
     })?;
-    served.server.set_meshes(MeshFeed::new(loader()));
+    let cuts = placewright_native::work::runner("collision hulls");
+    (served.server).set_meshes(MeshFeed::new(loader()).with_runner(cuts));
     served.server.set_animations(AnimationFeed::new(loader()));
     served.server.set_sounds(SoundLengths::new(loader()));
     served.server.set_models(ModelFeed::new(loader()));

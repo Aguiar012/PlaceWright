@@ -671,7 +671,8 @@ fn start_server(
         setup.failed.store(true, Ordering::Relaxed)
     })?;
     if let Some(meshes) = loader()? {
-        served.server.set_meshes(MeshFeed::new(meshes));
+        let cuts = placewright_native::work::runner("collision hulls");
+        (served.server).set_meshes(MeshFeed::new(meshes).with_runner(cuts));
     }
     if let Some(animations) = loader()? {
         served.server.set_animations(AnimationFeed::new(animations));

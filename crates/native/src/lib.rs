@@ -8,6 +8,7 @@
 //! - [`details`] is what a pack says of the game's assets and of how people look.
 //! - [`files`] makes folders and keeps a secret in a new file.
 //! - [`loose`] takes the assets folder beside a place played with no pack.
+//! - [`work`] runs work on threads of its own for the crates that start none.
 //! - [`worker`] is a store's or the user records' thread, and the caller's side of it.
 //!
 //! The design is in `.claude/docs/design/roles.md`.
@@ -17,4 +18,5 @@ pub mod details;
 pub mod files;
 pub mod loose;
 pub mod sounds;
+pub mod work;
 pub mod worker;

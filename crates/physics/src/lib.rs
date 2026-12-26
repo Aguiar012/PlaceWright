@@ -43,7 +43,7 @@ pub use ladder::{climbable, Rung, RUNG_GAP};
 pub use load::Load;
 pub use placewright_core::world::{Filter, PartHit, Probe, Sending};
 pub use rapier::RapierWorld;
-pub use shape::{Fit, HullId, Hulls, MeshShape};
+pub use shape::{CutMesh, Fit, HullId, Hulls, MeshShape};
 pub use solids::joints::Held;
 pub use sync::{Physics, SUBSTEPS};
 pub use terrain::body::TERRAIN_CHUNKS_PER_SYNC;

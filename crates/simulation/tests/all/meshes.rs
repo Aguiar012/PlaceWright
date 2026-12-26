@@ -9,8 +9,16 @@ use placewright_testkit::world::{floor, World};
 #[test]
 fn a_mesh_part_collides_as_its_mesh_by_its_fidelity() {
     // The server's pack holds it too.
-    let mut feed = MeshFeed::new(troughs(Side::Server));
+    collides(MeshFeed::new(troughs(Side::Server)));
+}
 
+#[test]
+fn a_mesh_cut_by_the_hosts_runner_collides_the_same() {
+    let feed = MeshFeed::new(troughs(Side::Server));
+    collides(feed.with_runner(Box::new(|job| job())));
+}
+
+fn collides(mut feed: MeshFeed) {
     let mut model = placewright_testkit::tree::model();
     floor(&mut model, "Floor");
     for (n, fidelity) in [0, 1, 2, 3].into_iter().enumerate() {
