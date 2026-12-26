@@ -5,7 +5,7 @@ use std::sync::Arc;
 use placewright_client::Client;
 use placewright_render::{
     Automatic, Camera, Color, Detail, Frame, FrameTimes, Image, Lighting, Pointer, Post, Quality,
-    Renderer, Transform,
+    Renderer, Runner, Transform,
 };
 use placewright_scene::cursors::{ARROW, HAND};
 use placewright_scene::gui::GuiPainter;
@@ -119,6 +119,12 @@ impl WorldView {
             cursors: placewright_scene::cursors::all(1.0),
             cursors_given: false,
         }
+    }
+
+    /// Has the terrain meshed with `runner`, in at most `at_once` pieces of work at a time,
+    /// beside the frames and not in them.
+    pub fn mesh_with(&mut self, runner: Runner, at_once: usize) {
+        self.terrain.set_runner(runner, at_once);
     }
 
     /// Runs the client's frame at `now`, in seconds on the host's clock, with the

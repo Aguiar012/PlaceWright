@@ -27,6 +27,8 @@ pub(crate) struct Kept {
     workspace: Option<InstanceId>,
     /// A block for each of `ids`, then what the last picture had beside them.
     blocks: Blocks,
+    /// What those were a picture ago, to go on from while the last is still being drawn.
+    spare: Blocks,
     ids: Vec<InstanceId>,
     lies: Vec<Lies>,
     at: FxHashMap<InstanceId, usize>,
@@ -111,8 +113,8 @@ fn is_worn(model: &DataModel, id: InstanceId) -> bool {
 }
 
 /// The blocks and the highlights of the world as it now is, going on from the last time
-/// this was asked of the tree. What is given is best let go of before that is asked again:
-/// it is then changed where it is, and not copied.
+/// this was asked of the tree. What is given may be held until this has been asked once more:
+/// no more is then copied than changed.
 pub fn kept_blocks(model: &DataModel) -> (Blocks, Vec<Highlight>) {
     let Some(kept) = model.attached::<RefCell<Kept>>(model.root()).ok() else {
         return Default::default();
@@ -143,7 +145,7 @@ impl Kept {
         let changes = changes.filter(|_| workspace == self.workspace);
         let known = changes.is_some();
         self.workspace = workspace;
-        let mut blocks = std::mem::take(&mut self.blocks);
+        let mut blocks = std::mem::take(&mut self.blocks).to_change(&mut self.spare);
         let all = &mut blocks;
         let tail = all.split_off(self.ids.len());
 

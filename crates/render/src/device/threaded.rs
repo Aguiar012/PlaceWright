@@ -395,8 +395,7 @@ impl Renderer for Threaded {
         let last = {
             let mut now = self.shared.wait(|now| now.drawing);
             now.drawing = true;
-            now.begun = false;
-            now.next = false;
+            now.begun = std::mem::take(&mut now.next);
             now.presented
         };
         let job = Job {

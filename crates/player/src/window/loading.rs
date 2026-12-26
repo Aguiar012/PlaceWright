@@ -145,7 +145,8 @@ impl App {
         let mut images = ImageFeed::new(open()?.report_to(client.fetches()));
         // Images are decoded on threads of their own, leaving some for the game.
         let threads = std::thread::available_parallelism().map_or(1, usize::from);
-        images.set_runner(graphics::runner(), (threads / 2).clamp(1, 8));
+        let at_once = (threads / 2).clamp(1, 8);
+        images.set_runner(graphics::runner(), at_once);
         let typing = TextEntry::new(self.setup.hidden);
         if let Some(clipboard) = typing.clipboard() {
             client.runtime.gui().clipboard = Some(clipboard);
@@ -179,6 +180,7 @@ impl App {
         }
         let mut world = WorldView::new(Some(images));
         world.set_detail(&self.detail);
+        world.mesh_with(graphics::runner(), at_once);
         let let_in = self.client_started.elapsed().as_secs_f64();
         let runtime = &client.runtime;
         runtime.push_input(InputEvent::Devices(input::devices()));

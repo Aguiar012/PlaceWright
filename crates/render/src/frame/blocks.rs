@@ -30,7 +30,41 @@ fn stamp() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+impl Held {
+    /// Makes these as others are, copying only the blocks whose stamps differ.
+    fn follow(&mut self, others: &Held) {
+        let count = others.blocks.len();
+        self.blocks.truncate(count);
+        self.stamps.truncate(count);
+        for (at, stamp) in self.stamps.iter_mut().enumerate() {
+            if *stamp != others.stamps[at] {
+                *stamp = others.stamps[at];
+                self.blocks[at].clone_from(&others.blocks[at]);
+            }
+        }
+        let had = self.blocks.len();
+        self.blocks.extend_from_slice(&others.blocks[had..]);
+        self.stamps.extend_from_slice(&others.stamps[had..]);
+    }
+}
+
 impl Blocks {
+    /// These to be changed, though a picture that is still being drawn may hold them: then
+    /// `spare`, blocks these once were, is made as they are and given, and these are the
+    /// spare from then on. Only what differs between the two is copied.
+    pub fn to_change(self, spare: &mut Blocks) -> Blocks {
+        if Arc::strong_count(&self.0) == 1 {
+            return self;
+        }
+        let mut other = std::mem::take(spare);
+        match Arc::get_mut(&mut other.0) {
+            Some(held) => held.follow(&self.0),
+            None => other = Blocks(Arc::new(Held::clone(&self.0))),
+        }
+        *spare = self;
+        other
+    }
+
     fn held(&mut self) -> &mut Held {
         Arc::make_mut(&mut self.0)
     }
@@ -141,5 +175,59 @@ impl From<Vec<Block>> for Blocks {
 impl FromIterator<Block> for Blocks {
     fn from_iter<I: IntoIterator<Item = Block>>(blocks: I) -> Blocks {
         blocks.into_iter().collect::<Vec<Block>>().into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Color, Finish, Material, Shape};
+
+    fn block(z: f32) -> Block {
+        Block {
+            transform: Transform::at([0.0, 0.0, z]),
+            size: [4.0, 1.0, 2.0],
+            shape: Shape::Block,
+            bevel: 0.0,
+            color: Color::new(1.0, 0.5, 0.0),
+            transparency: 0.0,
+            cast_shadow: true,
+            faded_here: false,
+            material: Material::Plastic,
+            reflectance: 0.0,
+            finish: [Finish::Smooth; 6],
+            surfaces: Vec::new(),
+            model: None,
+        }
+    }
+
+    #[test]
+    fn blocks_a_picture_holds_are_changed_in_a_spare_brought_up_to_date() {
+        let mut spare = Blocks::default();
+        let mut blocks: Blocks = (0..4).map(|x| block(x as f32)).collect();
+        // Held by nobody else, they are changed where they are.
+        let place = blocks.as_ptr();
+        blocks = blocks.to_change(&mut spare);
+        assert_eq!((blocks.as_ptr(), spare.len()), (place, 0));
+
+        let mut spares = Vec::new();
+        for turn in 0..4 {
+            let drawn = blocks.clone();
+            let was = drawn.to_vec();
+            blocks = blocks.to_change(&mut spare);
+            assert_eq!(blocks.stamps(), drawn.stamps());
+            assert_eq!(*blocks, *drawn);
+            match turn {
+                0 => blocks.set(1, block(9.0)),
+                1 => blocks.push(block(10.0)),
+                2 => blocks.swap_remove(0),
+                _ => blocks.set(0, block(11.0)),
+            }
+            assert_ne!(*blocks, *drawn);
+            assert_eq!(*drawn, *was);
+            spares.push(blocks.as_ptr());
+        }
+        // The two take turns.
+        assert_eq!(spares[1], spares[3]);
     }
 }
