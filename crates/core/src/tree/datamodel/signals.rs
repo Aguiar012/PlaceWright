@@ -196,7 +196,17 @@ impl DataModel {
     /// Fires the signal of that name. Nothing happens for an instance that is gone, which
     /// has nobody listening.
     pub fn fire_named(&mut self, id: InstanceId, signal: &str, args: &[Value]) {
-        self.queue(id, &Signal::named(signal), args);
+        if self.listens(id, signal) {
+            self.queue(id, &Signal::named(signal), args);
+        }
+    }
+
+    /// Whether anything is connected to the signal of that name of an instance.
+    pub(super) fn listens(&self, id: InstanceId, name: &str) -> bool {
+        self.inst(id).is_ok_and(|instance| {
+            let mut all = instance.connections.iter();
+            all.any(|connection| matches!(&connection.signal, Signal::Named(own) if **own == *name))
+        })
     }
 
     pub(super) fn queue(&mut self, id: InstanceId, signal: &Signal, args: &[Value]) {

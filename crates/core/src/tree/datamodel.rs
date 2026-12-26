@@ -11,12 +11,14 @@ mod signals;
 
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 
+use rustc_hash::FxHashMap;
+
 use crate::classes::value_objects;
-use crate::tree::classdb::ClassDb;
+use crate::tree::classdb::{ClassDb, ClassInfo, Member};
 use crate::tree::placed::{Marks, Places};
 use crate::tree::tags::{self, TagIndex};
 use crate::value::{Value, ValueType};
@@ -46,6 +48,10 @@ pub const MOVED_WITHIN: &str = "Moved within";
 const SERVICE_ADDED: &str = "ServiceAdded";
 const SERVICE_REMOVING: &str = "ServiceRemoving";
 
+/// The signal of the root for a property of anything in the tree that changed.
+/// Arguments: the instance and the property's name.
+const ITEM_CHANGED: &str = "ItemChanged";
+
 /// Names one instance of one [`DataModel`]. An id whose instance has been released is
 /// stale: it is rejected and never names a later instance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -68,6 +74,8 @@ pub fn is_motion(property: &str) -> bool {
 
 pub(super) struct Instance {
     pub(super) class: Rc<str>,
+    /// What the class data says of its class; the root's need not be in it.
+    info: Option<Rc<ClassInfo>>,
     /// How many instances were made before it.
     serial: u64,
     name: Rc<str>,
@@ -100,9 +108,9 @@ pub struct DataModel {
     /// How many instances have been made, and those there are of each class, in the
     /// order they were made.
     made: u64,
-    of_class: HashMap<Rc<str>, BTreeMap<u64, InstanceId>>,
+    of_class: FxHashMap<Rc<str>, BTreeMap<u64, InstanceId>>,
     root: InstanceId,
-    connections: HashMap<ConnectionId, InstanceId>,
+    connections: FxHashMap<ConnectionId, InstanceId>,
     next_connection: u64,
     pending: Vec<PendingCall>,
     next_seq: u64,
@@ -113,13 +121,13 @@ pub struct DataModel {
     /// The changes made since the journal was last taken, if it is kept.
     journal: Option<Vec<TreeChange>>,
     /// The changes each follower has not read yet; none for one that fell too far behind.
-    followed: RefCell<Vec<Option<Vec<TreeChange>>>>,
+    followed: RefCell<Vec<journal::Followed>>,
     /// Told of what is about to leave the tree, while it is still where it was.
     leaving: Option<Leaving>,
     /// Where what moves was, while that is recorded.
     pub(super) places: Places,
     /// What other crates keep with an instance, one thing of each type.
-    attached: RefCell<HashMap<(InstanceId, TypeId), Rc<dyn Any>>>,
+    attached: RefCell<FxHashMap<(InstanceId, TypeId), Rc<dyn Any>>>,
 }
 
 impl fmt::Debug for DataModel {
@@ -140,12 +148,12 @@ impl DataModel {
             slots: Vec::new(),
             free: Vec::new(),
             made: 0,
-            of_class: HashMap::new(),
+            of_class: FxHashMap::default(),
             root: InstanceId {
                 index: 0,
                 generation: 0,
             },
-            connections: HashMap::new(),
+            connections: FxHashMap::default(),
             next_connection: 0,
             pending: Vec::new(),
             next_seq: 0,
@@ -155,7 +163,7 @@ impl DataModel {
             followed: RefCell::new(Vec::new()),
             leaving: None,
             places: Places::default(),
-            attached: RefCell::new(HashMap::new()),
+            attached: RefCell::new(FxHashMap::default()),
         };
         model.root = model.allocate(ROOT_CLASS.into(), "Game".into());
         if let Some(root) = model.slots.first_mut().and_then(|s| s.instance.as_mut()) {
@@ -184,6 +192,7 @@ impl DataModel {
         let serial = self.made;
         self.made += 1;
         let instance = Instance {
+            info: self.classes.shared(&class).cloned(),
             class: class.clone(),
             serial,
             name,
@@ -231,6 +240,24 @@ impl DataModel {
     pub fn instances_of(&self, class: &str) -> impl Iterator<Item = InstanceId> + '_ {
         let made = self.of_class.get(class);
         made.into_iter().flat_map(|made| made.values().copied())
+    }
+
+    /// Every instance under `ancestor` of the class or one derived from it, class by class,
+    /// each class in the order they were made. It costs by how many of those classes there
+    /// are and not by what is under `ancestor`, so it is what a step or a frame asks with.
+    pub fn under(&self, ancestor: InstanceId, class: &str) -> Vec<InstanceId> {
+        let mut found = Vec::new();
+        for (name, made) in &self.of_class {
+            if self.classes.is_a(name, class) {
+                let inside = made.values().filter(|id| self.is_under(**id, ancestor));
+                found.extend(inside.copied());
+            }
+        }
+        found
+    }
+
+    fn is_under(&self, id: InstanceId, ancestor: InstanceId) -> bool {
+        self.is_descendant_of(id, ancestor) == Ok(true)
     }
 
     /// Every instance there is, as [`instances_of`](Self::instances_of) finds them, class
@@ -308,11 +335,8 @@ impl DataModel {
 
     /// The service of exactly that class, if it exists.
     pub fn service(&self, class: &str) -> Option<InstanceId> {
-        let root = self.inst(self.root).ok()?;
-        root.children
-            .iter()
-            .copied()
-            .find(|&child| self.inst(child).is_ok_and(|c| &*c.class == class))
+        let is_one = |id: &InstanceId| self.inst(*id).is_ok_and(|c| c.parent == Some(self.root));
+        self.of_class.get(class)?.values().copied().find(is_one)
     }
 
     /// Destroys an instance and then each of its descendants: fires `Destroying`, sets
@@ -395,7 +419,10 @@ impl DataModel {
                 self.connections.remove(&connection.id);
             }
         }
-        self.attached.borrow_mut().retain(|key, _| key.0 != id);
+        let attached = self.attached.get_mut();
+        if !attached.is_empty() {
+            attached.retain(|key, _| key.0 != id);
+        }
         // A slot whose generation would wrap is retired, so no id is ever reused.
         if let Some(next) = slot.generation.checked_add(1) {
             slot.generation = next;
@@ -458,25 +485,41 @@ impl DataModel {
             "ClassName" => return Ok(Value::String(instance.class.clone())),
             _ => {}
         }
-        if self.classes.property(&instance.class, property).is_none() {
-            return Err(self.not_a_member(id, property));
+        match self.member(instance, property) {
+            Some(member) if member.info.is_some() => {
+                Ok(self.current_of(instance, property, Some(member)))
+            }
+            _ => Err(self.not_a_member(id, property)),
         }
-        Ok(self.current(instance, property))
+    }
+
+    /// What the instance's class has under a property's name.
+    fn member<'a>(&self, instance: &'a Instance, property: &str) -> Option<&'a Member> {
+        self.classes.member(instance.info.as_ref()?, property)
     }
 
     /// The property's value: for a view, read from the property it is a view of.
     fn current(&self, instance: &Instance, property: &str) -> Value {
-        if let Some(link) = self.classes.link(&instance.class, property) {
+        self.current_of(instance, property, self.member(instance, property))
+    }
+
+    fn current_of(&self, instance: &Instance, property: &str, member: Option<&Member>) -> Value {
+        if let Some(link) = member.and_then(|member| member.link.as_ref()) {
             if let Some(view) = link.view(property) {
                 return (view.get)(&self.stored(instance, &link.stored));
             }
         }
-        if let Some(spread) = self.classes.spread(&instance.class, property) {
+        if let Some(spread) = member.and_then(|member| member.spread.as_ref()) {
             if let Some(first) = spread.over.first() {
                 return self.stored(instance, first);
             }
         }
-        self.stored(instance, property)
+        match instance.properties.get(property) {
+            Some(value) => value.clone(),
+            None => member
+                .and_then(|member| member.default.clone())
+                .unwrap_or(Value::Nil),
+        }
     }
 
     /// A number that is another each time a property of the instance changes, other than
@@ -491,7 +534,7 @@ impl DataModel {
         instance
             .properties
             .get(property)
-            .or_else(|| self.classes.default(&instance.class, property))
+            .or_else(|| self.member(instance, property)?.default.as_ref())
             .cloned()
             .unwrap_or(Value::Nil)
     }
@@ -571,7 +614,8 @@ impl DataModel {
                 property: property.to_owned(),
             }),
             _ => {
-                let Some(info) = self.classes.property(&instance.class, property) else {
+                let member = self.member(instance, property);
+                let Some(info) = member.and_then(|member| member.info.as_ref()) else {
                     return Err(self.not_a_member(id, property));
                 };
                 if info.tags.read_only {
@@ -643,16 +687,19 @@ impl DataModel {
         value: Value,
         lenient: bool,
     ) -> Result<(), Error> {
-        let classes = self.classes.clone();
         let instance = self.inst(id)?;
-        let Some(link) = classes.link(&instance.class, &property) else {
-            if let Some(spread) = classes.spread(&instance.class, &property) {
+        let info = instance.info.clone();
+        let member = info
+            .as_ref()
+            .and_then(|info| self.classes.member(info, &property));
+        let Some(link) = member.and_then(|member| member.link.as_ref()) else {
+            if let Some(spread) = member.and_then(|member| member.spread.as_ref()) {
                 for name in &spread.over {
                     self.assign(id, name.clone(), value.clone(), lenient)?;
                 }
                 return Ok(());
             }
-            return match classes.spread_reading(&instance.class, &property) {
+            return match member.and_then(|member| member.read_by.as_ref()) {
                 Some(spread) => {
                     let fires = [property.clone(), spread.name.clone()];
                     self.store(id, property, value, &fires)
@@ -692,7 +739,10 @@ impl DataModel {
         let instance = self.inst(id)?;
         let unchanged = match instance.properties.get(&property) {
             Some(stored) => *stored == value,
-            None => self.classes.default(&instance.class, &property) == Some(&value),
+            None => {
+                let member = self.member(instance, &property);
+                member.and_then(|member| member.default.as_ref()) == Some(&value)
+            }
         };
         if !unchanged {
             self.note(|| TreeChange::Property {
@@ -777,27 +827,32 @@ impl DataModel {
     /// Queues the signals of a change of the property. A value object's `Changed` tells
     /// of its `Value` alone, and gives the value and not its name.
     pub(crate) fn queue_changed(&mut self, id: InstanceId, property: &str) {
-        let name: Rc<str> = property.into();
         let Ok(instance) = self.inst(id) else { return };
-        if !instance.connections.is_empty() {
-            if !self.classes.is_a(&instance.class, value_objects::CLASS) {
+        let told = !instance.connections.is_empty();
+        let heard = self.listens(self.root, ITEM_CHANGED);
+        if !told && !heard {
+            return;
+        }
+        let name: Rc<str> = property.into();
+        if told {
+            let instance = self.inst(id).ok();
+            let is_value = self.is_a(id, value_objects::CLASS) == Ok(true);
+            if !is_value {
                 // Attributes have signals of their own.
                 if !matches!(property, "Attributes" | "AttributesMore") {
                     self.queue(id, &Signal::Changed, &[Value::String(name.clone())]);
                 }
             } else if property == value_objects::VALUE {
-                let value = self.current(instance, property);
-                self.queue(id, &Signal::Changed, &[value]);
+                if let Some(value) = instance.map(|instance| self.current(instance, property)) {
+                    self.queue(id, &Signal::Changed, &[value]);
+                }
             }
+            self.queue(id, &Signal::PropertyChanged(name.clone()), &[]);
         }
-        self.queue(id, &Signal::PropertyChanged(name.clone()), &[]);
         let root = self.root;
-        let heard = self
-            .inst(root)
-            .is_ok_and(|root| !root.connections.is_empty());
         if heard && self.is_descendant_of(id, root) == Ok(true) {
             let args = [Value::Instance(Some(id)), Value::String(name)];
-            self.fire_named(root, "ItemChanged", &args);
+            self.fire_named(root, ITEM_CHANGED, &args);
         }
     }
 
@@ -886,7 +941,9 @@ impl DataModel {
         }
         if let Some(old) = old_parent {
             if let Ok(parent) = self.inst_mut(old) {
-                parent.children.retain(|&child| child != id);
+                if let Some(at) = parent.children.iter().position(|child| *child == id) {
+                    parent.children.remove(at);
+                }
             }
             self.queue(old, &Signal::ChildRemoved, &me);
         }

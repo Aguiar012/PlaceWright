@@ -3,8 +3,10 @@
 //! This is plain data. Another crate fills it from a reflection database; tests build
 //! small ones by hand.
 
-use std::collections::HashMap;
+use std::cell::OnceCell;
 use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
 
 use crate::value::{Value, ValueType};
 
@@ -172,13 +174,35 @@ pub struct ClassInfo {
     name: Rc<str>,
     superclass: Option<Rc<str>>,
     tags: ClassTags,
-    properties: HashMap<Rc<str>, PropertyInfo>,
+    properties: FxHashMap<Rc<str>, Rc<PropertyInfo>>,
     /// Defaults this class gives to properties it inherits.
-    default_overrides: HashMap<Rc<str>, Value>,
+    default_overrides: FxHashMap<Rc<str>, Value>,
     /// The links this class declares, and which one each linked name belongs to.
-    links: Vec<PropertyLink>,
-    linked: HashMap<Rc<str>, usize>,
-    spreads: Vec<PropertySpread>,
+    links: Vec<Rc<PropertyLink>>,
+    linked: FxHashMap<Rc<str>, usize>,
+    spreads: Vec<Rc<PropertySpread>>,
+    /// What it comes to with all it inherits, worked out when first asked for.
+    whole: OnceCell<Whole>,
+}
+
+/// A class with all it inherits, so that a question about it is one lookup however deep
+/// it is in the tree of classes. Every read and write of a property asks.
+#[derive(Clone, Debug, Default)]
+struct Whole {
+    /// The names of the class and of each of its superclasses, nearest first.
+    chain: Vec<Rc<str>>,
+    members: FxHashMap<Rc<str>, Member>,
+}
+
+/// What a class has under one property's name, its own or inherited.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Member {
+    pub(crate) info: Option<Rc<PropertyInfo>>,
+    pub(crate) default: Option<Value>,
+    pub(crate) link: Option<Rc<PropertyLink>>,
+    pub(crate) spread: Option<Rc<PropertySpread>>,
+    /// The spread that reads it.
+    pub(crate) read_by: Option<Rc<PropertySpread>>,
 }
 
 impl ClassInfo {
@@ -187,11 +211,12 @@ impl ClassInfo {
             name,
             superclass: None,
             tags: ClassTags::default(),
-            properties: HashMap::new(),
-            default_overrides: HashMap::new(),
+            properties: FxHashMap::default(),
+            default_overrides: FxHashMap::default(),
             links: Vec::new(),
-            linked: HashMap::new(),
+            linked: FxHashMap::default(),
             spreads: Vec::new(),
+            whole: OnceCell::new(),
         }
     }
 
@@ -212,7 +237,7 @@ impl ClassInfo {
 
     /// The properties this class itself declares, in no particular order.
     pub fn own_properties(&self) -> impl Iterator<Item = &PropertyInfo> {
-        self.properties.values()
+        self.properties.values().map(|property| &**property)
     }
 }
 
@@ -230,8 +255,8 @@ pub struct EnumItem {
 pub struct EnumInfo {
     name: Rc<str>,
     items: Vec<EnumItem>,
-    by_name: HashMap<Rc<str>, usize>,
-    by_value: HashMap<u32, usize>,
+    by_name: FxHashMap<Rc<str>, usize>,
+    by_value: FxHashMap<u32, usize>,
 }
 
 impl EnumInfo {
@@ -270,8 +295,8 @@ impl From<u32> for EnumKey<'_> {
 /// Every class and enum the core knows.
 #[derive(Clone, Debug, Default)]
 pub struct ClassDb {
-    classes: HashMap<Rc<str>, ClassInfo>,
-    enums: HashMap<Rc<str>, EnumInfo>,
+    classes: FxHashMap<Rc<str>, Rc<ClassInfo>>,
+    enums: FxHashMap<Rc<str>, EnumInfo>,
 }
 
 impl ClassDb {
@@ -282,12 +307,17 @@ impl ClassDb {
 
     /// The class of that name.
     pub fn class(&self, name: &str) -> Option<&ClassInfo> {
+        self.classes.get(name).map(|info| &**info)
+    }
+
+    /// The same, to keep with each instance of it.
+    pub(crate) fn shared(&self, name: &str) -> Option<&Rc<ClassInfo>> {
         self.classes.get(name)
     }
 
     /// Every class, in no particular order.
     pub fn classes(&self) -> impl Iterator<Item = &ClassInfo> {
-        self.classes.values()
+        self.classes.values().map(|info| &**info)
     }
 
     /// The enum of that name.
@@ -301,8 +331,8 @@ impl ClassDb {
     }
 
     /// `class` and then each of its superclasses, nearest first.
-    fn chain<'a>(&'a self, class: &str) -> impl Iterator<Item = &'a ClassInfo> {
-        let mut next = self.classes.get(class);
+    fn chain<'a>(&'a self, class: &'a ClassInfo) -> impl Iterator<Item = &'a ClassInfo> {
+        let mut next = Some(class);
         // Bounded so that a superclass loop in bad data cannot hang a lookup.
         let mut left = self.classes.len();
         std::iter::from_fn(move || {
@@ -314,59 +344,97 @@ impl ClassDb {
             next = current
                 .superclass
                 .as_ref()
-                .and_then(|name| self.classes.get(name));
+                .and_then(|name| self.class(name));
             Some(current)
         })
+    }
+
+    /// The class with all it inherits.
+    fn whole<'a>(&self, class: &'a ClassInfo) -> &'a Whole {
+        class.whole.get_or_init(|| {
+            let mut whole = Whole::default();
+            for info in self.chain(class) {
+                whole.chain.push(info.name.clone());
+                let members = &mut whole.members;
+                // The nearest class that says something of a name has the say.
+                for (name, value) in &info.default_overrides {
+                    let member = members.entry(name.clone()).or_default();
+                    if member.info.is_none() && member.default.is_none() {
+                        member.default = Some(value.clone());
+                    }
+                }
+                for (name, property) in &info.properties {
+                    let member = members.entry(name.clone()).or_default();
+                    if member.info.is_none() {
+                        member.info = Some(property.clone());
+                        if member.default.is_none() {
+                            member.default = property.default.clone();
+                        }
+                    }
+                }
+                for (name, link) in &info.linked {
+                    let member = members.entry(name.clone()).or_default();
+                    if member.link.is_none() {
+                        member.link = info.links.get(*link).cloned();
+                    }
+                }
+                for spread in &info.spreads {
+                    let member = members.entry(spread.name.clone()).or_default();
+                    member.spread.get_or_insert_with(|| spread.clone());
+                    if let Some(first) = spread.over.first() {
+                        let member = members.entry(first.clone()).or_default();
+                        member.read_by.get_or_insert_with(|| spread.clone());
+                    }
+                }
+            }
+            whole
+        })
+    }
+
+    /// What the class has under a property's name.
+    pub(crate) fn member<'a>(&self, class: &'a ClassInfo, name: &str) -> Option<&'a Member> {
+        self.whole(class).members.get(name)
+    }
+
+    /// Whether a class is `ancestor` or inherits from it.
+    pub(crate) fn derives(&self, class: &ClassInfo, ancestor: &str) -> bool {
+        let mut chain = self.whole(class).chain.iter();
+        chain.any(|name| **name == *ancestor)
+    }
+
+    fn member_of(&self, class: &str, name: &str) -> Option<&Member> {
+        self.member(self.class(class)?, name)
     }
 
     /// Whether `class` is `ancestor` or inherits from it. A name is always itself,
     /// even if the database does not know it.
     pub fn is_a(&self, class: &str, ancestor: &str) -> bool {
-        class == ancestor || self.chain(class).any(|info| &*info.name == ancestor)
+        class == ancestor
+            || self
+                .class(class)
+                .is_some_and(|class| self.derives(class, ancestor))
     }
 
     /// The property `name` of `class`, declared by it or by a superclass.
     pub fn property(&self, class: &str, name: &str) -> Option<&PropertyInfo> {
-        self.chain(class).find_map(|info| info.properties.get(name))
+        self.member_of(class, name)?.info.as_deref()
     }
 
     /// The default value of the property `name` for `class`: the nearest class in the
     /// chain that gives one wins.
     pub fn default(&self, class: &str, name: &str) -> Option<&Value> {
-        for info in self.chain(class) {
-            if let Some(value) = info.default_overrides.get(name) {
-                return Some(value);
-            }
-            if let Some(property) = info.properties.get(name) {
-                return property.default.as_ref();
-            }
-        }
-        None
+        self.member_of(class, name)?.default.as_ref()
     }
 
     /// The link the property `name` of `class` takes part in, as the stored property or
     /// as a view: the one declared by the nearest class in the chain.
     pub fn link(&self, class: &str, name: &str) -> Option<&PropertyLink> {
-        self.chain(class)
-            .find_map(|info| info.links.get(*info.linked.get(name)?))
+        self.member_of(class, name)?.link.as_deref()
     }
 
     /// The spread that is the property `name` of `class`.
     pub fn spread(&self, class: &str, name: &str) -> Option<&PropertySpread> {
-        self.chain(class)
-            .find_map(|info| info.spreads.iter().find(|spread| &*spread.name == name))
-    }
-
-    /// The spread of `class` that reads the stored property `name`, and so changes with
-    /// it.
-    pub fn spread_reading(&self, class: &str, name: &str) -> Option<&PropertySpread> {
-        self.chain(class).find_map(|info| {
-            let reads = |spread: &&PropertySpread| {
-                let first = spread.over.first();
-                first.is_some_and(|first| &**first == name)
-            };
-            info.spreads.iter().find(reads)
-        })
+        self.member_of(class, name)?.spread.as_deref()
     }
 
     /// Whether the property `name` of `class` holds no value of its own: it is a view
@@ -396,10 +464,12 @@ pub struct ClassDbBuilder {
 
 impl ClassDbBuilder {
     fn class_mut(&mut self, name: Rc<str>) -> &mut ClassInfo {
-        self.db
+        let class = self
+            .db
             .classes
             .entry(name.clone())
-            .or_insert_with(|| ClassInfo::empty(name))
+            .or_insert_with(|| Rc::new(ClassInfo::empty(name)));
+        Rc::make_mut(class)
     }
 
     /// Adds a class, or sets the superclass and tags of one already added.
@@ -419,7 +489,7 @@ impl ClassDbBuilder {
     pub fn add_property(&mut self, class: impl Into<Rc<str>>, property: PropertyInfo) -> &mut Self {
         self.class_mut(class.into())
             .properties
-            .insert(property.name.clone(), property);
+            .insert(property.name.clone(), Rc::new(property));
         self
     }
 
@@ -446,7 +516,7 @@ impl ClassDbBuilder {
         for view in &link.views {
             class.linked.insert(view.name.clone(), index);
         }
-        class.links.push(link);
+        class.links.push(Rc::new(link));
         self
     }
 
@@ -458,10 +528,12 @@ impl ClassDbBuilder {
         name: impl Into<Rc<str>>,
         over: impl IntoIterator<Item = N>,
     ) -> &mut Self {
-        self.class_mut(class.into()).spreads.push(PropertySpread {
-            name: name.into(),
-            over: over.into_iter().map(Into::into).collect(),
-        });
+        self.class_mut(class.into())
+            .spreads
+            .push(Rc::new(PropertySpread {
+                name: name.into(),
+                over: over.into_iter().map(Into::into).collect(),
+            }));
         self
     }
 
@@ -476,8 +548,8 @@ impl ClassDbBuilder {
         let mut info = EnumInfo {
             name: name.clone(),
             items: Vec::new(),
-            by_name: HashMap::new(),
-            by_value: HashMap::new(),
+            by_name: FxHashMap::default(),
+            by_value: FxHashMap::default(),
         };
         for (item_name, value) in items {
             let item_name = item_name.into();

@@ -59,7 +59,9 @@ impl DataModel {
 
     /// Whether the instance's class is `class` or inherits from it.
     pub fn is_a(&self, id: InstanceId, class: &str) -> Result<bool, Error> {
-        Ok(self.classes.is_a(&self.inst(id)?.class, class))
+        let instance = self.inst(id)?;
+        let info = instance.info.as_ref();
+        Ok(&*instance.class == class || info.is_some_and(|info| self.classes.derives(info, class)))
     }
 
     /// Whether `ancestor` is the instance's parent, or its parent's parent, and so on.

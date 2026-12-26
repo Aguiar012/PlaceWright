@@ -31,6 +31,15 @@ pub enum TreeChange {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Follower(usize);
 
+/// The journal of one follower.
+pub(super) enum Followed {
+    /// Its follower left: another may have it.
+    Free,
+    /// Its follower fell too far behind.
+    Dropped,
+    Kept(Vec<TreeChange>),
+}
+
 /// The most changes kept for a follower that does not read them.
 const MOST_FOLLOWED: usize = 1 << 20;
 
@@ -60,14 +69,12 @@ impl DataModel {
         }
         let change = change();
         for changes in followed {
-            if changes
-                .as_ref()
-                .is_some_and(|all| all.len() >= MOST_FOLLOWED)
-            {
-                *changes = None;
-            }
-            if let Some(changes) = changes {
-                changes.push(change.clone());
+            if let Followed::Kept(all) = changes {
+                if all.len() < MOST_FOLLOWED {
+                    all.push(change.clone());
+                } else {
+                    *changes = Followed::Dropped;
+                }
             }
         }
         if let Some(journal) = &mut self.journal {
@@ -80,14 +87,19 @@ impl DataModel {
     /// now on, for [`changes_for`](Self::changes_for).
     pub fn follow(&self) -> Follower {
         let mut followed = self.followed.borrow_mut();
-        followed.push(Some(Vec::new()));
-        Follower(followed.len() - 1)
+        let free = |one: &Followed| matches!(one, Followed::Free);
+        let at = followed.iter().position(free).unwrap_or(followed.len());
+        if at == followed.len() {
+            followed.push(Followed::Free);
+        }
+        followed[at] = Followed::Kept(Vec::new());
+        Follower(at)
     }
 
     /// Keeps no more changes for a follower.
     pub fn unfollow(&self, follower: Follower) {
         if let Some(changes) = self.followed.borrow_mut().get_mut(follower.0) {
-            *changes = None;
+            *changes = Followed::Free;
         }
     }
 
@@ -95,15 +107,15 @@ impl DataModel {
     /// that its journal was dropped: it is to read the tree anew.
     pub fn changes_for(&self, follower: Follower) -> Option<Vec<TreeChange>> {
         let mut followed = self.followed.borrow_mut();
-        followed
-            .get_mut(follower.0)
-            .and_then(|changes| changes.replace(Vec::new()))
+        match std::mem::replace(followed.get_mut(follower.0)?, Followed::Kept(Vec::new())) {
+            Followed::Kept(changes) => Some(changes),
+            Followed::Free | Followed::Dropped => None,
+        }
     }
 
     /// Whether anything changed since a follower last read its journal.
     pub fn has_changes_for(&self, follower: Follower) -> bool {
         let followed = self.followed.borrow();
-        let changes = followed.get(follower.0).and_then(Option::as_ref);
-        changes.is_none_or(|changes| !changes.is_empty())
+        !matches!(followed.get(follower.0), Some(Followed::Kept(changes)) if changes.is_empty())
     }
 }

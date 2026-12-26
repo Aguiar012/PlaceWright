@@ -4069,6 +4069,9 @@ dependencies = [
 [[package]]
 name = "placewright-core"
 version = "0.0.0"
+dependencies = [
+ "rustc-hash 2.1.5",
+]
 
 [[package]]
 name = "placewright-datasql"
@@ -4360,6 +4363,7 @@ dependencies = [
  "js-sys",
  "placewright-mesh",
  "pollster",
+ "rustc-hash 2.1.5",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wgpu 31.0.1",
@@ -4404,6 +4408,7 @@ dependencies = [
  "placewright-testkit",
  "placewright-text",
  "rbx_types",
+ "rustc-hash 2.1.5",
 ]
 
 [[package]]
