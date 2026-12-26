@@ -59,7 +59,11 @@ impl RapierWorld {
         let limbs = members
             .iter()
             .filter_map(|member| self.limbs.get(&member.id));
-        let solids = members.len() + limbs.map(Vec::len).sum::<usize>();
+        let with_solid = members.iter().filter(|member| {
+            let entry = self.bodies.get(&member.id);
+            entry.is_some_and(|entry| entry.collider.is_some())
+        });
+        let solids = with_solid.count() + limbs.map(Vec::len).sum::<usize>();
         if !whole.is_some_and(|body| body.colliders().len() == solids)
             || !members.iter().enumerate().all(same)
         {
@@ -169,7 +173,19 @@ impl RapierWorld {
                 collider.set_density(0.0);
             }
             masses.push(collider.mass());
-            let collider = self.world.insert_collider(collider, Some(handle));
+            // Nothing ever meets a fixed part that does not collide, and most of a large
+            // world's leaves and grass are such: the engine is given its body alone, with
+            // the middle its solid has, and has no solid to look past at every step.
+            let unmet = members.len() == 1 && desc.motion == Motion::Fixed && !desc.collides;
+            let collider = if unmet {
+                let bulk = collider.mass_properties().transform_by(collider.position());
+                if let Some(body) = self.world.bodies.get_mut(handle) {
+                    body.set_additional_mass_properties(bulk, false);
+                }
+                None
+            } else {
+                Some(self.world.insert_collider(collider, Some(handle)))
+            };
             self.enter(member.id, handle, offset, collider);
             if let Some(entry) = self.bodies.get_mut(&member.id) {
                 entry.group = desc.group;
@@ -266,7 +282,7 @@ impl RapierWorld {
         if self
             .bodies
             .get(&id)
-            .is_some_and(|entry| entry.collider.is_some())
+            .is_some_and(|entry| entry.collider.is_some() || entry.made.is_some())
         {
             self.remove(id);
         }

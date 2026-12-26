@@ -381,3 +381,57 @@ fn a_velocity_a_script_sets_moves_a_loose_part() {
     steps(&mut physics, &mut model, 120);
     assert_eq!(vector(&model, block, "AssemblyLinearVelocity"), [0.0; 3]);
 }
+
+#[test]
+fn a_fixed_part_that_does_not_collide_is_met_from_when_it_does() {
+    let mut model = tree::model();
+    let workspace = model.create_service("Workspace").unwrap();
+    let slab = part(
+        &mut model,
+        workspace,
+        "WedgePart",
+        None,
+        CFrame::IDENTITY,
+        [40.0, 2.0, 40.0],
+        true,
+    );
+    model.set(slab, "CanCollide", Value::Bool(false)).unwrap();
+    let at = CFrame::from_position([0.0, 6.0, 0.0]);
+    let ball = part(
+        &mut model,
+        workspace,
+        "Part",
+        Some("Ball"),
+        at,
+        [2.0; 3],
+        false,
+    );
+    let mut physics = Physics::new();
+    let mut falls = |model: &mut DataModel| {
+        model.set(ball, "CFrame", Value::CFrame(at)).unwrap();
+        for name in ["AssemblyLinearVelocity", "AssemblyAngularVelocity"] {
+            model.set(ball, name, Value::Vector3([0.0; 3])).unwrap();
+        }
+        for step in 0..60 {
+            // One whose size changes at every step is as little in the way.
+            let size = [40.0 + step as f32 * 0.01, 2.0, 40.0];
+            model.set(slab, "Size", Value::Vector3(size)).unwrap();
+            physics.step(model, 1.0 / 60.0);
+        }
+        let middle = physics.world().center_of_mass(slab.into()).unwrap();
+        (cframe(model, ball).position[1] < -5.0, middle)
+    };
+
+    let (fell, unmet) = falls(&mut model);
+    assert!(fell, "it fell through one that does not collide");
+    model.set(slab, "CanCollide", Value::Bool(true)).unwrap();
+    let (fell, met) = falls(&mut model);
+    assert!(!fell, "it was stopped by one that does");
+    let apart = length([0, 1, 2].map(|axis| met[axis] - unmet[axis]));
+    assert!(
+        apart < 1e-3,
+        "its middle is where it was: {unmet:?}, {met:?}"
+    );
+    model.set(slab, "CanCollide", Value::Bool(false)).unwrap();
+    assert!(falls(&mut model).0, "and falls through it again");
+}

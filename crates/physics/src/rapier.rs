@@ -59,7 +59,8 @@ struct Entry {
     offset: Pose,
     /// The steady push on the part, if there is one.
     push: Option<Push>,
-    /// The collider of a body of one shape; none for one made of pieces.
+    /// The collider of a part or a capsule; none for a body made of pieces, and for a
+    /// fixed part that does not collide.
     collider: Option<ColliderHandle>,
     /// The colliders of a body made of surfaces of triangles, such as terrain, by
     /// piece.
@@ -197,21 +198,29 @@ impl RapierWorld {
         {
             self.before.insert(body.into_raw_parts(), [Vector::ZERO; 2]);
         }
-        self.enter(id, body, Pose::IDENTITY, collider);
+        self.enter(id, body, Pose::IDENTITY, Some(collider));
     }
 
     /// Notes a part's place in a body.
-    fn enter(&mut self, id: BodyId, body: RigidBodyHandle, offset: Pose, collider: ColliderHandle) {
-        self.by_collider.insert(collider.into_raw_parts(), id);
+    fn enter(
+        &mut self,
+        id: BodyId,
+        body: RigidBodyHandle,
+        offset: Pose,
+        collider: Option<ColliderHandle>,
+    ) {
+        if let Some(collider) = collider {
+            self.by_collider.insert(collider.into_raw_parts(), id);
+            self.hook_passing(id, collider);
+        }
         self.bodies_changed = true;
-        self.hook_passing(id, collider);
         self.bodies.insert(
             id,
             Entry {
                 body,
                 offset,
                 push: None,
-                collider: Some(collider),
+                collider,
                 pieces: BTreeMap::new(),
                 group: None,
                 made: None,
