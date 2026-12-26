@@ -313,24 +313,25 @@ impl<'t> Follower<'t> {
 
     fn find_sites(&mut self, script: usize, function: FnId) -> Sites {
         let mut found = Sites::default();
-        let tree = &self.scripts[script].tree;
-        let Some(expr) = tree.functions[function].expr else {
+        let Some(expr) = self.scripts[script].tree.functions[function].expr else {
             return found;
         };
         let itself = At { script, expr };
         let mut names = BTreeSet::new();
         let mut candidates = Vec::new();
         let mut seen = HashSet::new();
-        let mut ways = vec![expr];
+        let mut ways = vec![itself];
         while let Some(way) = ways.pop() {
             if !seen.insert(way) {
                 continue;
             }
-            match tree.exprs[way].goes {
+            let tree = self.tree(way);
+            let of = |expr| At { expr, ..way };
+            match self.goes(way) {
                 Goes::Into(into) => match tree.node(into) {
                     Node::Call(callee, args) => {
                         let rest = match (tree.builtin(*callee), tree.library(*callee)) {
-                            _ if *callee == way => Some(0),
+                            _ if *callee == way.expr => Some(0),
                             (Some("pcall" | "spawn"), _)
                             | (_, Some(("task", "spawn" | "defer") | ("coroutine", "wrap"))) => {
                                 Some(1)
@@ -341,10 +342,13 @@ impl<'t> Follower<'t> {
                         if let Some(rest) = rest {
                             let args = args.get(rest..).unwrap_or_default();
                             found.sites.push(Site {
-                                call: At { script, expr: into },
-                                args: args.iter().map(|&expr| At { script, expr }).collect(),
+                                call: of(into),
+                                args: args.iter().map(|&expr| of(expr)).collect(),
                                 guess: false,
                             });
+                        } else if let Some(n) = args.iter().position(|&arg| arg == way.expr) {
+                            let called = self.eval(of(*callee), &None);
+                            ways.extend(self.reads_of_argument(&called, n));
                         }
                     }
                     Node::Method(on, "Connect" | "Once" | "ConnectParallel", _) => {
@@ -354,14 +358,23 @@ impl<'t> Follower<'t> {
                             .why
                             .insert(if remote { Why::Remote } else { Why::Event });
                     }
+                    Node::Method(on, name, args) => {
+                        if let Some(n) = args.iter().position(|&arg| arg == way.expr) {
+                            let called = self.method(of(*on), name, &None);
+                            // The first is `self`.
+                            ways.extend(self.reads_of_argument(&called, n + 1));
+                        }
+                    }
                     Node::Table(items) => {
-                        let item = items.iter().find(|(_, value)| *value == way);
+                        let item = items.iter().find(|(_, value)| *value == way.expr);
                         names.extend(item.and_then(|(key, _)| tree.text((*key)?)));
                     }
-                    Node::Either(_) => ways.push(into),
+                    Node::Either(_) => ways.push(of(into)),
                     _ => {}
                 },
-                Goes::Bound(bind) => ways.extend(&tree.bindings[bind].reads),
+                Goes::Bound(bind) => {
+                    ways.extend(tree.bindings[bind].reads.iter().map(|&read| of(read)));
+                }
                 Goes::Set(set) => match tree.sets[set].key.and_then(|key| tree.text(key)) {
                     Some("OnServerInvoke" | "OnClientInvoke") => {
                         found.why.insert(Why::Remote);
@@ -369,7 +382,16 @@ impl<'t> Follower<'t> {
                     name => names.extend(name),
                 },
                 Goes::Returned(0) => candidates.extend(&self.module_calls),
-                _ => {}
+                // What makes a function and gives it back: each call of it is that function.
+                Goes::Returned(maker) => {
+                    let mut returns = tree.functions[maker].returns.iter();
+                    if returns.any(|given| given.first() == Some(&way.expr)) {
+                        let makers = self.sites(way.script, maker);
+                        let sure = makers.sites.iter().filter(|site| !site.guess);
+                        ways.extend(sure.map(|site| site.call));
+                    }
+                }
+                Goes::Nowhere => {}
             }
         }
         for name in &names {
@@ -412,6 +434,21 @@ impl<'t> Follower<'t> {
             found.sites.push(Site { call, args, guess });
         }
         found
+    }
+
+    /// Where functions read what they are given at a place of their arguments.
+    fn reads_of_argument(&self, called: &Seen, n: usize) -> Vec<At> {
+        let reads = called.functions().flat_map(|function| {
+            let tree = self.tree(function);
+            let bind = match tree.node(function.expr) {
+                Node::Function(id) => tree.functions[*id].params.get(n),
+                _ => None,
+            };
+            let reads = bind.map(|&bind| &tree.bindings[bind].reads);
+            let at = move |&expr: &ExprId| At { expr, ..function };
+            reads.into_iter().flatten().map(at)
+        });
+        reads.collect()
     }
 
     /// The frame of looking at a function for one of its calls.

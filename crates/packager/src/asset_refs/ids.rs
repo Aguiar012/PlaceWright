@@ -18,6 +18,10 @@ pub const LARGEST: u64 = LARGEST_ID;
 /// joined to a prefix may be as small as 1.
 pub const LEAST_POSSIBLE: u64 = 1_000_000;
 
+/// The smallest id of the kind given [since 2024](LARGEST): 14 digits. Little else in a
+/// script is a whole number of 14 or 15 digits, so one is a possible id by that alone.
+pub const LEAST_MODERN: u64 = 10_000_000_000_000;
+
 /// How sure it is that a number is meant as an asset's id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sure {

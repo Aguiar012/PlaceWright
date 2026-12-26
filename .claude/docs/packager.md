@@ -195,9 +195,10 @@ A default our originals stand for is never fetched, `check` and `build` fetch no
 | A number, straight or [followed](#ids-joined-to-a-prefix) from a variable, given to `LoadAsset`, `LoadAssetAsync`, `require`, `Content.fromAssetId`, `Font.fromId`, `AddEmote`, `SetEmotes` or `GetKeyframeSequenceById`, or set to a property that takes an asset | A **possible** asset, marked so |
 | A number in an attribute or an `IntValue`, `NumberValue` or `StringValue` whose name ends in `Id` and says it is an asset, as `SoundId` | A possible asset |
 | Where a join in a script could not be followed at all: a number that script, or a module it requires, keeps under a name that says it is an asset (`Sounds`, `IconIds`, `Ids`), and an object's under any name ending in `Id` | A possible asset |
-| Any other number | Nothing, however long |
+| Any other number of 14 or 15 digits, or a text of so many alone, as long as [the ids given now](#which-numbers-can-be-ids) | A possible asset, `by its length alone`. **Proposed** |
+| Any other number | Nothing |
 
-A name that says something else, as `UserId`, `GamePassId` or `Prices`, is never taken by its name.
+A name that says something else, as `UserId`, `GamePassId` or `Prices`, is never taken by its name. One taken by its length alone is passed over when it is a place's id by its use (a teleport, a comparison with `game.PlaceId`), or when a name on the way to it has a word for something else with a long id (user, pass, product, badge, place, universe, experience, seed) and none for an asset: `PlaceIds` is left, `PlaceIcons` taken. So an id whose way to its call is longer than is followed is downloaded all the same, or reported as missing, and `assets.skipped-ids` leaves out one that is no asset. **Proposed:** this rule and its words.
 
 The list has each asset once, however its uses write it, with its kinds, every use (`Workspace.Floor.Decal.TextureContent`, ``script Workspace.Main:2 (from table `Ids`, joined at line 9)``) and where it stands. A use's line is where the id is written; the join's is in the brackets, with its script when that is another.
 
@@ -211,7 +212,7 @@ A join is a text that ends in `rbxassetid://`, or in `id=` of a `roblox.com/asse
 | `for _, id in ids`, with or without `pairs`, `ipairs` or `next`; the keys, too | Everything in the table |
 | `Ids.Sword`, `Ids["Sword"]`, `Ids[1]` | That field, from where the table is written or set later: `Ids.Axe = 5`, `table.insert(Ids, 5)`, `M.Sounds = {}`, `self.ids = {}`, `_G.Ids = {}` |
 | `Ids[key]`, the key not known | Everything in the table |
-| A function's argument | What every call gives it, from any script, `pcall` and `task.spawn` among them |
+| A function's argument | What every call gives it, from any script, `pcall` and `task.spawn` among them; of a function given to another, or made and given back by one, where that function or its result is called |
 | A function's result | What it returns, for the arguments of that call: in `asset(101)` with `return "rbxassetid://" .. id`, 101, of the kind that call's result is used as |
 | `require(module)` | What the module returns, found by its path in the place, by a path as text (`"./Ids"`, `"@game/..."`), or, when the path starts from what only running gives, as the one module of that name |
 | `TS.import(script, from, "Common", "ids")`, the `require` of roblox-ts, told by its name and by `script` being given first | The same, for the module at that path from the object `from`, which may be `TS.getModule(script, "@rbxts", "name")`: that package in the nearest `node_modules` going up from the script |
@@ -224,7 +225,7 @@ An id found so is an asset, not a possible one, except where the scan had to gue
 
 What cannot be told is reported as `asset id made as the script runs`, with the line and what stopped it: a data store, a remote event or function, the web, a text box, arithmetic, an argument of a function nothing calls, a variable or module not found. A join with some ids found and some not says so. A thumbnail's id is followed where it is of an asset; one of a person needs nothing; a line that makes any other is reported, with the name to give its picture.
 
-A value is given up after 20,000 steps, or 60 inside one another. The text before an id in a join, and whether a thing is `game.PlaceId`, are asked of so many expressions that they are given up after 200. A script of 10,000 lines takes under a third of a second in a debug build.
+A value is given up after 20,000 steps, or 60 inside one another. The key a table is read by has 500 of those steps: where they do not tell it, everything in the table is taken. The text before an id in a join, and whether a thing is `game.PlaceId`, are asked of so many expressions that they are given up after 200. A script of 10,000 lines takes under a third of a second in a debug build.
 
 ### Which numbers can be ids
 
@@ -236,6 +237,7 @@ Every id passes one check, `ids::check`: those in references, those followed, th
 | Not 0 | It is used for no asset, and by scripts for none yet |
 | At most 999,999,999,999,999, 15 digits (`ids::LARGEST`) | The [API](https://create.roblox.com/docs/cloud/reference/features/assets) holds an id in 64 bits, but a script holds it as a number that is exact only to 2^53, 9,007,199,254,740,992. [Since 2024](https://devforum.roblox.com/t/non-sequential-asset-id-generation-coming-soon/3082004) a new id has 14 digits or more, where the ones before had 11. 15 digits leave room above those, and more is likelier to be something else |
 | At least 1,000,000, 7 digits, when it is only possible because of a property or a name (`ids::LEAST_POSSIBLE`) | An index, a price or a size is most often shorter, and ids that short are of the first assets made. One joined to a prefix or given to a call that loads an asset may be as small as 1 |
+| At least 10,000,000,000,000, 14 digits, when it is only possible by its length (`ids::LEAST_MODERN`) | Shorter ones are times in milliseconds and other counts |
 
 The values one table gives a join are judged together. When more than a quarter are no ids, those left are marked possible, must have 7 digits, and say so: `2 of the 5 values it gives there are no asset ids`. Among ids of 7 digits or more, a shorter one counts as none.
 
