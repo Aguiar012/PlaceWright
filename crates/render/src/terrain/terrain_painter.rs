@@ -1,10 +1,11 @@
 //! Draws voxel terrain on the device: its ground, its water and its shadow.
 //!
 //! Nothing is made until a frame first holds terrain, so a place without any costs
-//! nothing. Each chunk's triangles are uploaded into a buffer of its own, again only
+//! nothing. Each chunk's triangles are uploaded into room of their own, again only
 //! when the mesh says the chunk changed, and only the chunks a view can see are drawn.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
 use std::sync::Arc;
 
 use crate::device::faults::Faults;
@@ -15,7 +16,7 @@ use crate::lighting::shadow::{Moved, Moves};
 use crate::math::{Mat4, Sides};
 use crate::terrain::blades::{blade_box, plant, Blades, BLADE_CORNERS};
 use crate::terrain::chunks::{Buffers, Part, Slot};
-use crate::terrain::grass::{box_distance, grass_floats, Lawn, Reach, BLADE_BYTES};
+use crate::terrain::grass::{box_distance, grass_floats, Lawn, Reach};
 use crate::terrain::group::{group, ripple_texture, terrain_layout, Made, TERRAIN_FLOATS};
 use crate::terrain::layers::{Stack, FIRST_LAYERS, FIRST_MAP_LAYERS, IMAGE_SIDE, MAP_SIDE};
 use crate::terrain::material::material_floats;
@@ -317,8 +318,8 @@ impl TerrainPainter {
             None => (None, None),
         };
         let Some(chunk) = chunk else {
-            self.buffers.retire(ground.map(|part| part.buffer));
-            self.buffers.retire(water.map(|part| part.buffer));
+            self.buffers.retire(ground);
+            self.buffers.retire(water);
             return;
         };
         let slot = Slot {
@@ -507,12 +508,8 @@ impl TerrainPainter {
             return;
         }
         pass.set_pipeline(&pipelines.shadow);
-        let sides = Sides::new(to_map);
-        for slot in self.chunks.values() {
-            if let Some(ground) = &slot.ground {
-                ground.draw(pass, &sides);
-            }
-        }
+        let grounds = self.chunks.values().filter_map(|slot| slot.ground.as_ref());
+        self.buffers.draw(pass, grounds, to_map);
     }
 
     /// Draws the ground the camera can see, without its grass, which
@@ -544,6 +541,7 @@ impl TerrainPainter {
             if !sides.hold(blades.low, blades.high) {
                 continue;
             }
+            let (mut runs, mut run) = (Vec::new(), None::<Range<u32>>);
             for cell in &blades.sown.cells {
                 let (low, high) = blade_box(cell);
                 let count = blades.sown.drawn(cell, box_distance(low, high, eye), reach);
@@ -555,11 +553,21 @@ impl TerrainPainter {
                     pass.set_bind_group(1, &made.group, &[]);
                     bound = true;
                 }
-                // The cell's blades are bound from its first, so the draw starts at
-                // instance 0, which every device takes.
-                let from = u64::from(cell.first) * BLADE_BYTES as u64;
-                pass.set_vertex_buffer(0, blades.buffer.slice(from..));
-                pass.draw(0..BLADE_CORNERS, 0..count);
+                // Cells one after another whose blades are all drawn are drawn as one.
+                match &mut run {
+                    Some(run) if run.end == cell.first => run.end = cell.first + count,
+                    _ => {
+                        runs.extend(run.take());
+                        run = Some(cell.first..cell.first + count);
+                    }
+                }
+            }
+            runs.extend(run);
+            if !runs.is_empty() {
+                pass.set_vertex_buffer(0, blades.buffer.slice(..));
+            }
+            for run in runs {
+                pass.draw(0..BLADE_CORNERS, run);
             }
         }
     }
@@ -590,12 +598,11 @@ impl TerrainPainter {
             };
             pass.set_bind_group(3, depth, &[]);
         }
-        let sides = Sides::new(view);
-        for slot in self.chunks.values() {
-            if let Some(part) = if water { &slot.water } else { &slot.ground } {
-                part.draw(pass, &sides);
-            }
-        }
+        let parts = self.chunks.values().filter_map(|slot| match water {
+            true => slot.water.as_ref(),
+            false => slot.ground.as_ref(),
+        });
+        self.buffers.draw(pass, parts, view);
     }
 
     /// What terrain is drawn with besides its pipelines.

@@ -360,6 +360,7 @@ mod tests {
             let mut made = 0;
             while more() {
                 made += 1;
+                self.note("made");
                 std::thread::sleep(Duration::from_millis(1));
             }
             self.note("prepare");
@@ -427,9 +428,10 @@ mod tests {
 
     #[test]
     fn the_hosts_budget_stops_what_is_readied() {
-        let mut renderer = Threaded::new(Notes::default(), &runner()).ok().unwrap();
-        let begun = std::time::Instant::now();
-        let mut more = || begun.elapsed() < Duration::from_millis(20);
+        let notes = Notes::default();
+        let mut renderer = Threaded::new(notes.clone(), &runner()).ok().unwrap();
+        // Until the first thing is made, however long that takes.
+        let mut more = || notes.0.lock().unwrap().is_empty();
         assert!(renderer.prepare(&frame(0.0), &mut more).unwrap() > 0);
         assert_eq!(renderer.prepare(&frame(0.0), &mut || false).unwrap(), 0);
     }
