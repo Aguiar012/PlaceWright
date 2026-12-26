@@ -32,6 +32,9 @@ pub struct Detail {
     /// How far off terrain is meshed from voxels twice, four times and eight times as
     /// wide, in studs.
     pub coarse_terrain: [f32; 3],
+    /// How many pixels the surface of a mesh drawn with fewer triangles may be from where
+    /// all of them would have it.
+    pub mesh_strays: f32,
     /// The most particles that live at once.
     pub particles: usize,
     /// What share of the particles an emitter asks for are given off by its `Rate`.
@@ -60,6 +63,7 @@ impl Detail {
         mirror_steps: 20,
         waves: true,
         coarse_terrain: [384.0, 768.0, 1536.0],
+        mesh_strays: 0.5,
         particles: 60_000,
         particle_rate: 1.0,
         effects_reach: 1000.0,
@@ -112,6 +116,7 @@ impl Level {
         let coarse = |from: f32| [from, from * 2.0, from * 4.0];
         match self.0 {
             1 => Detail {
+                mesh_strays: 4.0,
                 resolution: 0.5,
                 shadow_reach: [20.0, 45.0, 80.0],
                 shadow_edges: false,
@@ -130,6 +135,7 @@ impl Level {
                 cloud_steps: 3,
             },
             2 => Detail {
+                mesh_strays: 3.0,
                 resolution: 0.6,
                 particles: 8_000,
                 particle_rate: 0.4,
@@ -140,6 +146,7 @@ impl Level {
                 ..Level(1).detail()
             },
             3 => Detail {
+                mesh_strays: 2.5,
                 resolution: 0.7,
                 particles: 12_000,
                 particle_rate: 0.5,
@@ -152,6 +159,7 @@ impl Level {
                 ..Level(2).detail()
             },
             4 => Detail {
+                mesh_strays: 2.0,
                 resolution: 0.8,
                 post: true,
                 cloud_steps: 5,
@@ -165,6 +173,7 @@ impl Level {
                 ..Level(3).detail()
             },
             5 => Detail {
+                mesh_strays: 1.5,
                 resolution: 0.9,
                 particles: 24_000,
                 particle_rate: 0.7,
@@ -179,6 +188,7 @@ impl Level {
                 ..Level(4).detail()
             },
             6 => Detail {
+                mesh_strays: 1.25,
                 resolution: 1.0,
                 shadow_reach: [26.0, 90.0, 210.0],
                 shadow_edges: false,
@@ -197,6 +207,7 @@ impl Level {
                 cloud_steps: 8,
             },
             7 => Detail {
+                mesh_strays: 1.0,
                 shadow_reach: [28.0, 110.0, 260.0],
                 shadow_edges: true,
                 relief: Detail::FULL.relief,
@@ -207,12 +218,14 @@ impl Level {
                 ..Level(6).detail()
             },
             8 => Detail {
+                mesh_strays: 0.75,
                 shadow_reach: [28.0, 120.0, 330.0],
                 grass_reach: 240.0,
                 coarse_terrain: coarse(224.0),
                 ..Detail::FULL
             },
             9 => Detail {
+                mesh_strays: 0.6,
                 shadow_reach: [28.0, 120.0, 420.0],
                 grass_reach: 300.0,
                 coarse_terrain: coarse(288.0),

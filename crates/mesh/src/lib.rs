@@ -20,6 +20,7 @@ mod csg;
 mod draco;
 mod edit;
 mod face;
+mod lesser;
 mod math;
 mod pose;
 mod read;
@@ -32,6 +33,7 @@ use std::fmt;
 pub use csg::{Join, Solid};
 pub use edit::{EditMesh, Given, Id, Kind, NewBone, Spot};
 pub use face::{FacePose, FACE_CONTROLS};
+pub use lesser::{make_lesser, MOST_LESSER};
 pub use pose::{Frame, Pose};
 pub use read::read;
 pub use wrap::{

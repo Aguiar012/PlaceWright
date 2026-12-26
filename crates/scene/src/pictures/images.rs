@@ -122,12 +122,18 @@ fn file_of(name: &str) -> &str {
     models::of_smoothed(name).map_or(name, |(file, _)| file)
 }
 
-/// Makes of what came each thing it is wanted as.
-fn make(id: &str, result: Result<Vec<u8>, String>, uses: &[Use]) -> Done {
+/// Makes of what came each thing it is wanted as. `away` is whether it is done away from
+/// the frames, where there is time to make a mesh lesser levels of detail.
+fn make(id: &str, result: Result<Vec<u8>, String>, uses: &[Use], away: bool) -> Done {
     let mut made = Vec::new();
     let mut wrong = None;
     let mut told = |what: &str, why: String| {
         wrong.get_or_insert_with(|| format!("cannot load the {what} `{id}`: {why}"));
+    };
+    let ready = if away {
+        ModelMesh::with_levels
+    } else {
+        ModelMesh::new
     };
     let shape = |used: &Use| matches!(used, Use::Mesh | Use::Smoothed(_) | Use::Piece(Fetch::Mesh));
     if uses.iter().any(shape) {
@@ -149,7 +155,7 @@ fn make(id: &str, result: Result<Vec<u8>, String>, uses: &[Use]) -> Done {
                 ),
                 (_, mesh) => (id.to_owned(), mesh.clone()),
             };
-            made.push((name, Made::Mesh(mesh.map(ModelMesh::new))));
+            made.push((name, Made::Mesh(mesh.map(ready))));
         }
     }
     if !uses.iter().all(shape) {
@@ -491,7 +497,7 @@ impl ImageFeed {
             let result = result.map_err(|error| error.to_string());
             match &self.runner {
                 None => {
-                    let done = make(&id, result, &uses);
+                    let done = make(&id, result, &uses, false);
                     self.keep(done, &mut warnings);
                 }
                 Some((run, _)) => {
@@ -500,10 +506,10 @@ impl ImageFeed {
                     run(Box::new(move || {
                         // One that stops the work is told as one that does not load, and
                         // not waited for for ever.
-                        let work = || make(&id, result, &uses);
+                        let work = || make(&id, result, &uses, true);
                         let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
                             .unwrap_or_else(|_| {
-                                make(&id, Err("it could not be read".to_owned()), &uses)
+                                make(&id, Err("it could not be read".to_owned()), &uses, true)
                             });
                         // The feed is gone if its game has been left.
                         let _ = back.send(done);

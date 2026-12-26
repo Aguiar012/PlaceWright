@@ -17,11 +17,11 @@ use crate::math;
 use crate::models::bend::{pose_of, tell, BONE_FLOATS};
 use crate::models::held::hold_mesh;
 use crate::models::layout::{Item, Key, Laid, Reach};
+use crate::models::level::{off, Sight, Steps};
 use crate::models::model_painter::{shows_pattern, wanted, Look, ModelPainter, Stand};
 use crate::models::model_pipelines::{Pass, INSTANCE_FLOATS};
 use crate::{
-    AlphaMode, Block, Blocks, Color, Fidelity, Fit, Lay, MapKind, Material, Model, ModelMesh,
-    Shade, Skin,
+    AlphaMode, Block, Blocks, Color, Fit, Lay, MapKind, Material, Model, ModelMesh, Shade, Skin,
 };
 
 /// The flags told to the shader beside the material, which takes the low six bits.
@@ -83,34 +83,6 @@ pub(crate) fn shader_constants() -> String {
 
 /// For how many frames a bent mesh that no frame draws is kept.
 const KEPT_BENT: u64 = 120;
-
-/// How far a point is from the nearest of a box.
-fn off(at: [f32; 3], low: [f32; 3], high: [f32; 3]) -> f32 {
-    let nearest = [0, 1, 2].map(|i| at[i].max(low[i]).min(high[i]));
-    math::away(nearest, at)
-}
-
-/// How far away a mesh is drawn at its middle level of detail, and at its least, in
-/// studs, as [the public
-/// reference](https://create.roblox.com/docs/reference/engine/enums/RenderFidelity) has
-/// it.
-const MEDIUM_FROM: f32 = 250.0;
-const LOWEST_FROM: f32 = 500.0;
-
-/// Which of so many levels of detail a mesh so far away is drawn at.
-fn level_at(fidelity: Fidelity, away: f32, levels: usize) -> usize {
-    let step = usize::from(away >= MEDIUM_FROM) + usize::from(away >= LOWEST_FROM);
-    let step = match fidelity {
-        Fidelity::Precise => 0,
-        Fidelity::Automatic => step,
-        Fidelity::Performance => step + 1,
-    };
-    match step {
-        0 => 0,
-        1 => levels / 2,
-        _ => levels.saturating_sub(1),
-    }
-}
 
 /// A key of where a model's bones are.
 fn pose_key(model: &Model, stretch: [f32; 3]) -> u64 {
@@ -253,21 +225,24 @@ impl ModelPainter {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         blocks: &Blocks,
-        eye: [f32; 3],
+        sight: Sight,
         marks: &[u32],
     ) {
         self.follow(blocks);
         let mut bones = std::mem::take(&mut self.told);
         bones.clear();
-        let level = |reach: &Reach| {
-            level_at(
-                reach.fidelity,
-                off(eye, reach.low, reach.high),
-                reach.levels,
-            )
+        let gone = self.layout.going.on(sight);
+        let going = self.layout.going;
+        let another = |reach: &mut Reach| {
+            if gone < reach.until {
+                return false;
+            }
+            let (level, spare) = reach.steps.level(&sight, reach.low, reach.high);
+            reach.until = going.after(spare);
+            level != reach.level
         };
         let mut laid = std::mem::take(&mut self.scratch);
-        for index in self.layout.due(blocks.stamps(), marks, level) {
+        for index in self.layout.due(blocks.stamps(), marks, another) {
             let block = &blocks[index];
             laid.clear();
             self.layout.keep(index, None, false);
@@ -278,7 +253,7 @@ impl ModelPainter {
             let drawn = matches!(self.stand(index), Stand::Model | Stand::Clear);
             if let (true, true, Some(model)) = (sized, drawn, &block.model) {
                 let mark = marks.get(index).copied().unwrap_or(0);
-                let at = (index, mark, eye);
+                let at = (index, mark, sight);
                 self.lay_out(device, at, block, model, &mut bones, &mut laid);
             }
             self.layout.settle(index, &laid);
@@ -298,7 +273,7 @@ impl ModelPainter {
     fn lay_out(
         &mut self,
         device: &wgpu::Device,
-        (index, mark, eye): (usize, u32, [f32; 3]),
+        (index, mark, sight): (usize, u32, Sight),
         block: &Block,
         model: &Model,
         bones: &mut Vec<f32>,
@@ -308,7 +283,7 @@ impl ModelPainter {
             return;
         };
         let (id, low, high) = (held.id, held.low, held.high);
-        let levels = held.levels.len();
+        let (mut levels, strays) = (held.levels.len(), Rc::clone(&held.strays));
         let whole = math::minus(high, low);
         let own_middle = [0, 1, 2].map(|i| (low[i] + high[i]) / 2.0);
         let (stretch, middle) = match model.fit {
@@ -345,7 +320,8 @@ impl ModelPainter {
                     (box_low, box_high) = round;
                 }
             } else if let Some((bent, round)) = self.bend(device, id, model, pose, stretch) {
-                mesh = bent;
+                // Only the full level is bent.
+                (mesh, levels) = (bent, 1);
                 [box_low, box_high] = round;
             }
         }
@@ -371,16 +347,21 @@ impl ModelPainter {
         instance[35] = block.reflectance.clamp(0.0, 1.0);
         instance[37] = start as f32;
         instance[38] = 1.0;
-        let level = level_at(model.fidelity, off(eye, world_low, world_high), levels);
-        let reach = Reach {
-            low: world_low,
-            high: world_high,
-            fidelity: model.fidelity,
-            levels,
-            level,
-        };
-        let choice = levels > 1 && model.fidelity != Fidelity::Precise;
-        self.layout.keep(index, choice.then_some(reach), pose != 0);
+        let scale = stretch.iter().fold(0.0, |most: f32, by| most.max(by.abs()));
+        let steps = Steps::new(model.fidelity, levels, &strays, scale);
+        let mut level = 0;
+        let reach = steps.map(|steps| {
+            let spare;
+            (level, spare) = steps.level(&sight, world_low, world_high);
+            Reach {
+                low: world_low,
+                high: world_high,
+                steps,
+                level,
+                until: self.layout.going.after(spare),
+            }
+        });
+        self.layout.keep(index, reach, pose != 0);
         let mut key = Key {
             variant: self.variant(model, block),
             order: 0,
@@ -394,6 +375,7 @@ impl ModelPainter {
             high: world_high,
             casts: None,
             unseen: false,
+            scale,
             mark,
         };
         // What moves or reshapes the shadow; the look only where it cuts.
@@ -549,24 +531,5 @@ impl ModelPainter {
                 key.wrapping_add(keys::stir(keys::KEY, item.casts.unwrap_or_default()))
             })
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_is_far_is_drawn_at_a_lesser_level() {
-        let at = |fidelity, levels| {
-            [0.0, 249.0, 250.0, 499.0, 500.0].map(|away| level_at(fidelity, away, levels))
-        };
-        assert_eq!(at(Fidelity::Automatic, 5), [0, 0, 2, 2, 4]);
-        assert_eq!(at(Fidelity::Performance, 5), [2, 2, 4, 4, 4]);
-        assert_eq!(at(Fidelity::Precise, 5), [0; 5]);
-        assert_eq!(at(Fidelity::Automatic, 2), [0, 0, 1, 1, 1]);
-        for fidelity in [Fidelity::Automatic, Fidelity::Performance] {
-            assert_eq!(at(fidelity, 1), [0; 5]);
-        }
     }
 }

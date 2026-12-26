@@ -20,6 +20,9 @@ pub struct ModelMesh {
     pub(crate) indices: Vec<u32>,
     /// Which of the indices are each level of detail's, the fullest first.
     pub(crate) levels: Vec<Range<u32>>,
+    /// How far each lesser level's surface is from the full one's, in studs of the mesh's
+    /// own space, if they were made here; empty for levels that came with the file.
+    pub(crate) strays: Vec<f32>,
     /// The lowest and highest corner of the box round it.
     pub(crate) low: [f32; 3],
     pub(crate) high: [f32; 3],
@@ -30,6 +33,15 @@ pub struct ModelMesh {
 }
 
 impl ModelMesh {
+    /// As [`new`](Self::new), with lesser levels of detail made for a mesh that came with
+    /// none. That takes several times as long.
+    pub fn with_levels(mut mesh: Mesh) -> ModelMesh {
+        let strays = placewright_mesh::make_lesser(&mut mesh);
+        let mut model = ModelMesh::new(mesh);
+        model.strays = strays;
+        model
+    }
+
     pub fn new(mesh: Mesh) -> ModelMesh {
         let (corners, indices) = corners(&mesh);
         let mut end = 0;
@@ -67,6 +79,7 @@ impl ModelMesh {
             vertices,
             indices,
             levels,
+            strays: Vec::new(),
             low,
             high,
             bends: (!mesh.bones.is_empty()).then(|| Box::new(mesh)),

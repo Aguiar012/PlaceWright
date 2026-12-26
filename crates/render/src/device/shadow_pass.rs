@@ -77,7 +77,7 @@ impl WgpuRenderer {
                 pass.draw(vertices.clone(), instances.clone());
             }
             mark(&mut pass, "shadow: blocks");
-            self.models.cast(&mut pass, &reach);
+            self.models.cast(&mut pass, &reach, map.texel / 2.0);
             mark(&mut pass, "shadow: models");
             self.terrain.cast(&mut pass, &reach);
             mark(&mut pass, "shadow: terrain");
@@ -117,7 +117,7 @@ impl WgpuRenderer {
             for (vertices, instances) in blocks {
                 pass.draw(vertices, instances);
             }
-            self.models.cast(&mut pass, &map.matrix);
+            self.models.cast(&mut pass, &map.matrix, 0.0);
             self.terrain.cast(&mut pass, &map.matrix);
             mark(&mut pass, "light shadows");
         }

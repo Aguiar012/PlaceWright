@@ -78,22 +78,23 @@ How much detail is drawn is a level from 1, the fastest, to 10, all there is, pi
 
 A `Level` is only a name for a `Detail`, plain numbers. The host gives them to `Renderer::set_detail` and `TerrainCache::set_detail`; the renderer and the scene know of no levels. What is lost first is what shows least: far shapes, far grass and far shadows before anything near, and the picture's own size last.
 
-| Level | Terrain coarse from | Grass: every blade within, farthest | Shadow maps reach | Shadow edges | Relief fades | Mirror steps | Water | Drawn at |
-|---|---|---|---|---|---|---|---|---|
-| 10 | 384 | 26, 360 | 28, 120, 520 | 48 taps | 30 to 110 | 20 | all | all |
-| 9 | 288 | 26, 300 | 28, 120, 420 | 48 | 30 to 110 | 20 | all | all |
-| 8 | 224 | 26, 240 | 28, 120, 330 | 48 | 30 to 110 | 20 | all | all |
-| 7 | 192 | 22, 190 | 28, 110, 260 | 48 | 30 to 110 | 16 | all | all |
-| 6 | 160 | 18, 150 | 26, 90, 210 | 9 | 20 to 80 | 12 | all | all |
-| 5 | 128 | 14, 120 | 24, 80, 180 | 9 | 20 to 60 | 8 | all | 0.9 |
-| 4 | 128 | 11, 100 | 24, 70, 150 | 9 | 15 to 40 | 0 | sky mirror | 0.8 |
-| 3 | 128 | 9, 80 | 24, 60, 120 | 9 | none | 0 | sky mirror | 0.7 |
-| 2 | 128 | 7, 60 | 20, 50, 100 | 9 | none | 0 | sky mirror | 0.6 |
-| 1 | 128 | none | 20, 45, 80 | 9 | none | 0 | flat | 0.5 |
+| Level | Terrain coarse from | Grass: every blade within, farthest | Shadow maps reach | Shadow edges | Relief fades | Mirror steps | Water | Meshes stray | Drawn at |
+|---|---|---|---|---|---|---|---|---|---|
+| 10 | 384 | 26, 360 | 28, 120, 520 | 48 taps | 30 to 110 | 20 | all | 0.5 | all |
+| 9 | 288 | 26, 300 | 28, 120, 420 | 48 | 30 to 110 | 20 | all | 0.6 | all |
+| 8 | 224 | 26, 240 | 28, 120, 330 | 48 | 30 to 110 | 20 | all | 0.75 | all |
+| 7 | 192 | 22, 190 | 28, 110, 260 | 48 | 30 to 110 | 16 | all | 1 | all |
+| 6 | 160 | 18, 150 | 26, 90, 210 | 9 | 20 to 80 | 12 | all | 1.25 | all |
+| 5 | 128 | 14, 120 | 24, 80, 180 | 9 | 20 to 60 | 8 | all | 1.5 | 0.9 |
+| 4 | 128 | 11, 100 | 24, 70, 150 | 9 | 15 to 40 | 0 | sky mirror | 2 | 0.8 |
+| 3 | 128 | 9, 80 | 24, 60, 120 | 9 | none | 0 | sky mirror | 2.5 | 0.7 |
+| 2 | 128 | 7, 60 | 20, 50, 100 | 9 | none | 0 | sky mirror | 3 | 0.6 |
+| 1 | 128 | none | 20, 45, 80 | 9 | none | 0 | flat | 4 | 0.5 |
 
 What a level gives particles, lights and post effects is in [effects](effects.md#what-a-quality-level-gives).
 
 - Distances are in studs. Terrain is meshed from voxels twice as wide from the distance given, four times from twice it and eight times from four times it. With 0 mirror steps the water mirrors the sky alone. "Drawn at" is the share of the picture's width and height it is drawn at, then stretched smoothly over the window (`stretch.wgsl`); the overlay's screens are always drawn at full size.
+- "Meshes stray" is how many pixels a [mesh drawn with fewer triangles](meshes.md) may be from its full surface.
 - The numbers this file gives elsewhere are level 10's.
 - Blades of grass always take all 48 taps: the choice alone, made in their vertex shader, takes an integrated adapter half as long again. The same is why a shadow's edge is all its taps or nine, and not some number between.
 - **A change of level** makes no pipeline. The renderer's numbers go to the shaders with the next frame, and at levels 5 and below what the picture is drawn into is made anew at its new size, as on a resize. Chunks whose detail changes are meshed again and grass is grown under the same budgets as when the camera moves. The antialiasing is the same at every level, since another would need every pipeline made twice.

@@ -14,6 +14,7 @@ use crate::lighting::light::Lit;
 use crate::lighting::shadow::{self, CASCADES};
 use crate::lighting::shadow_maps::SHADOW_SIZE;
 use crate::math;
+use crate::models::level::Sight;
 use crate::parts::block_pipelines::instance_buffer;
 use crate::Frame;
 
@@ -66,13 +67,9 @@ impl WgpuRenderer {
         let drawn = [self.config.width, self.config.height]
             .map(|side| drawn_side(side, self.targets.resolution));
         let marks = self.highlights.number(&self.queue, frame, drawn);
-        self.models.plan(
-            &self.device,
-            &self.queue,
-            &frame.blocks,
-            frame.camera.transform.position,
-            marks,
-        );
+        let sight = Sight::new(&frame.camera, drawn, self.detail.mesh_strays);
+        self.models
+            .plan(&self.device, &self.queue, &frame.blocks, sight, marks);
         // Whether a highlight is in view, which takes passes of its own.
         let highlit = self.highlights.plan(
             &self.device,

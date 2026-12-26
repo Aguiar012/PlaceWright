@@ -8,9 +8,9 @@ use std::rc::Rc;
 use rustc_hash::FxHashMap as HashMap;
 
 use crate::device::make::bytes;
+use crate::models::level::{Going, Steps};
 use crate::models::model_painter::Stand;
 use crate::models::model_pipelines::{instance_buffer, Variant, INSTANCE_FLOATS};
-use crate::Fidelity;
 
 /// What the meshes one call to the device draws have in common. In order, these are the
 /// order the calls are made in.
@@ -38,6 +38,8 @@ pub(super) struct Item {
     pub(super) casts: Option<u64>,
     /// Whether it is in the shadow maps alone.
     pub(super) unseen: bool,
+    /// How many times as large as its mesh it is, along the side where that is most.
+    pub(super) scale: f32,
     /// The mark of the highlight it is in, or 0.
     pub(super) mark: u32,
 }
@@ -54,15 +56,19 @@ pub(super) struct Laid {
 pub(super) struct Reach {
     pub(super) low: [f32; 3],
     pub(super) high: [f32; 3],
-    pub(super) fidelity: Fidelity,
-    pub(super) levels: usize,
+    pub(super) steps: Steps,
     pub(super) level: usize,
+    /// How far the eye will have gone before the level can be another, as
+    /// [`Going`] counts it.
+    pub(super) until: f64,
 }
 
 /// One call to the device.
 pub(super) struct Draw {
     pub(super) key: Key,
     pub(super) instances: Range<u32>,
+    /// The most any of them is as large as the mesh.
+    pub(super) scale: f32,
 }
 
 /// The items of one key, side by side among the instances from `start`, where there is
@@ -101,6 +107,7 @@ pub(super) struct Layout {
     places: Vec<Vec<Place>>,
     /// What decides the level each is drawn at, of those that have some to choose from.
     reach: HashMap<usize, Reach>,
+    pub(super) going: Going,
     /// Those whose bones are told anew each frame.
     posed: BTreeSet<usize>,
     /// The places of the blocks that name each mesh and image. Some may no longer.
@@ -202,12 +209,12 @@ impl Layout {
     }
 
     /// The places to lay out again, in order: those of blocks that changed or are marked
-    /// otherwise, those with bones, and those `level` gives another level of detail.
+    /// otherwise, those with bones, and those `another` says are at another level of detail.
     pub(super) fn due(
         &mut self,
         stamps: &[u64],
         marks: &[u32],
-        level: impl Fn(&Reach) -> usize,
+        mut another: impl FnMut(&mut Reach) -> bool,
     ) -> Vec<usize> {
         let mut due: Vec<usize> = Vec::new();
         for (at, (stamp, laid)) in stamps.iter().zip(&mut self.laid).enumerate() {
@@ -227,9 +234,9 @@ impl Layout {
         }
         let further = self
             .reach
-            .iter()
-            .filter(|(_, reach)| level(reach) != reach.level);
-        due.extend(further.map(|(at, _)| *at));
+            .iter_mut()
+            .filter_map(|(at, reach)| another(reach).then_some(*at));
+        due.extend(further);
         due.extend(&self.posed);
         due.sort_unstable();
         due.dedup();
@@ -473,10 +480,14 @@ impl Layout {
                 }
                 let at = (batch.start + at) as u32;
                 match draws.last_mut() {
-                    Some(last) if left.is_some() => last.instances.end = at + 1,
+                    Some(last) if left.is_some() => {
+                        last.instances.end = at + 1;
+                        last.scale = last.scale.max(item.scale);
+                    }
                     _ => draws.push(Draw {
                         key: batch.key,
                         instances: at..at + 1,
+                        scale: item.scale,
                     }),
                 }
                 left = Some(spare);
@@ -492,10 +503,12 @@ impl Layout {
             .map(|place| (&self.batches[place.batch], place.at))
             .filter(|(batch, at)| !batch.items[*at].unseen)
             .map(|(batch, at)| {
+                let scale = batch.items[at].scale;
                 let at = (batch.start + at) as u32;
                 Draw {
                     key: batch.key,
                     instances: at..at + 1,
+                    scale,
                 }
             })
             .collect()
@@ -547,6 +560,7 @@ mod tests {
                 high: [tag; 3],
                 casts: Some(tag.to_bits().into()),
                 unseen: false,
+                scale: 1.0,
                 mark: 0,
             },
             instance: [tag; INSTANCE_FLOATS],
@@ -588,7 +602,7 @@ mod tests {
                 stamps[roll(count as u64) as usize] = stamp;
             }
             layout.follow(&stamps);
-            for at in layout.due(&stamps, &[], |reach| reach.level) {
+            for at in layout.due(&stamps, &[], |_| false) {
                 let meshes = (0..roll(4)).map(|_| (roll(9 + turn / 100) as u32, roll(1000) as u32));
                 now[at] = meshes.collect();
                 let all: Vec<Laid> = now[at]
@@ -639,14 +653,14 @@ mod tests {
     fn only_what_changed_is_due() {
         let mut layout = Layout::default();
         assert_eq!(layout.follow(&[5, 6, 7]), [0, 1, 2]);
-        assert_eq!(layout.due(&[5, 6, 7], &[], |_| 0), [0, 1, 2]);
+        assert_eq!(layout.due(&[5, 6, 7], &[], |_| false), [0, 1, 2]);
         assert!(layout.follow(&[5, 6, 7]).is_empty());
-        assert!(layout.due(&[5, 6, 7], &[], |_| 0).is_empty());
+        assert!(layout.due(&[5, 6, 7], &[], |_| false).is_empty());
         let rock: Rc<str> = "rock".into();
         layout.note(1, 9, [&rock].into_iter());
         layout.touch("rock");
         layout.touch("tree");
         assert_eq!(layout.follow(&[5, 6, 8]), [1, 2]);
-        assert_eq!(layout.due(&[5, 6, 8], &[], |_| 0), [1, 2]);
+        assert_eq!(layout.due(&[5, 6, 8], &[], |_| false), [1, 2]);
     }
 }

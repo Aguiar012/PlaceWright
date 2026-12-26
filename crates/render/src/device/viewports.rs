@@ -13,6 +13,7 @@ use crate::frame::plan;
 use crate::lighting::light::Lit;
 use crate::lighting::shadow::{self, CASCADES};
 use crate::lighting::shadow_maps::SHADOW_SIZE;
+use crate::models::level::Sight;
 use crate::{math, Frame, Lighting, PlainLight, Viewport};
 
 /// The most pixels a viewport's picture has along a side. A larger one is drawn at this
@@ -140,10 +141,10 @@ impl WgpuRenderer {
         let frame = &*view.frame;
         let aspect = size[0] as f32 / size[1] as f32;
         let to_clip = math::view_projection(&frame.camera, aspect);
-        let eye = frame.camera.transform.position;
+        let sight = Sight::new(&frame.camera, size, self.detail.mesh_strays);
         self.models.turn_to(Some(&view.name));
         self.models
-            .plan(&self.device, &self.queue, &frame.blocks, eye, &[]);
+            .plan(&self.device, &self.queue, &frame.blocks, sight, &[]);
         let planned = plan::plan(frame, &|name| self.images.contains_key(name), &|at| {
             self.models.stand(at)
         });

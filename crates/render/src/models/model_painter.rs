@@ -485,6 +485,7 @@ impl ModelPainter {
         pass: &mut wgpu::RenderPass<'_>,
         draws: &[Draw],
         bend: u32,
+        finest: f32,
         pipeline: impl Fn(Variant) -> Option<wgpu::RenderPipeline>,
     ) -> bool {
         if draws.is_empty() {
@@ -501,6 +502,7 @@ impl ModelPainter {
         for Draw {
             key: draw,
             instances,
+            scale,
         } in draws
         {
             if set.map(|(variant, _)| variant) != Some(draw.variant) {
@@ -530,7 +532,9 @@ impl ModelPainter {
                 bound.1 = Some(draw.look);
                 pass.set_bind_group(1, group, &[]);
             }
-            if let Some(level) = mesh.levels.get(draw.level) {
+            let least = |strays: &&f32| **strays * scale <= finest;
+            let least = mesh.strays.iter().take_while(least).count();
+            if let Some(level) = mesh.levels.get(draw.level.max(least)) {
                 pass.draw_indexed(level.clone(), 0, instances.clone());
             }
         }
@@ -538,8 +542,9 @@ impl ModelPainter {
     }
 
     /// Draws into a shadow map the meshes that can cast into what `to_map` maps to its
-    /// clip space. The pass has the map's group bound at 0.
-    pub fn cast(&self, pass: &mut wgpu::RenderPass<'_>, to_map: &Mat4) {
+    /// clip space, each by the least of its levels of detail that strays by less than
+    /// `finest` studs. The pass has the map's group bound at 0.
+    pub fn cast(&self, pass: &mut wgpu::RenderPass<'_>, to_map: &Mat4, finest: f32) {
         let Some(shadow) = self.shadow.get() else {
             return;
         };
@@ -550,7 +555,7 @@ impl ModelPainter {
             |item| sides.hold(item.low, item.high),
             |key| self.spare(key),
         );
-        self.draw(pass, &draws, SHADOW_BEND, |variant| {
+        self.draw(pass, &draws, SHADOW_BEND, finest, |variant| {
             let cut = usize::from(variant.pass == Pass::Cut);
             Some(shadow[cut][usize::from(variant.double_sided)].clone())
         });
@@ -571,7 +576,7 @@ impl ModelPainter {
             |item| sides.hold(item.low, item.high),
             |key| self.spare(key),
         );
-        self.draw(pass, &draws, PICTURE_BEND, |variant| {
+        self.draw(pass, &draws, PICTURE_BEND, 0.0, |variant| {
             self.pipeline_for(variant)
         })
     }
@@ -600,7 +605,7 @@ impl ModelPainter {
             |item| sides.hold(item.low, item.high),
             |key| self.spare(key),
         );
-        self.draw(pass, &draws, PICTURE_BEND, |variant| {
+        self.draw(pass, &draws, PICTURE_BEND, 0.0, |variant| {
             Some(pipelines[usize::from(variant.double_sided)].clone())
         });
     }
@@ -609,7 +614,7 @@ impl ModelPainter {
     /// on it.
     pub fn draw_clear(&self, pass: &mut wgpu::RenderPass<'_>, block: usize) -> bool {
         let draws = self.layout.draws_of(block);
-        self.draw(pass, &draws, PICTURE_BEND, |variant| {
+        self.draw(pass, &draws, PICTURE_BEND, 0.0, |variant| {
             self.pipeline_for(variant)
         })
     }
