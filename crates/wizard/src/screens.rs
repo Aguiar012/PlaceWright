@@ -53,6 +53,7 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     }
     let fetching = wizard.poll_assets();
     let reading = wizard.poll_places();
+    let reading = wizard.poll_assets_folder() || reading;
     if wizard.poll_build() || fetching || reading {
         ui.ctx().request_repaint_after(Duration::from_millis(50));
     }
@@ -130,6 +131,10 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
             reading_places(ui, &progress);
             return;
         }
+        if let Some((done, of)) = wizard.reading_assets() {
+            reading_assets(ui, done, of);
+            return;
+        }
         egui::ScrollArea::vertical().show(ui, |ui| match wizard.step() {
             Step::Start => start(ui, wizard, dialogs),
             Step::Places => places::show(ui, wizard, dialogs),
@@ -157,6 +162,20 @@ fn reading_places(ui: &mut Ui, progress: &Progress) {
         let (done, of) = progress.steps;
         let (file, files) = progress.files;
         style::progress(ui, done, of, &format!("Place {file} of {files}"));
+    });
+}
+
+/// What is shown in place of the step while the assets folder is read for the first
+/// time.
+fn reading_assets(ui: &mut Ui, done: usize, of: usize) {
+    style::page_title(ui, "Reading the assets folder");
+    style::muted(
+        ui,
+        "Each file in it is read once, to tell what it is and what it needs in its turn.",
+    );
+    style::space_section(ui);
+    style::card(ui, |ui| {
+        style::progress(ui, done, of, &format!("File {done} of {of}"));
     });
 }
 

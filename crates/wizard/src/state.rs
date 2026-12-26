@@ -21,7 +21,7 @@ use placewright_packager::{icon, ids, PlaceReport, Resolution};
 
 use crate::assets::{Assets, Services, Typed};
 use crate::build::{Report, Running};
-use crate::scan::{Progress, Read, Scanning};
+use crate::scan::{Looking, Progress, Read, Scanning};
 
 pub use place_ids::PlaceId;
 use place_ids::PlaceIds;
@@ -142,6 +142,10 @@ pub struct Wizard {
     ids: PlaceIds,
     /// The places being read now, if any are.
     reading: Option<Reading>,
+    /// Whether long work is done on threads of its own.
+    off_thread: bool,
+    /// The assets folder being read for the first time, if one is.
+    looking: Option<(PathBuf, Looking)>,
     /// Whether the start place is the developer's choice, or a project file's: it is
     /// guessed until then.
     start_chosen: bool,
@@ -183,6 +187,8 @@ impl Wizard {
             reports: Vec::new(),
             ids: PlaceIds::default(),
             reading: None,
+            off_thread: false,
+            looking: None,
             start_chosen: false,
             start_why: None,
             assets: Assets::default(),
@@ -242,7 +248,9 @@ impl Wizard {
         let mut assets = std::mem::take(&mut self.assets);
         assets.start_again();
         let effort = self.effort;
+        let off_thread = self.off_thread;
         *self = Wizard::new();
+        self.off_thread = off_thread;
         self.runtimes = runtimes;
         self.effort = effort;
         self.assets = assets;
@@ -749,9 +757,48 @@ impl Wizard {
         self.look_at_assets()
     }
 
+    /// Has the long work done on threads of its own, as a window needs: the first look
+    /// at an assets folder, which reads every file in it. Without this it is done where
+    /// it is asked for, and is done when the call returns.
+    pub fn work_off_this_thread(&mut self) {
+        self.off_thread = true;
+    }
+
+    /// How far the first look at the assets folder is, if it is being read: the files
+    /// read, and how many there are.
+    pub fn reading_assets(&self) -> Option<(usize, usize)> {
+        let (_, looking) = self.looking.as_ref()?;
+        Some(looking.progress())
+    }
+
+    /// Takes what the thread reading the assets folder has said, and lists the assets
+    /// once it is read; called each frame. Whether it is still being read.
+    pub fn poll_assets_folder(&mut self) -> bool {
+        let Some((_, looking)) = &mut self.looking else {
+            return false;
+        };
+        let Some(seen) = looking.poll() else {
+            return true;
+        };
+        if let Some((folder, _)) = self.looking.take() {
+            self.assets.take_read(folder, seen);
+        }
+        // A folder that cannot be read is told of by the notice it sets.
+        let _ = self.look_at_assets();
+        false
+    }
+
     /// Looks again at the assets the places name and the files the folder holds.
     pub fn look_at_assets(&mut self) -> Result<(), String> {
         let saved = self.saved.is_some();
+        let folder = self.project.assets_folder();
+        if self.off_thread && saved && self.assets.is_unread(&folder) {
+            // It is looked at once its files are read.
+            if self.looking.as_ref().is_none_or(|(at, _)| *at != folder) {
+                self.looking = Some((folder.clone(), Looking::start(folder)));
+            }
+            return Ok(());
+        }
         let looked = self.assets.look(&self.project, saved, &self.reports);
         looked.or_else(|why| self.refuse(capitalise(&why)))
     }

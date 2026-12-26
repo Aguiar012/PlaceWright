@@ -104,6 +104,7 @@ impl eframe::App for App {
 
 fn main() -> eframe::Result {
     let mut wizard = Wizard::new();
+    wizard.work_off_this_thread();
     wizard.set_services(Services::of_user());
     if let Some(path) = std::env::args_os().nth(1) {
         // A refusal is shown in the window by the notice it sets.

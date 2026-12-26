@@ -431,3 +431,33 @@ fn a_file_is_attached_to_a_reference_with_no_id() {
     assert_eq!(wizard.assets().counts().not_used, 1);
     assert!(wizard.attach_named("rbxhttp://a", &picture).is_err());
 }
+
+#[test]
+fn a_window_reads_the_assets_folder_on_a_thread_and_lists_it_when_read() {
+    let folder = common::folder("assets-off-thread");
+    let mut wizard = Wizard::new();
+    wizard.start_new();
+    wizard
+        .add_place(&common::place_with_assets(&folder, "Lobby.rbxlx"))
+        .unwrap();
+    std::fs::create_dir_all(folder.join("assets")).unwrap();
+    std::fs::write(folder.join("assets/801.png"), common::png()).unwrap();
+    let ready = |wizard: &Wizard| wizard.assets().counts().used;
+
+    // As a window has it, saving starts the read and returns with it going.
+    wizard.work_off_this_thread();
+    wizard.save_as(&folder.join("placewright.toml")).unwrap();
+    assert!(wizard.reading_assets().is_some());
+    assert_eq!(ready(&wizard), 0);
+    let started = std::time::Instant::now();
+    while wizard.poll_assets_folder() {
+        assert!(started.elapsed().as_secs() < 60, "the folder was not read");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(wizard.reading_assets(), None);
+    assert_eq!(ready(&wizard), 1);
+    // A folder that is read is looked at where it is asked for.
+    wizard.save().unwrap();
+    assert_eq!(wizard.reading_assets(), None);
+    assert_eq!(ready(&wizard), 1);
+}

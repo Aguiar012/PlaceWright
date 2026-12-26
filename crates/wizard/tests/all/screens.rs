@@ -87,13 +87,18 @@ fn harness(state: State, theme: eframe::egui::Theme) -> Harness<'static, State> 
 
 /// Draws the window as it is now to `target/tmp/wizard-steps/<name>.png`. A machine
 /// with no graphics adapter draws nothing, and says so.
-/// Draws until the places being read are read, which is on a thread of its own, and
-/// checks that the window says so meanwhile.
+/// Draws until the places and the assets folder being read are read, which is on threads
+/// of their own, and checks that the window says so meanwhile.
 fn read_places(harness: &mut Harness<'_, State>) {
     harness.run();
     let started = std::time::Instant::now();
-    while harness.state().0.reading_places().is_some() {
-        assert!(harness.query_by_label("Reading the places").is_some());
+    let busy = |wizard: &Wizard| {
+        let places = wizard.reading_places().map(|_| "Reading the places");
+        let assets = wizard.reading_assets().map(|_| "Reading the assets folder");
+        places.or(assets)
+    };
+    while let Some(title) = busy(&harness.state().0) {
+        assert!(harness.query_by_label(title).is_some());
         assert!(
             started.elapsed().as_secs() < 300,
             "the places were not read"
@@ -195,6 +200,7 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
         ..TestDialogs::default()
     };
     let mut wizard = Wizard::new();
+    wizard.work_off_this_thread();
     wizard.set_effort(Effort::Quick);
     let mut harness = harness((wizard, dialogs), eframe::egui::Theme::Dark);
     harness.run();

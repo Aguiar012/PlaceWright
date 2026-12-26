@@ -94,6 +94,8 @@ pub struct Assets {
     made: Vec<MadeId>,
     refused_ids: Vec<String>,
     seen: Seen,
+    /// The assets folder whose files have been read, so that looking at it is quick.
+    read_folder: Option<PathBuf>,
     fetched: BTreeMap<u64, Fetch>,
     running: Option<Fetching>,
     pub(crate) services: Option<Services>,
@@ -215,6 +217,18 @@ impl Assets {
         counts
     }
 
+    /// Whether a folder's files have yet to be read for the first time, which takes long
+    /// for a folder of many.
+    pub(crate) fn is_unread(&self, folder: &Path) -> bool {
+        self.read_folder.as_deref() != Some(folder)
+    }
+
+    /// Takes the files of a folder as read.
+    pub(crate) fn take_read(&mut self, folder: PathBuf, seen: Seen) {
+        self.seen.take(seen);
+        self.read_folder = Some(folder);
+    }
+
     /// Looks again at what the places name and what the folder holds. A project with no
     /// file yet has no folder.
     pub(crate) fn look(
@@ -223,6 +237,9 @@ impl Assets {
         saved: bool,
         places: &[PlaceReport],
     ) -> Result<(), String> {
+        if saved {
+            self.read_folder = Some(project.assets_folder());
+        }
         let uses = assets::uses(project, places);
         let files = if saved {
             Files::of(project, &mut self.seen)

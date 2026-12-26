@@ -211,6 +211,36 @@ impl AssetFile {
     }
 }
 
+/// Reads files, several at once, as a folder may hold thousands and each is read whole
+/// to tell what it is; `said` is told how many are read, and of how many, as they are.
+fn read_all(
+    paths: &[&Path],
+    said: &mut dyn FnMut(usize, usize),
+) -> HashMap<PathBuf, Result<AssetFile, String>> {
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let (send, results) = std::sync::mpsc::channel();
+    let mut read = HashMap::new();
+    std::thread::scope(|scope| {
+        for _ in 0..threads.min(paths.len()) {
+            let (send, next) = (send.clone(), &next);
+            scope.spawn(move || {
+                while let Some(path) =
+                    paths.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    let _ = send.send((path.to_path_buf(), AssetFile::read(path)));
+                }
+            });
+        }
+        drop(send);
+        for (path, file) in results {
+            said(read.len(), paths.len());
+            read.insert(path, file);
+        }
+    });
+    read
+}
+
 fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path)
         .map_err(|error| format!("cannot read the asset file {}: {error}", path.display()))
@@ -239,6 +269,21 @@ impl Seen {
     /// Has a file read again.
     pub fn forget_file(&mut self, file: &Path) {
         self.files.remove(file);
+    }
+
+    /// Reads every file of an assets folder, which a folder of thousands takes seconds
+    /// for, saying how many are read and how many there are as it goes: looking at the
+    /// folder with what this gives reads none of them again. A file that cannot be read
+    /// stops it, and is told of when the folder is looked at.
+    pub fn of_folder(folder: &Path, said: &mut dyn FnMut(usize, usize)) -> Seen {
+        let mut seen = Seen::default();
+        let _ = Files::read_with(folder, &mut seen, said);
+        seen
+    }
+
+    /// Takes what another has read as read.
+    pub fn take(&mut self, other: Seen) {
+        self.files.extend(other.files);
     }
 }
 
@@ -311,6 +356,15 @@ impl Files {
 
     /// Looks at the folder. One that is not there holds nothing.
     pub fn read(folder: &Path, seen: &mut Seen) -> Result<Files, String> {
+        Files::read_with(folder, seen, &mut |_, _| {})
+    }
+
+    /// [`Files::read`], saying how many files are looked at, and of how many, as it goes.
+    fn read_with(
+        folder: &Path,
+        seen: &mut Seen,
+        said: &mut dyn FnMut(usize, usize),
+    ) -> Result<Files, String> {
         let mut files = Files::default();
         let failed = |error| {
             format!(
@@ -339,6 +393,25 @@ impl Files {
             files_under(&folder.join(looks), &mut paths).map_err(failed)?;
         }
         paths.sort();
+        let named = |path: &Path| {
+            let name = within(folder, path);
+            let of_look = [details::OUTFITS, details::USERS]
+                .iter()
+                .any(|looks| name.starts_with(&format!("{looks}/")));
+            let id = id_of_file(path).filter(|_| of_look || !name.contains('/'));
+            let reference = content_ids::reference_of(&name).filter(|_| !is_set_aside(path));
+            id.is_some() || reference.is_some()
+        };
+        let new: Vec<&Path> = paths
+            .iter()
+            .filter(|(path, size, time)| match seen.files.get(path) {
+                Some((s, t, _)) => !(s == size && t == time && t.is_some()),
+                None => true,
+            })
+            .map(|(path, ..)| path.as_path())
+            .filter(|path| named(path))
+            .collect();
+        let mut read = read_all(&new, said);
         for (path, size, time) in paths {
             let name = within(folder, &path);
             let of_look = [details::OUTFITS, details::USERS]
@@ -353,9 +426,10 @@ impl Files {
                 }
                 continue;
             }
-            let file = match seen.files.get(&path) {
-                Some((s, t, file)) if *s == size && *t == time && t.is_some() => file.clone(),
-                _ => AssetFile::read(&path)?,
+            let file = match (read.remove(&path), seen.files.get(&path)) {
+                (Some(file), _) => file?,
+                (None, Some((_, _, file))) => file.clone(),
+                (None, None) => AssetFile::read(&path)?,
             };
             seen.files.insert(path, (size, time, file.clone()));
             if of_look {

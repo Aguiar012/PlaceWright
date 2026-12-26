@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::thread::JoinHandle;
 
+use placewright_packager::assets::Seen;
 use placewright_packager::report::{inspect_with, Stage};
 use placewright_packager::PlaceReport;
 
@@ -103,6 +104,61 @@ impl Scanning {
     fn join(&mut self) {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
+        }
+    }
+}
+
+/// The files of an assets folder being read on a thread of their own: a folder of
+/// thousands takes seconds the first time it is looked at.
+pub struct Looking {
+    /// How many files are read, and how many there are.
+    at: (usize, usize),
+    messages: Receiver<Result<(usize, usize), Box<Seen>>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Looking {
+    /// Starts reading the folder's files on a new thread.
+    pub fn start(folder: PathBuf) -> Looking {
+        let (send, messages) = channel();
+        let thread = std::thread::Builder::new()
+            .name("assets".to_owned())
+            .spawn(move || {
+                let seen = Seen::of_folder(&folder, &mut |done, of| {
+                    let _ = send.send(Ok((done, of)));
+                });
+                let _ = send.send(Err(Box::new(seen)));
+            })
+            .expect("a thread can be started");
+        Looking {
+            at: (0, 0),
+            messages,
+            thread: Some(thread),
+        }
+    }
+
+    /// How many files are read, and how many there are.
+    pub fn progress(&self) -> (usize, usize) {
+        self.at
+    }
+
+    /// Takes what the thread has said. What it read, once it has read it all; nothing
+    /// read if it stopped with no result.
+    pub fn poll(&mut self) -> Option<Seen> {
+        loop {
+            let seen = match self.messages.try_recv() {
+                Ok(Ok(at)) => {
+                    self.at = at;
+                    continue;
+                }
+                Ok(Err(seen)) => *seen,
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => Seen::default(),
+            };
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+            return Some(seen);
         }
     }
 }
