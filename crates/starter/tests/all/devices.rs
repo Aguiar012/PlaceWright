@@ -493,7 +493,7 @@ fn what_is_selected_has_an_outline() {
     world.push(button(PadButton::Select, 1.0));
     world.push(button(PadButton::Select, 0.0));
     world.frames(2);
-    let outline = "local s = game.Players.LocalPlayer.PlayerGui.DefaultSelection
+    let outline = "local s = game.CoreGui.DefaultSelection
         print(s.Enabled, s.Selection.AbsolutePosition, s.Selection.AbsoluteSize)";
     assert_eq!(world.eval(outline), ["true 50, 60 200, 40"]);
     world.eval("_G.button:Destroy()");
@@ -534,14 +534,14 @@ fn fingers_open_the_panel_of_tools_and_drag_one_into_the_row() {
     world.frames(3);
     let at = |path: &str| -> [f32; 2] {
         let told = world.eval(&format!(
-            "local b = game.Players.LocalPlayer.PlayerGui.DefaultTools.{path}
+            "local b = game.CoreGui.DefaultTools.{path}
             local at = b.AbsolutePosition + b.AbsoluteSize / 2 + game:GetService('GuiService'):GetGuiInset()
             print(at.X) print(at.Y)"
         ));
         [told[0].parse().unwrap(), told[1].parse().unwrap()]
     };
     let shows = |what: &str| {
-        let gui = "local gui = game.Players.LocalPlayer.PlayerGui.DefaultTools";
+        let gui = "local gui = game.CoreGui.DefaultTools";
         world.eval(&format!("{gui} print({what})")).join(" ")
     };
     assert_eq!(shows("gui.Panel.Visible"), "false");
@@ -577,7 +577,7 @@ fn fingers_open_the_panel_of_tools_and_drag_one_into_the_row() {
 fn the_gamepads_pointer_is_drawn_while_it_is_shown() {
     let world = with_pad();
     let shown = r#"
-        local cursor = game.Players.LocalPlayer.PlayerGui:FindFirstChild("DefaultCursor")
+        local cursor = game.CoreGui:FindFirstChild("DefaultCursor")
         local at = game:GetService("UserInputService"):GetMouseLocation()
         local ring = cursor and cursor.Ring
         print(cursor and cursor.Enabled, ring and ring.Position == UDim2.fromOffset(at.X, at.Y))

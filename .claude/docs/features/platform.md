@@ -4,17 +4,17 @@ The detail of the Platform services row of the [feature list](index.md), and eve
 
 ## What Roblox's own platform answers
 
-A game of its own has no platform behind it. **Proposed:** the ones a game leans on answer [as for a player who has nothing there](players.md); those marked Not built are still to be given such answers.
+A game of its own has no platform behind it. **Proposed:** the ones a game leans on answer [as for a player who has nothing there](players.md), marked Platform; those marked Not built are still to be given such answers. What Roblox lets only a server call, or a client only for its own player, fails here too.
 
 | Class | State | Notes |
 |---|---|---|
-| `BadgeService` | Not built | `AwardBadgeAsync`, `UserHasBadgeAsync`, `CheckUserBadgesAsync`, `GetBadgeInfoAsync`, `GetUserBadgesAsync` and the older names |
+| `BadgeService` | Platform | The game has no badges. `UserHasBadgeAsync` and `AwardBadgeAsync`, and both without `Async`, give false; `GetUserBadgesAsync` and `CheckUserBadgesAsync` an empty list; `IsDisabled` true, since none can be awarded; `IsLegal` true, as documented. `GetBadgeInfoAsync` fails: there is no such badge |
 | `GroupService` | Platform | Nobody is in a group, as a [`Player`](players.md#player) answers too. `GetGroupsAsync` gives an empty list, `GetRolesInGroupAsync` `IsMember` false and no `Roles`, `GetAlliesAsync` and `GetEnemiesAsync` empty `StandardPages`, and `PromptJoinAsync` shows nothing and gives `None`. `GetGroupInfoAsync` fails: there is no such group |
-| `UserService` | Not built | `GetUserInfosByUserIdsAsync`, `GetUserFromGlobalUserIdAsync` |
-| `PolicyService` | Not built | `GetPolicyInfoForPlayerAsync`, `CanViewBrandProjectAsync` |
+| `UserService` | Platform | `GetUserInfosByUserIdsAsync` gives `Id`, `Username`, `DisplayName` and `HasVerifiedBadge` of those asked for who are in the server, and leaves out the rest, as Roblox does an id of nobody. `GetUserFromGlobalUserIdAsync` is not built |
+| `PolicyService` | Platform | `GetPolicyInfoForPlayerAsync` gives every documented field, the same for each player. True: `IsContentSharingAllowed`, `IsPaidItemTradingAllowed`, `IsEndlessContentLoadAllowed`, `IsEndlessContentAutoplayAllowed`. False: `ArePaidRandomItemsRestricted` and `IsSubjectToChinaPolicies`, which would hold a player back, and `AreAdsAllowed`, `IsEligibleToPurchaseCommerceProduct`, `IsEligibleToPurchaseSubscription` and `IsPhotoToAvatarAllowed`, which need the platform. `AllowedExternalLinkReferences` is empty. Nothing is known of a player's age or country, so a game that must keep to a law asks for them itself. `CanViewBrandProjectAsync` gives false |
 | `SocialService` | Partial | `GetPlayersByPartyId` and `GetPartyAsync` answer that there are [no parties](../design/teleports.md). Invitations, calls, events and the self view are not built |
 | `ExperienceInviteOptions` | Not built | Keeps its properties |
-| `AnalyticsService` | Not built | The events of `LogCustomEvent`, `LogEconomyEvent`, `LogFunnelStepEvent` and their kin have nowhere to go |
+| `AnalyticsService` | Platform | Every `Log` method and the older `Fire` ones are taken and do nothing: nobody gathers the events. A `Log` method fails without a player or its second argument. `GetPlayerSegmentsAsync` and `GetDurationLoggerTimestamp` are not built |
 | `ConfigService`, `ConfigSnapshot` | Not built | Settings changed from the site while a game runs, and `SetTestingValue` |
 | `MatchmakingService` | Not built | A server's attributes for the platform's matchmaking |
 | `CaptureService`, `Capture`, `ScreenshotCapture`, `CapturesPages`, `ScreenshotHud` | Not built | Screenshots and videos in the player's gallery |

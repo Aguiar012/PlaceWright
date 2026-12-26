@@ -42,7 +42,7 @@ task.wait(0.5)
 print("client place", workspace.Baseplate.Size, workspace.SpawnLocation.Position,
     math.floor(root.Position.Y + 0.5), game:GetService("Lighting").TimeOfDay)
 print("client bar", game:GetService("GuiService").TopbarInset.Min.X,
-    "list", player.PlayerGui:FindFirstChild("DefaultPlayerListButton") ~= nil,
+    "list", game.CoreGui:FindFirstChild("DefaultPlayerListButton") ~= nil,
     "chat", StarterGui:GetCore("ChatActive"))
 "#;
 

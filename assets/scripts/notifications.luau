@@ -8,8 +8,6 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 
-local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
-
 -- In pixels: a card, a row of buttons, the picture, and the space round and between them.
 local WIDTH, HEIGHT, BUTTONS, PICTURE = 240, 64, 34, 44
 local EDGE, APART, INSIDE = 8, 6, 10
@@ -48,7 +46,7 @@ local function show(note)
 		gui.Name = "DefaultNotifications"
 		gui.ResetOnSpawn = false
 		gui.DisplayOrder = 1900000000
-		gui.Parent = playerGui
+		gui.Parent = kit.place
 	end
 	local names = {}
 	for _, name in { words(note.Button1), words(note.Button2) } do

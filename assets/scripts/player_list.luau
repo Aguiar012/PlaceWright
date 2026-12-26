@@ -13,7 +13,6 @@ local UserInputService = game:GetService("UserInputService")
 local player = Players.LocalPlayer
 -- What a place's scripts say of the list, and are told of it.
 local config = game:GetService("CoreGuiConfiguration").PlayerListConfiguration
-local playerGui = player:WaitForChild("PlayerGui")
 
 -- Sizes in pixels: a player's row and a team's, the space over the first row without and
 -- with the names of the stats, and under the last one.
@@ -400,7 +399,7 @@ local function make()
 	-- A gamepad's selection is for the place's own interface.
 	list.Selectable = false
 	list.Parent = back
-	gui.Parent = playerGui
+	gui.Parent = kit.place
 end
 
 local function screen()
@@ -598,7 +597,7 @@ local function makeButton()
 		line.Parent = button
 	end
 	button.Parent = bar
-	bar.Parent = playerGui
+	bar.Parent = kit.place
 end
 
 -- The button comes after the host's own, wherever they end. What the bar leaves the game

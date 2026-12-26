@@ -226,17 +226,16 @@ impl Gui {
     }
 
     /// Shows a player's interfaces: those in its `PlayerGui`, those of the `Workspace`,
-    /// and what a teleport put in `CoreGui` to show on the way. From then on this reads the tree's journal, so nothing else may.
+    /// and the engine's own in `CoreGui`, which is made if it is not there. From then on
+    /// this reads the tree's journal, so nothing else may.
     pub fn attach(&mut self, model: &mut DataModel, player: InstanceId) {
         model.record_changes();
         model.take_changes();
         self.player = Some(player);
         let own = model.find_first_child_of_class(player, "PlayerGui");
-        let places = [
-            own.ok().flatten(),
-            model.service("Workspace"),
-            model.service("CoreGui"),
-        ];
+        let core = model.create_service("CoreGui").ok();
+        let places = [own.ok().flatten(), model.service("Workspace"), core];
+        self.tree.core = core;
         self.tree.places = places.into_iter().flatten().collect();
         for place in self.tree.places.clone() {
             self.tree.take_in(model, place);
@@ -563,9 +562,10 @@ impl Gui {
     }
 
     /// The interfaces to draw, in order: those in the world from the farthest, then
-    /// those over the picture by their `DisplayOrder`.
+    /// those over the picture by their `DisplayOrder`, the engine's own in `CoreGui` over
+    /// all of the game's.
     pub fn layers(&self) -> Vec<LayerLook> {
-        let mut found: Vec<(i64, f32, LayerLook)> = self
+        let mut found: Vec<((bool, i64), f32, LayerLook)> = self
             .tree
             .layers
             .iter()
@@ -575,8 +575,8 @@ impl Gui {
                     return None;
                 }
                 let order = match layer.kind {
-                    LayerKind::Screen { order, .. } => order.saturating_add(1 << 40),
-                    _ => i64::from(layer.on_top),
+                    LayerKind::Screen { order, .. } => (layer.core, order.saturating_add(1 << 40)),
+                    _ => (false, i64::from(layer.on_top)),
                 };
                 let look = LayerLook {
                     index,

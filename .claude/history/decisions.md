@@ -538,3 +538,5 @@ A record of when things were decided. This is not guidance: the docs in `.claude
 - 2026-12-26: Parallel Luau follows Roblox in what a script can observe: each `Actor` has its own globals and modules, in one Luau state, and the parallel phase runs its actors one after another. Proposed: real threads, with Luau states of their own, as a later step.
 - 2026-12-26: Proposed: a call that asks the platform about people is answered as Roblox answers it for a player with no friends, groups or bans; it fails only where Roblox raises an error or where a script would count on something that did not happen (`BanAsync`).
 - 2026-12-26: Proposed: what the top bar leaves a game begins after the player list's button too, at 164 pixels with all three buttons, as Studio gives.
+- 2026-12-26: Proposed: badges, policy, user names and analytics are answered by the same rule: no badges and none awarded, a policy that holds nobody back but offers nothing of the platform's, names of those in the server, and events taken and dropped.
+- 2026-12-26: What is in `CoreGui` is drawn over every `ScreenGui` of `PlayerGui`, as on Roblox, and the default scripts show theirs there.

@@ -1,6 +1,6 @@
 //! The utility services: `HttpService`, `ContentProvider`, `Debris`,
-//! `EncodingService`, `SerializationService` and `ReflectionService`, and the text
-//! services, over what the host hands in at startup.
+//! `EncodingService`, `SerializationService` and `ReflectionService`, the text services,
+//! over what the host hands in at startup, and what a game with no platform answers for it.
 //!
 //! The design is in `.claude/docs/design/web-services.md`.
 
@@ -8,6 +8,7 @@ mod content;
 mod debris;
 mod encoding;
 mod http;
+mod platform;
 mod reflection;
 pub(crate) mod secret;
 mod serialization;
@@ -23,11 +24,12 @@ use placewright_roles::{RequestId, TextFilter, Web, WebAnswer, WebError, WebSecr
 use crate::runtime::services::ServiceMethod;
 use crate::runtime::Shared;
 
-pub(crate) const METHODS: [&[ServiceMethod]; 7] = [
+pub(crate) const METHODS: [&[ServiceMethod]; 8] = [
     http::METHODS,
     content::METHODS,
     debris::METHODS,
     encoding::METHODS,
+    platform::METHODS,
     reflection::METHODS,
     serialization::METHODS,
     text::METHODS,

@@ -110,6 +110,8 @@ pub(crate) enum LayerKind {
 #[derive(Clone, Debug)]
 pub(crate) struct Layer {
     pub kind: LayerKind,
+    /// Whether it is the engine's own, in `CoreGui`.
+    pub core: bool,
     pub enabled: bool,
     pub global: bool,
     pub adornee: Option<InstanceId>,
@@ -161,6 +163,7 @@ impl Layer {
         };
         let in_world = !matches!(kind, LayerKind::Screen { .. });
         Layer {
+            core: false,
             enabled: read.flag("Enabled", true),
             global: read.item("ZIndexBehavior", 0) == 0,
             adornee: read.instance("Adornee"),
@@ -278,6 +281,8 @@ pub(crate) struct Tree {
     pub layers: Vec<usize>,
     /// What layers may be in: the player's `PlayerGui`, the `Workspace` and `CoreGui`.
     pub places: Vec<InstanceId>,
+    /// The last of those, whose layers are over every other of the screen.
+    pub core: Option<InstanceId>,
     /// The last version given to a layer. No two are ever given the same.
     versions: u64,
     /// What may have another `GuiState` than scripts were told.
@@ -630,18 +635,23 @@ impl Tree {
     }
 
     fn is_placed(&self, model: &DataModel, id: InstanceId) -> bool {
+        self.place_of(model, id).is_some()
+    }
+
+    /// Which of the places of layers a layer is in, if it shows there.
+    fn place_of(&self, model: &DataModel, id: InstanceId) -> Option<InstanceId> {
         let mut at = model.parent(id).ok().flatten();
         while let Some(up) = at {
             if self.places.contains(&up) {
-                return true;
+                return Some(up);
             }
             // One in another shows nothing, nor does one in what a viewport shows.
             if model.is_a(up, "LayerCollector") == Ok(true) {
-                return false;
+                return None;
             }
             at = model.parent(up).ok().flatten();
         }
-        false
+        None
     }
 
     /// Takes in every layer at or under an instance that is where layers show.
@@ -650,8 +660,10 @@ impl Tree {
         let mut stack = vec![id];
         while let Some(id) = stack.pop() {
             if collects(id) {
-                if !self.by_id.contains_key(&id) && self.is_placed(model, id) {
+                let place = self.place_of(model, id);
+                if !self.by_id.contains_key(&id) && place.is_some() {
                     let layer = self.add(model, id, None);
+                    self.layer_mut(layer).core = place == self.core;
                     self.layers.push(layer);
                 }
                 continue;
@@ -779,6 +791,7 @@ impl Tree {
             What::Layer(layer) => {
                 let new = Layer::read(read);
                 **layer = Layer {
+                    core: layer.core,
                     size: layer.size,
                     place: layer.place,
                     distance: layer.distance,

@@ -7,7 +7,6 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
 local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
 
 -- In pixels.
 local WIDE, HIGH, EDGE = 150, 10, 16
@@ -40,7 +39,7 @@ local function make()
 	kit.round(fill, 1, 0)
 	fill.Parent = back
 	back.Parent = gui
-	gui.Parent = playerGui
+	gui.Parent = kit.place
 end
 
 RunService.RenderStepped:Connect(function(passed)

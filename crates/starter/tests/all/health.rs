@@ -3,7 +3,7 @@
 use crate::support::World;
 
 const LOOK: &str = r#"
-    local gui = game.Players.LocalPlayer.PlayerGui:FindFirstChild("DefaultHealth")
+    local gui = game.CoreGui:FindFirstChild("DefaultHealth")
     if gui and gui.Enabled then
         print(math.round(gui.Bar.Fill.Size.X.Scale * 100), gui.Bar.Fill.BackgroundColor3.R > 0.9)
     else

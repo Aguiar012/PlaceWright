@@ -55,7 +55,7 @@ local function make()
 	end
 	line(Enum.BorderStrokePosition.Inner, 0, LINE, kit.WHITE, 0)
 	usual.Parent = frame
-	gui.Parent = playerGui
+	gui.Parent = kit.place
 end
 
 local function imageOf(object)
@@ -101,7 +101,7 @@ local function showCursor()
 		edge.Thickness = 2
 		edge.Parent = ring
 		kit.disc("Frame", "Dot", ring, 6, kit.WHITE, 0)
-		cursor.Parent = playerGui
+		cursor.Parent = kit.place
 	end
 	cursor.Enabled = true
 	local at = UserInputService:GetMouseLocation()
