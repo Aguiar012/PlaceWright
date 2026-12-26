@@ -507,3 +507,5 @@ Part of the [headless core design](../core-design.md): behaviour still to check 
 542. Whether a script moved from one actor to another while it runs may go on calling `task.desynchronize`. The design keeps it with the actor it started in.
 543. How often a thread may go between parallel and serial within one resumption point. The design has 16 parallel phases in one.
 544. The words of a `SharedTable`'s errors, what `tostring` gives for one, the order its elements are gone through in, and whether it takes a buffer, an instance or a table that holds itself.
+545. How `GuiService.TopbarInset` moves when `SetCoreGuiEnabled` takes the chat or the list of players away. The design closes the bar up; Studio was only seen with both on, where it begins at 164.
+546. What `GetAlliesAsync`, `GetEnemiesAsync` and `GetGroupInfoAsync` do for a group that does not exist, and what `PromptJoinAsync` does when a server calls it. The design gives empty pages, an error, and `None`.

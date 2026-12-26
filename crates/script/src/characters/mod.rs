@@ -7,7 +7,7 @@ pub(crate) mod looks;
 mod moves;
 pub(crate) mod players;
 pub(crate) mod sensors;
-mod social;
+pub(crate) mod social;
 mod teams;
 mod tools;
 mod waiting;

@@ -37,6 +37,7 @@ mod services;
 mod shared_tables;
 mod signals;
 mod simulating;
+mod social;
 mod solid;
 mod sound;
 mod stopping;

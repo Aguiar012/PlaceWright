@@ -282,6 +282,32 @@ fn the_button_in_the_top_bar_opens_a_list_that_was_closed() {
 }
 
 #[test]
+fn what_the_bar_leaves_the_game_begins_after_the_button() {
+    let world = World::new();
+    let begins = || {
+        world.frames(2);
+        world.eval(
+            "local list = game.Players.LocalPlayer.PlayerGui.DefaultPlayerListButton
+             print(list.Button.AbsolutePosition.X, game:GetService('GuiService').TopbarInset.Min.X)",
+        )
+    };
+    let list = |on: bool| {
+        world.eval(&format!(
+            "game:GetService('StarterGui'):SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, {on})"
+        ));
+    };
+    world.frames(12);
+    assert_eq!(begins(), ["12 60"]);
+    // With the menu's button and the chat's before it, it is where Studio says.
+    world.runtime.take_of_bar(116.0);
+    assert_eq!(begins(), ["116 164"]);
+    list(false);
+    assert_eq!(begins()[0].split(' ').nth(1), Some("116"));
+    list(true);
+    assert_eq!(begins(), ["116 164"]);
+}
+
+#[test]
 fn tab_and_the_place_show_and_hide_it() {
     let world = World::new();
     world.frames(12);

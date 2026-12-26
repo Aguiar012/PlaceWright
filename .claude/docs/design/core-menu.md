@@ -16,7 +16,7 @@ A script that sets `TopbarEnabled` to false with `StarterGui:SetCore` takes the 
 
 The game goes on under the menu. `Menu::takes` is asked of every input before the game is: while the menu is open it takes all that is the player's play (`InputEvent::is_play`), which is all but what lets go of a key or a button, and closed it takes Escape and what is pressed on the button. While the player types in a text box Escape ends the typing and opens nothing.
 
-As the menu opens the runtime is given `InputEvent::Menu(true)`: every key, button, finger and gamepad control held is let go of, a text box loses its focus, `GuiService.MenuIsOpen` is true and `MenuOpened` fires. `Menu(false)` fires `MenuClosed`. The pointer is free and shown meanwhile, whatever the game asked. `Runtime::take_of_bar` says how much of the top bar the button takes, 64 pixels, so `GuiService.TopbarInset`, `GetInsetArea` and a `ScreenGui` of `TopbarSafeInsets` begin after it.
+As the menu opens the runtime is given `InputEvent::Menu(true)`: every key, button, finger and gamepad control held is let go of, a text box loses its focus, `GuiService.MenuIsOpen` is true and `MenuOpened` fires. `Menu(false)` fires `MenuClosed`. The pointer is free and shown meanwhile, whatever the game asked. `Runtime::take_of_bar` says how much of the top bar the button takes, 64 pixels, so `GuiService.TopbarInset`, `GetInsetArea` and a `ScreenGui` of `TopbarSafeInsets` begin after it and the [buttons that follow it](gui.md#layers).
 
 ## Fullscreen
 

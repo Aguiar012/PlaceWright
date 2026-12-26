@@ -4,12 +4,12 @@ The detail of the Platform services row of the [feature list](index.md), and eve
 
 ## What Roblox's own platform answers
 
-A game of its own has no platform behind it. How the ones a game leans on should answer is not decided.
+A game of its own has no platform behind it. **Proposed:** the ones a game leans on answer [as for a player who has nothing there](players.md); those marked Not built are still to be given such answers.
 
 | Class | State | Notes |
 |---|---|---|
 | `BadgeService` | Not built | `AwardBadgeAsync`, `UserHasBadgeAsync`, `CheckUserBadgesAsync`, `GetBadgeInfoAsync`, `GetUserBadgesAsync` and the older names |
-| `GroupService` | Not built | `GetGroupsAsync`, `GetGroupInfoAsync`, `GetRolesInGroupAsync`, `GetAlliesAsync`, `GetEnemiesAsync`, `PromptJoinAsync`. A [`Player`](players.md#player) answers that it is in no group |
+| `GroupService` | Platform | Nobody is in a group, as a [`Player`](players.md#player) answers too. `GetGroupsAsync` gives an empty list, `GetRolesInGroupAsync` `IsMember` false and no `Roles`, `GetAlliesAsync` and `GetEnemiesAsync` empty `StandardPages`, and `PromptJoinAsync` shows nothing and gives `None`. `GetGroupInfoAsync` fails: there is no such group |
 | `UserService` | Not built | `GetUserInfosByUserIdsAsync`, `GetUserFromGlobalUserIdAsync` |
 | `PolicyService` | Not built | `GetPolicyInfoForPlayerAsync`, `CanViewBrandProjectAsync` |
 | `SocialService` | Partial | `GetPlayersByPartyId` and `GetPartyAsync` answer that there are [no parties](../design/teleports.md). Invitations, calls, events and the self view are not built |
@@ -28,7 +28,7 @@ A game of its own has no platform behind it. How the ones a game leans on should
 | `PointsService`, `GamePassService` | Not built | Deprecated. Roblox gives no points any more, and passes are `MarketplaceService`'s |
 | `VoiceChatService` | Not built | There is no voice chat: its properties are read, and `IsVoiceEnabledForUserIdAsync` and `GetChatGroupsAsync` are not there |
 | `PlayerRole` | Not built | On no public page |
-| `FriendPages`, `BanHistoryPages`, `InventoryPages`, `CatalogPages`, `OutfitPages` | Platform | What calls to the platform give. [Those calls](players.md#players) fail |
+| `FriendPages`, `BanHistoryPages`, `InventoryPages`, `CatalogPages`, `OutfitPages` | Platform | What calls to the platform give. The first two are given [with nothing in them](players.md#players); the calls that give the others fail |
 
 ## Buying
 

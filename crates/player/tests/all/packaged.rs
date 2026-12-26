@@ -168,8 +168,9 @@ fn a_packaged_baseplate_plays_as_the_place_file_does() {
 
     let raw = raw.join().unwrap();
     assert_eq!(raw.len(), 5, "{raw:?}");
-    // The button of the core menu takes 64 pixels of the bar, and the chat's 52 more.
-    assert!(raw.contains(&"client bar 116 list true chat true".to_owned()));
+    // The button of the core menu takes 64 pixels of the bar, the chat's 52 more and the
+    // list of players' 48.
+    assert!(raw.contains(&"client bar 164 list true chat true".to_owned()));
     assert!(raw.contains(&"server list true".to_owned()));
 
     assert_eq!(raw, attached.join().unwrap());

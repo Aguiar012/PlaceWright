@@ -155,6 +155,8 @@ pub struct Gui {
     pub fonts: Fonts,
     /// How much of the top bar, from its left, the host's own buttons take, in pixels.
     pub taken_of_bar: f32,
+    /// How much more of it the list of players' button takes, after those.
+    pub taken_by_list: f32,
     /// How many of the window's pixels a pixel of the interface is, across and down: the
     /// display's scale.
     pub scale: f32,
@@ -191,6 +193,7 @@ impl Default for Gui {
         Gui {
             fonts: Fonts::new(),
             taken_of_bar: 0.0,
+            taken_by_list: 0.0,
             scale: 1.0,
             surroundings: Surroundings::default(),
             clipboard: Some(Box::new(entry::Kept::default())),
@@ -217,6 +220,11 @@ impl Default for Gui {
 }
 
 impl Gui {
+    /// How far from the left of the top bar what is the game's own begins.
+    pub fn start_of_bar(&self) -> f32 {
+        self.taken_of_bar + self.taken_by_list
+    }
+
     /// Shows a player's interfaces: those in its `PlayerGui`, those of the `Workspace`,
     /// and what a teleport put in `CoreGui` to show on the way. From then on this reads the tree's journal, so nothing else may.
     pub fn attach(&mut self, model: &mut DataModel, player: InstanceId) {
@@ -342,6 +350,7 @@ impl Gui {
             self.laid_at = self.scale;
             self.tree.fonts_came();
         }
+        let start_of_bar = self.start_of_bar();
         let mut solver = Solver {
             fonts: &mut self.fonts,
             pages: &mut self.pages,
@@ -365,7 +374,7 @@ impl Gui {
                 LayerKind::Screen { insets: 2, .. } => [0.0; 2],
                 // Beside the bar's own buttons.
                 LayerKind::Screen { insets: 3, .. } => {
-                    let left = self.taken_of_bar.min(size[0]);
+                    let left = start_of_bar.min(size[0]);
                     size[0] -= left;
                     [left, -INSET]
                 }
