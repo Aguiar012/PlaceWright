@@ -275,7 +275,8 @@ impl ModelPainter {
                 .size
                 .iter()
                 .all(|side| side.is_finite() && *side > 0.0);
-            if let (true, Some(model), Stand::Model) = (sized, &block.model, self.stand(index)) {
+            let drawn = matches!(self.stand(index), Stand::Model | Stand::Clear);
+            if let (true, true, Some(model)) = (sized, drawn, &block.model) {
                 let mark = marks.get(index).copied().unwrap_or(0);
                 let at = (index, mark, eye);
                 self.lay_out(device, at, block, model, &mut bones, &mut laid);

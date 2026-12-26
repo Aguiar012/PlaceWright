@@ -2,9 +2,9 @@
 //! own code, and the making of it.
 //!
 //! Making all of a game's code so takes seconds, most of them for what runs once. So
-//! every script begins in Luau's interpreter. Luau interrupts at each turn of a loop and
-//! each call; at one interrupt in every so many the function that is running is counted, and one
-//! counted often enough is made, with those inside it, before a later step. Calls after
+//! every script begins in Luau's interpreter. Every so often the function that is
+//! running is counted, when the [watchdog](super::watchdog) looks, and one counted often
+//! enough is made, with those inside it, before a later step. Calls after
 //! that run the new code; a call that is under way goes on as it was. A browser has no
 //! way to make code, and there all is interpreted.
 //!
@@ -17,9 +17,6 @@
 pub(super) use interpreted::Hot;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) use made::Hot;
-
-/// How many interrupts pass between two at which the function running is counted.
-pub(super) const SAMPLE_INTERVAL: u32 = 64;
 
 #[cfg(target_arch = "wasm32")]
 mod interpreted {

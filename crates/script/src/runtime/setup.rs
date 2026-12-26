@@ -131,11 +131,12 @@ impl Runtime {
         // Only what runs much is made into the processor's code: see `native`.
         #[cfg(not(target_arch = "wasm32"))]
         lua.enable_jit(false);
-        lua.set_interrupt(move |lua| {
-            if s.watchdog.samples() {
+        let interrupts = lua.set_interrupt_oneshot(move |lua| {
+            let (looks, over) = s.watchdog.interrupt();
+            if looks {
                 s.hot.count(lua);
             }
-            if s.watchdog.is_over() {
+            if over {
                 // The error itself is the bare message; the report adds where it hit.
                 let trace = lua.traceback(Some(TIMEOUT_MESSAGE), 0);
                 *s.watchdog.trace.borrow_mut() = trace.ok().map(|t| t.to_string_lossy());
@@ -144,6 +145,7 @@ impl Runtime {
                 Ok(VmState::Continue)
             }
         });
+        shared.watchdog.watch(interrupts);
 
         // The host functions, for the glue to wrap.
         let raw = lua.create_table()?;

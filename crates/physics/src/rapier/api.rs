@@ -174,14 +174,14 @@ impl PhysicsWorld for RapierWorld {
             self.renew_lost();
         }
         self.apply_forces();
-        self.before.clear();
-        for (handle, body) in self.world.bodies.iter() {
-            let index = handle.into_raw_parts().0 as usize;
-            if self.before.len() <= index {
-                self.before.resize(index + 1, [Vector::ZERO; 2]);
+        let bodies = &self.world.bodies;
+        self.before.retain(|(index, generation), moving| {
+            let body = bodies.get(RigidBodyHandle::from_raw_parts(*index, *generation));
+            if let Some(body) = body {
+                *moving = [body.linvel(), body.angvel()];
             }
-            self.before[index] = [body.linvel(), body.angvel()];
-        }
+            body.is_some()
+        });
         let hooks = Weighted {
             by_collider: &self.by_collider,
             passing: &self.passing,

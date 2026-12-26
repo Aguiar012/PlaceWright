@@ -1,6 +1,7 @@
 //! Work done on threads of its own, away from the frames and the steps that need it.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// Work a crate that starts no thread hands its host.
 pub type Job = Box<dyn FnOnce() + Send>;
@@ -25,4 +26,22 @@ pub fn runner(name: &'static str) -> Box<dyn Fn(Job)> {
             }
         }
     })
+}
+
+/// How often [`pulse`] beats.
+const BEAT: Duration = Duration::from_millis(4);
+
+/// Calls `beat` every few milliseconds on a thread of its own until it says `false`: for a
+/// script runtime, which is to be looked at now and then while its scripts run.
+pub fn pulse(name: &'static str, beat: impl Fn() -> bool + Send + 'static) {
+    let started = std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || {
+            while beat() {
+                std::thread::sleep(BEAT);
+            }
+        });
+    if let Err(error) = started {
+        eprintln!("placewright: no thread watches the scripts: {error}");
+    }
 }

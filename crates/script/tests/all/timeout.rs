@@ -165,7 +165,8 @@ fn a_function_that_runs_much_goes_on_as_it_did() {
     // is, fails with its line and stops when it runs for ever.
     let w = World::new();
     let reads = Cell::new(0.0);
-    w.runtime.set_clock(move || reads.replace(reads.get() + 0.001));
+    w.runtime
+        .set_clock(move || reads.replace(reads.get() + 0.001));
     w.run(
         r#"local function sum(n, wait)
             local total = 0
@@ -194,4 +195,24 @@ fn a_function_that_runs_much_goes_on_as_it_did() {
     assert_eq!(lines[0], "14997 true");
     assert!(lines[1].contains(":7: below"), "{lines:?}");
     assert_eq!(lines[2], "299400");
+}
+
+#[test]
+fn a_host_that_beats_has_a_script_that_never_yields_stopped() {
+    let w = World::new();
+    let started = std::time::Instant::now();
+    w.runtime.set_clock(move || started.elapsed().as_secs_f64());
+    w.runtime.set_script_timeout(0.05);
+    let pulse = w.runtime.pulse().unwrap();
+    let beats = std::thread::Builder::new().spawn(move || {
+        while pulse.beat() {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    });
+    let outcome = w.run("while true do pcall(function() while true do end end) end");
+    assert_eq!(outcome, Outcome::Failed);
+    assert!(w.errors()[0].starts_with(TIMEOUT), "{:?}", w.errors());
+    // The beats end with the runtime.
+    drop(w);
+    beats.unwrap().join().unwrap();
 }

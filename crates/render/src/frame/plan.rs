@@ -399,12 +399,11 @@ pub(crate) fn plan(
     let mut clear: Vec<(f32, &Block, Option<usize>)> =
         clear.into_iter().map(|b| (distance(b), b, None)).collect();
     clear.extend(frame.blocks.iter().enumerate().filter_map(|(at, block)| {
-        if stand(at) != Stand::Model {
+        if stand(at) != Stand::Clear {
             return None;
         }
-        let seen_through = block.transparency > 0.0 || block.material == Material::ForceField;
         let shown = alpha(block.transparency).is_some() || !block.surfaces.is_empty();
-        (seen_through && shown).then(|| (distance(block), block, Some(at)))
+        shown.then(|| (distance(block), block, Some(at)))
     }));
     clear.sort_by(|a, b| b.0.total_cmp(&a.0));
     for (_, block, model) in clear {
@@ -911,6 +910,7 @@ mod tests {
         let as_model = |z: f32| {
             let blocks = blocks.clone();
             move |at: usize| match blocks[at].transform.position[2] == z {
+                true if blocks[at].transparency > 0.0 => Stand::Clear,
                 true => Stand::Model,
                 false => Stand::Block,
             }

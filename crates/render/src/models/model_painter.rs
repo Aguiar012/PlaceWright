@@ -15,7 +15,7 @@ use crate::device::shaders::{PICTURE_BEND, SHADOW_BEND};
 use crate::math::{Mat4, Sides};
 use crate::models::bend::Bones;
 use crate::models::held::{hold_map, hold_mesh, HeldMesh};
-use crate::models::layout::{Draw, Laid, Layout};
+use crate::models::layout::{Draw, Key, Laid, Layout};
 use crate::models::model_pipelines::{shadow_pipelines, Maker, Pass, Variant};
 use crate::parts::material::has_pattern;
 use crate::{
@@ -29,9 +29,14 @@ pub(crate) enum Stand {
     Block,
     /// Its mesh is drawn in its place.
     Model,
+    /// So is it, and it is seen through: it is drawn in its turn among all that is.
+    Clear,
     /// Nothing is drawn until its mesh has come.
     Waits,
 }
+
+/// How many corners out of view cost less to draw than one more call to the device.
+const SPARE_CORNERS: usize = 6000;
 
 /// The images bound for one look, by name; `None` where there is none to show.
 pub(super) type Look = [Option<(Rc<str>, MapKind)>; 5];
@@ -87,6 +92,8 @@ pub(crate) struct ModelPainter {
     /// Keys of the shadows cast round lights, by where they are and how far they reach,
     /// and the shadows they were made of.
     pub(super) round: (u64, HashMap<[u32; 4], u64>),
+    /// How many corners each level of each mesh has, by the mesh's number.
+    pub(super) corners: HashMap<(u32, usize), usize>,
     pub(super) next_mesh: u32,
     pub(super) frame: u64,
 }
@@ -171,6 +178,7 @@ impl ModelPainter {
             others: HashMap::default(),
             scratch: Vec::new(),
             round: Default::default(),
+            corners: HashMap::default(),
             next_mesh: 0,
             frame: 0,
         }
@@ -180,6 +188,14 @@ impl ModelPainter {
         self.next_mesh += 1;
         let held =
             mesh.and_then(|mesh| hold_mesh(device, self.next_mesh, mesh, self.bones.is_some()));
+        if let Some(Some(old)) = self.meshes.get(name) {
+            let old = old.id;
+            self.corners.retain(|(id, _), _| *id != old);
+        }
+        for (level, corners) in held.iter().flat_map(|held| held.levels.iter().enumerate()) {
+            let count = corners.len();
+            self.corners.insert((self.next_mesh, level), count);
+        }
         self.meshes.insert(name.into(), held);
         self.touch(name);
     }
@@ -261,7 +277,9 @@ impl ModelPainter {
 
     /// Lets go of the mesh and the images of a name.
     pub fn forget(&mut self, name: &str) {
-        self.meshes.remove(name);
+        if let Some(Some(old)) = self.meshes.remove(name) {
+            self.corners.retain(|(id, _), _| *id != old.id);
+        }
         let before = self.maps.len();
         self.maps.retain(|(of, _), _| &**of != name);
         if self.maps.len() < before {
@@ -293,6 +311,7 @@ impl ModelPainter {
             Some((name, kind)) if cuts && !self.maps.contains_key(&(name.clone(), kind)) => {
                 Stand::Waits
             }
+            _ if seen_through(block) => Stand::Clear,
             _ => Stand::Model,
         }
     }
@@ -346,7 +365,7 @@ impl ModelPainter {
             let Some(model) = &block.model else {
                 continue;
             };
-            if stand == Stand::Model {
+            if matches!(stand, Stand::Model | Stand::Clear) {
                 let variant = self.variant(model, block);
                 self.layout.variants.insert(variant);
                 if !block.surfaces.is_empty() {
@@ -454,6 +473,13 @@ impl ModelPainter {
         made.chain(bent).map(|held| (held.id, held)).collect()
     }
 
+    /// How many meshes of a key that are out of view may be drawn between two in view, to
+    /// draw all with one call.
+    fn spare(&self, key: &Key) -> usize {
+        let corners = self.corners.get(&(key.mesh, key.level));
+        SPARE_CORNERS / corners.map_or(SPARE_CORNERS, |corners| (*corners).max(1))
+    }
+
     fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -520,7 +546,9 @@ impl ModelPainter {
         let sides = Sides::new(to_map);
         let draws = self.layout.draws(
             |_| true,
-            |item| item.casts.is_some() && sides.hold(item.low, item.high),
+            |item| item.casts.is_some(),
+            |item| sides.hold(item.low, item.high),
+            |key| self.spare(key),
         );
         self.draw(pass, &draws, SHADOW_BEND, |variant| {
             let cut = usize::from(variant.pass == Pass::Cut);
@@ -539,7 +567,9 @@ impl ModelPainter {
         let sides = Sides::new(view);
         let draws = self.layout.draws(
             |key| key.variant.pass != Pass::Clear,
-            |item| !item.unseen && sides.hold(item.low, item.high),
+            |item| !item.unseen,
+            |item| sides.hold(item.low, item.high),
+            |key| self.spare(key),
         );
         self.draw(pass, &draws, PICTURE_BEND, |variant| {
             self.pipeline_for(variant)
@@ -566,7 +596,9 @@ impl ModelPainter {
         let sides = Sides::new(view);
         let draws = self.layout.draws(
             |key| key.order == 0,
-            |item| item.mark != 0 && sides.hold(item.low, item.high),
+            |item| item.mark != 0,
+            |item| sides.hold(item.low, item.high),
+            |key| self.spare(key),
         );
         self.draw(pass, &draws, PICTURE_BEND, |variant| {
             Some(pipelines[usize::from(variant.double_sided)].clone())

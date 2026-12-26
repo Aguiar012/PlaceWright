@@ -256,7 +256,7 @@ impl RapierWorld {
         let Some((handle, body)) = body.and_then(|h| Some((h, self.world.bodies.get(h)?))) else {
             return Vector::ZERO;
         };
-        match self.before.get(handle.into_raw_parts().0 as usize) {
+        match self.before.get(&handle.into_raw_parts()) {
             Some([linear, angular]) => *linear + angular.cross(point - body.center_of_mass()),
             None => Vector::ZERO,
         }
@@ -268,8 +268,7 @@ impl RapierWorld {
     /// over; the bounce is made from how the bodies met instead.
     fn as_before(&mut self, bounce: &Bounce) {
         for handle in bounce.bodies.into_iter().flatten() {
-            let Some(&[linear, angular]) = self.before.get(handle.into_raw_parts().0 as usize)
-            else {
+            let Some(&[linear, angular]) = self.before.get(&handle.into_raw_parts()) else {
                 continue;
             };
             if let Some(body) = self.world.bodies.get_mut(handle) {

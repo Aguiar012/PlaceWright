@@ -3,8 +3,9 @@
 use placewright_roles::{CoordinatorLink, GameId, ServerId, UserId};
 
 /// How many times the run asks the coordinator, once the client has gone, whether it
-/// has heard so, and how long it waits between two.
-const LEAVE_TURNS: u32 = 600;
+/// has heard so, and how long it waits between two. A server begun for a teleport hears
+/// nothing before its place is loaded, which takes a large one many seconds.
+const LEAVE_TURNS: u32 = 6000;
 const LEAVE_TURN: std::time::Duration = std::time::Duration::from_millis(5);
 
 /// Waits, once the client's connection has closed, until the coordinator is done

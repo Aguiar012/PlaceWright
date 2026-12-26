@@ -4,7 +4,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::runtime::native::SAMPLE_INTERVAL;
+use mlua::InterruptHandle;
+
 use crate::runtime::{Runtime, Shared};
 
 /// How deep the runtime may nest on the native stack: a thread that resumes a thread,
@@ -19,8 +20,9 @@ pub const DEFAULT_SCRIPT_TIMEOUT: f64 = 10.0;
 /// What a thread that ran past the limit is stopped with.
 pub(super) const TIMEOUT_MESSAGE: &str = "Script timeout: exhausted allowed execution time";
 
-/// How many interrupts pass between two readings of the host's clock.
-const CLOCK_INTERVAL: u32 = 64;
+/// How many interrupts pass between two at which the host's clock is read and the function
+/// that is running is counted, where the host does not pace them.
+const LOOK_INTERVAL: u32 = 64;
 
 /// Holds one level of native nesting; see [`Shared::enter`].
 pub(crate) struct Nested<'a>(&'a Shared);
@@ -45,9 +47,12 @@ pub(super) struct Watchdog {
     /// Set once the current run is over the limit. From then on every check fails,
     /// so a script that catches the error is stopped again at once.
     expired: Cell<bool>,
-    interrupts: Cell<u32>,
-    /// Counts all interrupts, whatever run they are of.
+    /// Counts the interrupts, where nothing outside paces them.
     turns: Cell<u32>,
+    /// What makes Luau interrupt, and whether the host does that now and then. Where it
+    /// does not, each interrupt asks for the next.
+    interrupts: RefCell<Option<InterruptHandle>>,
+    paced: Cell<bool>,
     /// The message and traceback of the latest stop, until it is reported.
     pub(super) trace: RefCell<Option<String>>,
 }
@@ -59,8 +64,9 @@ impl Watchdog {
             limit: Cell::new(DEFAULT_SCRIPT_TIMEOUT),
             started: Cell::new(None),
             expired: Cell::new(false),
-            interrupts: Cell::new(0),
             turns: Cell::new(0),
+            interrupts: RefCell::new(None),
+            paced: Cell::new(false),
             trace: RefCell::new(None),
         }
     }
@@ -73,7 +79,6 @@ impl Watchdog {
     fn begin(&self) {
         self.trace.take();
         self.expired.set(false);
-        self.interrupts.set(0);
         let limited = self.limit.get() > 0.0;
         self.started.set(if limited { self.now() } else { None });
     }
@@ -83,33 +88,50 @@ impl Watchdog {
         self.expired.set(false);
     }
 
-    /// Whether what is running at this interrupt is to be counted; see
-    /// [`native`](crate::runtime::native).
-    pub(super) fn samples(&self) -> bool {
-        let turns = self.turns.get().wrapping_add(1);
-        self.turns.set(turns);
-        turns.is_multiple_of(SAMPLE_INTERVAL)
+    /// What an interrupt finds: whether to look at what is running, and whether the run is
+    /// over the limit.
+    pub(super) fn interrupt(&self) -> (bool, bool) {
+        let looks = self.paced.get() || {
+            let turns = self.turns.get().wrapping_add(1);
+            self.turns.set(turns);
+            turns.is_multiple_of(LOOK_INTERVAL)
+        };
+        if looks && !self.expired.get() {
+            if let Some(started) = self.started.get() {
+                let over = self
+                    .now()
+                    .is_some_and(|now| now - started >= self.limit.get());
+                self.expired.set(over);
+            }
+        }
+        let over = self.expired.get();
+        if over || !self.paced.get() {
+            self.again();
+        }
+        (looks, over)
     }
 
-    /// Whether the current run is over the limit. Luau calls this very often, so
-    /// the clock is read only now and then.
-    pub(super) fn is_over(&self) -> bool {
-        let Some(started) = self.started.get() else {
-            return false;
-        };
-        if self.expired.get() {
-            return true;
+    /// Has Luau interrupt at the next turn of a loop or call.
+    fn again(&self) {
+        if let Some(handle) = &*self.interrupts.borrow() {
+            handle.arm();
         }
-        let count = self.interrupts.get().wrapping_add(1);
-        self.interrupts.set(count);
-        if !count.is_multiple_of(CLOCK_INTERVAL) {
-            return false;
-        }
-        let over = self
-            .now()
-            .is_some_and(|now| now - started >= self.limit.get());
-        self.expired.set(over);
-        over
+    }
+
+    /// Takes what makes Luau interrupt, and has it do so.
+    pub(super) fn watch(&self, interrupts: InterruptHandle) {
+        *self.interrupts.borrow_mut() = Some(interrupts);
+        self.again();
+    }
+}
+
+/// Has what a runtime's scripts are doing looked at: see [`Runtime::pulse`].
+pub struct Pulse(InterruptHandle);
+
+impl Pulse {
+    /// Has it looked at once, as soon as a script runs. `false` once the runtime is gone.
+    pub fn beat(&self) -> bool {
+        self.0.arm()
     }
 }
 
@@ -138,6 +160,17 @@ impl Runtime {
     /// [`set_script_timeout`](Self::set_script_timeout) changes it.
     pub fn set_clock(&self, clock: impl Fn() -> f64 + 'static) {
         *self.shared.watchdog.clock.borrow_mut() = Some(Rc::new(clock));
+    }
+
+    /// What the host beats every few milliseconds, from any thread, to have it seen whether a
+    /// script has run too long and which functions run most. Once this is taken, scripts are
+    /// looked at only then. Until it is, Luau stops at every turn of a loop and every call to ask, which
+    /// costs a tight loop most of its time.
+    pub fn pulse(&self) -> Option<Pulse> {
+        let watchdog = &self.shared.watchdog;
+        let handle = watchdog.interrupts.borrow().clone()?;
+        watchdog.paced.set(true);
+        Some(Pulse(handle))
     }
 
     /// Sets how many seconds script code may run without yielding. Zero, a negative

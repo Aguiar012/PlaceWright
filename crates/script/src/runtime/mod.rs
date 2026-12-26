@@ -38,7 +38,7 @@ pub use setup::Error;
 pub(crate) use shared::Shared;
 pub use stepping::OpenStep;
 pub use threads::Outcome;
-pub use watchdog::DEFAULT_SCRIPT_TIMEOUT;
+pub use watchdog::{Pulse, DEFAULT_SCRIPT_TIMEOUT};
 
 /// What a script runs: source text, or Luau bytecode made by [`compile`].
 #[derive(Clone, Debug)]

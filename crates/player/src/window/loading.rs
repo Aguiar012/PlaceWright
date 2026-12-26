@@ -51,6 +51,9 @@ impl App {
                     move || started.elapsed().as_secs_f64(),
                 )?;
                 give_real_time(&client.runtime);
+                if let Some(pulse) = client.runtime.pulse() {
+                    placewright_native::work::pulse("client scripts", move || pulse.beat());
+                }
                 client.set_options(&setup.options);
                 client.set_locale(locale);
                 client.set_look(saves::look(&setup.save));

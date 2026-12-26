@@ -196,7 +196,7 @@ The player reads its connection until `LocalPlayer` has arrived, and fails if it
 
 When a client's connection closes, its server removes that player and, if a ticket had let it in, tells the coordinator through its `Door` that the user has left. A connection its transport reports closed because the peer stopped answering is the same. The other clients are told the `Player` and its character are gone, and fire `PlayerRemoving`; the server plays on for whoever remains. The coordinator frees the seat and, as on Roblox, has the launcher stop a server that is now empty; the launcher's next look sees the thread end and reports it.
 
-When the window closes, the player drops the client, which closes its connection, and polls the coordinator, 5 milliseconds apart and at most 600 times, until the coordinator has heard that the user left and the server it was alone in has stopped and been reported. Then it drops the roles. A coordinator that has not heard by then fails the run with `the game server did not hear the player leave`.
+When the window closes, the player drops the client, which closes its connection, and polls the coordinator, 5 milliseconds apart and for at most half a minute, as a server begun for a teleport hears nothing before its place is loaded, until the coordinator has heard that the user left and the server it was alone in has stopped and been reported. Then it drops the roles. A coordinator that has not heard by then fails the run with `the game server did not hear the player leave`.
 
 ## One frame of both sides
 

@@ -103,6 +103,10 @@ impl RapierWorld {
             Motion::Dynamic => RigidBodyBuilder::dynamic().angular_damping(TURN_DRAG),
         };
         let handle = self.world.insert_body(body.pose(origin));
+        if first.desc.motion != Motion::Fixed {
+            self.before
+                .insert(handle.into_raw_parts(), [Vector::ZERO; 2]);
+        }
         let mut masses = Vec::with_capacity(members.len());
         for member in members {
             let desc = &member.desc;

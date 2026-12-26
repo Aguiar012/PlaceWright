@@ -11,10 +11,10 @@ use placewright_core::{DataModel, InstanceId, Value};
 
 use crate::instance::InstanceRef;
 use crate::interface::input::InputState;
+use crate::runtime::native::Hot;
 use crate::runtime::output::OutputSink;
 use crate::runtime::running::{RunId, Running};
 use crate::runtime::task::Task;
-use crate::runtime::native::Hot;
 use crate::runtime::watchdog::Watchdog;
 use crate::runtime::{clock, closing, log, require, settings, starting};
 use crate::values;

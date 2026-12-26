@@ -95,9 +95,9 @@ pub struct RapierWorld {
     world: rapier3d::pipeline::PhysicsWorld,
     bodies: BTreeMap<BodyId, Entry>,
     by_collider: BTreeMap<(u32, u32), BodyId>,
-    /// Each body's linear and angular velocity as the step began, by the index of
-    /// its handle. Kept between steps only to save making it again.
-    before: Vec<[Vector; 2]>,
+    /// The bodies that are not fixed, each with its linear and angular velocity as the step
+    /// began. Fixed bodies are many times as many, and have none.
+    before: BTreeMap<(u32, u32), [Vector; 2]>,
     joints: BTreeMap<JointId, Joint>,
     /// What a joint to the world itself is fixed to.
     ground: RigidBodyHandle,
@@ -168,7 +168,7 @@ impl RapierWorld {
             world,
             bodies: BTreeMap::new(),
             by_collider: BTreeMap::new(),
-            before: Vec::new(),
+            before: BTreeMap::new(),
             joints: BTreeMap::new(),
             ground,
             passing: BTreeSet::new(),
@@ -189,6 +189,14 @@ impl RapierWorld {
 
     fn insert(&mut self, id: BodyId, body: RigidBodyBuilder, collider: Collider) {
         let (body, collider) = self.world.insert(body, collider);
+        if self
+            .world
+            .bodies
+            .get(body)
+            .is_some_and(|body| !body.is_fixed())
+        {
+            self.before.insert(body.into_raw_parts(), [Vector::ZERO; 2]);
+        }
         self.enter(id, body, Pose::IDENTITY, collider);
     }
 

@@ -86,6 +86,9 @@ impl Served {
         let clock = move || started.elapsed().as_secs_f64();
         let server =
             GameServer::start_prepared(model, listener, door, stores, sink, clock, give_real_time)?;
+        if let Some(pulse) = server.runtime().pulse() {
+            placewright_native::work::pulse("server scripts", move || pulse.beat());
+        }
         for (name, source) in scripts {
             if server.run_file(name, source) == Outcome::Failed {
                 failed();

@@ -447,30 +447,39 @@ impl Layout {
         self.order.values().map(|batch| &self.batches[*batch])
     }
 
-    /// The draws of the items `shown` takes, of the keys `of` takes, those of neighbours
-    /// alike made one.
+    /// The draws of the items `may` takes that are `inside` what is drawn, of the keys `of`
+    /// takes. Neighbours are made one, and so are those with no more than `spare` between
+    /// them that only are not inside.
     pub(super) fn draws(
         &self,
         of: impl Fn(&Key) -> bool,
-        shown: impl Fn(&Item) -> bool,
+        may: impl Fn(&Item) -> bool,
+        inside: impl Fn(&Item) -> bool,
+        spare: impl Fn(&Key) -> usize,
     ) -> Vec<Draw> {
         let mut draws: Vec<Draw> = Vec::new();
         for batch in self.in_order().filter(|batch| of(&batch.key)) {
-            let mut open = false;
+            let spare = spare(&batch.key);
+            // How many more may be passed over before another draw is begun.
+            let mut left = None;
             for (at, item) in batch.items.iter().enumerate() {
-                if !shown(item) {
-                    open = false;
+                if !may(item) {
+                    left = None;
+                    continue;
+                }
+                if !inside(item) {
+                    left = left.and_then(|left: usize| left.checked_sub(1));
                     continue;
                 }
                 let at = (batch.start + at) as u32;
                 match draws.last_mut() {
-                    Some(last) if open => last.instances.end = at + 1,
+                    Some(last) if left.is_some() => last.instances.end = at + 1,
                     _ => draws.push(Draw {
                         key: batch.key,
                         instances: at..at + 1,
                     }),
                 }
-                open = true;
+                left = Some(spare);
             }
         }
         draws
@@ -547,7 +556,7 @@ mod tests {
     /// What each mesh is drawn with, by what the device is told of each instance.
     fn drawn(layout: &Layout) -> Vec<(u32, u32)> {
         let mut out: Vec<(u32, u32)> = layout
-            .draws(|_| true, |_| true)
+            .draws(|_| true, |_| true, |_| true, |_| 0)
             .into_iter()
             .flat_map(|draw| draw.instances.map(move |at| (draw.key.mesh, at)))
             .map(|(mesh, at)| (mesh, layout.data[at as usize * INSTANCE_FLOATS] as u32))
@@ -603,6 +612,27 @@ mod tests {
                 assert_eq!(tags.collect::<Vec<_>>(), now[3]);
             }
         }
+    }
+
+    #[test]
+    fn few_out_of_view_are_drawn_along_and_none_that_may_not_be() {
+        let mut layout = Layout::default();
+        layout.follow(&[1; 9]);
+        for at in 0..9 {
+            layout.settle(at, &[laid(at, 1, at as f32)]);
+        }
+        let runs = |spare: usize, never: usize| {
+            let inside = |item: &Item| matches!(item.block, 1 | 3 | 7);
+            let draws = layout.draws(|_| true, |item| item.block != never, inside, |_| spare);
+            let base = layout.batches[0].start as u32;
+            let runs = draws.into_iter().map(|draw| draw.instances);
+            runs.map(|run| run.start - base..run.end - base)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(runs(0, 99), [1..2, 3..4, 7..8]);
+        assert_eq!(runs(1, 99), [1..4, 7..8]);
+        assert_eq!(runs(3, 99), [1..8]);
+        assert_eq!(runs(3, 2), [1..2, 3..8]);
     }
 
     #[test]
