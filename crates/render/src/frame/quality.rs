@@ -319,6 +319,9 @@ const LATE: f64 = 1.05;
 /// Late frames are the device's doing when it is at work for longer than the host, and the two
 /// together for more than this share of the budget: one may have to wait for the other.
 const SLOW: f64 = 0.9;
+/// A device at work for no more than this share of the budget is given no less to do, however late
+/// the frames are: little would be saved.
+const LITTLE: f64 = 0.5;
 /// The level is lowered by one for each of this share of the budget the device is over
 /// [`SLOW`], or part of one, since a level less seldom saves more. So a slow device is not
 /// slow for longer than it takes to find out.
@@ -489,7 +492,8 @@ impl Automatic {
             // Less detail helps only where it is the device that is behind, not where
             // scripts or physics hold frames up.
             let device = rank(&window, 0.5, |frame| frame.device.unwrap_or_default());
-            let behind = device + work > SLOW * self.budget && device > work;
+            let behind =
+                device + work > SLOW * self.budget && device > work.max(LITTLE * self.budget);
             (device, behind && apart > LATE * self.budget)
         } else {
             // Nothing says what the device took, only that frames came late, a quarter
@@ -790,14 +794,17 @@ mod tests {
         };
         run(&mut auto, 25.0, cost);
         assert_eq!(auto.level().number(), 6);
-        // As late with less for the device to do than for the host, it would not help.
-        let mut auto = Automatic::new();
-        let other = |_: Level| FrameTimes {
-            interval: 18.0 * MS,
-            work: 10.0 * MS,
-            device: Some(8.0 * MS),
-        };
-        assert_eq!(run(&mut auto, 25.0, other), []);
+        // As late with less for the device to do than for the host, or little, it would not
+        // help.
+        for work in [10.0, 7.8] {
+            let mut auto = Automatic::new();
+            let other = |_: Level| FrameTimes {
+                interval: 18.0 * MS,
+                work: work * MS,
+                device: Some(8.0 * MS),
+            };
+            assert_eq!(run(&mut auto, 25.0, other), []);
+        }
     }
 
     #[test]

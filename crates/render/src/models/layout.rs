@@ -456,24 +456,28 @@ impl Layout {
     fn shade(&mut self, block: usize, laid: &[Laid]) {
         let places = self.places.get(block).into_iter().flatten();
         let items = places.map(|place| &self.batches[place.batch].items[place.at]);
-        let mut old = items.filter(|item| item.casts.is_some());
-        let mut new = laid
-            .iter()
-            .map(|laid| &laid.item)
-            .filter(|item| item.casts.is_some());
-        let mut moves = Vec::new();
+        let old = items.filter(|item| item.casts.is_some());
+        let new = laid.iter().map(|laid| &laid.item);
+        let mut new = new.filter(|item| item.casts.is_some());
+        let mut pairs: Vec<(Option<&Item>, Option<&Item>)> =
+            old.map(|old| (Some(old), new.next())).collect();
+        pairs.extend(new.map(|new| (None, Some(new))));
         let was = self.restless.contains_key(&block);
-        loop {
-            let (old, new) = (old.next(), new.next());
-            let moved = matches!((old, new), (Some(old), Some(new))
-                if old.casts.map(|one| one.key) != new.casts.map(|one| one.key));
-            if moved {
-                self.restless.insert(block, self.turn);
-            }
+        let moved = pairs.iter().any(|(old, new)| match (old, new) {
+            (Some(old), Some(new)) => old.casts.map(|one| one.key) != new.casts.map(|one| one.key),
+            _ => false,
+        });
+        if moved {
+            self.restless.insert(block, self.turn);
+        }
+        let mut moves = Vec::new();
+        for (old, new) in pairs {
             let strays = match (old.and_then(|one| one.casts), new.and_then(|one| one.casts)) {
-                (None, None) => break,
-                (Some(old), Some(new)) if old == new => continue,
-                (Some(old), Some(new)) if old.key == new.key => old.strays.max(new.strays),
+                // What begins to move leaves what stands still with all it casts.
+                (Some(old), Some(new)) if old == new && (was || !moved) => continue,
+                (Some(old), Some(new)) if old.key == new.key && !moved => {
+                    old.strays.max(new.strays)
+                }
                 _ => f32::INFINITY,
             };
             for item in old.into_iter().chain(new) {
@@ -482,7 +486,6 @@ impl Layout {
                     low,
                     high,
                     strays,
-                    // What begins to move leaves what stands still.
                     still: !was,
                 });
             }
@@ -1282,6 +1285,13 @@ mod tests {
             let counts = [Those::All, Those::Still, Those::Restless].map(|t| of(&layout, t));
             assert_eq!(counts, [3, 2, 1]);
         }
+        // One of the two shadows a block casts moves: both leave.
+        layout.settle(2, &[one(2, 2.0), one(2, 5.0)]);
+        let from = layout.moves().now();
+        layout.settle(2, &[one(2, 2.0), one(2, 6.0)]);
+        assert_eq!(told(&layout, from), [true; 4]);
+        layout.settle(2, &[one(2, 2.0)]);
+        layout.restless.remove(&2);
         let from = layout.moves().now();
         (1..RESTLESS).for_each(|_| layout.begin());
         assert!(told(&layout, from).is_empty());
