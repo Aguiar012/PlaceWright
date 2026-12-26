@@ -126,9 +126,9 @@ pub(crate) struct Solids {
     /// How often the running game had let go of what it made, when this last looked.
     drops: u64,
     pub(crate) groups: CollisionGroups,
-    /// The joints between parts, read again when one changed.
     joints: Joints,
-    joints_changed: bool,
+    /// Whether all of the joints are to be read, and not those alone that changed.
+    joints_unread: bool,
     /// How often what `MaterialService` says of materials may have changed.
     pub(crate) material_changes: u64,
     /// The older motors that may have further to turn.
@@ -252,9 +252,7 @@ impl Solids {
                     let what = if &*property == "CFrame" {
                         Changed::Place
                     } else {
-                        if self.changes_joints(model, id, &property) {
-                            self.joints_changed = true;
-                        }
+                        self.joints.changed(model, id, Some(&property));
                         Changed::Settings
                     };
                     (id, what)
@@ -294,31 +292,10 @@ impl Solids {
         }
     }
 
-    /// Whether a change of a property changes what is joined to what.
-    fn changes_joints(&self, model: &DataModel, id: InstanceId, property: &str) -> bool {
-        // Where a joint holds its parts is not what it holds.
-        const FROM_STEP_TO_STEP: [&str; 6] = [
-            "Transform",
-            "CurrentAngle",
-            "ReplicateCurrentAngle",
-            "C0",
-            "C1",
-            "CFrame",
-        ];
-        const OF_PARTS: [&str; 5] = ["Anchored", "Massless", "RootPriority", "Size", "Parent"];
-        if FROM_STEP_TO_STEP.contains(&property) {
-            return false;
-        }
-        if self.by_id.contains_key(&id) {
-            return OF_PARTS.contains(&property);
-        }
-        self.joints.is_one(model, id)
-    }
-
     fn moved_in_tree(&mut self, model: &DataModel, id: InstanceId) {
         if !model.contains(id) {
             self.remove(id);
-            self.joints_changed = true;
+            self.joints.changed(model, id, None);
             return;
         }
         let inside = self
@@ -330,17 +307,16 @@ impl Solids {
             model.descendants(id).unwrap_or_default()
         };
         for id in std::iter::once(id).chain(below) {
-            if self.joints.is_one(model, id) {
-                self.joints_changed = true;
+            self.joints.changed(model, id, None);
+            if model.is_a(id, "Motor") == Ok(true) {
                 self.turning.insert(id);
             }
             if inside {
                 if !self.by_id.contains_key(&id) {
                     self.read(model, id);
-                    self.joints_changed |= self.joints.any();
                 }
-            } else if self.remove(id) {
-                self.joints_changed |= self.joints.any();
+            } else {
+                self.remove(id);
             }
         }
     }
@@ -353,7 +329,7 @@ impl Solids {
         self.free.clear();
         self.by_id.clear();
         self.tree = Bvh::new();
-        self.joints_changed = true;
+        self.joints_unread = true;
         self.groups = self.groups_of(model);
         let Some(workspace) = self.workspace else {
             return;
@@ -503,8 +479,9 @@ impl Solids {
 
     /// The joints between the parts, as they are now.
     pub(crate) fn joints(&mut self, model: &DataModel) -> &Joints {
-        if self.joints_changed {
-            self.joints_changed = false;
+        if std::mem::take(&mut self.joints_unread) {
+            self.joints.read_all(model, self.workspace);
+        } else {
             self.joints.read(model, self.workspace);
         }
         &self.joints

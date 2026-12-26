@@ -22,17 +22,26 @@ pub(crate) struct Joint {
     pub(crate) parts_only: bool,
 }
 
-/// Every joint and constraint that works between parts under `Workspace`.
+/// Every joint and constraint that works between parts of the world. One that changed is
+/// read again by itself, and what it joined and joins is worked out again, however many
+/// others there are.
 #[derive(Debug, Default)]
 pub(crate) struct Joints {
-    all: Vec<Joint>,
-    of: BTreeMap<InstanceId, Vec<usize>>,
+    all: BTreeMap<InstanceId, Joint>,
+    of: BTreeMap<InstanceId, BTreeSet<InstanceId>>,
     /// For each part something is rigidly joined to, the first part of the lot.
     lots: BTreeMap<InstanceId, InstanceId>,
     /// The lots with an anchored part.
     held: BTreeSet<InstanceId>,
-    /// The classes there are of them, once looked up.
-    classes: Vec<Rc<str>>,
+    /// The parts and attachments that a joint in the world names, whether or not it works,
+    /// and the joints that name each.
+    named: BTreeMap<InstanceId, BTreeSet<InstanceId>>,
+    /// What each of those joints names.
+    names: BTreeMap<InstanceId, Vec<InstanceId>>,
+    /// The joints to read again.
+    touched: BTreeSet<InstanceId>,
+    /// The parts that may be joined to others than they were, or be another's to lead.
+    loose: BTreeSet<InstanceId>,
     /// What holds what in the lots asked about, by the part that stands for each.
     trees: BTreeMap<InstanceId, Rc<[Held]>>,
 }
@@ -46,74 +55,132 @@ pub struct Held {
 }
 
 impl Joints {
-    /// Whether the instance is a joint or a constraint, or what one is fixed to.
-    pub(super) fn is_one(&self, model: &DataModel, id: InstanceId) -> bool {
-        let Ok(class) = model.class_name(id) else {
-            return false;
-        };
-        &*class == constraint::ATTACHMENT
-            || &*class == "Bone"
-            || if self.classes.is_empty() {
-                is_joint_class(model, &class)
-            } else {
-                self.classes.contains(&class)
+    /// Notes that a property of an instance changed, or with `None` that it came, went or
+    /// is under something else.
+    pub(super) fn changed(&mut self, model: &DataModel, id: InstanceId, property: Option<&str>) {
+        // Where a joint holds its parts is not what it holds.
+        const FROM_STEP_TO_STEP: [&str; 6] = [
+            "Transform",
+            "CurrentAngle",
+            "ReplicateCurrentAngle",
+            "C0",
+            "C1",
+            "CFrame",
+        ];
+        // What says which part leads the others.
+        const OF_PARTS: [&str; 4] = ["Anchored", "Massless", "RootPriority", "Size"];
+        if let Some(property) = property {
+            if self.of.contains_key(&id) {
+                if OF_PARTS.contains(&property) {
+                    self.loose.insert(id);
+                }
+            } else if !FROM_STEP_TO_STEP.contains(&property) && is_joint(model, id) {
+                self.touched.insert(id);
             }
-    }
-
-    pub(super) fn any(&self) -> bool {
-        !self.all.is_empty()
-    }
-
-    pub(super) fn read(&mut self, model: &DataModel, workspace: Option<InstanceId>) {
-        if self.classes.is_empty() {
-            let classes = model.class_db();
-            self.classes = classes
-                .classes()
-                .map(|class| Rc::clone(class.name()))
-                .filter(|class| is_joint_class(model, class))
-                .collect();
-            self.classes.sort();
+            return;
         }
-        self.all.clear();
-        self.of.clear();
-        self.lots.clear();
-        self.held.clear();
-        self.trees.clear();
-        let Some(workspace) = workspace else {
+        if self.names.contains_key(&id) || is_joint(model, id) {
+            self.touched.insert(id);
+        }
+        if let Some(joints) = self.named.get(&id) {
+            self.touched.extend(joints);
+        }
+    }
+
+    /// Forgets every joint and reads them all.
+    pub(super) fn read_all(&mut self, model: &DataModel, world: Option<InstanceId>) {
+        *self = Joints::default();
+        let classes = model.class_db();
+        for class in classes.classes() {
+            if is_joint_class(model, class.name()) {
+                self.touched.extend(model.instances_of(class.name()));
+            }
+        }
+        self.read(model, world);
+    }
+
+    /// Reads the joints that changed.
+    pub(super) fn read(&mut self, model: &DataModel, world: Option<InstanceId>) {
+        for id in std::mem::take(&mut self.touched) {
+            self.read_one(model, world, id);
+        }
+        while let Some(part) = self.loose.pop_first() {
+            let lot = self.joined(part);
+            let mut first = part;
+            for one in &lot {
+                self.loose.remove(one);
+                first = first.min(*one);
+                if let Some(old) = self.lots.remove(one) {
+                    self.held.remove(&old);
+                    self.trees.remove(&old);
+                }
+            }
+            if !self.of.contains_key(&part) {
+                continue;
+            }
+            let anchored = |one: &InstanceId| model.read(*one).flag("Anchored", false);
+            if lot.iter().any(anchored) {
+                self.held.insert(first);
+            }
+            self.lots.extend(lot.into_iter().map(|one| (one, first)));
+        }
+    }
+
+    fn read_one(&mut self, model: &DataModel, world: Option<InstanceId>, id: InstanceId) {
+        for name in self.names.remove(&id).into_iter().flatten() {
+            if let Some(joints) = self.named.get_mut(&name) {
+                joints.remove(&id);
+                if joints.is_empty() {
+                    self.named.remove(&name);
+                }
+            }
+        }
+        if let Some(old) = self.all.remove(&id) {
+            for part in old.parts.into_iter().flatten() {
+                self.loose.insert(part);
+                if let Some(joints) = self.of.get_mut(&part) {
+                    joints.remove(&id);
+                    if joints.is_empty() {
+                        self.of.remove(&part);
+                    }
+                }
+            }
+        }
+        let inside = |id: InstanceId| world.is_some() && super::world_of(model, id) == world;
+        if !model.contains(id) || !inside(id) {
+            return;
+        }
+        let read = model.read(id);
+        let link = link(model, id);
+        // An attachment that comes into a part, or a part into the world, may have it work.
+        let mut names: Vec<InstanceId> = ["Part0", "Part1", "Attachment0", "Attachment1"]
+            .into_iter()
+            .filter_map(|name| read.instance(name))
+            .chain(link.iter().flat_map(|link| link.parts).flatten())
+            .collect();
+        names.sort();
+        names.dedup();
+        for name in &names {
+            self.named.entry(*name).or_default().insert(id);
+        }
+        self.names.insert(id, names);
+        let Some(Link { parts, rigid }) = link else {
             return;
         };
-        let inside = |id: InstanceId| super::world_of(model, id) == Some(workspace);
-        for class in &self.classes {
-            for id in model.instances_of(class) {
-                let Some(Link { parts, rigid }) = link(model, id) else {
-                    continue;
-                };
-                let works = inside(id) && parts.iter().flatten().all(|part| inside(*part));
-                if !works {
-                    continue;
-                }
-                let at = self.all.len();
-                for part in parts.iter().flatten() {
-                    self.of.entry(*part).or_default().push(at);
-                }
-                self.all.push(Joint {
-                    id,
-                    parts,
-                    rigid,
-                    parts_only: &**class == PARTS_ONLY,
-                });
-            }
+        if !parts.iter().flatten().all(|part| inside(*part)) {
+            return;
         }
-        for part in self.of.keys().copied().collect::<Vec<_>>() {
-            if !self.lots.contains_key(&part) {
-                for one in self.joined(part) {
-                    if model.read(one).flag("Anchored", false) {
-                        self.held.insert(part);
-                    }
-                    self.lots.insert(one, part);
-                }
-            }
+        for part in parts.into_iter().flatten() {
+            self.of.entry(part).or_default().insert(id);
+            self.loose.insert(part);
         }
+        let joint = Joint {
+            id,
+            parts,
+            rigid,
+            parts_only: model.is_a(id, PARTS_ONLY) == Ok(true),
+        };
+        self.all.insert(id, joint);
     }
 
     pub(super) fn forget_trees(&mut self) {
@@ -133,8 +200,8 @@ impl Joints {
 
     /// The joints of a part.
     pub(crate) fn of(&self, part: InstanceId) -> impl Iterator<Item = &Joint> {
-        let at = self.of.get(&part).map(Vec::as_slice).unwrap_or_default();
-        at.iter().map(|at| &self.all[*at])
+        let joints = self.of.get(&part).into_iter().flatten();
+        joints.filter_map(|id| self.all.get(id))
     }
 
     /// The parts rigidly joined to a part, straight or through others, and it itself,
@@ -162,6 +229,12 @@ impl Joints {
             .flatten()
             .filter(move |other| *other != part)
     }
+}
+
+fn is_joint(model: &DataModel, id: InstanceId) -> bool {
+    model
+        .class_name(id)
+        .is_ok_and(|class| is_joint_class(model, &class))
 }
 
 fn is_joint_class(model: &DataModel, class: &str) -> bool {

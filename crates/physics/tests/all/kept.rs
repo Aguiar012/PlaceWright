@@ -21,6 +21,8 @@ struct Place {
     model: DataModel,
     parts: Vec<InstanceId>,
     welds: Vec<InstanceId>,
+    rods: Vec<InstanceId>,
+    pins: Vec<InstanceId>,
     holders: [InstanceId; 2],
 }
 
@@ -30,7 +32,7 @@ impl Place {
         let part = self.parts[dice.roll(self.parts.len())];
         let weld = self.welds[dice.roll(self.welds.len())];
         // Each fails only for what was destroyed, which changes nothing.
-        let _ = match dice.roll(10) {
+        let _ = match dice.roll(13) {
             0 | 1 => {
                 let made = model.create("Part").unwrap();
                 self.parts.push(made);
@@ -56,6 +58,26 @@ impl Place {
                 let holder = [Some(self.holders[1]), None][dice.roll(2)];
                 model.set_parent([part, weld][dice.roll(2)], holder)
             }
+            9 => {
+                let class = ["RodConstraint", "RigidConstraint"][dice.roll(2)];
+                let made = model.create(class).unwrap();
+                self.rods.push(made);
+                let pin = model.create("Attachment").unwrap();
+                self.pins.push(pin);
+                let _ = model.set_parent(pin, Some(part));
+                model.set_parent(made, Some(self.holders[0]))
+            }
+            10 | 11 if !self.rods.is_empty() => {
+                let (rod, pin) = (dice.roll(self.rods.len()), dice.roll(self.pins.len()));
+                let (rod, pin) = (self.rods[rod], self.pins[pin]);
+                match dice.roll(4) {
+                    0 => model.set_parent(pin, Some(part)),
+                    end => {
+                        let end = ["Attachment0", "Attachment1"][end % 2];
+                        model.set(rod, end, Value::Instance(Some(pin)))
+                    }
+                }
+            }
             _ => match dice.roll(3) {
                 0 => model.destroy(weld),
                 1 => model.destroy(part),
@@ -80,6 +102,8 @@ fn what_is_kept_up_to_date_is_what_is_made_anew() {
             model,
             parts,
             welds,
+            rods: Vec::new(),
+            pins: Vec::new(),
             holders,
         };
         let mut kept = Physics::new();
@@ -112,6 +136,17 @@ fn what_is_kept_up_to_date_is_what_is_made_anew() {
                     "seed {seed}, turn {turn}, {part:?}"
                 );
                 assert_eq!(kept.tracks(*part), anew.tracks(*part));
+                let mut joined = [&mut kept, &mut anew].map(|physics| {
+                    let mut together = physics.assembly(&place.model, *part)?;
+                    together.members.sort();
+                    let held = physics.held(&place.model, [*part]);
+                    let roots: BTreeSet<_> = (held.iter())
+                        .map(|held| (held.part, held.by.is_none()))
+                        .collect();
+                    Some((together.root, together.members, roots))
+                });
+                let anew = joined[1].take();
+                assert_eq!(joined[0], anew, "seed {seed}, turn {turn}, {part:?}");
             }
         }
     }
