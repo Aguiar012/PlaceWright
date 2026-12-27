@@ -122,6 +122,9 @@ impl App {
                 look: game.client.offers_look(),
                 logoff: self.login.is_some(),
             });
+            if menu.is_open() && self.login.is_some() {
+                menu.name_player(game.client.player_name());
+            }
         }
         if let Some((quality, share)) = game.quality_asked.take() {
             self.automatic.fix_resolution(share);

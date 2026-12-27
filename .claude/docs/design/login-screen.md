@@ -54,7 +54,7 @@ A kept login that cannot be read is no error: the player logs in again. One the 
 
 ## Logging off
 
-A game with a login screen has **Logoff** in the [core menu](core-menu.md). It forgets the kept login, ends the session with the identity role, leaves the game server and shows the login screen. It leaves the guest key, so a guest who logs off and chooses guest again is the same guest. A game that hides the core menu has no way to log off.
+A game with a login screen has **Logoff** in the [core menu](core-menu.md), in the last of its rows, beside the player's name. It forgets the kept login, ends the session with the identity role, leaves the game server and shows the login screen. It leaves the guest key, so a guest who logs off and chooses guest again is the same guest. A game that hides the core menu has no way to log off.
 
 ## What a developer sets up
 
@@ -70,4 +70,4 @@ A game with a login screen has **Logoff** in the [core menu](core-menu.md). It f
 
 `crates/identity/tests/accounts.rs` logs in by each way through the identity role with stand-ins for Steam and Google; `crates/server/tests/login.rs` registers, joins and logs off over HTTPS with a server process; and the player's `tests/all/login.rs` plays a packaged game hidden through registering, a kept login, Logoff, a wrong password and a guest. `crates/server/tests/browser/login.mjs`, which `scripts/browser-check.sh` runs, does the same in headless Chrome, with a trip to each provider that comes back unfinished. No test reaches Steam or Google or opens a browser, so neither has been tried against the real pages.
 
-**Proposed:** the kept login's files, one for each coordinator; the 5 and 10 minutes; the browser's implicit flow for Google and its own client id; no Google button without one; the button's words "Play as guest"; the 50 characters of a name; `Player<id>`.
+**Proposed:** Logoff in a row of its own in the core menu; the kept login's files, one for each coordinator; the 5 and 10 minutes; the browser's implicit flow for Google and its own client id; no Google button without one; the button's words "Play as guest"; the 50 characters of a name; `Player<id>`.

@@ -129,6 +129,8 @@ export function coreMenu(canvas, client, screen, { playing, leave, logOff }) {
   drawn(client.quality());
   lower.addEventListener("click", () => drawn(client.step_quality(false)));
   higher.addEventListener("click", () => drawn(client.step_quality(true)));
+  const account = document.getElementById("core-menu-account");
+  const player = document.getElementById("core-menu-player");
   let isOpen = false;
   let gone = false;
   // Whose Escape is, while it is down: the menu's or the game's.
@@ -138,6 +140,10 @@ export function coreMenu(canvas, client, screen, { playing, leave, logOff }) {
   const set = (open) => {
     if (gone || open === isOpen) return;
     isOpen = open;
+    if (open && !account.hidden) {
+      const name = client.player_name();
+      player.textContent = name === undefined ? "Account" : `Logged in as ${name}`;
+    }
     box.hidden = !open;
     client.menu(open);
     (open ? box : canvas).focus({ preventScroll: true });
@@ -155,9 +161,8 @@ export function coreMenu(canvas, client, screen, { playing, leave, logOff }) {
   row.addEventListener("click", () => screen.toggle());
   document.getElementById("core-menu-resume").addEventListener("click", () => set(false));
   document.getElementById("core-menu-leave").addEventListener("click", () => leave());
-  const off = document.getElementById("core-menu-logoff");
-  off.hidden = !client.has_logoff();
-  off.addEventListener("click", () => logOff());
+  account.hidden = !client.has_logoff();
+  document.getElementById("core-menu-logoff").addEventListener("click", () => logOff());
   const reset = document.getElementById("core-menu-reset");
   reset.addEventListener("click", () => {
     set(false);
