@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use crate::support::{renderer, rgb};
 use placewright_render::{
-    Camera, Color, Frame, Image, Lighting, Renderer, Sky, Terrain, TerrainChunk, TerrainImage,
-    TerrainMaterial, TerrainMesh, TerrainTiling, TerrainTriangles, Transform, Water, WgpuRenderer,
+    Block, Camera, Color, Frame, Image, Lighting, Material, Renderer, Shape, Sky, Terrain,
+    TerrainChunk, TerrainImage, TerrainMaterial, TerrainMesh, TerrainTiling, TerrainTriangles,
+    Transform, Water, WgpuRenderer,
 };
 
 const SIZE: u32 = 200;
@@ -260,6 +261,88 @@ fn an_image_shows_on_the_ground_whichever_of_the_two_comes_first() {
     let reds: Vec<u8> = (0..SIZE).map(|x| rgb(&after, x, 100)[0]).collect();
     let (low, high) = (reds.iter().min().unwrap(), reds.iter().max().unwrap());
     assert!(high - low > 60, "{reds:?}");
+}
+
+/// What stands before the water hides a strip of the picture, which the mirrored ray passes
+/// behind on its way to the far bank.
+#[test]
+fn water_behind_a_reed_mirrors_the_bank_beyond_it() {
+    let Some(mut renderer) = renderer(SIZE, SIZE, true) else {
+        return;
+    };
+    let mut mesh = TerrainMesh::new();
+    let water = TerrainTriangles {
+        positions: [[-60.0, -5.0], [60.0, -5.0], [60.0, -60.0], [-60.0, -60.0]]
+            .map(|[x, z]| [x, 0.0, z])
+            .to_vec(),
+        normals: vec![[0.0, 1.0, 0.0]; 4],
+        ups: Vec::new(),
+        materials: vec![0; 4],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        triangle_materials: vec![0; 2],
+    };
+    mesh.set(
+        [0; 3],
+        TerrainChunk {
+            water,
+            ..TerrainChunk::default()
+        },
+    );
+    let side = Some(Arc::from("sky"));
+    let lighting = Lighting {
+        environment_specular_scale: 1.0,
+        sky: Some(Sky {
+            back: side.clone(),
+            down: side.clone(),
+            front: side.clone(),
+            left: side.clone(),
+            right: side.clone(),
+            up: side,
+            sun: None,
+            moon: None,
+            sun_angular_size: 21.0,
+            moon_angular_size: 11.0,
+            star_count: 0,
+            celestial_bodies_shown: false,
+            turn: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        }),
+        ..sun_from(1.0)
+    };
+    let slab = |at: [f32; 3], size: [f32; 3]| Block {
+        transform: Transform::at(at),
+        size,
+        shape: Shape::Block,
+        bevel: 0.0,
+        color: Color::new(0.8, 0.05, 0.05),
+        transparency: 0.0,
+        cast_shadow: false,
+        faded_here: false,
+        material: Material::SmoothPlastic,
+        reflectance: 0.0,
+        finish: Default::default(),
+        surfaces: Vec::new(),
+        model: None,
+    };
+    let bank = slab([0.0, 15.0, -60.0], [120.0, 40.0, 1.0]);
+    let reed = slab([0.0, 3.15, -10.0], [30.0, 0.3, 0.3]);
+    let mut seen = |blocks: Vec<Block>| {
+        let mut frame = frame(&Arc::new(mesh.clone()), blank(), lighting.clone());
+        frame.camera.transform = Transform::at([0.0, 4.0, 0.0]);
+        frame.blocks = blocks.into();
+        if let Some(terrain) = &mut frame.terrain {
+            terrain.water.wave_size = 0.0;
+        }
+        let sky = plain([40, 40, 255]);
+        let picture = draw(&mut renderer, &frame, &[("sky", &sky)]);
+        mean(&picture, [60, 114], [140, 126])
+    };
+    let sky = seen(Vec::new());
+    let open = seen(vec![bank.clone()]);
+    let behind = seen(vec![bank, reed]);
+    assert!(open[0] > sky[0] + 20.0, "{open:?} {sky:?}");
+    for c in 0..3 {
+        assert!((open[c] - behind[c]).abs() < 6.0, "{open:?} {behind:?}");
+    }
 }
 
 fn an_organic_variants_copies_do_not_show_and_a_regular_ones_do(renderer: &mut WgpuRenderer) {

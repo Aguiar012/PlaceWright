@@ -595,42 +595,68 @@ const MIRROR_GROWTH: f32 = 1.3;
 // in studs, so none slips through at the shore.
 const MIRROR_LEVEL: f32 = 0.5;
 
+// How far behind what the picture shows a ray may be and still have met it, in studs, so
+// far along the look.
+fn mirror_slack(ahead: f32) -> f32 {
+    return 0.5 + 0.02 * ahead;
+}
+// How many times that where the ray met it out of sight, behind something nearer.
+const MIRROR_UNSEEN: f32 = 4.0;
+
 // What the water mirrors along a ray from a point, found in the picture of what is
-// solid: rgb its colour, a 1, or 0 where the ray leaves the picture's top, meets nothing or meets what is on the other side of the water's still `level`, so the sky shows
-// there instead. `side` is 1 from above the water and -1 from below.
+// solid: rgb its colour, a 1, or 0 where the ray leaves the picture's top, meets nothing or
+// meets what is on the other side of the water's still `level`, so the sky shows there
+// instead. `side` is 1 from above the water and -1 from below. What stands nearer the eye
+// than the ray, as reeds before the water do, only hides a stretch of it.
 fn mirrored(start: vec3<f32>, way: vec3<f32>, level: f32, side: f32) -> vec4<f32> {
+    let begins = ahead_of_eye(start);
     var stride = MIRROR_FIRST;
     var last = start;
     var at = start;
+    // The ray has passed behind all that is nearer than this.
+    var passed = 0.0;
+    var unseen = false;
     for (var i = 0; i < i32(globals.detail.w); i++) {
         at = last + way * stride;
         let seen = on_screen(at);
         if seen.w <= 0.0 || seen.y < 0.0 {
             return vec4<f32>(0.0);
         }
-        let gap = seen.z - solid_ahead(seen.xy);
-        if gap > 0.0 {
+        let shown = solid_ahead(seen.xy);
+        let nearest = min(begins, seen.z);
+        let hides = max(passed, nearest - mirror_slack(nearest));
+        if shown < hides {
+            unseen = true;
+        } else if seen.z > shown {
             // Halved back and forth to where it meets.
             var near = last;
             var far = at;
             for (var j = 0; j < 4; j++) {
                 let mid = (near + far) * 0.5;
                 let m = on_screen(mid);
-                if m.z > solid_ahead(m.xy) {
+                let there = solid_ahead(m.xy);
+                if m.z > there && there >= hides {
                     far = mid;
                 } else {
                     near = mid;
                 }
             }
-            let hit = on_screen(far);
             // What it meets must be on the ray's own side of the water's still level:
             // the picture holds the ground under the water too, where a ray that runs
             // into a higher wave would find it.
-            if hit.z - solid_ahead(hit.xy) > 0.5 + 0.02 * hit.z || (far.y - level) * side < -MIRROR_LEVEL {
-                // Passed behind something in front of where it goes, not into it.
+            if (far.y - level) * side < -MIRROR_LEVEL {
                 return vec4<f32>(0.0);
             }
-            return vec4<f32>(solid_at(hit.xy), 1.0);
+            let hit = on_screen(far);
+            let met = solid_ahead(hit.xy);
+            if hit.z - met <= mirror_slack(hit.z) * select(1.0, MIRROR_UNSEEN, unseen) {
+                return vec4<f32>(solid_at(hit.xy), 1.0);
+            }
+            // Passed behind something in front of where it goes, not into it.
+            passed = met + mirror_slack(met);
+            unseen = true;
+        } else {
+            unseen = false;
         }
         last = at;
         stride *= MIRROR_GROWTH;
