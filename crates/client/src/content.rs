@@ -26,7 +26,7 @@ impl ContentFeed {
         let mut warnings = Vec::new();
         for loaded in self.loader.poll(now) {
             match loaded.result {
-                Ok(bytes) => fetches.keep(loaded.id, bytes),
+                Ok(bytes) => fetches.keep(loaded.id, self.loader.index(), bytes),
                 Err(error) => {
                     let id = Form::split(&loaded.id).0;
                     warnings.push(format!("cannot load the asset `{id}`: {error}"));

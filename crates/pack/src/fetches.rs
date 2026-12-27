@@ -2,9 +2,10 @@
 //! to one place.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
+use crate::hash::Hash;
 use crate::index::Index;
 
 /// The most the assets fetched ahead of need may hold, in bytes, before the one fetched
@@ -30,9 +31,61 @@ struct Told {
     changes: Vec<(String, FetchState)>,
     /// How many loaders wait for each asset.
     pending: HashMap<String, usize>,
-    /// What was fetched ahead of need and no loader has asked for since, oldest first.
-    ahead: VecDeque<(String, Vec<u8>)>,
+    ahead: Ahead,
+}
+
+/// What was fetched ahead of need and no loader has asked for since. A game preloads its
+/// assets by the thousand, so each is found by its id and by its piece without a look at
+/// the others.
+#[derive(Default)]
+struct Ahead {
+    /// Each by its place in the order they came.
+    kept: BTreeMap<u64, Kept>,
+    by_id: HashMap<String, u64>,
+    /// The last of each piece.
+    by_piece: HashMap<Hash, u64>,
+    next: u64,
     held: usize,
+}
+
+struct Kept {
+    id: String,
+    piece: Option<Hash>,
+    bytes: Vec<u8>,
+}
+
+impl Ahead {
+    fn keep(&mut self, kept: Kept) {
+        if let Some(at) = self.by_id.get(&kept.id) {
+            self.remove(*at);
+        }
+        let at = self.next;
+        self.next += 1;
+        self.held += kept.bytes.len();
+        self.by_id.insert(kept.id.clone(), at);
+        if let Some(piece) = kept.piece {
+            self.by_piece.insert(piece, at);
+        }
+        self.kept.insert(at, kept);
+        while self.held > MOST_AHEAD {
+            let Some(first) = self.kept.keys().next().copied() else {
+                break;
+            };
+            self.remove(first);
+        }
+    }
+
+    fn remove(&mut self, at: u64) -> Option<Vec<u8>> {
+        let gone = self.kept.remove(&at)?;
+        self.held -= gone.bytes.len();
+        self.by_id.remove(&gone.id);
+        if let Some(piece) = gone.piece {
+            if self.by_piece.get(&piece) == Some(&at) {
+                self.by_piece.remove(&piece);
+            }
+        }
+        Some(gone.bytes)
+    }
 }
 
 impl Fetches {
@@ -51,32 +104,24 @@ impl Fetches {
         self.0.borrow().pending.len()
     }
 
-    /// Keeps an asset fetched ahead of need, for the first loader that asks for it.
-    pub fn keep(&self, id: String, bytes: Vec<u8>) {
-        let mut told = self.0.borrow_mut();
-        told.ahead.retain(|(kept, _)| *kept != id);
-        told.ahead.push_back((id, bytes));
-        told.held = told.ahead.iter().map(|(_, bytes)| bytes.len()).sum();
-        while told.held > MOST_AHEAD {
-            let gone = told.ahead.pop_front();
-            told.held -= gone.map_or(told.held, |(_, bytes)| bytes.len());
-        }
+    /// Keeps an asset fetched ahead of need, for the first loader that asks for it by this
+    /// id or by another that `index`, the pack's, says is of the same bytes.
+    pub fn keep(&self, id: String, index: Option<&Index>, bytes: Vec<u8>) {
+        let piece = piece_of(&id, index);
+        let ahead = &mut self.0.borrow_mut().ahead;
+        ahead.keep(Kept { id, piece, bytes });
     }
 
     /// Takes an asset that was fetched ahead of need, by the same id or by another that
     /// `index` says is of the same bytes.
     pub(crate) fn take(&self, id: &str, index: Option<&Index>) -> Option<Vec<u8>> {
-        let mut told = self.0.borrow_mut();
-        if told.ahead.is_empty() {
+        let ahead = &mut self.0.borrow_mut().ahead;
+        if ahead.kept.is_empty() {
             return None;
         }
-        let piece = |id: &str| Some(index?.resolve(id)?.1.piece);
-        let own = piece(id);
-        let same = |kept: &str| kept == id || own.is_some() && piece(kept) == own;
-        let at = told.ahead.iter().position(|(kept, _)| same(kept))?;
-        let (_, bytes) = told.ahead.remove(at)?;
-        told.held -= bytes.len();
-        Some(bytes)
+        let same = || ahead.by_piece.get(&piece_of(id, index)?);
+        let at = *ahead.by_id.get(id).or_else(same)?;
+        ahead.remove(at)
     }
 
     pub(crate) fn begun(&self, id: &str) {
@@ -103,6 +148,11 @@ impl Fetches {
         };
         told.set(id, state);
     }
+}
+
+/// The piece of the pack an id names, as far as its index is here.
+fn piece_of(id: &str, index: Option<&Index>) -> Option<Hash> {
+    Some(index?.resolve(id)?.1.piece)
 }
 
 impl Told {
@@ -160,7 +210,7 @@ mod tests {
     #[test]
     fn what_was_fetched_ahead_is_given_once_without_a_fetch() {
         let (fetches, mut one, _) = loaders();
-        fetches.keep("placewright://ahead".to_owned(), vec![7]);
+        fetches.keep("placewright://ahead".to_owned(), None, vec![7]);
         one.request("placewright://ahead");
         let came = one.poll(0.0);
         assert_eq!(came[0].result, Ok(vec![7]));
@@ -168,9 +218,36 @@ mod tests {
         one.request("placewright://ahead");
         assert!(one.poll(0.0)[0].result.is_err());
         // The first kept is let go first.
-        fetches.keep("x".to_owned(), vec![0; MOST_AHEAD]);
-        fetches.keep("y".to_owned(), vec![0; 10]);
+        fetches.keep("x".to_owned(), None, vec![0; MOST_AHEAD]);
+        fetches.keep("y".to_owned(), None, vec![0; 10]);
         assert_eq!(fetches.take("x", None), None);
         assert_eq!(fetches.take("y", None), Some(vec![0; 10]));
+        // One kept again is the later alone.
+        fetches.keep("z".to_owned(), None, vec![1]);
+        fetches.keep("z".to_owned(), None, vec![2]);
+        assert_eq!(fetches.take("z", None), Some(vec![2]));
+        assert_eq!(fetches.take("z", None), None);
+        assert_eq!(fetches.0.borrow().ahead.held, 0);
+    }
+
+    #[test]
+    fn what_was_fetched_ahead_is_given_by_another_id_of_the_same_bytes() {
+        let mut builder = PackBuilder::new();
+        for id in ["placewright://a", "placewright://b", "placewright://c"] {
+            let bytes = if id.ends_with('c') { 9 } else { 7 };
+            builder.add(id, Kind::Image, vec![bytes; 4]);
+        }
+        let pack = builder.build("b", Side::Client.into()).unwrap();
+        let mut fetch = MemoryFetch::new();
+        fetch.insert_folder("p", pack.folder());
+        let mut loader = Loader::new(Box::new(fetch), Location::Folder("p".to_owned()));
+        loader.poll(0.0);
+        let index = loader.index();
+        assert!(index.is_some());
+        let fetches = Fetches::default();
+        fetches.keep("placewright://a".to_owned(), index, vec![7; 4]);
+        assert_eq!(fetches.take("placewright://c", index), None);
+        assert_eq!(fetches.take("placewright://b", index), Some(vec![7; 4]));
+        assert_eq!(fetches.take("placewright://a", index), None);
     }
 }

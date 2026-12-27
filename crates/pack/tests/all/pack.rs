@@ -728,7 +728,7 @@ fn an_id_of_a_form_names_what_was_made_of_the_asset_or_the_asset() {
     assert_eq!(fetches.state("rbxassetid://1"), Some(FetchState::Come));
     assert_eq!(fetches.pending(), 0);
     // What was kept ahead is given for a form only where it is what the form names.
-    fetches.keep("rbxassetid://1".to_owned(), vec![9]);
+    fetches.keep("rbxassetid://1".to_owned(), Some(&pack.index), vec![9]);
     assert_eq!(had(&Form::Hulls.of("rbxassetid://1")), Ok(vec![3; 900]));
     assert_eq!(had(&Form::Drawn.of("placewright://a")), Ok(vec![9]));
     // A pack for a browser is without them.
