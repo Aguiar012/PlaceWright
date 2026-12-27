@@ -32,6 +32,10 @@ impl<W: PhysicsWorld> Physics<W> {
     /// weight in that share of the part's volume, so a part tips to float as it
     /// would. Only parts whose box reaches a chunk that holds water are tested, and of
     /// those only the ones awake or in a chunk whose water just changed.
+    ///
+    /// A part made from a mesh displaces what the mesh encloses, as it weighs that: its
+    /// points are those of the block that is as far from its middle and spread as wide
+    /// as the mesh is. A part that does not collide is not pushed.
     pub(crate) fn buoy(&mut self) {
         let water = self
             .terrain
@@ -58,8 +62,16 @@ impl<W: PhysicsWorld> Physics<W> {
             let Some(frame) = self.world.transform(body) else {
                 continue;
             };
+            if !tracked.desc.collides {
+                if self.buoyed.remove(id) {
+                    self.world.set_push(body, [0.0; 3], [0.0; 3], 0.0);
+                }
+                continue;
+            }
             let extent = tracked.desc.shape.extent(tracked.desc.size);
             let half = extent.map(|e| e.abs() / 2.0);
+            let bulk = self.solids.hulls().bulk(&tracked.desc);
+            let (middle, wide) = bulk.map_or(([0.0; 3], half), |bulk| bulk.block(half));
             let r = frame.rotation;
             let reach = [0, 1, 2].map(|i| (0..3).map(|j| r[i][j].abs() * half[j]).sum::<f32>());
             let low =
@@ -86,9 +98,10 @@ impl<W: PhysicsWorld> Physics<W> {
             }
 
             // The push of the water, point by point.
-            let counts = extent
-                .map(|e| ((e.abs() / WET_POINT_SPAN).ceil() as usize).clamp(1, MOST_WET_POINTS));
-            let share = [0, 1, 2].map(|axis| extent[axis].abs() / counts[axis] as f32);
+            let counts = wide.map(|half| {
+                ((half * 2.0 / WET_POINT_SPAN).ceil() as usize).clamp(1, MOST_WET_POINTS)
+            });
+            let share = [0, 1, 2].map(|axis| wide[axis] * 2.0 / counts[axis] as f32);
             let upright = (0..3)
                 .map(|j| r[1][j].abs() * share[j] / 2.0)
                 .sum::<f32>()
@@ -100,9 +113,9 @@ impl<W: PhysicsWorld> Physics<W> {
                 for b in 0..counts[1] {
                     for c in 0..counts[2] {
                         let local = [
-                            -half[0] + share[0] * (a as f32 + 0.5),
-                            -half[1] + share[1] * (b as f32 + 0.5),
-                            -half[2] + share[2] * (c as f32 + 0.5),
+                            middle[0] - wide[0] + share[0] * (a as f32 + 0.5),
+                            middle[1] - wide[1] + share[1] * (b as f32 + 0.5),
+                            middle[2] - wide[2] + share[2] * (c as f32 + 0.5),
                         ];
                         let offset =
                             [0, 1, 2].map(|i| (0..3).map(|j| r[i][j] * local[j]).sum::<f32>());
@@ -130,7 +143,10 @@ impl<W: PhysicsWorld> Physics<W> {
                 }
                 continue;
             }
-            let volume = volume(tracked.desc.shape, extent);
+            let volume = bulk.map_or_else(
+                || volume(tracked.desc.shape, extent),
+                |bulk| bulk.volume(half),
+            );
             // The weight of the water in one point's share of the part.
             let each = WATER_DENSITY * volume / points as f32 * gravity;
             let force = [0.0, each * wet_sum, 0.0];

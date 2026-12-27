@@ -163,6 +163,24 @@ impl Bulk {
         self.middle = each(|n| self.middle[n] + f64::from(by[n]));
     }
 
+    /// How much it encloses, its box stretched to half extents.
+    pub(crate) fn volume(&self, half: [f32; 3]) -> f32 {
+        (self.volume * half.map(f64::from).iter().product::<f64>()) as f32
+    }
+
+    /// The middle and half extents of the block as spread as it is along each axis, its
+    /// box stretched to half extents.
+    pub(crate) fn block(&self, half: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+        let of = |n: usize| {
+            (
+                self.middle[n] as f32,
+                (3.0 * self.spread[n][n]).sqrt() as f32,
+            )
+        };
+        let axes = [0, 1, 2].map(|n| (of(n).0 * half[n], of(n).1 * half[n]));
+        (axes.map(|axis| axis.0), axes.map(|axis| axis.1))
+    }
+
     /// The mass of it at a density, its box stretched to half extents.
     pub(crate) fn mass(&self, half: [f32; 3], density: f32) -> MassProperties {
         let half = half.map(f64::from);

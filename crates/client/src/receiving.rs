@@ -305,14 +305,16 @@ impl Client {
     /// Applies a whole list of changes, and fires the signals of players and
     /// characters that the tree itself does not. The character of a player made in
     /// this list is not announced: it is returned, with what `Character` read before,
-    /// for the caller to announce once `PlayerAdded` has been heard.
+    /// for the caller to announce once `PlayerAdded` has been heard. Where the place has
+    /// events heard at once, scripts hear each change as it is made, with those after it
+    /// still to come.
     fn apply(&mut self, now: f64) -> Vec<(InstanceId, Value)> {
         let tree = std::rc::Rc::clone(self.runtime.model());
-        let mut model = tree.borrow_mut();
         let mut made = std::collections::HashSet::new();
         let step = self.runtime.step_count();
         let mut later = Vec::new();
         for change in std::mem::take(&mut self.waiting) {
+            let mut model = tree.borrow_mut();
             if let Change::Remove { id } = &change {
                 if let Some(instance) = self.mirror.instance(*id) {
                     remote::removing(&mut model, instance);
@@ -344,8 +346,11 @@ impl Client {
                 Ok(Applied::Removed(_) | Applied::Heard) => {}
                 Err(error) => self.warn(&error.to_string()),
             }
+            drop(model);
+            self.runtime.deliver_if_immediate();
         }
-        self.smooth.finish(&mut model, &self.mirror, now);
+        self.smooth
+            .finish(&mut tree.borrow_mut(), &self.mirror, now);
         later
     }
 }

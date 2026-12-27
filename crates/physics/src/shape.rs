@@ -176,12 +176,16 @@ impl Hulls {
     /// The mass of a part made from a mesh. `None` for one that weighs what its solid
     /// does.
     pub(crate) fn mass(&self, part: &BoxDesc, density: f32) -> Option<MassProperties> {
+        Some(self.bulk(part)?.mass(part.size.map(half), density))
+    }
+
+    /// What a part made from a mesh encloses. `None` as for [`mass`](Self::mass).
+    pub(crate) fn bulk(&self, part: &BoxDesc) -> Option<Bulk> {
         let of_mesh = || {
             let made = self.made.borrow();
             made.get(part.hulls?.0 as usize)?.as_ref()?.bulk
         };
-        let bulk = part.bulk.or_else(of_mesh)?;
-        Some(bulk.mass(part.size.map(half), density))
+        part.bulk.or_else(of_mesh)
     }
 
     fn solid(&self, id: HullId, half: [f32; 3]) -> Option<SharedShape> {
