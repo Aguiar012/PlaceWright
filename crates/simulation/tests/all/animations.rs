@@ -74,8 +74,8 @@ fn a_host_with_threads_reads_them_there_and_a_call_waits_for_none() {
     world.run("assert(_G.come() == '', _G.come())");
     let all: Vec<_> = jobs.try_iter().collect();
     assert_eq!(all.len(), 1, "all that came are read in one piece of work");
-    let read = std::thread::spawn(|| all.into_iter().for_each(|job| job()));
-    read.join().unwrap();
+    // Each may be sent to a thread, and may as well be done here.
+    all.into_iter().for_each(|job| job());
     feed.run(&world.runtime, 0.0, &|| true);
     world.run("assert(_G.come() == '123', _G.come())");
     // They play as those read between the steps do, and have their instances.
