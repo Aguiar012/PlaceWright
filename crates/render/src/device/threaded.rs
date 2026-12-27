@@ -60,6 +60,8 @@ struct Now {
     begun: bool,
     /// Whether the picture for the next frame has been waited for.
     next: bool,
+    /// The size the window has come to that the renderer has still to be told of.
+    size: Option<(u32, u32)>,
     /// How many images and meshes wait to be taken in.
     given: usize,
     /// What became of the last frame drawn, and what it and those before cost the device.
@@ -328,8 +330,20 @@ impl Job {
 }
 
 impl Renderer for Threaded {
+    /// Sizes that come while the drawing is busy are told as the last of them: making the
+    /// picture anew takes a while, and a window that is dragged has many.
     fn resize(&mut self, width: u32, height: u32) {
-        self.tell(move |renderer| renderer.resize(width, height));
+        let waits = self.shared.now().size.replace((width, height)).is_some();
+        if waits {
+            return;
+        }
+        let shared = Arc::clone(&self.shared);
+        self.tell(move |renderer| {
+            let size = shared.now().size.take();
+            if let Some((width, height)) = size {
+                renderer.resize(width, height);
+            }
+        });
     }
 
     fn set_image(&mut self, name: &str, image: &Image) {
@@ -635,6 +649,23 @@ mod tests {
         let wanted =
             "image a0, image a1, image a2, forget a0, resize 7, render 1, mesh m, render 2";
         assert_eq!(done, wanted);
+    }
+
+    #[test]
+    fn of_the_sizes_that_come_during_a_drawing_only_the_last_is_told() {
+        let notes = Notes::default();
+        let mut renderer = Threaded::new(notes.clone(), &runner(), clock())
+            .ok()
+            .unwrap();
+        renderer.show(frame(1.0));
+        for width in 1..9 {
+            renderer.resize(width, 1);
+        }
+        renderer.show(frame(2.0));
+        renderer.resize(9, 1);
+        drop(renderer);
+        let done = notes.0.lock().unwrap().join(", ");
+        assert_eq!(done, "render 1, resize 8, render 2, resize 9");
     }
 
     #[test]
