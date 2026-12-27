@@ -15,6 +15,7 @@ mod made;
 pub(crate) mod query;
 pub(crate) mod touch;
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -25,6 +26,7 @@ use rapier3d::math::{Pose, Vector};
 use rapier3d::parry::bounding_volume::Aabb;
 use rapier3d::parry::shape::SharedShape;
 use rapier3d::prelude::MassProperties;
+use rustc_hash::FxHashMap;
 
 use crate::assembly::Part;
 use crate::rapier::pose;
@@ -118,7 +120,7 @@ pub(crate) struct Solids {
     workspace: Option<InstanceId>,
     slots: Vec<Option<Solid>>,
     free: Vec<u32>,
-    by_id: BTreeMap<InstanceId, u32>,
+    by_id: FxHashMap<InstanceId, u32>,
     boxes: Boxes,
     hulls: Rc<Hulls>,
     meshes: BTreeMap<(Rc<str>, shape::Fit), Mesh>,
@@ -230,11 +232,21 @@ impl Solids {
             self.read_all(model);
             return;
         };
-        let mut changed: BTreeMap<InstanceId, Changed> = BTreeMap::new();
+        let mut changed: Vec<(InstanceId, Changed)> = Vec::new();
         for change in changes {
             let (id, what) = match change {
                 TreeChange::Parent { id, .. } => (id, Changed::Parent),
                 TreeChange::Property { id, property } => {
+                    // Most of what changes at a step is where something is, or how a joint
+                    // or a bone is posed, which says nothing of a part.
+                    match &*property {
+                        "CFrame" if self.by_id.contains_key(&id) => {
+                            changed.push((id, Changed::Place));
+                            continue;
+                        }
+                        "CFrame" | "Transform" | "TimePosition" => continue,
+                        _ => {}
+                    }
                     let of_groups = [collision::PROPERTY, SHARES_GROUPS].contains(&&*property);
                     if of_groups && (Some(id) == place || Some(id) == workspace) {
                         self.regroup(model);
@@ -252,18 +264,15 @@ impl Solids {
                         self.turning.insert(id);
                         continue;
                     }
-                    let what = if &*property == "CFrame" {
-                        Changed::Place
-                    } else {
-                        self.joints.changed(model, id, Some(&property));
-                        Changed::Settings
-                    };
-                    (id, what)
+                    self.joints.changed(model, id, Some(&property));
+                    (id, Changed::Settings)
                 }
             };
-            let last = changed.entry(id).or_insert(what);
-            *last = (*last).max(what);
+            changed.push((id, what));
         }
+        // Of each, the change that asks for the most.
+        changed.sort_unstable_by_key(|(id, what)| (*id, Reverse(*what)));
+        changed.dedup_by_key(|(id, _)| *id);
         let mut materials = false;
         for (id, what) in changed {
             match what {

@@ -16,6 +16,7 @@ placewright-terrain.workspace = true
 # `enhanced-determinism` makes a run give the same numbers on every machine and in
 # the browser, which replication and replayable tests rely on.
 rapier3d = { version = "0.36.1", features = ["enhanced-determinism"] }
+rustc-hash.workspace = true
 
 [dev-dependencies]
 placewright-testkit.workspace = true
