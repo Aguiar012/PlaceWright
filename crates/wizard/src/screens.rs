@@ -3,6 +3,7 @@
 //! the system's file manager are behind [`Dialogs`], so the screens run in a test
 //! with no window.
 
+mod build;
 mod places;
 
 use std::path::{Path, PathBuf};
@@ -10,7 +11,6 @@ use std::time::Duration;
 
 use eframe::egui::{self, Ui};
 use placewright_packager::assets::{Asset, Status};
-use placewright_packager::outputs::Runtimes;
 use placewright_packager::project::{Hosting, Saves};
 
 use crate::assets::Fetch;
@@ -146,13 +146,15 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
             reading_assets(ui, done, of);
             return;
         }
+        // What a step that fills the window has to fill.
+        let room = ui.available_height();
         egui::ScrollArea::vertical().show(ui, |ui| match wizard.step() {
             Step::Start => start(ui, wizard, dialogs),
             Step::Places => places::show(ui, wizard, dialogs),
             Step::Assets => assets(ui, wizard, dialogs),
             Step::Outputs => outputs(ui, wizard),
             Step::Game => game(ui, wizard, dialogs),
-            Step::Build => build(ui, wizard, dialogs),
+            Step::Build => build::show(ui, wizard, dialogs, room),
         });
     });
 }
@@ -1198,81 +1200,5 @@ fn player_saves(ui: &mut Ui, wizard: &mut Wizard) {
             Where::Data => Some(Saves::Data(folder)),
             Where::Beside => Some(Saves::Beside(folder)),
         });
-    }
-}
-
-fn build(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
-    style::page_title(ui, "Build");
-    style::muted(
-        ui,
-        "Builds what the project file asks for, as placewright-cli build does. The project \
-         is saved first.",
-    );
-    style::space_section(ui);
-    style::card(ui, |ui| {
-        style::card_title(ui, "Runtimes");
-        ui.label(wizard.runtimes().display().to_string());
-        let runtimes = Runtimes {
-            folder: wizard.runtimes().to_owned(),
-        };
-        let (programs, web) = runtimes.present();
-        let mut held = programs.join(", ");
-        if web {
-            held.push_str(if held.is_empty() { "" } else { ", " });
-            held.push_str("the browser client");
-        }
-        if held.is_empty() {
-            held = "nothing: every output would be skipped".to_owned();
-        }
-        style::muted(ui, &format!("Holds {held}."));
-        if style::secondary_button(ui, "Change runtimes...", !wizard.is_building()).clicked() {
-            if let Some(folder) = dialogs.pick_runtimes() {
-                wizard.set_runtimes(&folder);
-            }
-        }
-    });
-    style::space_group(ui);
-    style::card(ui, |ui| {
-        style::card_title(ui, "Output folder");
-        ui.label(wizard.out_folder().display().to_string());
-        if style::secondary_button(ui, "Change output folder...", !wizard.is_building()).clicked() {
-            if let Some(folder) = dialogs.pick_out() {
-                wizard.set_out_folder(&folder);
-            }
-        }
-    });
-    style::space_group(ui);
-    if !wizard.build_log().is_empty() {
-        style::card(ui, |ui| {
-            style::card_title(ui, "Progress");
-            for line in wizard.build_log() {
-                ui.monospace(line);
-            }
-        });
-    }
-    let finished = wizard.build_report().cloned();
-    match finished {
-        None => {}
-        Some(Err(why)) => {
-            style::space_group(ui);
-            style::card(ui, |ui| {
-                style::card_title(ui, "The build failed");
-                style::error_text(ui, &why);
-            });
-        }
-        Some(Ok(report)) => {
-            style::space_group(ui);
-            style::card(ui, |ui| {
-                style::card_title(ui, "Report");
-                style::muted(ui, &format!("Build {}.", report.build));
-                for line in &report.lines {
-                    ui.monospace(line);
-                }
-                style::space_group(ui);
-                if style::primary_button(ui, "Open output folder", true).clicked() {
-                    dialogs.open_folder(&report.out);
-                }
-            });
-        }
     }
 }

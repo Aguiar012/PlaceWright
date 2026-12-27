@@ -1,15 +1,18 @@
 //! The build, off the window's thread: the same three calls `placewright-cli build`
 //! makes (check the runtimes, bake the packs, write the outputs), each step said as
-//! a line of the log, and the packager's report at the end.
+//! a line of the log and as how far the build is, and the packager's report at the end,
+//! which is written to the output folder too.
 
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use placewright_pack::image::Effort;
-use placewright_packager::outputs::{self, Runtimes};
+use placewright_packager::assets::Status;
+use placewright_packager::outputs::{self, Runtimes, Writing};
 use placewright_packager::{Progress, Project};
 
 /// The build id the runtimes and the packs must be: this program's, as it is the
@@ -26,10 +29,67 @@ pub struct Report {
     /// The packager's report: a line for each reference nothing stands for, each
     /// output made and each skipped, as the command prints them.
     pub lines: Vec<String>,
-    /// How many files and folders were made: none when every output was skipped.
-    pub made: usize,
-    /// How many outputs, or parts of them, were skipped.
-    pub skipped: usize,
+    /// Each file and folder made, with what it is: none when every output was skipped.
+    pub made: Vec<(PathBuf, String)>,
+    /// Each output, or part of one, that was skipped, with why.
+    pub skipped: Vec<String>,
+    /// How many assets the places name have no file, and so are not in the game.
+    pub missing: usize,
+}
+
+impl Report {
+    /// The report's lines that are of nothing made or skipped: the assets, the unions
+    /// drawn as their boxes and what was made ready.
+    pub fn notes(&self) -> &[String] {
+        let outputs = self.made.len() + self.skipped.len();
+        &self.lines[..self.lines.len().saturating_sub(outputs)]
+    }
+
+    /// How the build went, in a line.
+    pub fn headline(&self) -> String {
+        format!(
+            "{} made, {} skipped, {} {} missing",
+            self.made.len(),
+            self.skipped.len(),
+            self.missing,
+            crate::state::plural(self.missing, "asset", "assets"),
+        )
+    }
+}
+
+/// A stage of a build, and about how much of the whole build is done, from 0 to 1. The
+/// runtimes are not counted.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stage {
+    /// Cargo builds the runtimes, in a source checkout; how far it is cannot be told.
+    Runtimes,
+    /// The places and assets are baked into packs.
+    Game(f32),
+    /// The outputs are written and zipped.
+    Outputs(f32),
+}
+
+/// How much of a build is the game's packs, the rest being its outputs: where an earlier
+/// build kept the images and meshes it made ready, and where none did.
+const GAME_SHARE: (f32, f32) = (0.4, 0.9);
+
+impl Stage {
+    /// How much of the build is done, if that can be told.
+    fn done(self) -> Option<f32> {
+        match self {
+            Stage::Runtimes => None,
+            Stage::Game(done) | Stage::Outputs(done) => Some(done),
+        }
+    }
+}
+
+/// What a build says as it goes.
+#[derive(Clone, Debug)]
+pub enum Said {
+    /// What it is at, and what it does now, in words.
+    At(Stage, String),
+    /// A line of its log.
+    Line(String),
 }
 
 /// Builds a project's outputs into `out` from the runtimes, saying each step to
@@ -40,19 +100,48 @@ pub fn run(
     runtimes: &Runtimes,
     out: &Path,
     effort: Effort,
-    say: &mut dyn FnMut(String),
+    say: &mut dyn FnMut(Said),
 ) -> Result<Report, String> {
     runtimes.check(BUILD_ID)?;
-    let mut told = |progress: Progress<'_>| say(progress.to_string());
+    let game = match out.join(placewright_packager::bake::FOLDER).is_dir() {
+        true => GAME_SHARE.0,
+        false => GAME_SHARE.1,
+    };
+    // The packager reads the assets folder before its first step, which takes a while for
+    // a large game.
+    let doing = "reading the project's assets folder".to_owned();
+    say(Said::At(Stage::Game(0.0), doing));
+    let mut told = |progress: Progress<'_>| {
+        let mut doing = progress.what.to_owned();
+        if progress.is_begun() {
+            say(Said::Line(progress.to_string()));
+        } else {
+            let (part, parts) = progress.part;
+            doing.push_str(&format!(": {part} of {parts}"));
+        }
+        say(Said::At(Stage::Game(game * progress.done), doing));
+    };
     let built = placewright_packager::build_for(project, BUILD_ID, effort, out, &mut told)?;
-    say(format!("writing the outputs to {}", out.display()));
-    let written = outputs::write_with(project, &built, runtimes, out, say)?;
+    let doing = format!("writing the outputs to {}", out.display());
+    say(Said::Line(doing.clone()));
+    say(Said::At(Stage::Outputs(game), doing));
+    let mut told = |writing: Writing<'_>| {
+        say(Said::Line(writing.what.to_owned()));
+        say(Said::At(
+            Stage::Outputs(game + (1.0 - game) * writing.done),
+            writing.what.to_owned(),
+        ));
+    };
+    let written = outputs::write_with(project, &built, runtimes, out, &mut told)?;
+    let missing = |status: &Status| matches!(status, Status::Missing | Status::NoFile(_));
+    let missing = built.assets.iter().filter(|asset| missing(&asset.status));
     Ok(Report {
         out: out.to_owned(),
         build: built.game.index.build.clone(),
         lines: outputs::report(&built, &written),
-        made: written.made.len(),
-        skipped: written.skipped.len(),
+        missing: missing.count(),
+        made: written.made,
+        skipped: written.skipped,
     })
 }
 
@@ -78,7 +167,7 @@ fn filled_from(runtimes: &Path) -> Option<PathBuf> {
 /// runtimes and the browser client's files, which take much longer, are made again
 /// only when the folder holds them and they are of another build. Elsewhere, and for
 /// a runtimes folder that was chosen, it does nothing.
-pub fn refresh_runtimes(runtimes: &Runtimes, say: &mut dyn FnMut(String)) -> Result<(), String> {
+pub fn refresh_runtimes(runtimes: &Runtimes, say: &mut dyn FnMut(Said)) -> Result<(), String> {
     let (Some(script), Some(target)) = (fill_script(), filled_from(&runtimes.folder)) else {
         return Ok(());
     };
@@ -97,7 +186,9 @@ pub fn refresh_runtimes(runtimes: &Runtimes, say: &mut dyn FnMut(String)) -> Res
             command.arg("--web");
         }
     }
-    say("building the runtimes from this source checkout: scripts/fill-runtimes.sh".to_owned());
+    let doing = "building the runtimes from this source checkout: scripts/fill-runtimes.sh";
+    say(Said::Line(doing.to_owned()));
+    say(Said::At(Stage::Runtimes, doing.to_owned()));
     let failed = |why: String| format!("the runtimes could not be built again: {why}");
     let mut child = quiet(&mut command)
         .stdin(Stdio::null())
@@ -126,7 +217,8 @@ pub fn refresh_runtimes(runtimes: &Runtimes, say: &mut dyn FnMut(String)) -> Res
         let line = line.trim_end();
         if !line.is_empty() {
             last = line.to_owned();
-            say(format!("runtimes: {line}"));
+            say(Said::Line(format!("runtimes: {line}")));
+            say(Said::At(Stage::Runtimes, line.trim_start().to_owned()));
         }
     }
     for reader in readers {
@@ -177,65 +269,200 @@ fn quiet(command: &mut Command) -> &mut Command {
 
 /// What the build thread sends.
 enum Message {
-    Line(String),
+    Said(Said),
     Done(Box<Result<Report, String>>),
+}
+
+/// How a build ended.
+#[derive(Clone, Debug)]
+pub struct Ended {
+    /// What it made, or why it failed.
+    pub result: Result<Report, String>,
+    /// The report's file in the output folder, or why it could not be written.
+    pub file: Result<PathBuf, String>,
+    /// How long it took.
+    pub took: Duration,
+}
+
+/// The report's file, in the output folder.
+pub const REPORT_FILE: &str = "build-report.txt";
+
+/// Writes how a build of the game `name` into `out` ended to [`REPORT_FILE`] there: the
+/// report, or why it failed and all it said.
+fn write_report(
+    name: &str,
+    out: &Path,
+    result: &Result<Report, String>,
+    log: &[String],
+) -> Result<PathBuf, String> {
+    let folder = out.display();
+    let text = match result {
+        Ok(report) => format!(
+            "{name}: build report\n\n{}\nBuild {}\nOutput folder: {folder}\n\n{}\n",
+            report.headline(),
+            report.build,
+            report.lines.join("\n"),
+        ),
+        Err(why) => format!(
+            "{name}: the build failed\n\n{why}\n\nOutput folder: {folder}\n\n\
+             What the build said:\n{}\n",
+            log.join("\n"),
+        ),
+    };
+    let file = out.join(REPORT_FILE);
+    std::fs::create_dir_all(out)
+        .and_then(|()| std::fs::write(&file, text))
+        .map_err(|error| format!("cannot write `{}`: {error}", file.display()))?;
+    Ok(file)
+}
+
+/// How far a running build is, for the window.
+pub struct Track {
+    started: Instant,
+    stage: Option<Stage>,
+    refreshed: bool,
+    doing: String,
+    done: f32,
+    /// When the first stage whose length is known began.
+    measured: Option<Instant>,
+    /// When the time left was last worked out, and what it then was.
+    left: Option<(Instant, Duration)>,
+}
+
+impl Track {
+    fn new() -> Track {
+        Track {
+            started: Instant::now(),
+            stage: None,
+            refreshed: false,
+            doing: String::new(),
+            done: 0.0,
+            measured: None,
+            left: None,
+        }
+    }
+
+    /// Takes what the build is at now.
+    fn at(&mut self, stage: Stage, doing: String) {
+        self.stage = Some(stage);
+        self.doing = doing;
+        self.refreshed |= matches!(stage, Stage::Runtimes);
+        let Some(done) = stage.done() else {
+            return;
+        };
+        let now = Instant::now();
+        let began = *self.measured.get_or_insert(now);
+        if done > self.done {
+            self.done = done;
+            self.left = time_left(now - began, done).map(|left| (now, left));
+        }
+    }
+
+    /// The stage the build is at, once it has said one.
+    pub fn stage(&self) -> Option<Stage> {
+        self.stage
+    }
+
+    /// Whether this build builds the runtimes first.
+    pub fn refreshed_runtimes(&self) -> bool {
+        self.refreshed
+    }
+
+    /// What is being done now, in the build's words.
+    pub fn doing(&self) -> &str {
+        &self.doing
+    }
+
+    /// How much of the build is done, from 0 to 1, which never falls; `None` while that
+    /// cannot be told, as when cargo builds the runtimes.
+    pub fn done(&self) -> Option<f32> {
+        self.stage?.done().map(|_| self.done)
+    }
+
+    /// How long the build has run.
+    pub fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    /// About how long is left, once there is enough to tell it by.
+    pub fn left(&self) -> Option<Duration> {
+        self.done()?;
+        let (at, left) = self.left?;
+        left.checked_sub(at.elapsed())
+            .filter(|left| !left.is_zero())
+    }
+}
+
+/// About how long is left of work that is `done`, from 0 to 1, after `elapsed`, taking the
+/// rest to go as fast. `None` early on, when that would be a guess.
+pub fn time_left(elapsed: Duration, done: f32) -> Option<Duration> {
+    let enough = elapsed >= Duration::from_secs(3) && (0.1..1.0).contains(&done);
+    enough.then(|| elapsed.mul_f32((1.0 - done) / done))
 }
 
 /// A build running on a thread of its own.
 pub struct Running {
     messages: Receiver<Message>,
     thread: Option<JoinHandle<()>>,
+    name: String,
+    out: PathBuf,
+    track: Track,
 }
 
 impl Running {
-    /// Starts building `project` on a new thread.
-    pub fn start(project: Project, runtimes: PathBuf, out: PathBuf, effort: Effort) -> Running {
+    /// Starts `work`, a build of the game `name` into `out`, on a new thread. It is given
+    /// what to say its steps to.
+    pub fn start(
+        name: String,
+        out: PathBuf,
+        work: impl FnOnce(&mut dyn FnMut(Said)) -> Result<Report, String> + Send + 'static,
+    ) -> Running {
         let (send, messages) = channel();
         let thread = std::thread::Builder::new()
             .name("build".to_owned())
             .spawn(move || {
-                let lines = send.clone();
-                let runtimes = Runtimes { folder: runtimes };
-                let mut say = |line| {
-                    let _ = lines.send(Message::Line(line));
-                };
-                let result = refresh_runtimes(&runtimes, &mut say)
-                    .and_then(|()| run(&project, &runtimes, &out, effort, &mut say));
+                let result = work(&mut |said| {
+                    let _ = send.send(Message::Said(said));
+                });
                 let _ = send.send(Message::Done(Box::new(result)));
             })
             .expect("a thread can be started");
         Running {
             messages,
             thread: Some(thread),
+            name,
+            out,
+            track: Track::new(),
         }
     }
 
-    /// The lines said since the last call, and the result if the build is over.
-    pub fn poll(&mut self) -> (Vec<String>, Option<Result<Report, String>>) {
-        let mut lines = Vec::new();
-        loop {
+    /// Adds the lines said since the last call to `log`, and gives how the build ended if
+    /// it is over, its report written.
+    pub fn poll(&mut self, log: &mut Vec<String>) -> Option<Ended> {
+        let result = loop {
             match self.messages.try_recv() {
-                Ok(Message::Line(line)) => lines.push(line),
-                Ok(Message::Done(result)) => {
-                    self.join();
-                    return (lines, Some(*result));
-                }
-                Err(TryRecvError::Empty) => return (lines, None),
+                Ok(Message::Said(Said::At(stage, doing))) => self.track.at(stage, doing),
+                Ok(Message::Said(Said::Line(line))) => log.push(line),
+                Ok(Message::Done(result)) => break *result,
+                Err(TryRecvError::Empty) => return None,
+                // The thread ended with no result: it panicked.
                 Err(TryRecvError::Disconnected) => {
-                    // The thread ended with no result: it panicked.
-                    self.join();
-                    return (
-                        lines,
-                        Some(Err("the build stopped with no result".to_owned())),
-                    );
+                    break Err("the build stopped with no result".to_owned())
                 }
             }
-        }
-    }
-
-    fn join(&mut self) {
+        };
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+        Some(Ended {
+            file: write_report(&self.name, &self.out, &result, log),
+            result,
+            took: self.track.elapsed(),
+        })
+    }
+
+    /// How far the build is.
+    pub fn track(&self) -> &Track {
+        &self.track
     }
 }

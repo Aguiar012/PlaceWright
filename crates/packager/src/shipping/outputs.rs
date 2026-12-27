@@ -214,6 +214,46 @@ impl Runtimes {
     }
 }
 
+/// What writing the outputs is doing.
+#[derive(Clone, Copy, Debug)]
+pub struct Writing<'a> {
+    /// The output begun or the file being zipped, in words.
+    pub what: &'a str,
+    /// How much of the outputs is made, from 0 to 1: the zips, which take nearly all of
+    /// the time, each counted as much and by its bytes.
+    pub done: f32,
+}
+
+/// Says what writing the outputs is doing, with how many zips are made.
+struct Teller<'a> {
+    say: &'a mut dyn FnMut(Writing<'_>),
+    zips: usize,
+    zipped: usize,
+}
+
+impl Teller<'_> {
+    /// `of_zip` is how much of the zip being made is done.
+    fn say(&mut self, what: &str, of_zip: f32) {
+        let done = (self.zipped as f32 + of_zip) / self.zips.max(1) as f32;
+        let done = done.min(1.0);
+        (self.say)(Writing { what, done });
+    }
+}
+
+/// How many zips the outputs a project asks for have, if none is skipped.
+fn zips(project: &Project) -> usize {
+    let outputs = project.outputs;
+    let games = [outputs.standalone_windows, outputs.standalone_linux];
+    let games = games.into_iter().filter(|made| *made).count();
+    let server = match project.hosting {
+        Hosting::Run => 1,
+        Hosting::Agents => 2,
+    };
+    usize::from(outputs.standalone && !outputs.attach) * games
+        + usize::from(outputs.client)
+        + usize::from(outputs.server) * server
+}
+
 /// Writes every output the project asks for under `out`, from the packs `built`
 /// made and the runtimes in `runtimes`. An output whose runtime is not there is
 /// skipped and said so; the others are made.
@@ -233,10 +273,15 @@ pub fn write_with(
     built: &Built,
     runtimes: &Runtimes,
     out: &Path,
-    say: &mut dyn FnMut(String),
+    say: &mut dyn FnMut(Writing<'_>),
 ) -> Result<Written, String> {
     let mut written = Written::default();
     let outputs = project.outputs;
+    let say = &mut Teller {
+        say,
+        zips: zips(project),
+        zipped: 0,
+    };
     let name = &project.name;
     let players = runtimes.programs(PLAYER);
     disk::make_folder(out)?;
@@ -249,7 +294,7 @@ pub fn write_with(
             outputs.standalone_linux,
         );
         if runtimes.any(&players, PLAYER, what, &mut written.skipped) {
-            say(format!("making {what}"));
+            say.say(&format!("making {what}"), 0.0);
             standalone(project, built, &players, out, &mut written, say)?;
         }
     }
@@ -276,7 +321,7 @@ pub fn write_with(
             .ok_or_else(|| format!("{}: {CLIENT_NEEDS_COORDINATOR}", project.path.display()))?;
         let players = asked(&players, outputs.client_windows, outputs.client_linux);
         if runtimes.any(&players, PLAYER, "the client", &mut written.skipped) {
-            say("making the client".to_owned());
+            say.say("making the client", 0.0);
             let folder = out.join("client");
             fresh_folder(&folder)?;
             for (platform, player) in &players {
@@ -316,7 +361,7 @@ pub fn write_with(
             }
             return Ok(written);
         }
-        say("making the server".to_owned());
+        say.say("making the server", 0.0);
         let key = key.as_ref().map(|(_, from)| from.as_path());
         match project.hosting {
             Hosting::Run => run_folder(
@@ -444,7 +489,7 @@ fn run_folder(
     key: Option<&Path>,
     out: &Path,
     written: &mut Written,
-    say: &mut dyn FnMut(String),
+    say: &mut Teller<'_>,
 ) -> Result<(), String> {
     let name = &project.name;
     let folder = out.join("server");
@@ -475,7 +520,7 @@ fn agents_folders(
     key: Option<&Path>,
     out: &Path,
     written: &mut Written,
-    say: &mut dyn FnMut(String),
+    say: &mut Teller<'_>,
 ) -> Result<(), String> {
     if project.coordinator.is_none() {
         return Err(format!(
@@ -527,7 +572,7 @@ fn standalone(
     players: &Programs,
     out: &Path,
     written: &mut Written,
-    say: &mut dyn FnMut(String),
+    say: &mut Teller<'_>,
 ) -> Result<(), String> {
     let name = &project.name;
     let root = out.join(STANDALONE_FOLDER);
@@ -1119,20 +1164,25 @@ fn zip_folder(
     what: &str,
     effort: Effort,
     written: &mut Written,
-    say: &mut dyn FnMut(String),
+    say: &mut Teller<'_>,
 ) -> Result<(), String> {
     let file = zip.file_name().unwrap_or_default().to_string_lossy();
     let entries = zip::entries(folder, prefix)?;
+    let all: usize = entries.iter().map(|entry| entry.bytes.len()).sum();
+    let mut before = 0;
     let bytes = zip::write(&entries, effort, &mut |n, entry| {
-        say(format!(
+        let what = format!(
             "zipping {file}: file {} of {}, {}",
             n + 1,
             entries.len(),
             entry.name
-        ));
+        );
+        say.say(&what, before as f32 / all.max(1) as f32);
+        before += entry.bytes.len();
     })?;
-    say(format!("writing {file}"));
+    say.say(&format!("writing {file}"), 1.0);
     disk::write(&zip, &bytes)?;
+    say.zipped += 1;
     written.made.push((zip, what.into()));
     Ok(())
 }

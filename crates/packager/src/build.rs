@@ -3,6 +3,7 @@
 //! engine's own originals in place of Roblox's defaults, and the client's and the
 //! server's packs cut from one.
 
+use std::cmp::Ordering;
 use std::fmt;
 use std::path::Path;
 
@@ -18,12 +19,24 @@ use crate::report::{self, PlaceReport};
 use crate::shipping::icon;
 use crate::translations;
 
-/// How far a build has got: step `step` of `steps`, doing `what`.
+/// How far a build has got: step `step` of `steps`, doing `what`. A step is told as it is
+/// begun, and a long one again as its parts are done.
 #[derive(Clone, Copy, Debug)]
 pub struct Progress<'a> {
     pub step: usize,
     pub steps: usize,
     pub what: &'a str,
+    /// How many of the step's parts are done, of how many: none as it is begun.
+    pub part: (usize, usize),
+    /// About how much of the build is done, from 0 to 1.
+    pub done: f32,
+}
+
+impl Progress<'_> {
+    /// Whether a step is begun, and not a part of one done.
+    pub fn is_begun(&self) -> bool {
+        self.part.0 == 0
+    }
 }
 
 /// The line a build's log says it with.
@@ -55,6 +68,10 @@ pub struct Built {
     /// How hard the packs are compressed, and the outputs' zips are to be.
     pub effort: Effort,
 }
+
+/// How much longer than all a build's other steps together the first making ready of the
+/// images and meshes is taken to be.
+const BAKE_WEIGHT: f32 = 4.0;
 
 /// The id every content id the packager writes starts with. An asset under any
 /// other would be someone else's.
@@ -102,11 +119,32 @@ pub fn build_for(
         + 2 * project.places.len()
         + usize::from(icon_path.is_some())
         + usize::from(translations.is_some());
-    let mut step = 0;
-    let mut say = |what: &str| {
-        step += 1;
-        progress(Progress { step, steps, what });
+    let kept = out.join(bake::FOLDER);
+    // Making the images and meshes ready, the last step but one, takes longer than all the
+    // others together, unless an earlier build kept them.
+    let longest = match bakes && !kept.is_dir() {
+        true => BAKE_WEIGHT * (steps - 1) as f32,
+        false => 1.0,
     };
+    let mut step = 0;
+    let mut tell = |what: &str, part: (usize, usize)| {
+        step += usize::from(part.0 == 0);
+        let of_step = part.0 as f32 / part.1.max(1) as f32;
+        let before = (step - 1) as f32;
+        let done = match (step + 1).cmp(&steps) {
+            Ordering::Less => before + of_step,
+            Ordering::Equal => before + of_step * longest,
+            Ordering::Greater => before - 1.0 + longest + of_step,
+        } / ((steps - 1) as f32 + longest);
+        progress(Progress {
+            step,
+            steps,
+            what,
+            part,
+            done,
+        });
+    };
+    let mut say = |what: &str| tell(what, (0, 1));
 
     say("the engine's own images, rig and animations");
     let mut builder = content::engine_with(effort)?;
@@ -168,10 +206,12 @@ pub fn build_for(
     boxes.extend(assets::pack(&mut builder, &assets, &files, &mut wants)?);
     let mut baked = Baked::default();
     if bakes {
-        say("making the images and meshes ready to draw and to collide");
+        let what = "making the images and meshes ready to draw and to collide";
+        tell(what, (0, 1));
         wants.note_scripts(assets.iter().flat_map(|asset| &asset.uses));
-        let kept = out.join(bake::FOLDER);
-        baked = bake::add(&mut builder, &wants, Some(&kept));
+        baked = bake::add(&mut builder, &wants, Some(&kept), &mut |done, of| {
+            tell(what, (done, of));
+        });
     }
     placewright_native::sounds::list(&mut builder);
     let named = |entry: &PlaceEntry| {
@@ -200,7 +240,7 @@ pub fn build_for(
     builder.set_options(project.options);
     builder.set_logins(project.logins.clone());
 
-    say("making the client's and the server's packs");
+    tell("making the client's and the server's packs", (0, 1));
     let mut game = builder
         .build(build_id, Sides::BOTH)
         .map_err(|error| error.to_string())?;

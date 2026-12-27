@@ -445,10 +445,14 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
     button(&harness, "Next").click();
     harness.run();
     assert_eq!(harness.state().0.step(), Step::Build);
-    button(&harness, "Change runtimes...").click();
+    let change = |harness: &Harness<'_, State>, nth: usize| {
+        let mut buttons = harness.get_all_by(is_button("Change..."));
+        buttons.nth(nth).unwrap().click();
+    };
+    change(&harness, 0);
     harness.run();
     assert_eq!(harness.state().0.runtimes(), runtimes.as_path());
-    button(&harness, "Change output folder...").click();
+    change(&harness, 1);
     harness.run();
     assert_eq!(harness.state().0.out_folder(), out);
     picture(&mut harness, "7-build");
@@ -469,16 +473,31 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
         Some(Ok(report)) => report.clone(),
         other => panic!("{other:?}"),
     };
-    assert_eq!(report.skipped, 0, "{:?}", report.lines);
+    assert!(report.skipped.is_empty(), "{:?}", report.lines);
     assert!(harness.state().0.build_log()[0].starts_with("[1/"));
-    for line in &report.lines {
-        harness.get_by_label(line);
+    for (path, what) in &report.made {
+        let short = path.strip_prefix(&report.out).unwrap_or(path);
+        harness.get_by_label(&short.display().to_string());
+        assert!(harness.query_all_by_label(what).next().is_some(), "{what}");
     }
     picture(&mut harness, "7-build-done");
-    // The report is longer than the window: the button is scrolled to, then clicked.
-    button(&harness, "Open output folder").scroll_to_me();
-    harness.run();
-    picture(&mut harness, "7-build-report");
+    assert_eq!(scrolled(&mut harness, "Build"), 0.0);
+    // The log is folded shut until it is asked for, then shows the newest lines, and the
+    // page fits the window with it.
+    let newest = harness.state().0.build_log().last().unwrap().clone();
+    assert!(harness.query_by_label(&newest).is_none());
+    harness.get_by_label(LOG_FOLD).click();
+    harness.run_steps(30);
+    assert!(harness.query_by_label(&newest).is_some());
+    picture(&mut harness, "7-build-done-log");
+    assert_eq!(scrolled(&mut harness, "Build"), 0.0);
+    // The report is kept beside the outputs.
+    let kept = out.join(placewright_wizard::build::REPORT_FILE);
+    let text = std::fs::read_to_string(&kept).unwrap();
+    for line in &report.lines {
+        assert!(text.contains(line), "{line} is not in {text}");
+    }
+    std::fs::remove_file(&kept).unwrap();
     button(&harness, "Open output folder").click();
     harness.run();
     assert_eq!(harness.state().1.opened, std::slice::from_ref(&out));
@@ -552,6 +571,129 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
     }
     let config = String::from_utf8(ours["server/server.toml"].clone()).unwrap();
     assert!(config.contains("save = \"saved games\""), "{config}");
+}
+
+/// The words that open the build's log.
+const LOG_FOLD: &str = "Show every line of the build";
+
+/// A wizard at its Build step, in a folder of the test's own.
+fn at_build(folder: &Path) -> Wizard {
+    let mut wizard = Wizard::new();
+    wizard.set_runtimes(&common::runtimes(folder, false));
+    wizard.start_new();
+    wizard
+        .add_place(&common::small_place(folder, "Lobby.rbxlx"))
+        .unwrap();
+    wizard.set_out_folder(&folder.join("build"));
+    wizard.go(Step::Build);
+    assert_eq!(wizard.step(), Step::Build);
+    wizard
+}
+
+/// Draws until the build is as `there` says.
+fn wait_until(harness: &mut Harness<'_, State>, there: impl Fn(&Wizard) -> bool) {
+    let started = std::time::Instant::now();
+    while !there(&harness.state().0) {
+        assert!(started.elapsed().as_secs() < 60, "the build is not there");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        harness.run();
+    }
+    harness.run_steps(3);
+}
+
+/// Each state of the Build step fits the window: while cargo builds the runtimes, in the
+/// packs, part of it skipped with assets missing, and failed.
+#[test]
+fn the_build_step_shows_how_far_it_is_and_how_it_ended() {
+    use placewright_wizard::build::{Report, Said, Stage};
+
+    let folder = common::folder("screens-build-states");
+    let out = folder.join("build");
+    let wizard = at_build(&folder);
+    let mut harness = harness((wizard, TestDialogs::default()), eframe::egui::Theme::Light);
+    harness.run();
+    harness.get_by_label("Ready to build");
+    picture(&mut harness, "7-build-light");
+    let fits = |harness: &mut Harness<'_, State>| {
+        assert_eq!(scrolled(harness, "Build"), 0.0, "taller than the window");
+    };
+    fits(&mut harness);
+
+    // A build that says what the test tells it to.
+    let (tell, told) = std::sync::mpsc::channel::<Said>();
+    let made = Report {
+        out: out.clone(),
+        build: "dev-game-0123456789ab".to_owned(),
+        lines: (0..30)
+            .map(|n| format!("unresolved: rbxassetid://{n} (image; Workspace.Wall{n}): MISSING"))
+            .chain([
+                "assets: 12 of the project's own in the pack".to_owned(),
+                format!("made {}: the client", out.join("client").display()),
+                "skipped the server: there is no runtime".to_owned(),
+            ])
+            .collect(),
+        made: vec![(out.join("client"), "the client, build dev".to_owned())],
+        skipped: vec!["the server: there is no placewright-server runtime".to_owned()],
+        missing: 30,
+    };
+    harness.state_mut().0.run_as_build(move |say| {
+        for said in told {
+            say(said);
+        }
+        Ok(made)
+    });
+    for n in 1..=400 {
+        let line = format!("Compiling a-crate-{n} v1.0.0");
+        tell.send(Said::Line(format!("runtimes: {line}"))).unwrap();
+        tell.send(Said::At(Stage::Runtimes, line)).unwrap();
+    }
+    wait_until(&mut harness, |wizard| wizard.build_log().len() == 400);
+    harness.get_by_label("Building the runtimes");
+    harness.get_by_label("Compiling a-crate-400 v1.0.0");
+    // The current step alone: the log is folded shut.
+    assert!(harness.query_by_label_contains("runtimes: ").is_none());
+    picture(&mut harness, "7-build-runtimes");
+    fits(&mut harness);
+    harness.get_by_label(LOG_FOLD).click();
+    harness.run_steps(30);
+    harness.get_by_label("runtimes: Compiling a-crate-400 v1.0.0");
+    assert!(harness
+        .query_by_label("runtimes: Compiling a-crate-1 v1.0.0")
+        .is_none());
+    // It follows the newest line.
+    tell.send(Said::Line("[3/7] the next".to_owned())).unwrap();
+    let doing = "making the images ready: 40 of 80".to_owned();
+    tell.send(Said::At(Stage::Game(0.5), doing.clone()))
+        .unwrap();
+    wait_until(&mut harness, |wizard| {
+        wizard.build_track().unwrap().doing() == doing
+    });
+    harness.get_by_label("[3/7] the next");
+    harness.get_by_label("Packing the game");
+    harness.get_by_label("Making the images ready: 40 of 80");
+    picture(&mut harness, "7-build-game-log");
+    fits(&mut harness);
+    harness.get_by_label(LOG_FOLD).click();
+    harness.run_steps(30);
+    picture(&mut harness, "7-build-game");
+
+    drop(tell);
+    wait_until(&mut harness, |wizard| !wizard.is_building());
+    harness.get_by_label_contains("but not all of it");
+    harness.get_by_label("the server: there is no placewright-server runtime");
+    picture(&mut harness, "7-build-skipped");
+    fits(&mut harness);
+
+    harness.state_mut().0.run_as_build(|say| {
+        say(Said::Line("[1/7] the engine's own images".to_owned()));
+        Err("the script Workspace.Door.Open does not compile: line 4".to_owned())
+    });
+    wait_until(&mut harness, |wizard| !wizard.is_building());
+    harness.get_by_label("The build failed");
+    harness.get_by_label_contains("Workspace.Door.Open does not compile");
+    assert!(harness.query_by(is_button("Open output folder")).is_none());
+    picture(&mut harness, "7-build-failed");
+    fits(&mut harness);
 }
 
 /// Turns the mouse wheel over the page, and says how far the page's title went up.
