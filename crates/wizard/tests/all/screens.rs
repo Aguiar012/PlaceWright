@@ -160,6 +160,18 @@ impl eframe::egui::DroppedFile for Dropped {
     }
 }
 
+/// The check box of a system in the Outputs step: of the single-player game, the
+/// server or the client, which are drawn in that order.
+fn system<'h>(harness: &'h Harness<'_, State>, of: &str, label: &'h str) -> egui_kittest::Node<'h> {
+    let nth = ["single", "server", "client"]
+        .iter()
+        .position(|group| *group == of)
+        .unwrap();
+    let role = eframe::egui::accesskit::Role::CheckBox;
+    let mut boxes = harness.get_all_by_role_and_label(role, label);
+    boxes.nth(nth).unwrap()
+}
+
 /// The check box, radio button or text field with a label.
 fn labelled<'h>(
     harness: &'h Harness<'_, State>,
@@ -269,44 +281,44 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
     // The single-player game is made for both platforms until one is cleared; with
     // neither it is not made, and the file says only that.
     assert_eq!(harness.state().0.standalone_platforms(), (true, true));
-    labelled(&harness, Role::CheckBox, "Linux").click();
+    system(&harness, "single", "Linux").click();
     harness.run();
     let outputs = harness.state().0.project().outputs;
     assert!(outputs.standalone && outputs.standalone_windows && !outputs.standalone_linux);
     labelled(&harness, Role::RadioButton, "Attached to its exe").click();
     harness.run();
     assert!(harness.state().0.project().outputs.attach);
-    labelled(&harness, Role::CheckBox, "Windows").click();
+    system(&harness, "single", "Windows").click();
     harness.run();
     let outputs = harness.state().0.project().outputs;
     assert!(!outputs.standalone && !outputs.attach);
     assert!(outputs.standalone_windows && outputs.standalone_linux);
     assert!(harness.state().0.problem(Step::Outputs).is_some());
-    labelled(&harness, Role::CheckBox, "Windows").click();
+    system(&harness, "single", "Windows").click();
     harness.run();
-    labelled(&harness, Role::CheckBox, "Linux").click();
+    system(&harness, "single", "Linux").click();
     harness.run();
     assert_eq!(harness.state().0.standalone_platforms(), (true, true));
     // The hosted game's client and server, each for the systems ticked.
-    labelled(&harness, Role::CheckBox, "Linux client").click();
+    system(&harness, "client", "Linux").click();
     harness.run();
     let outputs = harness.state().0.project().outputs;
     assert!(outputs.client && outputs.client_linux && !outputs.client_windows);
-    labelled(&harness, Role::CheckBox, "Windows client").click();
+    system(&harness, "client", "Windows").click();
     harness.run();
     assert!(harness.state().0.problem(Step::Outputs).is_some());
     assert!(
         !harness.state().0.can_next(),
         "the client needs where players join"
     );
-    labelled(&harness, Role::CheckBox, "Windows server").click();
+    system(&harness, "server", "Windows").click();
     harness.run();
     let outputs = harness.state().0.project().outputs;
     assert!(outputs.server && outputs.server_windows && !outputs.server_linux);
-    labelled(&harness, Role::CheckBox, "Linux server").click();
+    system(&harness, "server", "Linux").click();
     harness.run();
     assert_eq!(harness.state().0.server_platforms(), (true, true));
-    labelled(&harness, Role::CheckBox, "Browser client").click();
+    labelled(&harness, Role::CheckBox, "Browser").click();
     harness.run();
     let address = labelled(&harness, Role::TextInput, "Where players join");
     address.focus();

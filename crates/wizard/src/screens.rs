@@ -716,9 +716,11 @@ fn outputs(ui: &mut Ui, wizard: &mut Wizard) {
     );
     style::space_group(ui);
     let outputs = wizard.project().outputs;
-    // A line of choices, with what they mean in a mark after them.
-    let line = |ui: &mut Ui, choices: &mut [(&mut bool, bool, &str)], help: &str| {
+    // A name, and under it a line of choices with what they mean in a mark after them.
+    let line = |ui: &mut Ui, name: &str, choices: &mut [(&mut bool, bool, &str)], help: &str| {
+        ui.label(name).on_hover_text(help);
         ui.horizontal(|ui| {
+            ui.add_space(12.0);
             for (on, enabled, name) in choices.iter_mut() {
                 ui.add_enabled(*enabled, egui::Checkbox::new(on, *name))
                     .on_hover_text(help);
@@ -739,22 +741,18 @@ fn outputs(ui: &mut Ui, wizard: &mut Wizard) {
             style::card_title(ui, "Single-player game");
             line(
                 ui,
-                &mut [(&mut windows, true, "Windows")],
-                "The game for one player on Windows, in single-player/windows of the output \
-                 folder, and a zip of it for players.",
-            );
-            line(
-                ui,
-                &mut [(&mut linux, true, "Linux")],
-                "The game for one player on Linux, in single-player/linux of the output \
-                 folder, and a zip of it for players. It is one program, with its pack \
-                 attached.",
+                "Game:",
+                &mut [(&mut windows, true, "Windows"), (&mut linux, true, "Linux")],
+                "The game for one player, for each system ticked: a folder for each in \
+                 single-player of the output folder, and a zip of each for players. The Linux \
+                 one is one program, with its pack attached.",
             );
             let help = "Beside: the Windows exe with its pack in a file beside it, and a zip of \
                         both. Attached: one exe that holds its pack, and no zip.";
             ui.add_enabled_ui(single.0, |ui| {
+                ui.label("Windows pack:").on_hover_text(help);
                 ui.horizontal(|ui| {
-                    ui.label("Windows pack").on_hover_text(help);
+                    ui.add_space(12.0);
                     ui.radio_value(&mut attach, false, "Beside its exe");
                     ui.radio_value(&mut attach, true, "Attached to its exe");
                     style::help_mark(ui, help);
@@ -765,27 +763,25 @@ fn outputs(ui: &mut Ui, wizard: &mut Wizard) {
             style::card_title(ui, "Hosted game");
             line(
                 ui,
+                "Server:",
                 &mut [
-                    (&mut client.0, true, "Windows client"),
-                    (&mut client.1, true, "Linux client"),
-                ],
-                "The program players join your server with, for each system ticked. It \
-                 needs where players join, below.",
-            );
-            line(
-                ui,
-                &mut [(&mut browser, outputs.server, "Browser client")],
-                "The game as a web page, which the server serves to players' browsers. It \
-                 is made only with a server.",
-            );
-            line(
-                ui,
-                &mut [
-                    (&mut server.0, true, "Windows server"),
-                    (&mut server.1, true, "Linux server"),
+                    (&mut server.0, true, "Windows"),
+                    (&mut server.1, true, "Linux"),
                 ],
                 "The server's files, with the server program for each system ticked: the \
                  one your server machines run.",
+            );
+            line(
+                ui,
+                "Client:",
+                &mut [
+                    (&mut client.0, true, "Windows"),
+                    (&mut client.1, true, "Linux"),
+                    (&mut browser, outputs.server, "Browser"),
+                ],
+                "The program players join your server with, for each system ticked; it \
+                 needs where players join, below. Browser is the game as a web page, which \
+                 the server serves to players' browsers: it is made only with a server.",
             );
         },
     );
