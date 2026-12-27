@@ -114,6 +114,8 @@ pub struct Client {
     /// How far the frame's own time is past the runtime's, in seconds: that stands still
     /// from one step to the next.
     past_steps: f64,
+    /// How many frames in a row have left some of what the server sent for the next.
+    behind: u32,
     /// What the last step moved, and what is shown between it and the next.
     between: between::Between,
     /// What brings the interface's fonts, if the host gave it anything.
@@ -236,6 +238,7 @@ impl Client {
             into_next: 1.0,
             last_steps: 1,
             past_steps: 0.0,
+            behind: 0,
             between: between::Between::default(),
             fonts: None,
             content: None,

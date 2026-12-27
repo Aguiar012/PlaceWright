@@ -16,12 +16,22 @@ use crate::smooth::Hearing;
 use crate::{limits, Client};
 
 impl Client {
-    /// Takes everything the server has sent and applies it to the tree, then lets
-    /// the scripts hear of it. Fails once the connection has closed.
+    /// Takes what the server has sent and applies it to the tree, then lets the scripts
+    /// hear of it. In play it takes no more once that has taken
+    /// [`RECEIVING_A_FRAME`](limits::RECEIVING_A_FRAME): the rest is the next frame's, in
+    /// the same order. Each frame in a row that leaves some gives the next as long again,
+    /// so a client is never left further and further behind. Fails once the connection has
+    /// closed.
     pub fn receive(&mut self) -> Result<(), String> {
         let mut applied = self.advance_turns();
         // What others move is where it is at this frame, not at its last step.
         let now = self.runtime.time() + self.past_steps;
+        let began = (self.clock)();
+        let time = limits::RECEIVING_A_FRAME * f64::from(self.behind + 1);
+        // Before the player is let in nobody plays, and what a server says as it closes is
+        // all heard now.
+        let in_play = self.player.is_some() && !self.holds_steps() && self.connected();
+        let (mut calls, mut left) = (0, false);
         while let Some(message) = self
             .connection
             .recv_message::<ToClient>(Channel::Reliable)
@@ -122,6 +132,10 @@ impl Client {
                 Ok(ToClient::Remote(call)) => {
                     self.remote_arrived(call);
                     applied = true;
+                    calls += 1;
+                    if in_play && calls % limits::CALLS_AT_ONCE == 0 {
+                        self.runtime.deliver();
+                    }
                 }
                 Ok(ToClient::Effect { effect, word }) => {
                     // One the client was not told of, or no longer has, shows nothing.
@@ -157,7 +171,12 @@ impl Client {
                 }
                 Err(error) => self.warn(&format!("a message was dropped: {error}")),
             }
+            if in_play && (self.clock)() - began > time {
+                left = true;
+                break;
+            }
         }
+        self.behind = if left { self.behind + 1 } else { 0 };
         self.runtime.model().borrow_mut().record_places();
         applied |= self.pose_remotes(now);
         {

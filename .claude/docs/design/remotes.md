@@ -14,6 +14,8 @@ Part of the [headless core design](../core-design.md): `RemoteEvent`, `Unreliabl
 
 The script runtime sends nothing. What scripts fire waits in an outbox for `Runtime::take_remotes`, and the host hands in what came from the other side with `Runtime::receive_remote(message, from)`, where `from` is the player on a server and none on a client. A host says it does this with `Runtime::carry_remotes`. A runtime whose host has not said so and that has a local player, as the headless command's can, plays both sides and hands each message to itself at the next resumption point. No code asks which tier it runs in.
 
+A client in play spends at most `RECEIVING_A_FRAME` (4 ms) of a frame on what the server sent, so that a game that fires thousands of remotes at once does not hold one frame up for them all. Its scripts hear the calls `CALLS_AT_ONCE` (64) at a time, and what is left when the time is up is taken in the next frame, in the same order. Each frame in a row that leaves some gives the next as long again, so the client catches up. Until the player is let in, and once the connection has closed, everything is taken at once.
+
 ## Arguments
 
 Every remote and bindable copies what it is given (`remote/carry.rs`):

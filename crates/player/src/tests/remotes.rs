@@ -64,6 +64,53 @@ fn events_cross_both_ways_after_the_changes_made_before_them() {
 }
 
 #[test]
+fn more_than_a_frame_has_time_for_is_heard_over_the_next_ones_in_order() {
+    let network = LoopbackNetwork::new();
+    let listener = network.listen("game").unwrap();
+    let (server, server_output) = serve(place(), Box::new(listener), door());
+    let (output, sink) = recording();
+    // Each look at this clock takes a tenth of what a frame has for what was sent.
+    let looks = std::cell::Cell::new(0.0);
+    let clock = move || {
+        looks.set(looks.get() + 0.0004);
+        looks.get()
+    };
+    let connection = Box::new(network.connect("game").unwrap());
+    let mut pair = Pair {
+        server,
+        client: Client::new(connection, sink, clock).unwrap(),
+        output,
+        server_output,
+    };
+    pair.server.run_source(
+        "make",
+        r#"Instance.new("RemoteEvent", game:GetService("ReplicatedStorage"))"#,
+    );
+    pair.enter();
+    pair.frames(20);
+    pair.on_client(
+        r#"
+        game.ReplicatedStorage.RemoteEvent.OnClientEvent:Connect(function(n)
+            _G.heard = (_G.heard or 0) + 1
+            assert(n == _G.heard, "in order")
+        end)
+        "#,
+    );
+    pair.on_server("for n = 1, 60 do game.ReplicatedStorage.RemoteEvent:FireAllClients(n) end");
+    pair.server.pump_steps(1);
+    let mut heard = Vec::new();
+    while heard.last() != Some(&60) {
+        step(&mut pair.client);
+        let said = pair.on_client("print(_G.heard or 0)");
+        heard.push(said[0].parse::<usize>().unwrap());
+        assert!(heard.len() < 20, "{heard:?}");
+    }
+    assert!(heard.len() > 2 && heard[0] > 0, "{heard:?}");
+    // Each frame that leaves some gives the next longer.
+    assert!(heard[1] - heard[0] > heard[0], "{heard:?}");
+}
+
+#[test]
 fn functions_answer_both_ways_and_a_player_who_leaves_ends_the_wait() {
     let mut pair = pair();
     pair.server.run_source(

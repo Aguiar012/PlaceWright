@@ -24,6 +24,14 @@ pub const SLOW_ANSWER: Duration = Duration::from_secs(3);
 /// is read whatever it takes, and another only within this.
 pub const ANIMATIONS_A_FRAME: f64 = 0.002;
 
+/// How many seconds of a frame a client in play may spend taking what the server sent
+/// before it leaves the rest for the next. A game that sends thousands of calls at once
+/// would else hold one frame up for them all.
+pub const RECEIVING_A_FRAME: f64 = 0.004;
+
+/// How many remote calls are taken before the scripts hear them and the time is looked at.
+pub const CALLS_AT_ONCE: usize = 64;
+
 /// The coordinator could not be reached: `why` is what failed.
 pub fn cannot_reach(why: &str) -> String {
     format!(
