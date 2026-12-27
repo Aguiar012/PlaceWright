@@ -317,7 +317,7 @@ fn info(shared: &Shared, lua: &Lua, of: InstanceId) -> mlua::Result<Table> {
         let one = lua.create_table()?;
         one.raw_set("id", id)?;
         one.raw_set("assetType", kind)?;
-        one.raw_set("name", name_of(shared, id)?)?;
+        one.raw_set("name", name_of(shared, lua, id)?)?;
         assets.raw_push(one)?;
     }
     told.raw_set("assets", assets)?;

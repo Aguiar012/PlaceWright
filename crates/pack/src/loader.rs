@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::rc::Rc;
 
 use crate::bundle::{Trailer, TRAILER_LEN};
 use crate::fetch::{cut, Came, Fetch, FetchError, Reply, Span, Unsound};
@@ -184,7 +185,7 @@ enum Outcome {
 #[derive(Debug)]
 enum IndexState {
     Waiting,
-    Ready(Box<Index>),
+    Ready(Rc<Index>),
     Failed(LoadError),
 }
 
@@ -238,7 +239,8 @@ impl Loader {
     }
 
     /// Tells `fetches`, which other loaders of the game tell too, what is asked for and
-    /// what becomes of it, and gives what it holds without fetching it.
+    /// what becomes of it, and gives what it holds without fetching it. The index of the
+    /// pack is read by the first of them that needs it, for them all.
     pub fn report_to(mut self, fetches: &Fetches) -> Loader {
         self.fetches = fetches.clone();
         self
@@ -313,7 +315,7 @@ impl Loader {
 
     /// One round of polling. Says whether anything happened.
     fn round(&mut self, now: f64) -> bool {
-        let mut moved = false;
+        let mut moved = self.share_index();
         let mut jobs = std::mem::take(&mut self.jobs);
         let mut kept = Vec::new();
         for mut job in jobs.drain(..) {
@@ -464,24 +466,12 @@ impl Loader {
             },
             Target::Index(_) => match Index::parse(&bytes) {
                 Ok(index) => {
-                    if let Some(ours) = self
-                        .build
-                        .as_ref()
-                        .filter(|ours| !crate::build_fits(&index.build, ours))
-                    {
-                        return Outcome::Fail(LoadError::WrongBuild {
-                            pack: index.build,
-                            ours: ours.clone(),
-                        });
+                    let index = Rc::new(index);
+                    self.fetches.keep_index(&self.location, &index);
+                    match self.take_index(index) {
+                        Ok(()) => Outcome::Done,
+                        Err(error) => Outcome::Fail(error),
                     }
-                    if let Some(side) = self.side.filter(|side| !index.sides.has(*side)) {
-                        return Outcome::Fail(LoadError::WrongSide(side));
-                    }
-                    self.index = IndexState::Ready(Box::new(index));
-                    for id in self.asked.clone() {
-                        self.route(id);
-                    }
-                    Outcome::Done
                 }
                 Err(IndexError::Damaged(why)) => Outcome::Retry(LoadError::Corrupt {
                     location,
@@ -493,6 +483,42 @@ impl Loader {
             // Its reply checks it, and gives it to `take_piece`.
             Target::Piece(_) => Outcome::Done,
         }
+    }
+
+    /// Takes the index another loader of the game has read, if this one is still to.
+    fn share_index(&mut self) -> bool {
+        if !matches!(self.index, IndexState::Waiting) {
+            return false;
+        }
+        let Some(index) = self.fetches.index_of(&self.location) else {
+            return false;
+        };
+        // Until its index is here it fetches nothing else.
+        self.jobs.clear();
+        if let Err(error) = self.take_index(index) {
+            self.fail(Target::Index(None), error);
+        }
+        true
+    }
+
+    /// Takes the pack's index, unless the pack is not for this build or this side, and
+    /// sends what was asked for on its way.
+    fn take_index(&mut self, index: Rc<Index>) -> Result<(), LoadError> {
+        let ours = self.build.as_ref();
+        if let Some(ours) = ours.filter(|ours| !crate::build_fits(&index.build, ours)) {
+            return Err(LoadError::WrongBuild {
+                pack: index.build.clone(),
+                ours: ours.clone(),
+            });
+        }
+        if let Some(side) = self.side.filter(|side| !index.sides.has(*side)) {
+            return Err(LoadError::WrongSide(side));
+        }
+        self.index = IndexState::Ready(index);
+        for id in self.asked.clone() {
+            self.route(id);
+        }
+        Ok(())
     }
 
     /// Hands a piece that came to all that wait for it.

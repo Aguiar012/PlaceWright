@@ -199,7 +199,7 @@ A failure that is tried again waits `RETRY_DELAYS`, 1, 3 and 9 seconds, before t
 
 ### Telling what is fetched
 
-A loader made with `report_to(&fetches)` notes in a `Fetches` each asset it asks for and how it ended. One `Fetches` is shared by every loader of a client, which hands it to its runtime each frame: it is what [`ContentProvider`](design/web-services.md#contentprovider) reads.
+A loader made with `report_to(&fetches)` notes in a `Fetches` each asset it asks for and how it ended. One `Fetches` is shared by every loader of a client, which hands it to its runtime each frame: it is what [`ContentProvider`](design/web-services.md#contentprovider) reads. The loaders that share one read the pack's index once: the first keeps it there for the others. It also holds what was fetched ahead of need, found by its id or by its piece, so another id of the same bytes gets it too.
 
 ### While an image loads
 

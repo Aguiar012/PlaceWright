@@ -2,11 +2,13 @@
 //! brings the list, which `placewright_native::details` writes.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use placewright_core::{DataModel, InstanceId};
+use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde_json::{Map, Value as Json};
 
-use super::choice::{Choice, Offer};
+use super::choice::{Choice, Offer, CHOICE};
 use super::look;
 
 /// What the pack says, and the descriptions made of it so far.
@@ -27,12 +29,49 @@ const USERS: &str = "Users";
 /// The part that says how everyone looks of whom nothing else is known.
 const EVERYONE: &str = "Everyone";
 
+/// The parts that say nothing of how people look. A game's assets are most of the list.
+const OTHERS: [&str; 3] = ["Assets", "Bundles", "Places"];
+
+/// The list without [`OTHERS`].
+struct Looks(Map<String, Json>);
+
+impl<'de> Deserialize<'de> for Looks {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Looks, D::Error> {
+        struct Reading;
+        impl<'de> Visitor<'de> for Reading {
+            type Value = Looks;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("the list of a game's pack")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Looks, A::Error> {
+                let mut looks = Map::new();
+                while let Some(part) = map.next_key::<String>()? {
+                    if OTHERS.contains(&&*part) {
+                        map.next_value::<IgnoredAny>()?;
+                    } else {
+                        looks.insert(part, map.next_value()?);
+                    }
+                }
+                Ok(Looks(looks))
+            }
+        }
+        from.deserialize_map(Reading)
+    }
+}
+
 impl Offered {
     pub(crate) fn read(list: &[u8]) -> Offered {
-        let list: Map<String, Json> = serde_json::from_slice(list).unwrap_or_default();
+        let looks = serde_json::from_slice(list).map(|Looks(looks)| looks);
+        let mut looks = looks.unwrap_or_default();
+        if looks.contains_key(CHOICE) {
+            // What may be chosen has the names of its assets.
+            looks = serde_json::from_slice(list).unwrap_or_default();
+        }
         Offered {
-            offer: Offer::read(&list),
-            list,
+            offer: Offer::read(&looks),
+            list: looks,
             ..Offered::default()
         }
     }

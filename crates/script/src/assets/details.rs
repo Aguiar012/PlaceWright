@@ -55,14 +55,23 @@ const INFO_BUNDLE: u32 = 4;
 const MUSIC: u32 = 1;
 const SOUND_EFFECT: u32 = 2;
 
+/// The list, which is read when it is first asked of: few games do, and it is as long as
+/// the game has assets.
+#[derive(Default)]
+enum List {
+    #[default]
+    None,
+    Unread(Vec<u8>),
+    Read(Table),
+}
+
 type Then = Box<dyn FnOnce(&Rc<Shared>, &Lua)>;
 
 #[derive(Default)]
 pub(crate) struct DetailState {
     /// Whether the host is still to bring the list.
     coming: Cell<bool>,
-    /// The list, once it has come.
-    list: RefCell<Option<Table>>,
+    list: RefCell<List>,
     waiting: RefCell<Vec<Then>>,
 }
 
@@ -78,9 +87,8 @@ impl Runtime {
     /// Gives the list as the pack has it, or nothing if there is none.
     pub fn details_loaded(&self, list: Option<&[u8]>) {
         let state = &self.shared.assets.details;
-        let read = list.and_then(|list| json::decode(&self.lua, list).ok()?);
-        if let Some(LuaValue::Table(read)) = read {
-            *state.list.borrow_mut() = Some(read);
+        if let Some(list) = list {
+            *state.list.borrow_mut() = List::Unread(list.to_vec());
         }
         {
             let mut players = self.shared.players.borrow_mut();
@@ -121,19 +129,28 @@ fn answer(
 }
 
 /// One part of the list, such as `Assets`.
-fn part(shared: &Shared, name: &str) -> Option<Table> {
-    let list = shared.assets.details.list.borrow();
-    list.as_ref()?.raw_get(name).ok()
+fn part(shared: &Shared, lua: &Lua, name: &str) -> Option<Table> {
+    let list = &mut *shared.assets.details.list.borrow_mut();
+    if let List::Unread(text) = list {
+        *list = match json::decode(lua, text) {
+            Ok(Some(LuaValue::Table(read))) => List::Read(read),
+            _ => List::None,
+        };
+    }
+    match list {
+        List::Read(list) => list.raw_get(name).ok(),
+        _ => None,
+    }
 }
 
 /// What a part says of one id.
-fn entry(shared: &Shared, name: &str, id: i64) -> Option<Table> {
-    part(shared, name)?.raw_get(id.to_string()).ok()
+fn entry(shared: &Shared, lua: &Lua, name: &str, id: i64) -> Option<Table> {
+    part(shared, lua, name)?.raw_get(id.to_string()).ok()
 }
 
 /// The name of an asset, or nothing where none is known.
-pub(crate) fn name_of(shared: &Shared, id: i64) -> mlua::Result<String> {
-    let found = entry(shared, "Assets", id);
+pub(crate) fn name_of(shared: &Shared, lua: &Lua, id: i64) -> mlua::Result<String> {
+    let found = entry(shared, lua, "Assets", id);
     let name = found.map(|found| found.raw_get::<Option<String>>("Name"));
     Ok(name.transpose()?.flatten().unwrap_or_default())
 }
@@ -154,7 +171,7 @@ fn copy(lua: &Lua, from: &Table) -> mlua::Result<Table> {
 
 /// The details of an asset, or the failure that there are none.
 fn product(shared: &Shared, lua: &Lua, id: i64) -> mlua::Result<LuaValue> {
-    match entry(shared, "Assets", id) {
+    match entry(shared, lua, "Assets", id) {
         Some(found) => copy(lua, &found).map(LuaValue::Table),
         None => fail(format!(
             "the game's own files say nothing of the asset {id}"
@@ -185,7 +202,7 @@ fn product_info(
 }
 
 fn bundle_of(shared: &Shared, lua: &Lua, id: i64) -> mlua::Result<LuaValue> {
-    match entry(shared, "Bundles", id) {
+    match entry(shared, lua, "Bundles", id) {
         Some(found) => copy(lua, &found).map(LuaValue::Table),
         None => fail("HTTP 400 (Bad Request)"),
     }
@@ -216,7 +233,7 @@ fn package(
 ) -> mlua::Result<()> {
     let id = asset_arg(args, 1)?;
     answer(shared, lua, thread, move |shared, lua| {
-        let Some(found) = entry(shared, "Bundles", id) else {
+        let Some(found) = entry(shared, lua, "Bundles", id) else {
             return fail(format!(
                 "the game's own files say nothing of the package {id}"
             ));
@@ -243,7 +260,7 @@ fn places(
     thread: Thread,
 ) -> mlua::Result<()> {
     when_known(shared, lua, move |shared, lua| {
-        let items = match part(shared, "Places") {
+        let items = match part(shared, lua, "Places") {
             Some(places) => copy(lua, &places),
             None => lua.create_table(),
         };
@@ -297,7 +314,7 @@ fn audio(
             let one = lua.create_table()?;
             one.raw_set("AssetId", id.to_string())?;
             // Of one that is not there only the id is told, as documented.
-            let found = entry(shared, "Assets", id);
+            let found = entry(shared, lua, "Assets", id);
             let seconds = found.as_ref().map(|found| found.raw_get("Duration"));
             let seconds: Option<f64> = seconds.transpose()?.flatten();
             if let (Some(found), Some(seconds)) = (found, seconds) {

@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use crate::hash::Hash;
 use crate::index::Index;
+use crate::loader::Location;
 
 /// The most the assets fetched ahead of need may hold, in bytes, before the one fetched
 /// first is let go.
@@ -32,6 +33,8 @@ struct Told {
     /// How many loaders wait for each asset.
     pending: HashMap<String, usize>,
     ahead: Ahead,
+    /// The index of each pack they read.
+    indexes: Vec<(Location, Rc<Index>)>,
 }
 
 /// What was fetched ahead of need and no loader has asked for since. A game preloads its
@@ -124,6 +127,19 @@ impl Fetches {
         ahead.remove(at)
     }
 
+    /// The index of the pack there, if one of the loaders has read it.
+    pub(crate) fn index_of(&self, location: &Location) -> Option<Rc<Index>> {
+        let told = self.0.borrow();
+        let known = told.indexes.iter().find(|(of, _)| of == location);
+        known.map(|(_, index)| Rc::clone(index))
+    }
+
+    pub(crate) fn keep_index(&self, location: &Location, index: &Rc<Index>) {
+        let indexes = &mut self.0.borrow_mut().indexes;
+        indexes.retain(|(of, _)| of != location);
+        indexes.push((location.clone(), Rc::clone(index)));
+    }
+
     pub(crate) fn begun(&self, id: &str) {
         let mut told = self.0.borrow_mut();
         *told.pending.entry(id.to_owned()).or_default() += 1;
@@ -166,7 +182,7 @@ impl Told {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Kind, Loader, Location, MemoryFetch, PackBuilder, Side};
+    use crate::{Kind, LoadError, Loader, Location, MemoryFetch, PackBuilder, Side};
 
     fn loaders() -> (Fetches, Loader, Loader) {
         let mut builder = PackBuilder::new();
@@ -205,6 +221,24 @@ mod tests {
             ]
         );
         assert_eq!(fetches.take_changes(), []);
+    }
+
+    #[test]
+    fn the_index_is_read_by_one_loader_for_all() {
+        let (_, mut one, mut two) = loaders();
+        one.poll(0.0);
+        two.request("placewright://a");
+        assert_eq!(two.poll(0.0)[0].result, Ok(vec![1, 2, 3]));
+        let at = |loader: &Loader| loader.index().map(std::ptr::from_ref);
+        assert!(at(&one).is_some());
+        assert_eq!(at(&one), at(&two));
+        // One of another build does not take it.
+        let (fetches, mut one, two) = loaders();
+        one.poll(0.0);
+        let mut two = two.report_to(&fetches).expect_build("other");
+        two.request("placewright://a");
+        let came = two.poll(0.0);
+        assert!(matches!(came[0].result, Err(LoadError::WrongBuild { .. })));
     }
 
     #[test]

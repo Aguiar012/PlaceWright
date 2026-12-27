@@ -53,7 +53,7 @@ A runtime whose host has no feed fails each request at once. The packager takes 
 
 ## What a pack says of assets
 
-What Roblox's platform would tell of an asset, a bundle, an outfit or a user is one list of JSON, `placewright://game/details` of kind `details`, in the packs of both sides. `placewright_native::details` makes it from [the assets folder](../packager.md#what-is-known-of-an-asset), for the packager and for a bare place, and `placewright_simulation::details::DetailFeed` gives it to a runtime once.
+What Roblox's platform would tell of an asset, a bundle, an outfit or a user is one list of JSON, `placewright://game/details` of kind `details`, in the packs of both sides. `placewright_native::details` makes it from [the assets folder](../packager.md#what-is-known-of-an-asset), for the packager and for a bare place, and `placewright_simulation::details::DetailFeed` gives it to a runtime once. The list is as long as the game has assets, so a runtime keeps its text and reads it into tables when a script first asks, and what is read of it at the start, how people look, passes over the rest.
 
 | Part | Answers |
 |---|---|
