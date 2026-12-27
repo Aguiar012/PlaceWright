@@ -85,9 +85,12 @@ impl Shared {
         self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn change(&self, with: impl FnOnce(&mut Now)) {
-        with(&mut self.now());
+    /// Changes something from the drawing's thread. All it changes goes through here: what is
+    /// changed without telling can leave a [wait](Shared::wait) for it waiting for ever.
+    fn change<T>(&self, with: impl FnOnce(&mut Now) -> T) -> T {
+        let changed = with(&mut self.now());
         self.done.notify_all();
+        changed
     }
 
     /// Waits while `busy` says so and there is still a thread to wait for.
@@ -339,7 +342,7 @@ impl Renderer for Threaded {
         }
         let shared = Arc::clone(&self.shared);
         self.tell(move |renderer| {
-            let size = shared.now().size.take();
+            let size = shared.change(|now| now.size.take());
             if let Some((width, height)) = size {
                 renderer.resize(width, height);
             }
@@ -553,6 +556,34 @@ mod tests {
         Arc::new(move || from.elapsed().as_secs_f64())
     }
 
+    /// The longest a test may take: far more than any needs on a busy machine.
+    const LONGEST: Duration = Duration::from_secs(60);
+
+    /// Runs a test that waits on another thread, and fails it where it takes too long. The
+    /// test says what it is about to wait for, for the failure to tell.
+    fn bounded(test: impl FnOnce(&dyn Fn(&'static str)) + Send + 'static) {
+        let waited = Arc::new(Mutex::new("the test to begin"));
+        let (ends, ended) = channel::<()>();
+        let told = Arc::clone(&waited);
+        let thread = std::thread::spawn(move || {
+            // Let go of however the test ends.
+            let _ends = ends;
+            test(&|what| *told.lock().unwrap() = what);
+        });
+        if ended.recv_timeout(LONGEST) == Err(RecvTimeoutError::Timeout) {
+            panic!("waited {LONGEST:?} for {}", waited.lock().unwrap());
+        }
+        if let Err(panic) = thread.join() {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    fn threaded(notes: &Notes) -> Threaded {
+        Threaded::new(notes.clone(), &runner(), clock())
+            .ok()
+            .unwrap()
+    }
+
     /// Notes what it is asked to do, and takes a while over a frame.
     #[derive(Clone, Default)]
     struct Notes(Arc<Mutex<Vec<String>>>);
@@ -629,52 +660,80 @@ mod tests {
 
     #[test]
     fn all_is_done_in_the_order_it_is_given_in() {
-        let notes = Notes::default();
-        let mut renderer = Threaded::new(notes.clone(), &runner(), clock())
-            .ok()
-            .unwrap();
-        assert_eq!(renderer.description(), "notes");
-        for at in 0..3 {
-            renderer.set_image(&format!("a{at}"), &image());
-        }
-        renderer.forget("a0");
-        renderer.resize(7, 7);
-        assert_eq!(renderer.render(&frame(1.0)), Presented::Yes);
-        renderer.set_mesh("m", None);
-        // The first is still being drawn, and is waited for.
-        assert_eq!(renderer.render(&frame(2.0)), Presented::Skipped);
-        assert!(renderer.capture(&frame(0.0)).is_err());
-        drop(renderer);
-        let done = notes.0.lock().unwrap().join(", ");
-        let wanted =
-            "image a0, image a1, image a2, forget a0, resize 7, render 1, mesh m, render 2";
-        assert_eq!(done, wanted);
+        bounded(|waits_for| {
+            let notes = Notes::default();
+            let mut renderer = threaded(&notes);
+            assert_eq!(renderer.description(), "notes");
+            waits_for("room for a third image");
+            for at in 0..3 {
+                renderer.set_image(&format!("a{at}"), &image());
+            }
+            renderer.forget("a0");
+            renderer.resize(7, 7);
+            assert_eq!(renderer.render(&frame(1.0)), Presented::Yes);
+            waits_for("room for a mesh");
+            renderer.set_mesh("m", None);
+            // The first is still being drawn, and is waited for.
+            waits_for("the first frame to be drawn");
+            assert_eq!(renderer.render(&frame(2.0)), Presented::Skipped);
+            waits_for("the answer to a capture");
+            assert!(renderer.capture(&frame(0.0)).is_err());
+            waits_for("the drawing to end");
+            drop(renderer);
+            let done = notes.0.lock().unwrap().join(", ");
+            let wanted =
+                "image a0, image a1, image a2, forget a0, resize 7, render 1, mesh m, render 2";
+            assert_eq!(done, wanted);
+        });
     }
 
     #[test]
     fn of_the_sizes_that_come_during_a_drawing_only_the_last_is_told() {
-        let notes = Notes::default();
-        let mut renderer = Threaded::new(notes.clone(), &runner(), clock())
-            .ok()
-            .unwrap();
-        renderer.show(frame(1.0));
-        {
-            // The drawing waits for the notes, so it is busy while the sizes come.
-            let _held = notes.0.lock().unwrap();
-            for width in 1..9 {
-                renderer.resize(width, 1);
+        bounded(|waits_for| {
+            let notes = Notes::default();
+            let mut renderer = threaded(&notes);
+            {
+                // The drawing waits for the notes, so it is busy while the sizes come. They
+                // are held from before it starts, or it could be over by the first size.
+                let _held = notes.0.lock().unwrap();
+                renderer.show(frame(1.0));
+                for width in 1..9 {
+                    renderer.resize(width, 1);
+                }
             }
-        }
-        // The last of them is told before the next frame is given, however the threads run.
-        // Looked at again and again: nothing is told when a size is taken.
-        while renderer.shared.now().size.is_some() {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        renderer.show(frame(2.0));
-        renderer.resize(9, 1);
-        drop(renderer);
-        let done = notes.0.lock().unwrap().join(", ");
-        assert_eq!(done, "render 1, resize 8, render 2, resize 9");
+            // The last of them is told before the next frame is given, however the threads run.
+            waits_for("the last size to be taken");
+            drop(renderer.shared.wait(|now| now.size.is_some()));
+            waits_for("the first frame to be drawn");
+            renderer.show(frame(2.0));
+            renderer.resize(9, 1);
+            waits_for("the drawing to end");
+            drop(renderer);
+            let done = notes.0.lock().unwrap().join(", ");
+            assert_eq!(done, "render 1, resize 8, render 2, resize 9");
+        });
+    }
+
+    #[test]
+    fn who_waits_for_a_size_to_be_taken_is_told_that_it_was() {
+        bounded(|waits_for| {
+            let notes = Notes::default();
+            let mut renderer = threaded(&notes);
+            let held = std::cell::RefCell::new(Some(notes.0.lock().unwrap()));
+            // Waits for the notes, and tells nobody that it is done.
+            renderer.forget("a");
+            renderer.resize(5, 1);
+            waits_for("the size to be taken");
+            drop(renderer.shared.wait(|now| {
+                // The thread may go on from here, but can take the size only once this wait
+                // has let go of `now`: when it is waiting to be told.
+                drop(held.take());
+                now.size.is_some()
+            }));
+            waits_for("the drawing to end");
+            drop(renderer);
+            assert_eq!(notes.0.lock().unwrap().join(", "), "forget a, resize 5");
+        });
     }
 
     #[test]
@@ -688,74 +747,97 @@ mod tests {
 
     #[test]
     fn the_hosts_budget_stops_what_is_readied() {
-        let notes = Notes::default();
-        let mut renderer = Threaded::new(notes.clone(), &runner(), clock())
-            .ok()
-            .unwrap();
-        // Until the first thing is made, however long that takes.
-        let mut more = || notes.0.lock().unwrap().is_empty();
-        assert!(renderer.prepare(&frame(0.0), &mut more).unwrap() > 0);
-        assert_eq!(renderer.prepare(&frame(0.0), &mut || false).unwrap(), 0);
+        bounded(|waits_for| {
+            let notes = Notes::default();
+            let mut renderer = threaded(&notes);
+            // Until the first thing is made, however long that takes.
+            waits_for("the first thing to be made");
+            let mut more = || notes.0.lock().unwrap().is_empty();
+            assert!(renderer.prepare(&frame(0.0), &mut more).unwrap() > 0);
+            waits_for("the answer to a budget of nothing");
+            assert_eq!(renderer.prepare(&frame(0.0), &mut || false).unwrap(), 0);
+            waits_for("the drawing to end");
+        });
     }
 
     #[test]
     fn what_is_readied_beside_the_host_is_told_of_a_frame_later() {
-        let notes = Notes::default();
-        let mut renderer = Threaded::new(notes.clone(), &runner(), clock())
-            .ok()
-            .unwrap();
-        renderer.ready_beside(Some(0.0));
-        // Not known yet, and nothing done until the frame is drawn.
-        assert_eq!(renderer.prepare(&frame(1.0), &mut || true).unwrap(), 1);
-        assert_eq!(*notes.0.lock().unwrap(), Vec::<String>::new());
-        renderer.show(frame(1.0));
-        renderer.finish();
-        assert_eq!(
-            notes.0.lock().unwrap().join(", "),
-            "made, prepare, render 1"
-        );
-        assert_eq!(renderer.beside().unwrap().work.len(), 3);
-        // Nothing of the next may be made.
-        assert_eq!(renderer.prepare(&frame(2.0), &mut || false).unwrap(), 1);
-        renderer.show(frame(2.0));
-        renderer.finish();
-        assert_eq!(renderer.prepare(&frame(3.0), &mut || false).unwrap(), 0);
-        let done = notes.0.lock().unwrap().join(", ");
-        assert_eq!(done, "made, prepare, render 1, prepare, render 2");
+        bounded(|waits_for| {
+            let notes = Notes::default();
+            let mut renderer = threaded(&notes);
+            renderer.ready_beside(Some(0.0));
+            // Not known yet, and nothing done until the frame is drawn.
+            assert_eq!(renderer.prepare(&frame(1.0), &mut || true).unwrap(), 1);
+            assert_eq!(*notes.0.lock().unwrap(), Vec::<String>::new());
+            waits_for("the first frame to be finished");
+            renderer.show(frame(1.0));
+            renderer.finish();
+            assert_eq!(
+                notes.0.lock().unwrap().join(", "),
+                "made, prepare, render 1"
+            );
+            assert_eq!(renderer.beside().unwrap().work.len(), 3);
+            // Nothing of the next may be made.
+            assert_eq!(renderer.prepare(&frame(2.0), &mut || false).unwrap(), 1);
+            waits_for("the second frame to be finished");
+            renderer.show(frame(2.0));
+            renderer.finish();
+            assert_eq!(renderer.prepare(&frame(3.0), &mut || false).unwrap(), 0);
+            let done = notes.0.lock().unwrap().join(", ");
+            assert_eq!(done, "made, prepare, render 1, prepare, render 2");
+            waits_for("the drawing to end");
+        });
     }
 
     #[test]
-    fn a_host_begins_beside_the_drawing_only_where_both_do_not_fit() {
-        let begins = |display| {
+    fn a_host_begins_after_the_drawing_where_both_fit() {
+        bounded(|waits_for| {
             let notes = Notes::default();
-            let mut renderer = Threaded::new(notes.clone(), &runner(), clock())
-                .ok()
-                .unwrap();
-            renderer.set_display(display);
+            let mut renderer = threaded(&notes);
+            // Longer than a busy machine takes over the two.
+            renderer.set_display(Some(1000.0));
             renderer.acquire();
             renderer.show(frame(1.0));
+            waits_for("the picture for the next frame");
             renderer.acquire();
-            let drawn = !notes.0.lock().unwrap().is_empty();
-            drawn
-        };
-        assert!(begins(Some(1.0)));
-        assert!(!begins(None));
+            assert_eq!(*notes.0.lock().unwrap(), ["render 1"]);
+            waits_for("the drawing to end");
+        });
+    }
+
+    #[test]
+    fn a_host_begins_beside_the_drawing_where_both_do_not_fit() {
+        bounded(|waits_for| {
+            let notes = Notes::default();
+            let mut renderer = threaded(&notes);
+            renderer.set_display(None);
+            renderer.acquire();
+            // The drawing cannot end while these are held, so `acquire` must not wait for that.
+            let held = notes.0.lock().unwrap();
+            renderer.show(frame(1.0));
+            waits_for("the drawing to begin, and not to end");
+            renderer.acquire();
+            assert!(held.is_empty());
+            drop(held);
+            waits_for("the drawing to end");
+        });
     }
 
     #[test]
     fn a_host_is_told_that_the_drawing_stopped_and_never_waits_for_it() {
-        let mut renderer = Threaded::new(Notes::default(), &runner(), clock())
-            .ok()
-            .unwrap();
-        renderer.set_mesh("bad", None);
-        for _ in 0..4 {
-            renderer.set_image("a", &image());
-            renderer.render(&frame(0.0));
-        }
-        assert!(renderer.prepare(&frame(0.0), &mut || true).is_err());
-        assert!(renderer.capture(&frame(0.0)).is_err());
-        renderer.finish();
-        renderer.acquire();
-        assert!(renderer.stopped());
+        bounded(|waits_for| {
+            let mut renderer = threaded(&Notes::default());
+            waits_for("a drawing that has stopped");
+            renderer.set_mesh("bad", None);
+            for _ in 0..4 {
+                renderer.set_image("a", &image());
+                renderer.render(&frame(0.0));
+            }
+            assert!(renderer.prepare(&frame(0.0), &mut || true).is_err());
+            assert!(renderer.capture(&frame(0.0)).is_err());
+            renderer.finish();
+            renderer.acquire();
+            assert!(renderer.stopped());
+        });
     }
 }
