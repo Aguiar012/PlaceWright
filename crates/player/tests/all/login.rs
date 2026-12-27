@@ -15,8 +15,8 @@ local player = game:GetService("Players").LocalPlayer
 print("said", player.Name, player.UserId)
 "#;
 
-/// Opens the core menu and presses Logoff, beside Leave.
-const LOG_OFF: &str = "0.5 key down Escape\n0.5 key up Escape\n0.7 move 560 462\n\
+/// Opens the core menu and presses Logoff, on the right of the last row.
+const LOG_OFF: &str = "0.5 key down Escape\n0.5 key up Escape\n0.7 move 830 444\n\
                        0.9 button down Left\n1.0 button up Left\n";
 
 /// The game's pack, which holds what the game plays alone has.

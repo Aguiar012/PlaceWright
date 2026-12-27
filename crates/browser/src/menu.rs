@@ -116,6 +116,11 @@ impl BrowserClient {
         self.login.is_some()
     }
 
+    /// The name the player is shown by, once it is known.
+    pub fn player_name(&self) -> Option<String> {
+        self.client.as_ref().and_then(Client::player_name)
+    }
+
     /// Logs the player off: the login is forgotten, and its session ended. The promise is
     /// kept once the coordinator has answered, whatever it said. The page leaves the game
     /// and loads again.

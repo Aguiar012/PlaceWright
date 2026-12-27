@@ -1,15 +1,19 @@
 //! The core menu: the round button with the PlaceWright mark at the top left of the
-//! game, and the menu it opens over the game, with **Leave**, **Logoff** in a game with a
-//! login screen, **Resume**, a switch for
-//! fullscreen, the graphics quality and the player's look where the game lets it be chosen.
+//! game, and the menu it opens over the game: rows for fullscreen, the graphics quality,
+//! the player's look where the game lets it be chosen and the player's login, with
+//! **Logoff**, in a game with a login screen; and under them **Leave**, **Reset** and
+//! **Resume**.
 //! It is laid out as the menu players know from Roblox, with nothing of
 //! Roblox's in it.
 //!
 //! It is given the input of the game before the game is, and says what of it is its
 //! own; see [`Menu::takes`].
 
+use std::sync::Arc;
+
+use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
+    Align2, Color32, CornerRadius, FontId, Galley, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
 use placewright_core::input::TouchPhase;
 use placewright_gui::bar::{BUTTON, BUTTON_TOP, EDGE as BAR_EDGE};
@@ -44,8 +48,8 @@ const MARK_HIGH: f32 = 26.0;
 /// The menu's size, in points, where the window has room for it.
 const SIZE: Vec2 = Vec2::new(640.0, 264.0);
 
-/// How much higher the row for the player's look makes it.
-const LOOK_ROW: f32 = 64.0;
+/// How much higher each row that not every game has makes it.
+const ROW: f32 = 64.0;
 
 const BUTTON_FILL: Color32 = Color32::from_rgba_premultiplied(17, 17, 20, 235);
 const DIM: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 150);
@@ -82,6 +86,8 @@ impl Default for Allowed {
 pub struct Menu {
     open: bool,
     allowed: Allowed,
+    /// The name of the player who is logged in, once it is known.
+    player: Option<String>,
     /// Whose Escape is, while it is down: the menu's or the game's. A key held down is
     /// told of over and over.
     escape_is_ours: Option<bool>,
@@ -103,6 +109,11 @@ impl Menu {
 
     pub fn allowed(&self) -> Allowed {
         self.allowed
+    }
+
+    /// Whom it says is logged in from now on.
+    pub fn name_player(&mut self, name: Option<String>) {
+        self.player = name;
     }
 
     /// Whether a place in the picture is on the button, if there is one.
@@ -183,7 +194,8 @@ impl Menu {
             return choice;
         }
         // Drawn smaller where the window has no room for it.
-        let more = if self.allowed.look { LOOK_ROW } else { 0.0 };
+        let rows = [self.allowed.look, self.allowed.logoff];
+        let more = ROW * rows.into_iter().filter(|has| *has).count() as f32;
         let size = SIZE + Vec2::new(0.0, more);
         let room = (whole.size() - Vec2::splat(16.0)) / size;
         let k = room.x.min(room.y).clamp(0.1, 1.0);
@@ -210,19 +222,17 @@ impl Menu {
         let line = part(SIZE.x / 2.0 - 50.0, 45.0, 100.0, 3.0);
         painter.rect_filled(line, CornerRadius::ZERO, TEXT);
 
+        let round = CornerRadius::same((8.0 * k) as u8);
         let row = part(0.0, 60.0, SIZE.x, 56.0);
         let (response, lit) = pressable(ui, row, "core-menu-fullscreen");
         painter.rect_filled(row, CornerRadius::same((8.0 * k) as u8), over(PANEL, lit));
         let middle = row.center().y;
         let left = Pos2::new(row.left() + 20.0 * k, middle);
-        let words = painter.text(left, Align2::LEFT_CENTER, "Fullscreen", font(18.0), TEXT);
-        key(
-            &painter,
-            Pos2::new(words.right() + 12.0 * k, middle),
-            "F11",
-            k,
-        );
         let value = Pos2::new(row.right() - 130.0 * k, middle);
+        let words = Words::new(&painter, "Fullscreen", 18.0, Some("F11"), k);
+        // Up to the arrow on the left of the value.
+        let words = words.within(value.x - 110.0 * k - left.x);
+        words.draw(&painter, left);
         let state = if fullscreen { "On" } else { "Off" };
         painter.text(value, Align2::CENTER_CENTER, state, font(18.0), TEXT);
         for side in [-1.0, 1.0] {
@@ -264,8 +274,10 @@ impl Menu {
         }
         painter.text(value, Align2::CENTER_CENTER, state, font(18.0), TEXT);
 
+        let mut top = 188.0;
         if self.allowed.look {
-            let row = part(0.0, 188.0, SIZE.x, 56.0);
+            let row = part(0.0, top, SIZE.x, 56.0);
+            top += ROW;
             let (pressed, lit) = pressable(ui, row, "core-menu-look");
             painter.rect_filled(row, CornerRadius::same((8.0 * k) as u8), over(PANEL, lit));
             let left = Pos2::new(row.left() + 20.0 * k, row.center().y);
@@ -277,6 +289,27 @@ impl Menu {
             }
         }
 
+        if self.allowed.logoff {
+            let row = part(0.0, top, SIZE.x, 56.0);
+            painter.rect_filled(row, round, PANEL);
+            let value = Pos2::new(row.right() - 130.0 * k, row.center().y);
+            let rect = Rect::from_center_size(value, Vec2::new(160.0, 40.0) * k);
+            if labelled(ui, rect, "core-menu-logoff", ("Logoff", 18.0, None), k) {
+                choice = Some(Choice::Logoff);
+            }
+            let name = match &self.player {
+                Some(name) => format!("Logged in as {name}"),
+                None => "Account".to_owned(),
+            };
+            // A name too long for its place ends in dots.
+            let left = row.left() + 20.0 * k;
+            let mut words = LayoutJob::simple_singleline(name, font(18.0), TEXT);
+            words.wrap = TextWrapping::truncate_at_width(rect.left() - 16.0 * k - left);
+            let words = painter.layout_job(words);
+            let at = Pos2::new(left, row.center().y - words.size().y / 2.0);
+            painter.galley(at, words, TEXT);
+        }
+
         let reset = ("core-menu-reset", "Reset", None, Choice::Reset);
         let mut choices = vec![
             ("core-menu-leave", "Leave", None, Choice::Leave),
@@ -285,24 +318,12 @@ impl Menu {
         if self.allowed.reset {
             choices.insert(1, reset);
         }
-        if self.allowed.logoff {
-            choices.insert(1, ("core-menu-logoff", "Logoff", None, Choice::Logoff));
-        }
         let many = choices.len() as f32;
         let wide = (SIZE.x - 16.0 * (many - 1.0)) / many;
         for (index, (id, words, hint, chosen)) in choices.into_iter().enumerate() {
             let left = index as f32 * (wide + 16.0);
             let rect = part(left, 204.0 + more, wide, 60.0);
-            let (clicked, lit) = pressable(ui, rect, id);
-            let round = CornerRadius::same((8.0 * k) as u8);
-            painter.rect_filled(rect, round, over(PANEL, lit));
-            painter.rect_stroke(rect, round, Stroke::new(k, EDGE), StrokeKind::Inside);
-            let at = rect.center();
-            let words = painter.text(at, Align2::CENTER_CENTER, words, font(20.0), TEXT);
-            if let Some(hint) = hint {
-                key(&painter, Pos2::new(words.right() + 14.0 * k, at.y), hint, k);
-            }
-            if clicked {
+            if labelled(ui, rect, id, (words, 20.0, hint), k) {
                 choice = Some(chosen);
             }
         }
@@ -374,15 +395,77 @@ fn over(fill: Color32, lit: f32) -> Color32 {
     fill.lerp_to_gamma(Color32::WHITE, lit)
 }
 
-/// The name of a key in a small box, its left middle at `at`.
-fn key(painter: &egui::Painter, at: Pos2, name: &str, k: f32) {
-    let font = FontId::proportional(12.0 * k);
-    let words = painter.layout_no_wrap(name.to_owned(), font, QUIET);
-    let size = words.size() + Vec2::new(12.0, 6.0) * k;
-    let rect = Rect::from_min_size(at - Vec2::new(0.0, size.y / 2.0), size);
-    let round = CornerRadius::same((4.0 * k) as u8);
-    painter.rect_stroke(rect, round, Stroke::new(k, QUIET), StrokeKind::Inside);
-    painter.galley(rect.center() - words.size() / 2.0, words, QUIET);
+/// A button with an edge: its words, how high they are and the key that does the same, in
+/// the middle of it. Whether it was clicked.
+fn labelled(
+    ui: &egui::Ui,
+    rect: Rect,
+    id: &str,
+    (words, high, hint): (&str, f32, Option<&str>),
+    k: f32,
+) -> bool {
+    let (clicked, lit) = pressable(ui, rect, id);
+    let painter = ui.painter();
+    let round = CornerRadius::same((8.0 * k) as u8);
+    painter.rect_filled(rect, round, over(PANEL, lit));
+    painter.rect_stroke(rect, round, Stroke::new(k, EDGE), StrokeKind::Inside);
+    let words = Words::new(painter, words, high, hint, k).within(rect.width() - 24.0 * k);
+    words.draw(painter, rect.center() - Vec2::new(words.wide() / 2.0, 0.0));
+    clicked
+}
+
+/// Words, and after them the name of a key in a small box.
+struct Words {
+    words: Arc<Galley>,
+    key: Option<Arc<Galley>>,
+    k: f32,
+}
+
+impl Words {
+    fn new(painter: &egui::Painter, words: &str, high: f32, key: Option<&str>, k: f32) -> Words {
+        let lay = |text: &str, high: f32, colour| {
+            painter.layout_no_wrap(text.to_owned(), FontId::proportional(high * k), colour)
+        };
+        Words {
+            words: lay(words, high, TEXT),
+            key: key.map(|name| lay(name, 12.0, QUIET)),
+            k,
+        }
+    }
+
+    /// The same with no key, if with it they are wider than this.
+    fn within(mut self, wide: f32) -> Words {
+        if self.wide() > wide {
+            self.key = None;
+        }
+        self
+    }
+
+    /// How large the box round the key's name is.
+    fn box_size(&self, key: &Galley) -> Vec2 {
+        key.size() + Vec2::new(12.0, 6.0) * self.k
+    }
+
+    fn wide(&self) -> f32 {
+        let key = self.key.as_ref();
+        let key = key.map_or(0.0, |key| 12.0 * self.k + self.box_size(key).x);
+        self.words.size().x + key
+    }
+
+    /// Draws them with their left middle at `at`.
+    fn draw(&self, painter: &egui::Painter, at: Pos2) {
+        let size = self.words.size();
+        let corner = at - Vec2::new(0.0, size.y / 2.0);
+        painter.galley(corner, self.words.clone(), TEXT);
+        if let Some(key) = &self.key {
+            let size_of_box = self.box_size(key);
+            let left = at + Vec2::new(self.wide() - size_of_box.x, -size_of_box.y / 2.0);
+            let rect = Rect::from_min_size(left, size_of_box);
+            let round = CornerRadius::same((4.0 * self.k) as u8);
+            painter.rect_stroke(rect, round, Stroke::new(self.k, QUIET), StrokeKind::Inside);
+            painter.galley(rect.center() - key.size() / 2.0, key.clone(), QUIET);
+        }
+    }
 }
 
 /// The three pieces of the mark, as `branding/placewright.svg` has them.
@@ -582,19 +665,153 @@ mod tests {
         }
     }
 
-    #[test]
-    fn logoff_is_beside_leave_where_the_player_logged_in() {
-        let mut menu = Menu::default();
-        menu.toggle();
-        let size = [1280.0, 720.0];
-        for (reset, x) in [(false, 640.0), (true, 560.0)] {
-            menu.allow(Allowed {
-                reset,
-                logoff: true,
-                ..Allowed::default()
+    /// What is drawn in a window this large, in points, at a scale: each text with where
+    /// it is, and each box.
+    fn drawn(menu: &mut Menu, size: [f32; 2], scale: f32) -> (Vec<(String, Rect)>, Vec<Rect>) {
+        let context = egui::Context::default();
+        context.set_pixels_per_point(scale);
+        let mut shapes = Vec::new();
+        // The scale is taken up at the second frame.
+        for _ in 0..2 {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size.into())),
+                ..Default::default()
+            };
+            let mut full = context.run_ui(input, |ui| {
+                menu.show(ui, true, Quality::Automatic);
             });
-            let at = Pos2::new(x, 462.0);
-            assert_eq!(click(&mut menu, size, at), Some(Choice::Logoff));
+            full.textures_delta.clear();
+            shapes = full.shapes;
+        }
+        assert_eq!(context.pixels_per_point(), scale);
+        let (mut texts, mut boxes) = (Vec::new(), Vec::new());
+        for shape in shapes {
+            match shape.shape {
+                egui::Shape::Text(text) => {
+                    let at = Rect::from_min_size(text.pos, text.galley.size());
+                    // As it is shown: a text cut short has its dots.
+                    let rows = text.galley.rows.iter();
+                    let shown = rows.flat_map(|row| row.glyphs.iter().map(|glyph| glyph.chr));
+                    texts.push((shown.collect(), at));
+                }
+                egui::Shape::Rect(rect) => boxes.push(rect.rect),
+                _ => {}
+            }
+        }
+        (texts, boxes)
+    }
+
+    /// The smallest box round the middle of a text.
+    fn box_of(text: Rect, boxes: &[Rect]) -> Rect {
+        let round = boxes.iter().filter(|rect| rect.contains(text.center()));
+        *round.min_by(|a, b| a.area().total_cmp(&b.area())).unwrap()
+    }
+
+    /// Windows in points with their scale: usual, narrow, low, and one shown very large.
+    const WINDOWS: [([f32; 2], f32); 5] = [
+        ([1280.0, 720.0], 1.0),
+        ([2560.0, 1600.0], 1.0),
+        ([320.0, 700.0], 1.0),
+        ([700.0, 180.0], 1.5),
+        ([427.0, 240.0], 3.0),
+    ];
+
+    #[test]
+    fn three_buttons_are_under_the_rows_and_no_key_leaves_its_button() {
+        for (size, scale) in WINDOWS {
+            for logoff in [false, true] {
+                let mut menu = Menu::default();
+                menu.toggle();
+                menu.allow(Allowed {
+                    reset: true,
+                    logoff,
+                    ..Allowed::default()
+                });
+                let (texts, boxes) = drawn(&mut menu, size, scale);
+                let at = |words: &str| texts.iter().find(|(text, _)| text == words).unwrap().1;
+                let foot = box_of(at("Leave"), &boxes);
+                let row = texts
+                    .iter()
+                    .filter(|(_, at)| foot.y_range().contains(at.center().y));
+                let row: Vec<&str> = row.map(|(text, _)| text.as_str()).collect();
+                assert_eq!(row, ["Leave", "Reset", "Resume", "Esc"], "{size:?}");
+                assert_eq!(texts.iter().any(|(text, _)| text == "Logoff"), logoff);
+                for (words, key) in [("Resume", "Esc"), ("Fullscreen", "F11")] {
+                    let button = box_of(at(words), &boxes);
+                    let key = box_of(at(key), &boxes);
+                    assert!(button.contains_rect(key), "{size:?} {button:?} {key:?}");
+                    assert!(key.left() > at(words).right(), "{size:?}");
+                }
+                // The two are in the middle together.
+                let (button, key) = (box_of(at("Resume"), &boxes), box_of(at("Esc"), &boxes));
+                let sides = (
+                    at("Resume").left() - button.left(),
+                    button.right() - key.right(),
+                );
+                assert!((sides.0 - sides.1).abs() < 0.5, "{size:?} {sides:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_with_no_room_is_left_out_and_the_words_stay_whole() {
+        let context = egui::Context::default();
+        let mut full = context.run_ui(RawInput::default(), |ui| {
+            let words = || Words::new(ui.painter(), "Resume", 20.0, Some("Esc"), 1.0);
+            let whole = words().wide();
+            assert!(words().within(whole).key.is_some());
+            let less = words().within(whole - 1.0);
+            assert!(less.key.is_none());
+            assert_eq!(less.wide(), words().words.size().x);
+        });
+        full.textures_delta.clear();
+    }
+
+    #[test]
+    fn logoff_has_the_last_row_where_the_player_logged_in() {
+        for (size, scale) in WINDOWS {
+            for look in [false, true] {
+                let mut menu = Menu::default();
+                menu.toggle();
+                menu.allow(Allowed {
+                    look,
+                    logoff: true,
+                    ..Allowed::default()
+                });
+                let (texts, boxes) = drawn(&mut menu, size, scale);
+                let at = |words: &str| texts.iter().find(|(text, _)| text == words).unwrap().1;
+                let above = at(if look {
+                    "Your look"
+                } else {
+                    "Graphics quality"
+                });
+                let (label, logoff) = (at("Account"), at("Logoff"));
+                assert!(above.bottom() < label.top() && label.bottom() < at("Leave").top());
+                assert!(logoff.left() > label.right());
+                let button = box_of(logoff, &boxes);
+                assert!(box_of(label, &boxes).contains_rect(button));
+                let chosen = click(&mut menu, size, logoff.center());
+                assert_eq!(chosen, Some(Choice::Logoff), "{size:?}");
+                assert_eq!(
+                    click(&mut menu, size, label.center()),
+                    None,
+                    "the row itself"
+                );
+                // It says who is logged in, and a long name does not reach the button.
+                menu.name_player(Some("Ada".to_owned()));
+                let (texts, _) = drawn(&mut menu, size, scale);
+                assert!(texts.iter().any(|(text, _)| text == "Logged in as Ada"));
+                menu.name_player(Some("W".repeat(50)));
+                let (texts, _) = drawn(&mut menu, size, scale);
+                let long = texts
+                    .iter()
+                    .find(|(text, _)| text.starts_with("Logged in as W"));
+                let (text, long) = long.unwrap();
+                assert!(
+                    text.ends_with('…') && long.right() < button.left(),
+                    "{text}"
+                );
+            }
         }
     }
 
@@ -604,14 +821,14 @@ mod tests {
         menu.toggle();
         let size = [1280.0, 720.0];
         // Under the quality, in a menu as much higher as the row is.
-        let row = Pos2::new(640.0, 360.0 - (SIZE.y + LOOK_ROW) / 2.0 + 216.0);
+        let row = Pos2::new(640.0, 360.0 - (SIZE.y + ROW) / 2.0 + 216.0);
         assert_eq!(click(&mut menu, size, row), None);
         menu.allow(Allowed {
             look: true,
             ..Allowed::default()
         });
         assert_eq!(click(&mut menu, size, row), Some(Choice::Look));
-        let low = Pos2::new(700.0, 360.0 + (SIZE.y + LOOK_ROW) / 2.0 - 30.0);
+        let low = Pos2::new(700.0, 360.0 + (SIZE.y + ROW) / 2.0 - 30.0);
         assert_eq!(click(&mut menu, size, low), Some(Choice::Resume));
     }
 

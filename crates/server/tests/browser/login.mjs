@@ -64,10 +64,31 @@ async function play({ page, on, evaluate, waitFor, screenshot, say, result }) {
   await sleep(500);
   result.reloaded = await joined();
   if (await evaluate(visible("login"))) throw new Error("the login screen came back");
-  await until("Logoff in the menu", `!document.getElementById("core-menu-logoff").hidden`);
+  await until("Logoff in the menu", `!document.getElementById("core-menu-account").hidden`);
   await press("core-menu-button");
   await sleep(300);
   await screenshot("menu.png");
+  await until("the player's name in the menu", `document.getElementById("core-menu-player").textContent === "Logged in as Ada"`);
+  // Three buttons at the foot, and nothing past its button or the page in a window of any size.
+  const inside = `(() => {
+    const within = (part, whole) => part.left >= whole.left && part.right <= whole.right && part.top >= whole.top && part.bottom <= whole.bottom;
+    const box = (part) => part.getBoundingClientRect();
+    const page = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    const shown = (part) => part.offsetParent !== null;
+    const foot = [...document.querySelectorAll("#core-menu .choices button")].filter(shown);
+    const keys = [...document.querySelectorAll("#core-menu kbd")].filter(shown);
+    const buttons = [...document.querySelectorAll("#core-menu button")].filter(shown);
+    return foot.length === 3 && keys.every((key) => within(box(key), box(key.parentElement)))
+      && buttons.every((button) => button.scrollWidth <= button.clientWidth && within(box(button), page));
+  })()`;
+  for (const [width, height] of [[1280, 720], [640, 480], [360, 640], [640, 340]]) {
+    await page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await until(`the menu within ${width} by ${height}`, inside);
+    await sleep(200);
+    await screenshot(`menu-${width}.png`.replace("640", `640x${height}`));
+  }
+  await page("Emulation.clearDeviceMetricsOverride");
+  await sleep(200);
   await press("core-menu-logoff");
   await until("the login screen after Logoff", visible("login-form"));
   if ((await kept()) !== 0) throw new Error("the login was not forgotten");

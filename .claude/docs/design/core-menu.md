@@ -4,9 +4,9 @@ Part of the [headless core design](../core-design.md): the menu drawn over a gam
 
 ## What it shows
 
-A round dark button with the PlaceWright mark in white is at the top left, 44 pixels wide in the [top bar](gui.md). It is measured in the game's pixels, as the game's interface is, so it is always inside the bar. A click on it, or Escape, opens the menu in the middle of the dimmed game: a **Settings** tab, a **Fullscreen** row that says On or Off and is pressed to change it, a **Graphics quality** row whose arrows step from Automatic through 1 to 10, a **Your look** row where the game has players [choose how they look](appearance.md#a-players-own-look), which closes the menu and opens that panel, **Leave**, **Reset** and **Resume**, and in a game with a [login screen](login-screen.md) **Logoff**, which [logs the player off](login-screen.md#logging-off) and goes back to that screen. Reset takes the player's health, so a new character comes, or fires the `BindableEvent` a script gave `SetCore("ResetButtonCallback")`; given false, it is not there. Escape, Resume or the button closes it. Leave ends the run as closing the window does, so the seat is given up, and asks nothing first.
+A round dark button with the PlaceWright mark in white is at the top left, 44 pixels wide in the [top bar](gui.md). It is measured in the game's pixels, as the game's interface is, so it is always inside the bar. A click on it, or Escape, opens the menu in the middle of the dimmed game: a **Settings** tab, a **Fullscreen** row that says On or Off and is pressed to change it, a **Graphics quality** row whose arrows step from Automatic through 1 to 10, a **Your look** row where the game has players [choose how they look](appearance.md#a-players-own-look), which closes the menu and opens that panel, and last, in a game with a [login screen](login-screen.md), a row that says **Logged in as** and the player's `DisplayName`, with a **Logoff** button, which [logs the player off](login-screen.md#logging-off) and goes back to that screen. Under the rows are three buttons, **Leave**, **Reset** and **Resume**. Reset takes the player's health, so a new character comes, or fires the `BindableEvent` a script gave `SetCore("ResetButtonCallback")`; given false, it is not there. Escape, Resume or the button closes it. Leave ends the run as closing the window does, so the seat is given up, and asks nothing first.
 
-It is laid out and styled as Roblox's own core menu is, so players know it. Nothing of Roblox's is in it: no name, logo, icon or image. The mark is drawn from the three pieces of `branding/placewright.svg`.
+It is laid out and styled as Roblox's own core menu is, so players know it. The name of the key that does the same as a button is in a small box inside the button, the words and the box in the middle together; where both have no room the box is left out. A long player's name ends in dots. Where the window has no room for the menu, all of it is drawn smaller. Nothing of Roblox's is in it: no name, logo, icon or image. The mark is drawn from the three pieces of `branding/placewright.svg`.
 
 The developer hides it with [`options.hide-core-menu`](../packager.md#the-project-file). Then there is no button, and Escape is the game's.
 
@@ -32,7 +32,8 @@ The row sets the [quality level](rendering.md#quality-levels) the picture is dra
 
 The page has the menu once a game is joined, and not in the static scene of a pack. It is elements of the page over the canvas, laid out as the native player draws it, and tells the module when it opens (`menu`) and when the page fills the screen (`fullscreen`), which tells the runtime as the native player does. `options.hide-core-menu` leaves it out, and `options.fullscreen` says how the game starts; a pack that holds no game, as in development, starts in the page. What differs:
 
-- **By touch** the menu names no keys.
+- **By touch** the menu names no keys, and in a page at most 600 pixels wide its three buttons name none.
+- **In a low page**, at most 420 pixels high, the rows and buttons are lower. The menu is not made smaller otherwise.
 - **Fullscreen** may be asked for only as the player presses something, so a game that starts fullscreen fills the screen at the first click, tap or key. Where a page may not fill the screen at all, as on an iPhone, the menu has no Fullscreen row. The browser's own fullscreen counts as on, and only the browser can leave it.
 - **Escape** is kept by the browser to free a held pointer and to leave fullscreen, and the page is not told of it. So the menu opens when the pointer or fullscreen goes without the page having asked. Where the browser already lets the page have Escape (the `keyboard-lock` permission) it is locked in fullscreen and reaches the page; the page never has the player asked for it.
 - **F11** is the page's in a window. In fullscreen a browser may keep it, and the menu then opens as for Escape.
@@ -41,7 +42,7 @@ The page has the menu once a game is joined, and not in the static scene of a pa
 
 `tests/browser/menu.mjs` plays it in Chrome, but for a teleport, a browser that lets the page have Escape, and the keys a browser keeps, which DevTools cannot press.
 
-**Proposed:** one row for the quality, with Automatic below 1; the row for the player's look; F11; no question before leaving; the start in a window for `--host` and `--size`; the menu's sizes and colours; in a browser, fullscreen at the first press, the menu that opens for an Escape the browser kept, and the words after leaving.
+**Proposed:** Logoff in a row of its own, the last, with the player's name; one row for the quality, with Automatic below 1; the row for the player's look; F11; no question before leaving; the start in a window for `--host` and `--size`; the menu's sizes and colours; in a browser, fullscreen at the first press, the menu that opens for an Escape the browser kept, and the words after leaving.
 
 ## Not built
 

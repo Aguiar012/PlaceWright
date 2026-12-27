@@ -317,6 +317,15 @@ impl Client {
         self.player
     }
 
+    /// The name the player is shown by, once the server has said it.
+    pub fn player_name(&self) -> Option<String> {
+        let model = self.runtime.model().borrow();
+        match model.get(self.player?, "DisplayName") {
+            Ok(Value::String(name)) => Some(name.to_string()),
+            _ => None,
+        }
+    }
+
     /// How many instances the server has told of.
     pub fn replicated(&self) -> usize {
         self.mirror.len()
