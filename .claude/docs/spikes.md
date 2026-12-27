@@ -33,7 +33,7 @@ The route is the one in `mlua`'s public `docs/wasm32.md`: Rust targets `wasm32-u
 
 1. Install WASI SDK 34 (about 620 MB to download, 1.5 GB unpacked).
 2. Point the `cc` crate at its compilers: `CC_`, `CXX_` and `AR_wasm32_unknown_unknown`, with `CXXSTDLIB_wasm32_unknown_unknown=c++` and `CFLAGS_wasm32_unknown_unknown=--target=wasm32-wasip1`.
-3. Compile Luau with WebAssembly exceptions: `LUAU_CXXFLAGS="-DNDEBUG --target=wasm32-wasip1 -fexceptions -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false"`, the first of which leaves out Luau's assertions. Set it for the wasm build only: mlua applies it to every target, and a native build fails on these flags.
+3. Compile Luau with WebAssembly exceptions: `LUAU_CXXFLAGS="-DNDEBUG --target=wasm32-wasip1 -fexceptions -fwasm-exceptions -msimd128 -mllvm -wasm-use-legacy-eh=false"`, the first of which leaves out Luau's assertions. `-msimd128`, and `-C target-feature=+simd128` for Rust, use the instructions that work on four numbers at once, which every browser with WebGPU has. Set it for the wasm build only: mlua applies it to every target, and a native build fails on these flags.
 4. Link the C runtime through Rust flags for the target: the SDK's `lib/wasm32-wasip1` and its `eh` folder as search paths, and static `c++abi`, `unwind`, `wasi-emulated-process-clocks` and `c`.
 5. `cargo build --target wasm32-unknown-unknown`, then run the `wasm-bindgen` tool on the output.
 
