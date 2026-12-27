@@ -226,6 +226,56 @@ pub(crate) fn bones(
     }
 }
 
+/// Which bones a part has and what each hangs from, for as long as the part's
+/// [`below_revision`](DataModel::below_revision) stays the same: their names are not made
+/// again for every picture.
+pub(crate) struct Skeleton {
+    below: u64,
+    /// In the order [`bones`] has them, so each comes after what it hangs from.
+    bones: Vec<(InstanceId, Arc<str>, Option<usize>)>,
+}
+
+impl Skeleton {
+    /// The skeleton of a part: `kept`, if that is still as the tree has it.
+    pub(crate) fn of(model: &DataModel, part: InstanceId, kept: Option<Skeleton>) -> Skeleton {
+        let below = model.below_revision(part).unwrap_or_default();
+        if let Some(kept) = kept.filter(|kept| kept.below == below) {
+            return kept;
+        }
+        let mut bones = Vec::new();
+        let mut todo = vec![(part, None, 0)];
+        while let Some((id, up, deep)) = todo.pop() {
+            let mut at = None;
+            if deep > 0 {
+                at = Some(bones.len());
+                bones.push((id, model.name(id).map(shared).unwrap_or_default(), up));
+            }
+            if deep == DEEPEST {
+                continue;
+            }
+            let children = model.children(id).unwrap_or_default().into_iter().rev();
+            let is_bone = |id: &InstanceId| model.is_a(*id, "Bone") == Ok(true);
+            todo.extend(children.filter(is_bone).map(|id| (id, at, deep + 1)));
+        }
+        Skeleton { below, bones }
+    }
+
+    /// Where each bone is in the part's space, as [`bones`] finds it.
+    pub(crate) fn pose(&self, model: &DataModel) -> Vec<(Arc<str>, Transform)> {
+        let mut pose: Vec<(Arc<str>, Transform)> = Vec::with_capacity(self.bones.len());
+        for (id, name, up) in &self.bones {
+            let mut here = up.map_or(Transform::IDENTITY, |up| pose[up].1);
+            for property in ["CFrame", "Transform"] {
+                if let Some(own) = model.place(*id, property) {
+                    here = within(&here, &placed(own));
+                }
+            }
+            pose.push((name.clone(), here));
+        }
+        pose
+    }
+}
+
 /// `inner`, given in `outer`'s space, in the space `outer` is given in.
 pub(crate) fn within(outer: &Transform, inner: &Transform) -> Transform {
     let columns = [0, 1, 2].map(|axis| outer.direction_to_world(inner.axis(axis)));

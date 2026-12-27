@@ -8,18 +8,33 @@ use std::collections::{BTreeMap, BTreeSet};
 use placewright_core::humanoid::ROOT_VELOCITY;
 use placewright_core::streaming::Distant;
 use placewright_core::{material, DataModel, Follower, InstanceId, TreeChange};
-use placewright_render::{Block, Blocks, Highlight, Transform};
+use placewright_render::{Block, Blocks, Highlight};
 use rustc_hash::FxHashMap;
 
 use crate::parts::highlights::Highlights;
 use crate::parts::jointed::Jointed;
 use crate::parts::look::{self, Variants};
+use crate::parts::models::Skeleton;
 use crate::parts::worn::Worn;
-use crate::parts::{clothing, constraints, models};
+use crate::parts::{clothing, constraints};
 use crate::{block, force_field, stand_in, transform, Lies};
 
 /// What a simulation writes of a part that no picture shows.
 const UNSEEN: [&str; 2] = [ROOT_VELOCITY, "AssemblyAngularVelocity"];
+
+/// What a part may hold that its block shows nothing of, whatever is set of it. What joints hold
+/// is followed by [`Jointed`].
+const APART: [&str; 9] = [
+    "ParticleEmitter",
+    "Beam",
+    "Trail",
+    "Light",
+    "Sound",
+    "JointInstance",
+    "Constraint",
+    "ValueBase",
+    "LuaSourceContainer",
+];
 
 #[derive(Default)]
 pub(crate) struct Kept {
@@ -48,6 +63,8 @@ pub(crate) struct Kept {
     /// The parts that others bend, and the revision of the joints they are of.
     jointed: BTreeSet<InstanceId>,
     joints: Option<u64>,
+    /// The bones of the parts that theirs have bent.
+    skeletons: FxHashMap<InstanceId, Skeleton>,
 }
 
 /// What an instance is drawn by, or has a part in.
@@ -269,7 +286,7 @@ impl Kept {
     /// reading the part again would, where nothing else of it changed. Its own bones are looked at
     /// if they are `bent`.
     fn bend(
-        &self,
+        &mut self,
         model: &DataModel,
         id: InstanceId,
         bent: bool,
@@ -282,8 +299,9 @@ impl Kept {
         let lies = &self.lies[*at];
         let limbs = lies.bends.then(|| jointed.moved(model, id));
         let pose = (bent && lies.bends).then(|| {
-            let mut pose = Vec::new();
-            models::bones(model, id, &Transform::IDENTITY, &mut pose, 0);
+            let skeleton = Skeleton::of(model, id, self.skeletons.remove(&id));
+            let pose = skeleton.pose(model);
+            self.skeletons.insert(id, skeleton);
             pose
         });
         all.bend(*at, lies.on(part), pose, limbs);
@@ -318,7 +336,12 @@ impl Kept {
                 let owner = match self.owners.get(&id) {
                     Some(owner) => *owner,
                     None => {
-                        let owner = self.owner(model, Some(id), is_worn(model, id));
+                        let apart = APART.iter().any(|class| model.is_a(id, class) == Ok(true));
+                        let owner = if apart {
+                            Owner::None
+                        } else {
+                            self.owner(model, Some(id), is_worn(model, id))
+                        };
                         self.owners.insert(id, owner);
                         owner
                     }
@@ -412,6 +435,7 @@ impl Kept {
             return;
         };
         self.pins.remove(&id);
+        self.skeletons.remove(&id);
         all.swap_remove(at);
         self.ids.swap_remove(at);
         self.lies.swap_remove(at);

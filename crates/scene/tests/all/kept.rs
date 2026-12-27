@@ -33,7 +33,7 @@ fn shown(
     all
 }
 
-const CLASSES: [&str; 16] = [
+const CLASSES: [&str; 20] = [
     "Part",
     "Part",
     "MeshPart",
@@ -50,6 +50,10 @@ const CLASSES: [&str; 16] = [
     "Highlight",
     "CylinderMesh",
     "Motor6D",
+    "ParticleEmitter",
+    "PointLight",
+    "Weld",
+    "RopeConstraint",
 ];
 
 /// A place, turned a quarter about one of the axes or not at all.
@@ -99,7 +103,7 @@ fn change(
     let name = |n| Value::string(["Torso", "Head", "Left Arm", "Rock"][n]);
     let image = Value::string("rbxassetid://7");
     // Most of these fail for a class without the property, which changes nothing.
-    let _ = match dice.roll(18) {
+    let _ = match dice.roll(19) {
         0..=2 => {
             let made = model.create(CLASSES[dice.roll(CLASSES.len())]).unwrap();
             all.push(made);
@@ -123,6 +127,13 @@ fn change(
             let other = all[dice.roll(all.len())];
             model.set(one, end, Value::Instance(Some(other)))
         }
+        18 => ["Enabled", "Brightness", "Rate"]
+            .into_iter()
+            .try_for_each(|property| match property {
+                "Enabled" => model.set(one, property, Value::Bool(dice.roll(2) == 0)),
+                _ => model.set(one, property, Value::Number(dice.roll(3) as f64)),
+            })
+            .or(Ok(())),
         8 => model.set(one, "Name", name(dice.roll(4))),
         9 => model.set(one, "Visible", Value::Bool(dice.roll(2) == 0)),
         10 => model.set(
