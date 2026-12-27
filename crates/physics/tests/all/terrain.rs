@@ -296,6 +296,74 @@ fn digging_through_the_ground_lets_a_ray_pass() {
     assert!((ground(&physics, 340.0, 340.0).unwrap() - 10.0).abs() < 0.01);
 }
 
+/// A loose block at a place, turned as asked.
+fn loose(model: &mut DataModel, size: [f32; 3], at: CFrame) -> InstanceId {
+    let workspace = model.service("Workspace").unwrap();
+    let part = model.create("Part").unwrap();
+    model.set(part, "Size", Value::Vector3(size)).unwrap();
+    model.set(part, "CFrame", Value::CFrame(at)).unwrap();
+    model.set_parent(part, Some(workspace)).unwrap();
+    part
+}
+
+fn height(model: &DataModel, part: InstanceId) -> f32 {
+    model
+        .read(part)
+        .cframe("CFrame")
+        .map_or(f32::NAN, |at| at.position[1])
+}
+
+#[test]
+fn blocks_left_in_a_pit_narrower_than_they_are_come_up_out_of_it() {
+    let (mut model, terrain) = terrain_place();
+    let mut physics = physics_of(&mut model);
+    // One voxel dug from flat ground whose surface is at 10. It leaves a funnel whose
+    // foot is at the middle of the voxel, at 6, and whose sides the lower blocks reach
+    // through, with the middle of each inside the ground.
+    let pit = [75, 1, 75];
+    live(&model, terrain)
+        .borrow_mut()
+        .grid_mut()
+        .fill(pit, pit, Voxel::EMPTY);
+    let mut blocks = Vec::new();
+    for y in [6.95, 8.95] {
+        for x in [301.0, 303.0] {
+            let at = CFrame::from_position([x, y, 302.0]);
+            blocks.push(loose(&mut model, [1.9, 1.9, 3.8], at));
+        }
+    }
+    for _ in 0..180 {
+        physics.step(&mut model, DT);
+    }
+    for block in blocks {
+        let y = height(&model, block);
+        assert!((7.0..13.0).contains(&y), "a block of the pit is at {y}");
+    }
+}
+
+#[test]
+fn a_block_whose_middle_is_under_the_ground_is_pushed_up() {
+    for (down, turn) in [(0.2, 0.0), (0.6, 0.0), (0.9, 0.0), (0.6, 30.0)] {
+        let (mut model, _) = terrain_place();
+        let mut physics = physics_of(&mut model);
+        let mut at = CFrame::from_euler_xyz([turn, 17.0, turn]);
+        at.position = [302.0, 10.0 - down, 302.0];
+        let block = loose(&mut model, [2.0, 2.0, 2.0], at);
+        let mut fastest = 0.0f32;
+        for _ in 0..180 {
+            physics.step(&mut model, DT);
+            let velocity = physics.world().linear_velocity(BodyId::Instance(block));
+            fastest = fastest.max(velocity.unwrap()[1]);
+        }
+        let y = height(&model, block);
+        assert!((y - 11.0).abs() < 0.05, "from {down} under it is at {y}");
+        assert!(
+            fastest < 20.0,
+            "from {down} under it was thrown up at {fastest}"
+        );
+    }
+}
+
 #[test]
 #[ignore = "a timing, for a release build: cargo test --release -p placewright-physics --test all terrain:: -- --ignored --nocapture"]
 fn time_a_small_write() {

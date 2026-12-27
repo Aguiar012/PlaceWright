@@ -380,8 +380,8 @@ pub trait PhysicsWorld {
     fn set_riders(&mut self, riders: &[Rider]);
 
     /// Adds a fixed body made of the given surfaces of triangles, or replaces the body
-    /// of that id with it. It never moves, is solid on both sides, and is seen by
-    /// queries. A mesh with no triangle, or a corner index out of range, is left out;
+    /// of that id with it. It never moves, meets what touches it from either side, lifts
+    /// out what is sunk under a surface that faces up, and is seen by queries. A mesh with no triangle, or a corner index out of range, is left out;
     /// with none left there is no body. Bodies resting on what it replaces are woken.
     fn set_meshes(&mut self, id: BodyId, meshes: Vec<MeshDesc>);
 

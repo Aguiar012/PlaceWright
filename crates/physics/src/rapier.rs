@@ -6,6 +6,7 @@ mod bounce;
 mod convert;
 mod figure;
 mod force;
+mod ground;
 mod joint;
 mod look;
 mod surfaces;
@@ -137,6 +138,8 @@ pub struct RapierWorld {
     laden: Vec<RigidBodyHandle>,
     /// The parts whose riders are solid.
     ridden: BTreeSet<BodyId>,
+    /// The bodies the ground lifts in this step.
+    sunk: BTreeSet<(u32, u32)>,
 }
 
 /// A solid a body carries: what it was made from, and its collider.
@@ -193,6 +196,7 @@ impl RapierWorld {
             carried: BTreeMap::new(),
             laden: Vec::new(),
             ridden: BTreeSet::new(),
+            sunk: BTreeSet::new(),
         }
     }
 

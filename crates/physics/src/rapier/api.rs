@@ -179,6 +179,7 @@ impl PhysicsWorld for RapierWorld {
             self.renew_lost();
         }
         self.apply_forces();
+        self.lift_sunk();
         let bodies = &self.world.bodies;
         self.before.retain(|(index, generation), moving| {
             let body = bodies.get(RigidBodyHandle::from_raw_parts(*index, *generation));
@@ -189,6 +190,7 @@ impl PhysicsWorld for RapierWorld {
         });
         let hooks = Weighted {
             by_collider: &self.by_collider,
+            sunk: &self.sunk,
             passing: &self.passing,
             belts: &self.belts,
         };
