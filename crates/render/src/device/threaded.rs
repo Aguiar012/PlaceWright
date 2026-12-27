@@ -658,9 +658,15 @@ mod tests {
             .ok()
             .unwrap();
         renderer.show(frame(1.0));
-        for width in 1..9 {
-            renderer.resize(width, 1);
+        {
+            // The drawing waits for the notes, so it is busy while the sizes come.
+            let _held = notes.0.lock().unwrap();
+            for width in 1..9 {
+                renderer.resize(width, 1);
+            }
         }
+        // The last of them is told before the next frame is given, however the threads run.
+        drop(renderer.shared.wait(|now| now.size.is_some()));
         renderer.show(frame(2.0));
         renderer.resize(9, 1);
         drop(renderer);

@@ -7,8 +7,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The crate that carries Luau's sources.
-const SOURCES: &str = "luau0-src-";
+/// The crate that carries Luau's sources. Its folder is named for it and its version
+/// in Cargo's registry, and for it alone among vendored crates.
+const SOURCES: &str = "luau0-src";
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -56,7 +57,11 @@ fn luau() -> Option<PathBuf> {
         .map(|path| path.replace("\\\\", "/"))
         .find(|path| {
             let folder = Path::new(path).parent().and_then(Path::file_name);
-            folder.is_some_and(|name| name.to_string_lossy().starts_with(SOURCES))
+            folder.is_some_and(|name| {
+                let name = name.to_string_lossy();
+                let version = name.strip_prefix(SOURCES);
+                version.is_some_and(|version| version.is_empty() || version.starts_with('-'))
+            })
         })?;
     Some(Path::new(&manifest).parent()?.join("luau"))
 }
