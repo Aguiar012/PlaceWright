@@ -18,7 +18,7 @@ pub(super) struct Targets {
     /// The share of the picture's width and height they are drawn at.
     pub(super) resolution: f32,
     /// Where it is less than all, the picture as drawn, one sample a pixel, and that
-    /// ready to bind to be stretched over what is shown.
+    /// ready to bind, as the numbers it is stored as, to be stretched over what is shown.
     pub(super) small: Option<(wgpu::TextureView, wgpu::BindGroup)>,
 }
 
@@ -28,13 +28,18 @@ impl WgpuRenderer {
         self.targets = targets(&self.device, &self.config, self.flat, resolution);
         self.highlights.forget_targets();
         if resolution < 1.0 {
-            let view = target(
+            let picture = target(
                 &self.device,
                 &self.config,
                 resolution,
                 ("small", self.config.format, 1),
                 wgpu::TextureUsages::TEXTURE_BINDING,
             );
+            let view = picture.texture().create_view(&wgpu::TextureViewDescriptor {
+                label: Some("flat small"),
+                format: Some(self.flat),
+                ..Default::default()
+            });
             // Read as the sky's images are, so an edge does not take in the far one.
             let group = bind_image(
                 &self.device,
@@ -43,7 +48,7 @@ impl WgpuRenderer {
                 &view,
                 &self.sky_sampler,
             );
-            self.targets.small = Some((view, group));
+            self.targets.small = Some((picture, group));
         }
         self.terrain
             .set_depth(&self.targets.depth, &self.targets.solid);
@@ -104,8 +109,8 @@ fn target(
             dimension: wgpu::TextureDimension::D2,
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
-            // The picture is drawn into as plain numbers too.
-            view_formats: match format == config.format && sample_count > 1 {
+            // The picture is drawn into, and read, as plain numbers too.
+            view_formats: match format == config.format {
                 true => &config.view_formats,
                 false => &[],
             },

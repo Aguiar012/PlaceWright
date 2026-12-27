@@ -261,6 +261,8 @@ pub fn run(options: &Options) -> Result<(), Failure> {
     timings.mark("started the game's roles");
     let event_loop = EventLoop::new().map_err(|error| format!("cannot start: {error}"))?;
     event_loop.set_control_flow(ControlFlow::Poll);
+    let mut automatic = Automatic::of(options.quality);
+    automatic.fix_resolution(options.resolution);
     let mut app = App {
         setup: Setup {
             target: match &options.place {
@@ -314,8 +316,8 @@ pub fn run(options: &Options) -> Result<(), Failure> {
         panicked: None,
         left: Ok(()),
         timings,
-        detail: Automatic::of(options.quality).level().detail(),
-        automatic: Automatic::of(options.quality),
+        detail: automatic.detail(),
+        automatic,
         pace: Pace::default(),
         last_shown: None,
         graphics,

@@ -26,7 +26,7 @@ A packaged game starts as its [`options.fullscreen`](../packager.md#the-project-
 
 ## Graphics quality
 
-The row sets the [quality level](rendering.md#quality-levels) the picture is drawn at from the next frame on. It starts as `--quality` says, or Automatic, which starts from the level now drawn. What a player picks is not kept for the next run. Scripts read it as `UserGameSettings.SavedQualityLevel` and hear it change, and may not set it, as in Roblox.
+The row sets the [quality level](rendering.md#quality-levels) the picture is drawn at from the next frame on. It starts as `--quality` says, or Automatic, which starts from the level now drawn and also picks the [resolution](rendering.md#resolution) the world is drawn at. What a player picks is not kept for the next run. Scripts read it as `UserGameSettings.SavedQualityLevel` and hear it change, and may not set it, as in Roblox.
 
 ## In a browser
 

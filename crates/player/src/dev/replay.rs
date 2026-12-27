@@ -54,12 +54,16 @@
 //! far it is down, from 0 to 1. `screenshot` writes the frame drawn at that moment to a PNG file,
 //! `print` writes the rest of its line and the frame's number to standard error, `timings`
 //! sums up the frames of play since the last such line under the label the rest of its line
-//! gives, in a run with `--timings`, and `close` ends the run.
+//! gives, in a run with `--timings`, `quality` has the world drawn from then on as `--quality`
+//! does, and at the share after it as `--resolution` does, and `close` ends the run.
 
 use placewright_core::input::{Devices, PadButton, PadKind, Stick, TouchPhase};
+use placewright_render::Quality;
 use placewright_script::{InputEvent, Key, MouseButton};
 use placewright_simulation::pace::Pace;
 use placewright_view::{Display, Mouse};
+
+use crate::startup::options::share_drawn;
 
 /// What the window is to do in a frame.
 #[derive(Clone, Debug, PartialEq)]
@@ -81,6 +85,9 @@ pub enum Action {
     Print(String),
     /// Sum up under this label what the frames of play cost since the last were.
     Timings(String),
+    /// Draw the world at this quality, and at this share of the window's size or at what
+    /// the quality says.
+    Quality(Quality, Option<f32>),
     /// End the run.
     Close,
 }
@@ -517,6 +524,14 @@ fn parse_line(line: &str) -> Result<(f64, Line), String> {
             }
             return Ok((at, Line::Now(Action::Timings(label.to_owned()))));
         }
+        "quality" => {
+            let quality = words.next().ok_or("a quality is missing")?.parse()?;
+            let share = match words.next() {
+                None => None,
+                Some(given) => Some(share_drawn(given).ok_or("the share is not from 0.5 to 1")?),
+            };
+            Action::Quality(quality, share)
+        }
         "close" => Action::Close,
         other => return Err(format!("`{other}` is not an event")),
     };
@@ -537,6 +552,8 @@ fn ended<'a>(
 
 #[cfg(test)]
 mod tests {
+    use placewright_render::Level;
+
     use super::*;
 
     #[test]
@@ -571,6 +588,14 @@ mod tests {
             ]
         );
         assert_eq!(replay.due(100.0), []);
+    }
+
+    #[test]
+    fn a_recording_changes_the_quality() {
+        let mut replay = Replay::parse("1 quality 6 0.7\n2 quality auto\n").unwrap();
+        let six = Quality::Fixed(Level::new(6).unwrap());
+        assert_eq!(replay.due(1.0), [Action::Quality(six, Some(0.7))]);
+        assert_eq!(replay.due(2.0), [Action::Quality(Quality::Automatic, None)]);
     }
 
     /// The pointer put at a pixel, from the one before.
@@ -711,6 +736,8 @@ mod tests {
             ),
             ("x close", "line 1: the time must be a number, not `x`"),
             ("1 jump", "line 1: `jump` is not an event"),
+            ("1 quality", "line 1: a quality is missing"),
+            ("1 quality 6 2", "line 1: the share is not from 0.5 to 1"),
             ("1 close now", "line 1: unexpected `now`"),
             ("1 screenshot", "line 1: a file is missing"),
             ("1 timings", "line 1: a label is missing"),

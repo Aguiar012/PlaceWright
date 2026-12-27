@@ -226,7 +226,7 @@ impl WgpuRenderer {
             Later::new(Box::new(move || {
                 let shader = shader(&device, "stretch", STRETCH_SOURCE, &faults);
                 let entry = (&shader, "fragment");
-                full_screen(&device, "stretch", &layout, entry, format, None, false)
+                full_screen(&device, "stretch", &layout, entry, flat, None, false)
             }))
         };
         let shadow = {

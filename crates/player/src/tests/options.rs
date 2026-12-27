@@ -54,3 +54,22 @@ fn the_displays_scale_can_be_given() {
         assert!(scale(&[place, "--scale", wrong]).is_err(), "{wrong}");
     }
 }
+
+/// `--resolution` has the world drawn at a share of the window's size, whatever the
+/// quality.
+#[test]
+fn the_worlds_resolution_can_be_given() {
+    let resolution = |list: &[&str]| {
+        let args: Vec<String> = list.iter().map(|arg| arg.to_string()).collect();
+        parse(&args).map(|options| options.resolution)
+    };
+    let place = "place.rbxlx";
+    assert_eq!(resolution(&[place]), Ok(None));
+    assert_eq!(resolution(&[place, "--resolution", "0.75"]), Ok(Some(0.75)));
+    for wrong in ["0.4", "1.1", "half", "NaN"] {
+        assert!(
+            resolution(&[place, "--resolution", wrong]).is_err(),
+            "{wrong}"
+        );
+    }
+}

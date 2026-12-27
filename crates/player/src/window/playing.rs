@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use placewright_render::Presented;
+use placewright_render::{Presented, Quality};
 use placewright_view::empty_frame;
 use placewright_view::join::Step;
 use placewright_view::work::Budget;
@@ -123,6 +123,10 @@ impl App {
                 logoff: self.login.is_some(),
             });
         }
+        if let Some((quality, share)) = game.quality_asked.take() {
+            self.automatic.fix_resolution(share);
+            self.choose_quality(&mut game, quality);
+        }
         match self.draw_menu(&game.clock) {
             None => {}
             Some(Choice::Toggle | Choice::Resume) => {
@@ -132,14 +136,7 @@ impl App {
             }
             Some(Choice::Fullscreen) => self.toggle_fullscreen(),
             Some(Choice::Quality(quality)) => {
-                if let Some(view) = &mut self.view {
-                    self.detail = game.world.choose_quality(
-                        &mut self.automatic,
-                        view.renderer.as_mut(),
-                        quality,
-                    );
-                    game.client.runtime.set_quality(quality.number());
-                }
+                self.choose_quality(&mut game, quality);
             }
             Some(Choice::Reset) => {
                 if let Some(menu) = &mut self.menu {
@@ -197,6 +194,15 @@ impl App {
             event_loop.exit();
         }
         Phase::Playing(game)
+    }
+
+    /// Has the world drawn at this quality from the next frame on.
+    fn choose_quality(&mut self, game: &mut Game, quality: Quality) {
+        if let Some(view) = &mut self.view {
+            let renderer = view.renderer.as_mut();
+            self.detail = (game.world).choose_quality(&mut self.automatic, renderer, quality);
+            game.client.runtime.set_quality(quality.number());
+        }
     }
 
     /// Tells what picks the level, if it is not fixed, of a frame of play now shown,

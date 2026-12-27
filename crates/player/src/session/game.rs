@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use placewright_render::{Camera, Frame};
+use placewright_render::{Camera, Frame, Quality};
 use placewright_roles::{ServerId, UserId};
 use placewright_script::{InputEvent, MouseBehavior};
 use placewright_view::work::Budget;
@@ -32,6 +32,8 @@ pub struct Game {
     pub fly: bool,
     /// Recorded input still to deliver, if a file of it was given.
     pub replay: Option<Replay>,
+    /// The quality, and the share of the window's size, it last asked for.
+    pub quality_asked: Option<(Quality, Option<f32>)>,
     /// The runtime's time when the world was shown, which the recording counts from.
     pub shown_at: f64,
     /// Where the pointer is, in pixels from the window's top left.

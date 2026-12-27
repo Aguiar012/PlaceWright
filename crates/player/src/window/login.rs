@@ -177,6 +177,8 @@ impl App {
                 Action::Screenshot(path) => shots.push(path),
                 Action::Print(words) => self.timings.say(&words),
                 Action::Timings(label) => self.timings.sum_up(label),
+                // No world is drawn here.
+                Action::Quality(..) => {}
                 Action::Close => close = true,
             }
         }
