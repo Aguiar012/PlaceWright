@@ -318,17 +318,18 @@ impl Solids {
         } else {
             model.descendants(id).unwrap_or_default()
         };
-        for id in std::iter::once(id).chain(below) {
-            self.joints.changed(model, id, None);
-            if model.is_a(id, "Motor") == Ok(true) {
-                self.turning.insert(id);
+        for each in std::iter::once(id).chain(below) {
+            self.joints.changed(model, each, None);
+            if model.is_a(each, "Motor") == Ok(true) {
+                self.turning.insert(each);
             }
             if inside {
-                if !self.by_id.contains_key(&id) {
-                    self.read(model, id);
+                // What moved may have been set as well, which was dropped for this.
+                if each == id || !self.by_id.contains_key(&each) {
+                    self.read(model, each);
                 }
             } else {
-                self.remove(id);
+                self.remove(each);
             }
         }
     }

@@ -3,9 +3,12 @@
 
 use std::collections::BTreeSet;
 
+use placewright_core::value::CFrame;
 use placewright_core::{DataModel, InstanceId, Value};
 use placewright_physics::Physics;
 use placewright_testkit::tree;
+
+use crate::support::{steps, DT};
 
 /// Numbers that look random and are the same at every run.
 struct Dice(u64);
@@ -152,4 +155,54 @@ fn what_is_kept_up_to_date_is_what_is_made_anew() {
             }
         }
     }
+}
+
+/// A felled tree's old trunk is set to touch nothing and goes under another folder at
+/// once: the wood that stands in it from then on is not pushed out of it.
+#[test]
+fn a_part_that_is_set_and_put_under_another_parent_at_once_is_as_it_was_set() {
+    let mut model = tree::model();
+    let workspace = model.create_service("Workspace").unwrap();
+    let folders = [(); 2].map(|()| {
+        let folder = model.create("Folder").unwrap();
+        model.set_parent(folder, Some(workspace)).unwrap();
+        folder
+    });
+    let post = |model: &mut DataModel, at: [f32; 3], folder| {
+        let post = model.create("Part").unwrap();
+        let at = Value::CFrame(CFrame::from_position(at));
+        model.set(post, "CFrame", at).unwrap();
+        let size = Value::Vector3([4.0, 40.0, 4.0]);
+        model.set(post, "Size", size).unwrap();
+        model.set_parent(post, Some(folder)).unwrap();
+        post
+    };
+    let old = post(&mut model, [0.0, 100.0, 0.0], folders[0]);
+    model.set(old, "Anchored", Value::Bool(true)).unwrap();
+    let mut physics = Physics::new();
+    physics.step(&mut model, DT);
+    let across = |physics: &Physics, x: f32| {
+        let hit = physics.cast_ray([x, 100.0, 50.0], [0.0, 0.0, -100.0], &|_| false);
+        hit.map(|hit| hit.part)
+    };
+    assert_eq!(across(&physics, 0.0), Some(old));
+
+    let new = post(&mut model, [0.5, 100.0, 0.0], folders[1]);
+    for name in ["CanCollide", "CanQuery", "CanTouch"] {
+        model.set(old, name, Value::Bool(false)).unwrap();
+    }
+    model.set_parent(old, Some(folders[1])).unwrap();
+    steps(&mut physics, &mut model, 30);
+    let at = tree::position(&model, new);
+    assert!((at[0] - 0.5).abs() < 1e-3 && at[1] < 90.0, "{at:?}");
+    assert_eq!(across(&physics, 0.0), None);
+
+    // Moved and put back under the other, it is where it was put.
+    model.set(old, "CanQuery", Value::Bool(true)).unwrap();
+    let away = Value::CFrame(CFrame::from_position([60.0, 100.0, 0.0]));
+    model.set(old, "CFrame", away).unwrap();
+    model.set_parent(old, Some(folders[0])).unwrap();
+    physics.step(&mut model, DT);
+    assert_eq!(across(&physics, 0.0), None);
+    assert_eq!(across(&physics, 60.0), Some(old));
 }
