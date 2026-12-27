@@ -18,9 +18,9 @@ use super::options::Options;
 use crate::dev::replay::Replay;
 use crate::dev::timings::Timings;
 use crate::machine::gamepads::Gamepads;
-use crate::machine::graphics;
 use crate::machine::pages::{NoPages, Pages, SystemPages};
 use crate::machine::typing::TextEntry;
+use crate::machine::{graphics, haste};
 use crate::screens::login::Pictures;
 use crate::screens::menu::Menu;
 use crate::session::login::Ways;
@@ -56,6 +56,7 @@ impl From<&str> for Failure {
 
 pub fn run(options: &Options) -> Result<(), Failure> {
     let timings = Timings::new(options.timings);
+    haste::ask();
     // The graphics device is made while the rest starts and the window opens.
     // A window no one sees does not wait for the display.
     let present = if options.hidden {
