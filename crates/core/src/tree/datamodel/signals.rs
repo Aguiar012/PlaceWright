@@ -201,6 +201,12 @@ impl DataModel {
         }
     }
 
+    /// Whether anything is connected to any signal of an instance.
+    pub fn has_listeners(&self, id: InstanceId) -> bool {
+        self.inst(id)
+            .is_ok_and(|instance| !instance.connections.is_empty())
+    }
+
     /// Whether anything is connected to the signal of that name of an instance.
     pub(super) fn listens(&self, id: InstanceId, name: &str) -> bool {
         self.inst(id).is_ok_and(|instance| {

@@ -6,7 +6,8 @@
 //!   `WorldPivot`, or the middle of its bounding box until that is first set.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+
+use rustc_hash::FxHashMap;
 
 use crate::classes::made;
 use crate::tree::datamodel::{DataModel, Error, InstanceId, Signal};
@@ -23,7 +24,7 @@ pub const WORLD_PIVOT: &str = "WorldPivot";
 pub const JOINTS: [&str; 2] = ["JointInstance", "WeldConstraint"];
 
 fn frame_of(model: &DataModel, id: InstanceId) -> CFrame {
-    model.read(id).cframe("CFrame").unwrap_or(CFrame::IDENTITY)
+    model.place(id, "CFrame").unwrap_or(CFrame::IDENTITY)
 }
 
 fn is_part(model: &DataModel, id: InstanceId) -> bool {
@@ -127,7 +128,7 @@ struct Placed {
     /// What the pivot came from: the primary part and its offset, or the model's own.
     basis: Option<Basis>,
     /// Each part's place from the pivot, and where that put it.
-    parts: HashMap<InstanceId, (CFrame, CFrame)>,
+    parts: FxHashMap<InstanceId, (CFrame, CFrame)>,
 }
 
 type Basis = (Option<InstanceId>, CFrame);
@@ -148,11 +149,14 @@ fn basis(model: &DataModel, id: InstanceId) -> Basis {
 
 /// Puts a part somewhere and tells of its `CFrame` alone, not of the views of it.
 fn place(model: &mut DataModel, id: InstanceId, frame: CFrame) -> Result<(), Error> {
-    let before = model.read(id).cframe("CFrame");
+    let before = model.place(id, "CFrame");
     if before == Some(frame) {
         return Ok(());
     }
     model.place_quietly(id, "CFrame", frame)?;
+    if !model.has_listeners(id) {
+        return Ok(());
+    }
     model.fire(id, &Signal::Changed, &[Value::string("CFrame")])?;
     model.fire(id, &Signal::property_changed("CFrame"), &[])
 }
