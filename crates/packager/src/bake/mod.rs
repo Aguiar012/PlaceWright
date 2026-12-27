@@ -28,7 +28,7 @@ pub const FOLDER: &str = "baked";
 
 /// Raised when what is made of the same file changes, so that nothing an older build kept
 /// is taken for it.
-const MADE_AS: u32 = 1;
+const MADE_AS: u32 = 2;
 
 /// How many of each were made for the packs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
