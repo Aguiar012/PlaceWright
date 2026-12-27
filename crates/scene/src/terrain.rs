@@ -4,7 +4,9 @@
 //! the chunks whose mesh the terrain's grid says changed, or whose detail the camera's
 //! distance changed, a few at a time, nearest the camera first. A host with a clock
 //! gives each read a budget instead, so a large terrain is first meshed over many
-//! frames. Everything else is read each frame.
+//! frames. One that can also gives the cache threads to mesh on, and then a read only
+//! sends chunks away and takes in those that have come back. Everything else is read each
+//! frame.
 //!
 //! On a client that is streamed its terrain, the chunks it does not hold are meshed
 //! from their [gists](placewright_terrain::far), with the least detail.
@@ -14,14 +16,15 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 
 use placewright_core::material::{self, find_variant};
 use placewright_core::workspace::wind;
 use placewright_core::{DataModel, EnumKey, InstanceId, Value};
 use placewright_render::{
-    Color, Detail, Grass, Terrain, TerrainChunk, TerrainImage, TerrainMaterial, TerrainMesh,
-    TerrainTiling, TerrainTriangles, Water, DEFAULT_MATERIALS, DEFAULT_TILE_STUDS,
+    Color, Detail, Grass, Runner, Terrain, TerrainChunk, TerrainImage, TerrainMaterial,
+    TerrainMesh, TerrainTiling, TerrainTriangles, Water, DEFAULT_MATERIALS, DEFAULT_TILE_STUDS,
     TERRAIN_MATERIALS,
 };
 use placewright_terrain::far::{Drawn, FAR_LEVEL};
@@ -32,6 +35,10 @@ use placewright_terrain::{
 /// The most chunks meshed again in one read, once a terrain has some mesh. A chunk
 /// takes about a quarter of a millisecond.
 pub const CHUNKS_PER_READ: usize = 16;
+
+/// The most chunks one piece of work on another thread meshes. Few, so that a chunk that
+/// changed is not long away.
+const CHUNKS_A_JOB: usize = 8;
 
 /// How far past a distance of [`Detail::coarse_terrain`] a chunk must go before its detail
 /// changes, either way, so one at the boundary does not change back and forth.
@@ -151,12 +158,86 @@ pub struct TerrainCache {
     drawn: Drawn,
     mesh: Arc<TerrainMesh>,
     mesher: Mesher,
+    away: Away,
     /// The materials' looks, with the slots and a key of the variants they were read from.
     looks: Option<(Slots, u64, Arc<Vec<TerrainMaterial>>)>,
     /// What went wrong reading the grid, until it is taken.
     warning: Option<String>,
     /// How many chunks have been meshed, for tests.
     made: u64,
+}
+
+/// The chunks being meshed on the host's other threads.
+#[derive(Default)]
+struct Away {
+    /// What runs the work, and how many pieces of it may be under way at once.
+    runner: Option<(Runner, usize)>,
+    /// The work under way: the chunks it meshes, and where they come from.
+    jobs: Vec<Job>,
+    /// The chunks of all of it, each with the level of detail it is meshed at.
+    levels: HashMap<[i32; 3], u8>,
+}
+
+/// The chunks of one piece of work, and where their meshes come from.
+type Job = (Vec<[i32; 3]>, Receiver<Vec<Meshed>>);
+
+/// A chunk's place and its new mesh.
+type Meshed = ([i32; 3], TerrainChunk);
+
+impl Away {
+    /// Forgets the work under way: the terrain it is of is gone.
+    fn clear(&mut self) {
+        self.jobs.clear();
+        self.levels.clear();
+    }
+
+    /// The chunks that have come back. Those of work that failed keep the mesh they had.
+    fn come(&mut self) -> Vec<Meshed> {
+        let (levels, mut all) = (&mut self.levels, Vec::new());
+        self.jobs.retain(|(chunks, coming)| {
+            match coming.try_recv() {
+                Err(TryRecvError::Empty) => return true,
+                Ok(come) => all.extend(come),
+                Err(TryRecvError::Disconnected) => {}
+            }
+            for chunk in chunks {
+                levels.remove(chunk);
+            }
+            false
+        });
+        all
+    }
+
+    /// Has `chunks` meshed as `grid` has them now, each at its level of detail.
+    fn send(&mut self, grid: &Grid, chunks: &[([i32; 3], u8)]) {
+        let Some((runner, _)) = &self.runner else {
+            return;
+        };
+        let places: Vec<_> = chunks.iter().map(|(at, _)| *at).collect();
+        let near = grid.around(&places);
+        let (sender, coming) = channel();
+        let theirs = chunks.to_vec();
+        runner(Box::new(move || {
+            let mut mesher = Mesher::new();
+            let made = theirs
+                .into_iter()
+                .map(|(at, level)| (at, chunk(&mut mesher, &near, at, level)));
+            // A terrain that is gone wants nothing.
+            let _ = sender.send(made.collect());
+        }));
+        self.levels.extend(chunks.iter().copied());
+        self.jobs.push((places, coming));
+    }
+}
+
+/// One chunk's mesh, as the renderer takes it.
+fn chunk(mesher: &mut Mesher, grid: &Grid, at: [i32; 3], level: u8) -> TerrainChunk {
+    let made = mesher.mesh_coarse(grid, at, level);
+    TerrainChunk {
+        solid: triangles(made.solid),
+        water: triangles(made.water),
+        level,
+    }
 }
 
 impl Default for TerrainCache {
@@ -171,6 +252,7 @@ impl Default for TerrainCache {
             drawn: Drawn::default(),
             mesh: Default::default(),
             mesher: Mesher::default(),
+            away: Away::default(),
             looks: None,
             warning: None,
             made: 0,
@@ -181,6 +263,13 @@ impl Default for TerrainCache {
 impl TerrainCache {
     pub fn new() -> TerrainCache {
         TerrainCache::default()
+    }
+
+    /// Has [`read_within`](Self::read_within) mesh its chunks with `runner`, in at most
+    /// `at_once` pieces of work at a time, and not where it is called. A chunk is then drawn
+    /// as it was until a read after its new mesh has come.
+    pub fn set_runner(&mut self, runner: Runner, at_once: usize) {
+        self.away.runner = Some((runner, at_once.max(1)));
     }
 
     /// Meshes far chunks with less detail as `detail` says, from the next read on. The
@@ -232,6 +321,7 @@ impl TerrainCache {
             self.revision = 0;
             self.waiting.clear();
             self.levels.clear();
+            self.away.clear();
             self.looked_from = None;
             self.drawn = Drawn::default();
             self.mesh = Arc::new(TerrainMesh::new());
@@ -321,7 +411,8 @@ impl TerrainCache {
             for slot in 0..27 {
                 let near = [slot % 3 - 1, slot / 9 - 1, (slot / 3) % 3 - 1];
                 let at: [i32; 3] = std::array::from_fn(|a| changed[a] + near[a]);
-                if matches!(self.levels.get(&at), Some(Some(level)) if *level > 0) {
+                let level = self.away.levels.get(&at).copied();
+                if level.or(self.level(at)).is_some_and(|level| level > 0) {
                     self.waiting.insert(at);
                 }
             }
@@ -333,12 +424,16 @@ impl TerrainCache {
         if moved || grown {
             self.looked_from = Some(eye);
             for (at, level) in &self.levels {
-                if let Some(level) = *level {
+                // One that is away is to have the detail it was sent for.
+                if let Some(level) = self.away.levels.get(at).copied().or(*level) {
                     if level_for(*at, Some(level)) != level {
                         self.waiting.insert(*at);
                     }
                 }
             }
+        }
+        if more.is_some() && self.away.runner.is_some() {
+            return self.follow_away(grid, eye, level_for, more);
         }
         if self.waiting.is_empty() {
             return;
@@ -369,8 +464,8 @@ impl TerrainCache {
                 Box::new(|| true)
             }
         };
-        // The renderer keeps no hold on the mesh between frames, so this changes it in
-        // place rather than copying it.
+        // A renderer that still draws the last picture has a hold on the mesh, whose chunks
+        // the copy made here shares.
         let mesh = Arc::make_mut(&mut self.mesh);
         for at in waiting {
             if !more() {
@@ -380,16 +475,59 @@ impl TerrainCache {
             let had = self.levels.get(&at).copied().flatten();
             let level = level_for(at, had);
             self.levels.insert(at, Some(level));
-            let made = self.mesher.mesh_coarse(grid, at, level);
-            mesh.set(
-                at,
-                TerrainChunk {
-                    solid: triangles(made.solid),
-                    water: triangles(made.water),
-                    level,
-                },
-            );
+            mesh.set(at, chunk(&mut self.mesher, grid, at, level));
             self.made += 1;
+        }
+    }
+
+    /// Takes in the chunks that have come back from the host's threads, and sends away as
+    /// many of those waiting as there is room for, nearest `eye` first, if `more` says this
+    /// read has time to. A chunk that changed again while it was away is sent once it is
+    /// back.
+    fn follow_away(
+        &mut self,
+        grid: &Grid,
+        eye: [f32; 3],
+        level_for: impl Fn([i32; 3], Option<u8>) -> u8,
+        more: Option<&mut dyn FnMut() -> bool>,
+    ) {
+        let come = self.away.come();
+        if !come.is_empty() {
+            let mesh = Arc::make_mut(&mut self.mesh);
+            for (at, chunk) in come {
+                self.levels.insert(at, Some(chunk.level));
+                mesh.set(at, chunk);
+                self.made += 1;
+            }
+        }
+        let at_once = self.away.runner.as_ref().map_or(0, |(_, at_once)| *at_once);
+        let room = at_once.saturating_sub(self.away.jobs.len()) * CHUNKS_A_JOB;
+        if room == 0 || self.waiting.is_empty() || !more.is_some_and(|more| more()) {
+            return;
+        }
+        let mut waiting: Vec<_> = self
+            .waiting
+            .iter()
+            .filter(|at| !self.away.levels.contains_key(*at))
+            .copied()
+            .collect();
+        let away = |at: &[i32; 3]| -> f32 {
+            (0..3)
+                .map(|a| ((at[a] as f32 + 0.5) * CHUNK_STUDS - eye[a]).powi(2))
+                .sum()
+        };
+        // A distance is never below zero, so its bits are in its order.
+        waiting.sort_by_cached_key(|at| (away(at).to_bits(), *at));
+        waiting.truncate(room);
+        for some in waiting.chunks(CHUNKS_A_JOB) {
+            let some: Vec<_> = some
+                .iter()
+                .map(|at| (*at, level_for(*at, self.level(*at))))
+                .collect();
+            for (at, _) in &some {
+                self.waiting.remove(at);
+            }
+            self.away.send(grid, &some);
         }
     }
 
@@ -403,9 +541,9 @@ impl TerrainCache {
         self.made
     }
 
-    /// How many chunks wait to be meshed again.
+    /// How many chunks wait to be meshed again or are being meshed.
     pub fn waiting(&self) -> usize {
-        self.waiting.len()
+        self.waiting.len() + self.away.levels.len()
     }
 
     /// The level of detail of the mesh drawn for a chunk: 0 for its full mesh, 1 to 3

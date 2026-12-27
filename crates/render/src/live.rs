@@ -1,6 +1,8 @@
 //! An image that changes as the game runs, on the device: only what changed of it is
 //! made ready and written, in it and in each smaller copy of it.
 
+use std::sync::Arc;
+
 use crate::image::Pixels;
 use crate::{Image, MapKind};
 
@@ -20,7 +22,7 @@ pub struct Patch {
     pub(crate) level: u32,
     pub(crate) at: [u32; 2],
     pub(crate) size: [u32; 2],
-    pub(crate) bytes: Vec<u8>,
+    pub(crate) bytes: Arc<Vec<u8>>,
 }
 
 impl Patch {
@@ -58,7 +60,16 @@ impl LiveImage {
 
     /// How many copies there are, itself among them.
     pub(crate) fn levels(&self) -> u32 {
-        self.smaller.len() as u32 + 1
+        self.size[0].max(self.size[1]).ilog2() + 1
+    }
+
+    /// The same without its pixels, for a renderer, which needs none of them.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn outline(&self) -> LiveImage {
+        LiveImage {
+            smaller: Vec::new(),
+            ..*self
+        }
     }
 
     /// What to write on the device now that the rectangle of `size` from `at` has
@@ -120,7 +131,7 @@ impl LiveImage {
                 level: level as u32,
                 at: first,
                 size,
-                bytes,
+                bytes: Arc::new(bytes),
             });
         }
         patches
@@ -135,7 +146,7 @@ impl LiveImage {
             level: level as u32,
             at: [0; 2],
             size,
-            bytes: bytes.to_vec(),
+            bytes: Arc::new(bytes.to_vec()),
         };
         let mut patches = vec![level(0, self.size, rgba)];
         for at in 0..self.smaller.len() {
@@ -237,12 +248,12 @@ mod tests {
             assert_eq!(patches.len() as u32, live.levels());
             for patch in &patches {
                 let pixels = (patch.size[0] * patch.size[1]) as usize;
-                assert_eq!(patch.bytes, rgba[..4].repeat(pixels), "{size:?}");
+                assert_eq!(*patch.bytes, rgba[..4].repeat(pixels), "{size:?}");
             }
         }
         let mut live = LiveImage::new(None, [2, 2]);
         let rgba = [[0; 4], [100; 4], [200; 4], [255; 4]].concat();
-        assert_eq!(live.film(&rgba)[1].bytes, [139; 4]);
+        assert_eq!(*live.film(&rgba)[1].bytes, [139; 4]);
     }
 
     #[test]

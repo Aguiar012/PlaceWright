@@ -11,7 +11,7 @@ use winit::event_loop::ActiveEventLoop;
 
 use super::app::{App, Phase};
 use super::view::capture;
-use crate::dev::timings::{DEVICE, DRAW_AND_DISPLAY, SCREENSHOT};
+use crate::dev::timings::{DRAWING, SCREENSHOT};
 use crate::screens::menu::{self, Choice, Menu};
 use crate::session::game::Game;
 use crate::session::saves;
@@ -24,7 +24,7 @@ const LOADING_WORK: f64 = 0.030;
 
 /// The same, once the world is shown, for what still comes, so the game keeps its
 /// pace.
-const PLAYING_WORK: f64 = 0.004;
+pub const PLAYING_WORK: f64 = 0.004;
 
 impl App {
     /// One frame of the game, under the loading screen until the world can be seen.
@@ -160,20 +160,16 @@ impl App {
         let Some(view) = self.view.as_mut() else {
             return Phase::Playing(game);
         };
-        // When the timeline is told, the frame waits for the device to finish drawing it,
-        // so what it costs is the device's work too and not only handing it over.
-        // Drawing waits for the display, so what the frame did before it is what counts.
         let worked = began.elapsed();
-        let measured = self.timings.on();
-        let draw = if self.setup.hidden {
-            "draw"
-        } else {
-            DRAW_AND_DISPLAY
-        };
-        let presented = (self.timings).part(draw, || view.renderer.render(&frame));
-        if measured {
-            self.timings.part(DEVICE, || view.renderer.finish());
-            self.timings.device(view.renderer.pass_times());
+        let name = if view.beside { DRAWING } else { "draw" };
+        let closes = close || self.frames_left == Some(1);
+        // One no picture is taken of is let go of where it is drawn.
+        let kept = (closes || !shots.is_empty()).then(|| frame.clone());
+        let presented = (self.timings).part(name, || view.renderer.show(frame));
+        if self.timings.on() {
+            self.timings.beside(view.renderer.beside());
+            let device = view.renderer.device_time();
+            self.timings.device(device, view.renderer.pass_times());
         }
         if let Some(left) = self.frames_left.as_mut() {
             *left = left.saturating_sub(1);
@@ -183,8 +179,11 @@ impl App {
             shots.extend(self.setup.screenshot.clone());
         }
         for path in &shots {
+            let Some(frame) = &kept else {
+                break;
+            };
             let renderer = view.renderer.as_mut();
-            let taken = (self.timings).part(SCREENSHOT, || capture(renderer, &frame, path));
+            let taken = (self.timings).part(SCREENSHOT, || capture(renderer, frame, path));
             if let Err(error) = taken {
                 self.failure = Some((error, false));
                 close = true;

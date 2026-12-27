@@ -898,8 +898,9 @@ fn what_five_thousand_quads_cost() {
             let start = std::time::Instant::now();
             renderer.render(&wanted);
             cpu.push(start.elapsed().as_secs_f64() * 1e3);
+            renderer.finish();
             let parts = renderer.pass_times();
-            let gui = parts.iter().find(|(name, _)| *name == "gui");
+            let gui = parts.iter().flatten().find(|(name, _)| *name == "gui");
             gpu.push(gui.map_or(0.0, |(_, ms)| *ms));
         }
         let middle = |all: &mut Vec<f64>| {

@@ -15,6 +15,8 @@ use crate::screens::ui::Ui;
 /// dropped before the window it draws to.
 pub struct View {
     pub renderer: Box<dyn Renderer>,
+    /// Whether that draws on a thread of its own.
+    pub beside: bool,
     pub window: Arc<Window>,
     /// How large the display is set to show things.
     pub display: Display,

@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use placewright_core::value::CFrame;
 use placewright_core::{DataModel, InstanceId, Value};
@@ -412,6 +412,67 @@ fn a_read_with_a_budget_meshes_a_new_terrain_a_few_chunks_at_a_time_nearest_firs
     for (at, chunk) in whole.mesh.chunks() {
         assert!(spread.mesh.chunk(at).is_some_and(|spread| spread == chunk));
     }
+}
+
+#[test]
+fn a_terrain_meshed_on_other_threads_ends_as_one_meshed_here() {
+    let (mut model, id) = model(floor(4));
+    look_from(&mut model, [192.0, 20.0, 192.0]);
+    // The work, held until the test runs it.
+    type Jobs = Vec<Box<dyn FnOnce() + Send>>;
+    let jobs: Arc<Mutex<Jobs>> = Arc::default();
+    let given = Arc::clone(&jobs);
+    let mut cache = TerrainCache::new();
+    cache.set_runner(Box::new(move |job| given.lock().unwrap().push(job)), 2);
+    let take = || std::mem::take(&mut *jobs.lock().unwrap());
+    let sent = || jobs.lock().unwrap().len();
+    let run = || take().into_iter().for_each(|job| job());
+
+    assert!(cache.read_within(&model, &mut || true).is_none());
+    assert_eq!(sent(), 2);
+    let waiting = cache.waiting();
+    // No more is sent than may be under way at once, and what is away still waits.
+    assert!(cache.read_within(&model, &mut || true).is_none());
+    assert_eq!((sent(), cache.waiting()), (2, waiting));
+    let mut reads = 0;
+    while cache.waiting() > 0 {
+        run();
+        cache.read_within(&model, &mut || true);
+        reads += 1;
+        assert!(reads < 100);
+    }
+
+    // A chunk written to again while it is away is sent again once it is back.
+    let write = |at: [i32; 3]| {
+        let live = live(&model, id);
+        live.borrow_mut()
+            .grid_mut()
+            .set(at, Voxel::full(Material(8)));
+    };
+    let before = cache.meshed();
+    write([48, 4, 48]);
+    cache.read_within(&model, &mut || true);
+    assert_eq!((sent(), cache.waiting()), (1, 1));
+    write([48, 5, 48]);
+    cache.read_within(&model, &mut || true);
+    assert_eq!((sent(), cache.waiting()), (1, 2));
+    run();
+    cache.read_within(&model, &mut || true);
+    assert_eq!((cache.meshed(), sent()), (before + 1, 1));
+    run();
+    let spread = cache.read_within(&model, &mut || true).unwrap();
+    assert_eq!((cache.meshed(), cache.waiting()), (before + 2, 0));
+    assert_eq!(
+        *spread.mesh,
+        *TerrainCache::new().read(&model).unwrap().mesh
+    );
+
+    // Work that fails leaves its chunks as they were, and holds nothing up.
+    write([48, 6, 48]);
+    cache.read_within(&model, &mut || true);
+    drop(take());
+    cache.read_within(&model, &mut || true);
+    assert_eq!((cache.meshed(), cache.waiting()), (before + 2, 0));
 }
 
 #[test]

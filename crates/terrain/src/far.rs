@@ -10,6 +10,7 @@
 
 use crate::grid::{Chunk, Grid, Voxel, CHUNK};
 use crate::{DecodeError, Material};
+use std::sync::Arc;
 
 /// The level of detail a chunk is drawn in from its gist: voxels 8 times as wide.
 pub const FAR_LEVEL: u8 = 3;
@@ -207,10 +208,9 @@ impl Drawn {
         let (held_now, far_now) = (held.revision(), far.grid.revision());
         let changed = held.changed_since(both.held);
         for at in changed.chain(far.grid.changed_since(both.far)) {
-            let chunk = held.chunk(at).or_else(|| far.grid.chunk(at));
-            let chunk = chunk.cloned();
-            both.grid
-                .insert(at, chunk.unwrap_or_else(|| Chunk::filled(Voxel::EMPTY)));
+            let chunk = held.shared(at).or_else(|| far.grid.shared(at));
+            let empty = || Arc::new(Chunk::filled(Voxel::EMPTY));
+            both.grid.insert(at, chunk.unwrap_or_else(empty));
         }
         both.held = held_now;
         both.far = far_now;

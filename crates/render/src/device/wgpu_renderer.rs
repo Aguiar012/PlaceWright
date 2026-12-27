@@ -31,8 +31,8 @@ use crate::parts::block_pipelines::Blocks;
 use crate::post::PostPainter;
 use crate::terrain::terrain_painter::TerrainPainter;
 use crate::{
-    BlockTexture, Detail, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Overlay, Patch,
-    Presented, RenderError, Renderer,
+    BlockTexture, Detail, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Overlay,
+    PassTimes, Patch, Presented, RenderError, Renderer,
 };
 
 /// The `wgpu` renderer, drawing to one window or canvas.
@@ -207,16 +207,12 @@ impl WgpuRenderer {
         self.whole
     }
 
-    /// Waits for the window's next picture. Where there is none the surface is set up again.
+    /// Waits for the window's next picture, if there is one.
     fn next_picture(&self) -> Option<wgpu::SurfaceTexture> {
-        let surface = self.surface.as_ref()?;
-        match surface.get_current_texture() {
+        match self.surface.as_ref()?.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(picture)
             | wgpu::CurrentSurfaceTexture::Suboptimal(picture) => Some(picture),
-            _ => {
-                surface.configure(&self.device, &self.config);
-                None
-            }
+            _ => None,
         }
     }
 
@@ -350,6 +346,9 @@ impl Renderer for WgpuRenderer {
         self.models.forget(name);
     }
 
+    /// Where there is no picture, most often as the window has another size, the surface is
+    /// left for `render` to set up again: that takes a while, and the new size may be told of
+    /// before then.
     fn acquire(&mut self) -> bool {
         if self.surface.is_some() && self.acquired.is_none() {
             self.acquired = self.next_picture();
@@ -368,6 +367,9 @@ impl Renderer for WgpuRenderer {
             return Presented::Skipped;
         }
         let Some(target) = self.acquired.take().or_else(|| self.next_picture()) else {
+            if let Some(surface) = &self.surface {
+                surface.configure(&self.device, &self.config);
+            }
             return Presented::Skipped;
         };
         if !self.host_prepares {
@@ -428,7 +430,7 @@ impl Renderer for WgpuRenderer {
         let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
     }
 
-    fn pass_times(&mut self) -> Vec<(&'static str, f64)> {
+    fn pass_times(&mut self) -> Vec<PassTimes> {
         match &mut self.stamps {
             Some(stamps) => stamps.read(&self.device),
             None => Vec::new(),

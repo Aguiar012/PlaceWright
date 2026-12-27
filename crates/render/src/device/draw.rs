@@ -346,12 +346,15 @@ impl WgpuRenderer {
             drop(pass);
             stamps.end(&mut encoder);
         }
-        self.stamps = stamps;
         let timed = timing.is_some();
         if let Some(timer) = timing {
             timer.end(&mut encoder);
         }
         self.queue.submit([encoder.finish()]);
+        if let Some(stamps) = &mut stamps {
+            stamps.sent();
+        }
+        self.stamps = stamps;
         if let (true, Some(timer)) = (timed, &mut timer) {
             timer.sent();
         }

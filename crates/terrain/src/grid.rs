@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use crate::slots::SLOTS;
 use crate::{Material, Shape, Slots};
@@ -428,7 +429,8 @@ struct Stamp {
 /// keeps the new one. Asking costs by how much changed, not by how big the grid is.
 #[derive(Clone, Debug)]
 pub struct Grid {
-    chunks: BTreeMap<[i32; 3], Chunk>,
+    /// Shared with the grids copied of this one until either writes to them.
+    chunks: BTreeMap<[i32; 3], Arc<Chunk>>,
     stamps: BTreeMap<[i32; 3], Stamp>,
     /// The stamps again, in the order they were made.
     content_log: BTreeSet<(u64, [i32; 3])>,
@@ -492,7 +494,7 @@ impl Grid {
                     continue;
                 }
                 if let Some(chunk) = self.chunks.get(&place) {
-                    near.chunks.insert(place, chunk.clone());
+                    near.chunks.insert(place, Arc::clone(chunk));
                 }
             }
         }
@@ -506,7 +508,7 @@ impl Grid {
 
     /// The chunks that hold anything, in order.
     pub fn chunks(&self) -> impl Iterator<Item = ([i32; 3], &Chunk)> {
-        self.chunks.iter().map(|(at, chunk)| (*at, chunk))
+        self.chunks.iter().map(|(at, chunk)| (*at, &**chunk))
     }
 
     /// How many chunks hold anything.
@@ -516,7 +518,12 @@ impl Grid {
 
     /// A chunk, if it holds anything.
     pub fn chunk(&self, at: [i32; 3]) -> Option<&Chunk> {
-        self.chunks.get(&at)
+        self.chunks.get(&at).map(|chunk| &**chunk)
+    }
+
+    /// A chunk, if it holds anything, to put into another grid without copying it.
+    pub(crate) fn shared(&self, at: [i32; 3]) -> Option<Arc<Chunk>> {
+        self.chunks.get(&at).cloned()
     }
 
     /// The voxel at a place among voxels: voxel `[0, 0, 0]` runs from the origin to 4
@@ -716,6 +723,7 @@ impl Grid {
         let c = chunk_of(at);
         // The quick way, for a chunk already being written to.
         if let Some(chunk) = self.chunks.get_mut(&c).filter(|chunk| chunk.is_dense()) {
+            let chunk = Arc::make_mut(chunk);
             let index = Chunk::index(
                 at[0].rem_euclid(CHUNK),
                 at[1].rem_euclid(CHUNK),
@@ -767,7 +775,7 @@ impl Grid {
             if voxel == Voxel::EMPTY {
                 self.chunks.remove(&c);
             } else {
-                self.chunks.insert(c, Chunk::filled(voxel));
+                self.chunks.insert(c, Arc::new(Chunk::filled(voxel)));
             }
             self.stamp_whole(c);
         }
@@ -803,7 +811,7 @@ impl Grid {
         let base = c.map(|v| v * CHUNK);
         let (from, to) = part(c, low, high);
         let width = (to[0] - from[0] + 1) as usize;
-        let mut chunk = self.chunks.remove(&c);
+        let mut chunk = self.chunks.remove(&c).map(Arc::unwrap_or_clone);
         let was_dense = chunk.as_ref().is_some_and(Chunk::is_dense);
         // A write of many rows to a chunk of many runs is quicker unpacked.
         let rows = ((to[1] - from[1] + 1) * (to[2] - from[2] + 1)) as usize;
@@ -862,7 +870,7 @@ impl Grid {
             if chunk.is_dense() && !was_dense {
                 self.dense.push_back(c);
             }
-            self.chunks.insert(c, chunk);
+            self.chunks.insert(c, Arc::new(chunk));
         }
         if let Some((lowest, highest)) = changed {
             let global = |p: [i32; 3]| std::array::from_fn(|a| base[a] + p[a]);
@@ -952,7 +960,8 @@ impl Grid {
     }
 
     /// Puts a whole chunk in the grid. One that holds nothing takes the chunk out.
-    pub(crate) fn insert(&mut self, at: [i32; 3], chunk: Chunk) {
+    pub(crate) fn insert(&mut self, at: [i32; 3], chunk: impl Into<Arc<Chunk>>) {
+        let chunk = chunk.into();
         let same = match self.chunks.get(&at) {
             Some(old) => *old == chunk,
             None => chunk.is_empty(),
@@ -989,8 +998,8 @@ impl Grid {
     /// Packs every chunk that was unpacked for writing, which frees most of what
     /// they hold.
     pub fn pack(&mut self) {
-        for chunk in self.chunks.values_mut() {
-            chunk.pack();
+        for chunk in self.chunks.values_mut().filter(|chunk| chunk.is_dense()) {
+            Arc::make_mut(chunk).pack();
         }
         self.dense.clear();
     }
@@ -999,7 +1008,9 @@ impl Grid {
     fn trim(&mut self) {
         while self.dense.len() > DENSE_LIMIT {
             if let Some(chunk) = self.dense.pop_front().and_then(|c| self.chunks.get_mut(&c)) {
-                chunk.settle();
+                if chunk.is_dense() {
+                    Arc::make_mut(chunk).settle();
+                }
             }
         }
     }

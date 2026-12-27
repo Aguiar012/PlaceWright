@@ -5,7 +5,7 @@ use std::sync::Arc;
 use placewright_client::Client;
 use placewright_render::{
     Automatic, Camera, Color, Detail, Frame, FrameTimes, Image, Lighting, Pointer, Post, Quality,
-    Renderer, Transform,
+    Renderer, Runner, Transform,
 };
 use placewright_scene::cursors::{ARROW, HAND};
 use placewright_scene::gui::GuiPainter;
@@ -80,6 +80,8 @@ pub struct WorldView {
     turn: Option<Work>,
     /// Whether the client held its steps as the last frame began.
     held: bool,
+    /// Whether all but the interface of a teleport was ready as the last frame began.
+    arrived: bool,
     /// When the interface of a teleport was first shown over this world.
     arriving_since: Option<f64>,
     /// How many pieces of what the last picture needed the renderer had still to
@@ -108,6 +110,7 @@ impl WorldView {
             last_turn: Work::Graphics,
             turn: None,
             held: false,
+            arrived: false,
             arriving_since: None,
             // Not known to be ready until a picture has been.
             graphics_left: 1,
@@ -116,6 +119,12 @@ impl WorldView {
             cursors: placewright_scene::cursors::all(1.0),
             cursors_given: false,
         }
+    }
+
+    /// Has the terrain meshed with `runner`, in at most `at_once` pieces of work at a time,
+    /// beside the frames and not in them.
+    pub fn mesh_with(&mut self, runner: Runner, at_once: usize) {
+        self.terrain.set_runner(runner, at_once);
     }
 
     /// Runs the client's frame at `now`, in seconds on the host's clock, with the
@@ -157,7 +166,10 @@ impl WorldView {
         let since = *self.arriving_since.get_or_insert(now);
         let images = self.images_left() > 0 && now - since <= IMAGE_WAIT;
         let held = self.held || client.holds_steps();
-        if !images && !held && self.terrain_left(client) == 0 && self.graphics_left == 0 {
+        let ready = !images && !held && self.terrain_left(client) == 0 && self.graphics_left == 0;
+        // Twice in turn, as a renderer that draws beside the host says what waited after the
+        // frame before.
+        if std::mem::replace(&mut self.arrived, ready) && ready {
             client.runtime.arriving_gui_done();
         }
     }

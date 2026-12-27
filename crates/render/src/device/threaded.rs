@@ -13,20 +13,36 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::{
-    BlockTexture, Detail, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Overlay, Patch,
-    Presented, RenderError, Renderer, Runner,
+    Beside, BlockTexture, Detail, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Overlay,
+    PassTimes, Patch, Presented, RenderError, Renderer, Runner,
 };
 
-/// The most images and meshes given that may wait to be taken in. A host gives them under a
-/// budget of its own clock, which would see no time pass if they were only queued.
-const WAITING: usize = 1;
+/// The most images and meshes given that wait to be taken in before a host is told that
+/// there is no [room](Renderer::has_room) for more, and before giving another waits.
+const WAITING: usize = 2;
 
 /// How often a host's budget is asked whether there is more time, while the pieces it is for
 /// are readied on the other thread.
 const ASKED_EVERY: Duration = Duration::from_micros(200);
 
+/// The share of the time a display shows a picture in which the host and the drawing are to be
+/// done one after the other, for the host to wait for the drawing.
+const ROOM: f64 = 0.8;
+
+/// How much of a time that was long is forgotten each frame.
+const FORGOTTEN: f64 = 0.05;
+
+/// The host's clock, in seconds: this crate keeps none.
+pub type Clock = Arc<dyn Fn() -> f64 + Send + Sync>;
+
 /// Something for the renderer to do.
-type Task = Box<dyn FnOnce(&mut dyn Renderer) + Send>;
+type Task = Box<dyn FnOnce(&mut dyn Renderer, &mut Spent) + Send>;
+
+/// What the drawing's thread has spent since the last frame on what it was given.
+#[derive(Default)]
+struct Spent {
+    given: f64,
+}
 
 /// What the two threads both look at.
 #[derive(Default)]
@@ -40,11 +56,25 @@ struct Shared {
 struct Now {
     /// Whether a frame waits to be drawn or is being drawn.
     drawing: bool,
+    /// Whether that frame has the picture it is drawn to.
+    begun: bool,
+    /// Whether the picture for the next frame has been waited for.
+    next: bool,
+    /// The size the window has come to that the renderer has still to be told of.
+    size: Option<(u32, u32)>,
     /// How many images and meshes wait to be taken in.
     given: usize,
     /// What became of the last frame drawn, and what it and those before cost the device.
     presented: Option<Presented>,
     device_time: Option<f64>,
+    passes: Vec<PassTimes>,
+    /// How many pieces of what the last frame needed wait, if that is known, or why it cannot
+    /// be drawn.
+    left: Option<usize>,
+    fault: Option<RenderError>,
+    beside: Option<Beside>,
+    /// How long the drawing of a frame takes of late, in seconds.
+    draws: f64,
     /// Whether the drawing has stopped, which it does by itself only where the renderer
     /// panicked.
     stopped: bool,
@@ -78,6 +108,18 @@ impl Drop for Stops {
     }
 }
 
+/// `was`, or `now` where that is more; a time that was long is forgotten bit by bit.
+fn of_late(was: f64, now: f64) -> f64 {
+    now.max(was + (now - was) * FORGOTTEN)
+}
+
+/// What is asked of the device about the frames drawn.
+#[derive(Default)]
+struct Asked {
+    times: AtomicBool,
+    passes: AtomicBool,
+}
+
 /// A renderer that draws on a thread of its own.
 pub struct Threaded {
     /// `None` only while this is dropped.
@@ -85,15 +127,29 @@ pub struct Threaded {
     shared: Arc<Shared>,
     description: String,
     blocks: bool,
-    /// Whether the host has asked how long frames take the device.
-    times: Arc<AtomicBool>,
+    asked: Arc<Asked>,
+    clock: Clock,
+    /// How long a frame may spend readying beside the host, in seconds, if it does it there.
+    readies: Option<f64>,
+    /// Whether the next frame is to be readied as it is drawn, and if so whether any piece of
+    /// that may be.
+    ready: Option<bool>,
+    /// How long the display shows a picture, in seconds.
+    display: Option<f64>,
+    /// When the host last began on a frame, and how long it takes over one of late.
+    began: Option<f64>,
+    works: f64,
 }
 
 impl Threaded {
     /// Moves `renderer` to a thread that `runner` starts, or gives it back where there can be
     /// none. A [`Runner`] runs each job on a thread of its own, and where it cannot start one,
     /// at once and here.
-    pub fn new<R: Renderer + Send + 'static>(renderer: R, runner: &Runner) -> Result<Threaded, R> {
+    pub fn new<R: Renderer + Send + 'static>(
+        renderer: R,
+        runner: &Runner,
+        clock: Clock,
+    ) -> Result<Threaded, R> {
         let (tasks, todo): (Sender<Task>, Receiver<Task>) = channel();
         let shared = Arc::new(Shared::default());
         let (description, blocks) = (renderer.description(), renderer.takes_blocks());
@@ -110,8 +166,9 @@ impl Threaded {
                 }
                 return;
             }
+            let mut spent = Spent::default();
             for task in todo {
-                task(&mut renderer);
+                task(&mut renderer, &mut spent);
             }
         }));
         if let Some(renderer) = back.lock().ok().and_then(|mut back| back.take()) {
@@ -122,18 +179,33 @@ impl Threaded {
             shared,
             description,
             blocks,
-            times: Arc::default(),
+            asked: Arc::default(),
+            clock,
+            readies: None,
+            ready: None,
+            display: None,
+            began: None,
+            works: 0.0,
         })
     }
 
-    fn tell(&self, task: impl FnOnce(&mut dyn Renderer) + Send + 'static) {
+    fn send(&self, task: impl FnOnce(&mut dyn Renderer, &mut Spent) + Send + 'static) {
         // Where the thread has stopped, the next `prepare` says so.
         let _ = self.tasks.as_ref().map(|tasks| tasks.send(Box::new(task)));
     }
 
+    fn tell(&self, task: impl FnOnce(&mut dyn Renderer) + Send + 'static) {
+        let clock = Arc::clone(&self.clock);
+        self.send(move |renderer, spent| {
+            let from = clock();
+            task(renderer);
+            spent.given += clock() - from;
+        });
+    }
+
     /// Gives an image or a mesh, waiting while enough others wait.
     fn give(&self, task: impl FnOnce(&mut dyn Renderer) + Send + 'static) {
-        self.shared.wait(|now| now.given > WAITING).given += 1;
+        self.shared.wait(|now| now.given >= WAITING).given += 1;
         let shared = Arc::clone(&self.shared);
         self.tell(move |renderer| {
             task(renderer);
@@ -149,7 +221,7 @@ impl Threaded {
         meanwhile: &mut dyn FnMut(),
     ) -> Option<T> {
         let (answer, answered) = channel();
-        self.tell(move |renderer| {
+        self.send(move |renderer, _| {
             let _ = answer.send(task(renderer));
         });
         loop {
@@ -159,6 +231,13 @@ impl Threaded {
                 Err(RecvTimeoutError::Disconnected) => return None,
             }
         }
+    }
+
+    /// Whether the host's work and the drawing fit in the time a picture is shown, one after
+    /// the other.
+    fn fits(&self, draws: f64) -> bool {
+        self.display
+            .is_some_and(|display| self.works + draws < ROOM * display)
     }
 }
 
@@ -175,9 +254,96 @@ fn stopped() -> RenderError {
     RenderError::Graphics("the drawing stopped".to_owned())
 }
 
+/// What the drawing of one frame goes by.
+struct Job {
+    frame: Frame,
+    /// Whether it is to be readied first, and if so whether any piece of that may be, and for
+    /// how many seconds.
+    ready: Option<(bool, f64)>,
+    shared: Arc<Shared>,
+    asked: Arc<Asked>,
+    clock: Clock,
+}
+
+impl Job {
+    /// Readies and draws the frame on the drawing's thread, and tells what came of it.
+    fn run(self, renderer: &mut dyn Renderer, spent: &mut Spent) {
+        let Job {
+            frame,
+            ready,
+            shared,
+            asked,
+            clock,
+        } = self;
+        let start = clock();
+        let readied = ready.map(|(any, most)| {
+            // One piece at least, as a slow machine must come to the end of it too.
+            let mut first = true;
+            renderer.prepare(&frame, &mut || {
+                any && (std::mem::take(&mut first) || clock() - start < most)
+            })
+        });
+        let ready = clock();
+        renderer.acquire();
+        shared.change(|now| now.begun = true);
+        let begun = clock();
+        let presented = renderer.render(&frame);
+        // Let go of before the host is told, which may then change what it holds of it
+        // without making a copy.
+        drop(frame);
+        let drawn = clock();
+        let device_time = (asked.times.load(Ordering::Relaxed))
+            .then(|| renderer.device_time())
+            .flatten();
+        let passes = if asked.passes.load(Ordering::Relaxed) {
+            renderer.pass_times()
+        } else {
+            Vec::new()
+        };
+        let given = std::mem::take(&mut spent.given);
+        let work = vec![
+            ("taking in", given),
+            ("readying", ready - start),
+            ("draw", drawn - begun),
+        ];
+        shared.change(|now| {
+            now.drawing = false;
+            now.presented = Some(presented);
+            now.device_time = device_time;
+            now.passes.extend(passes);
+            now.draws = of_late(now.draws, work.iter().map(|(_, took)| took).sum());
+            match readied {
+                Some(Ok(left)) => now.left = Some(left),
+                Some(Err(fault)) => now.fault = Some(fault),
+                None => {}
+            }
+        });
+        // The wait for the display is over with by the time the next frame comes.
+        let from = clock();
+        renderer.acquire();
+        let waited = begun - ready + clock() - from;
+        shared.change(|now| {
+            now.next = true;
+            now.beside = Some(Beside { work, waited });
+        });
+    }
+}
+
 impl Renderer for Threaded {
+    /// Sizes that come while the drawing is busy are told as the last of them: making the
+    /// picture anew takes a while, and a window that is dragged has many.
     fn resize(&mut self, width: u32, height: u32) {
-        self.tell(move |renderer| renderer.resize(width, height));
+        let waits = self.shared.now().size.replace((width, height)).is_some();
+        if waits {
+            return;
+        }
+        let shared = Arc::clone(&self.shared);
+        self.tell(move |renderer| {
+            let size = shared.now().size.take();
+            if let Some((width, height)) = size {
+                renderer.resize(width, height);
+            }
+        });
     }
 
     fn set_image(&mut self, name: &str, image: &Image) {
@@ -205,8 +371,8 @@ impl Renderer for Threaded {
     }
 
     fn patch_image(&mut self, name: &str, live: &LiveImage, patches: &[Patch]) {
-        let (name, live, patches) = (name.to_owned(), live.clone(), patches.to_vec());
-        self.give(move |renderer| renderer.patch_image(&name, &live, &patches));
+        let (name, live, patches) = (name.to_owned(), live.outline(), patches.to_vec());
+        self.tell(move |renderer| renderer.patch_image(&name, &live, &patches));
     }
 
     fn forget(&mut self, name: &str) {
@@ -214,36 +380,62 @@ impl Renderer for Threaded {
         self.tell(move |renderer| renderer.forget(&name));
     }
 
-    /// Waits until the last frame is drawn, so that the next is drawn as soon as it is given.
+    fn has_room(&self) -> bool {
+        self.shared.now().given < WAITING
+    }
+
+    fn set_display(&mut self, period: Option<f64>) {
+        self.display = period;
+    }
+
+    /// Waits until the last frame is being drawn, so that the host's next is worked out
+    /// beside that; or, where both fit in the time the display shows a picture, until there is
+    /// a picture for the next, so that what the host then reads is as new as can be.
     fn acquire(&mut self) -> bool {
-        let now = self.shared.wait(|now| now.drawing);
-        now.presented != Some(Presented::Skipped)
+        let presented = {
+            let fits = self.fits(self.shared.now().draws);
+            let now = self.shared.wait(|now| {
+                let given = now.presented.is_some() || now.drawing;
+                match fits {
+                    true => given && !now.next,
+                    false => now.drawing && !now.begun,
+                }
+            });
+            now.presented
+        };
+        self.began = Some((self.clock)());
+        presented != Some(Presented::Skipped)
+    }
+
+    fn render(&mut self, frame: &Frame) -> Presented {
+        self.show(frame.clone())
     }
 
     /// Gives the frame to be drawn, waiting only while the last still is, and says what became
     /// of the last.
-    fn render(&mut self, frame: &Frame) -> Presented {
+    fn show(&mut self, frame: Frame) -> Presented {
+        if let Some(began) = self.began.take() {
+            self.works = of_late(self.works, (self.clock)() - began);
+        }
         let last = {
             let mut now = self.shared.wait(|now| now.drawing);
             now.drawing = true;
+            now.begun = std::mem::take(&mut now.next);
             now.presented
         };
-        let (frame, shared) = (frame.clone(), Arc::clone(&self.shared));
-        let times = Arc::clone(&self.times);
-        self.tell(move |renderer| {
-            let presented = renderer.render(&frame);
-            let took = times.load(Ordering::Relaxed);
-            let took = took.then(|| renderer.device_time()).flatten();
-            // Let go of before the host is told, which may then change what it holds of it
-            // without making a copy.
-            drop(frame);
-            shared.change(|now| {
-                now.drawing = false;
-                now.presented = Some(presented);
-                now.device_time = took;
-            });
-        });
+        let job = Job {
+            frame,
+            ready: self.ready.take().zip(self.readies),
+            shared: Arc::clone(&self.shared),
+            asked: Arc::clone(&self.asked),
+            clock: Arc::clone(&self.clock),
+        };
+        self.send(move |renderer, spent| job.run(renderer, spent));
         last.unwrap_or(Presented::Yes)
+    }
+
+    fn ready_beside(&mut self, seconds: Option<f64>) {
+        self.readies = seconds;
     }
 
     fn prepare(
@@ -251,6 +443,17 @@ impl Renderer for Threaded {
         frame: &Frame,
         more: &mut dyn FnMut() -> bool,
     ) -> Result<usize, RenderError> {
+        if self.readies.is_some() {
+            self.ready = Some(more());
+            let mut now = self.shared.now();
+            if now.stopped {
+                return Err(stopped());
+            }
+            return match now.fault.take() {
+                Some(fault) => Err(fault),
+                None => Ok(now.left.unwrap_or(1)),
+            };
+        }
         let enough = Arc::new(AtomicBool::new(!more()));
         let (frame, told) = (frame.clone(), Arc::clone(&enough));
         let answer = self.ask(
@@ -261,7 +464,9 @@ impl Renderer for Threaded {
                 }
             },
         );
-        answer.unwrap_or_else(|| Err(stopped()))
+        let left = answer.unwrap_or_else(|| Err(stopped()))?;
+        self.shared.now().left = Some(left);
+        Ok(left)
     }
 
     fn set_detail(&mut self, detail: Detail) {
@@ -269,7 +474,7 @@ impl Renderer for Threaded {
     }
 
     fn device_time(&mut self) -> Option<f64> {
-        self.times.store(true, Ordering::Relaxed);
+        self.asked.times.store(true, Ordering::Relaxed);
         self.shared.now().device_time
     }
 
@@ -277,9 +482,17 @@ impl Renderer for Threaded {
         self.ask(|renderer| renderer.finish(), &mut || {});
     }
 
-    fn pass_times(&mut self) -> Vec<(&'static str, f64)> {
-        self.ask(|renderer| renderer.pass_times(), &mut || {})
-            .unwrap_or_default()
+    fn pass_times(&mut self) -> Vec<PassTimes> {
+        self.asked.passes.store(true, Ordering::Relaxed);
+        std::mem::take(&mut self.shared.now().passes)
+    }
+
+    fn beside(&mut self) -> Option<Beside> {
+        self.shared.now().beside.take()
+    }
+
+    fn stopped(&self) -> bool {
+        self.shared.now().stopped
     }
 
     fn capture(&mut self, frame: &Frame) -> Result<Image, RenderError> {
@@ -332,6 +545,12 @@ mod tests {
     /// Runs each job on a thread of its own.
     fn runner() -> Runner {
         Box::new(|job| drop(std::thread::spawn(job)))
+    }
+
+    #[allow(clippy::disallowed_types)]
+    fn clock() -> Clock {
+        let from = std::time::Instant::now();
+        Arc::new(move || from.elapsed().as_secs_f64())
     }
 
     /// Notes what it is asked to do, and takes a while over a frame.
@@ -411,7 +630,9 @@ mod tests {
     #[test]
     fn all_is_done_in_the_order_it_is_given_in() {
         let notes = Notes::default();
-        let mut renderer = Threaded::new(notes.clone(), &runner()).ok().unwrap();
+        let mut renderer = Threaded::new(notes.clone(), &runner(), clock())
+            .ok()
+            .unwrap();
         assert_eq!(renderer.description(), "notes");
         for at in 0..3 {
             renderer.set_image(&format!("a{at}"), &image());
@@ -431,16 +652,37 @@ mod tests {
     }
 
     #[test]
+    fn of_the_sizes_that_come_during_a_drawing_only_the_last_is_told() {
+        let notes = Notes::default();
+        let mut renderer = Threaded::new(notes.clone(), &runner(), clock())
+            .ok()
+            .unwrap();
+        renderer.show(frame(1.0));
+        for width in 1..9 {
+            renderer.resize(width, 1);
+        }
+        renderer.show(frame(2.0));
+        renderer.resize(9, 1);
+        drop(renderer);
+        let done = notes.0.lock().unwrap().join(", ");
+        assert_eq!(done, "render 1, resize 8, render 2, resize 9");
+    }
+
+    #[test]
     fn a_renderer_is_given_back_where_no_thread_can_be_started() {
         let here: Runner = Box::new(|job| job());
-        let notes = Threaded::new(Notes::default(), &here).err().unwrap();
+        let notes = Threaded::new(Notes::default(), &here, clock())
+            .err()
+            .unwrap();
         assert_eq!(notes.description(), "notes");
     }
 
     #[test]
     fn the_hosts_budget_stops_what_is_readied() {
         let notes = Notes::default();
-        let mut renderer = Threaded::new(notes.clone(), &runner()).ok().unwrap();
+        let mut renderer = Threaded::new(notes.clone(), &runner(), clock())
+            .ok()
+            .unwrap();
         // Until the first thing is made, however long that takes.
         let mut more = || notes.0.lock().unwrap().is_empty();
         assert!(renderer.prepare(&frame(0.0), &mut more).unwrap() > 0);
@@ -448,8 +690,54 @@ mod tests {
     }
 
     #[test]
+    fn what_is_readied_beside_the_host_is_told_of_a_frame_later() {
+        let notes = Notes::default();
+        let mut renderer = Threaded::new(notes.clone(), &runner(), clock())
+            .ok()
+            .unwrap();
+        renderer.ready_beside(Some(0.0));
+        // Not known yet, and nothing done until the frame is drawn.
+        assert_eq!(renderer.prepare(&frame(1.0), &mut || true).unwrap(), 1);
+        assert_eq!(*notes.0.lock().unwrap(), Vec::<String>::new());
+        renderer.show(frame(1.0));
+        renderer.finish();
+        assert_eq!(
+            notes.0.lock().unwrap().join(", "),
+            "made, prepare, render 1"
+        );
+        assert_eq!(renderer.beside().unwrap().work.len(), 3);
+        // Nothing of the next may be made.
+        assert_eq!(renderer.prepare(&frame(2.0), &mut || false).unwrap(), 1);
+        renderer.show(frame(2.0));
+        renderer.finish();
+        assert_eq!(renderer.prepare(&frame(3.0), &mut || false).unwrap(), 0);
+        let done = notes.0.lock().unwrap().join(", ");
+        assert_eq!(done, "made, prepare, render 1, prepare, render 2");
+    }
+
+    #[test]
+    fn a_host_begins_beside_the_drawing_only_where_both_do_not_fit() {
+        let begins = |display| {
+            let notes = Notes::default();
+            let mut renderer = Threaded::new(notes.clone(), &runner(), clock())
+                .ok()
+                .unwrap();
+            renderer.set_display(display);
+            renderer.acquire();
+            renderer.show(frame(1.0));
+            renderer.acquire();
+            let drawn = !notes.0.lock().unwrap().is_empty();
+            drawn
+        };
+        assert!(begins(Some(1.0)));
+        assert!(!begins(None));
+    }
+
+    #[test]
     fn a_host_is_told_that_the_drawing_stopped_and_never_waits_for_it() {
-        let mut renderer = Threaded::new(Notes::default(), &runner()).ok().unwrap();
+        let mut renderer = Threaded::new(Notes::default(), &runner(), clock())
+            .ok()
+            .unwrap();
         renderer.set_mesh("bad", None);
         for _ in 0..4 {
             renderer.set_image("a", &image());
@@ -458,5 +746,7 @@ mod tests {
         assert!(renderer.prepare(&frame(0.0), &mut || true).is_err());
         assert!(renderer.capture(&frame(0.0)).is_err());
         renderer.finish();
+        renderer.acquire();
+        assert!(renderer.stopped());
     }
 }

@@ -18,6 +18,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::{Fullscreen, Window};
 
 use super::events::Pace;
+use super::playing::PLAYING_WORK;
 use super::view::View;
 use crate::client::Departure;
 use crate::dev::replay::Replay;
@@ -193,6 +194,12 @@ impl App {
         if self.view.is_none() || self.failure.is_some() || event_loop.exiting() {
             return;
         }
+        if self.view.as_ref().is_some_and(|v| v.renderer.stopped()) {
+            // Nothing can be drawn to say so: the message box does.
+            self.failure = Some(("the drawing stopped".to_owned(), false));
+            event_loop.exit();
+            return;
+        }
         let started = Instant::now();
         let phase = std::mem::replace(&mut self.phase, Phase::Opening);
         let during = match &phase {
@@ -205,6 +212,12 @@ impl App {
             Phase::Playing(_) => "loading",
             Phase::Failed { .. } => "fault",
         };
+        // What comes in play is readied beside the game; until then each frame waits to be
+        // told whether all is ready.
+        if let Some(view) = self.view.as_mut() {
+            let playing = during == timings::PLAYING;
+            view.renderer.ready_beside(playing.then_some(PLAYING_WORK));
+        }
         // Before there is a game the renderer readies nothing but takes in the
         // pipelines its threads have made, and draws only what is ready: the
         // loading screen at once. A pipeline that cannot be made is a fault.

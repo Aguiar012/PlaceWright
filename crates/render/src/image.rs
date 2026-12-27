@@ -1,12 +1,14 @@
 //! Pixels crossing the renderer interface, in or out.
 
+use std::sync::Arc;
+
 /// A picture: rows from the top, four bytes a pixel (red, green, blue, alpha), colour
-/// in sRGB, alpha straight.
+/// in sRGB, alpha straight. A copy shares its pixels until either is changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
     width: u32,
     height: u32,
-    rgba: Vec<u8>,
+    rgba: Arc<Vec<u8>>,
 }
 
 impl Image {
@@ -15,10 +17,10 @@ impl Image {
         let bytes = (width as usize)
             .checked_mul(height as usize)?
             .checked_mul(4)?;
-        (width > 0 && height > 0 && rgba.len() == bytes).then_some(Image {
+        (width > 0 && height > 0 && rgba.len() == bytes).then(|| Image {
             width,
             height,
-            rgba,
+            rgba: Arc::new(rgba),
         })
     }
 
@@ -34,7 +36,7 @@ impl Image {
         Image {
             width,
             height,
-            rgba,
+            rgba: Arc::new(rgba),
         }
     }
 
@@ -51,11 +53,11 @@ impl Image {
     }
 
     pub(crate) fn rgba_mut(&mut self) -> &mut [u8] {
-        &mut self.rgba
+        Arc::make_mut(&mut self.rgba).as_mut_slice()
     }
 
     pub(crate) fn into_rgba(self) -> Vec<u8> {
-        self.rgba
+        Arc::unwrap_or_clone(self.rgba)
     }
 
     /// The pixel at a column and row.
