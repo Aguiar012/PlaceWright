@@ -60,6 +60,194 @@ pub fn progress(ui: &mut Ui, done: usize, of: usize, text: &str) {
     });
 }
 
+/// A thin bar as wide as the page that fills as work is done. With `None`, for work whose
+/// length is not known, a part of it runs from end to end instead.
+pub fn wide_progress(ui: &mut Ui, done: Option<f32>) {
+    let size = egui::vec2(ui.available_width(), 10.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let palette = Palette::of(ui.ctx());
+    let (from, to) = match done {
+        Some(done) => (0.0, done.clamp(0.0, 1.0)),
+        None => {
+            // Across in two seconds, coming in at one end and going out at the other.
+            let part = 0.3;
+            let time = ui.input(|input| input.time);
+            let at = (time / 2.0).fract() as f32 * (1.0 + part);
+            ((at - part).max(0.0), at.min(1.0))
+        }
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 5.0, palette.border);
+    let filled = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + from * rect.width(), rect.top()),
+        egui::pos2(rect.left() + to * rect.width(), rect.bottom()),
+    );
+    painter.rect_filled(filled, 5.0, palette.accent);
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, "Progress");
+        info.value = done.map(|done| f64::from(done * 100.0).floor());
+        info
+    });
+}
+
+/// The stages of something long, in a row: those before the one numbered `at` are ticked,
+/// it is marked, and those after it are quiet.
+pub fn stages(ui: &mut Ui, names: &[&str], at: usize) {
+    let palette = Palette::of(ui.ctx());
+    ui.horizontal(|ui| {
+        // At the page's right end what is drawn first stands last.
+        let mut order: Vec<usize> = (0..names.len()).collect();
+        if ui.layout().prefer_right_to_left() {
+            order.reverse();
+        }
+        for (drawn, &n) in order.iter().enumerate() {
+            let name = names[n];
+            if drawn > 0 {
+                ui.label(RichText::new("\u{2014}").color(palette.border_strong));
+            }
+            let (text, colour) = match n.cmp(&at) {
+                std::cmp::Ordering::Less => (format!("\u{2714} {name}"), palette.success),
+                std::cmp::Ordering::Equal => (format!("{}. {name}", n + 1), palette.text_strong),
+                std::cmp::Ordering::Greater => (format!("{}. {name}", n + 1), palette.text_muted),
+            };
+            let text = RichText::new(text).color(colour);
+            ui.label(if n == at { text.strong() } else { text });
+        }
+    });
+}
+
+/// How something ended, which its colour and mark show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// Not begun, or neither good nor bad.
+    Plain,
+    Done,
+    Partly,
+    Failed,
+}
+
+impl Tone {
+    fn mark(self, ui: &Ui) -> (&'static str, Color32) {
+        let palette = Palette::of(ui.ctx());
+        match self {
+            Tone::Plain => ("\u{2022}", palette.text_muted),
+            Tone::Done => ("\u{2714}", palette.success),
+            Tone::Partly => ("\u{26a0}", palette.warning),
+            Tone::Failed => ("\u{2716}", palette.danger),
+        }
+    }
+}
+
+/// A card's title that says how something ended.
+pub fn headline(ui: &mut Ui, tone: Tone, text: &str) -> Response {
+    let (mark, colour) = tone.mark(ui);
+    ui.label(RichText::new(mark).size(18.0).color(colour));
+    ui.label(RichText::new(text).size(18.0).strong().color(colour))
+}
+
+/// Two things on one line, one at each end; the second is drawn first and keeps its room.
+pub fn ends(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            right(ui);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), left);
+        });
+    });
+}
+
+/// Text on one line, cut short where it has no room, whole in its hover text.
+pub fn one_line(ui: &mut Ui, text: &str) -> Response {
+    ui.add(egui::Label::new(text).truncate())
+        .on_hover_text(text)
+}
+
+/// A folder's path on one line, whole in its hover text. Where it has no room its start is
+/// cut, as its end says more.
+pub fn path_line(ui: &mut Ui, path: &std::path::Path) -> Response {
+    let whole = path.display().to_string();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let fits = |ui: &Ui, text: &str| {
+        let text = text.to_owned();
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text, font.clone(), Color32::WHITE);
+        galley.size().x <= ui.available_width()
+    };
+    let mut shown = whole.clone();
+    let mut rest = whole.as_str();
+    while !fits(ui, &shown) {
+        let Some(at) = rest
+            .char_indices()
+            .skip(1)
+            .find(|(_, c)| "/\\".contains(*c))
+        else {
+            break;
+        };
+        rest = &rest[at.0..];
+        shown = format!("\u{2026}{rest}");
+    }
+    ui.add(egui::Label::new(shown).truncate())
+        .on_hover_text(whole)
+}
+
+/// A part of the page of this height that scrolls by itself.
+pub fn scroll_box(ui: &mut Ui, name: &str, height: f32, add: impl FnOnce(&mut Ui)) {
+    egui::ScrollArea::vertical()
+        .id_salt(name)
+        .auto_shrink([false, false])
+        .max_height(height)
+        .min_scrolled_height(height)
+        .show(ui, add);
+}
+
+/// A part of the page as tall as what it holds, up to this height, past which it scrolls.
+pub fn scroll_past(ui: &mut Ui, name: &str, height: f32, add: impl FnOnce(&mut Ui)) {
+    egui::ScrollArea::vertical()
+        .id_salt(name)
+        .auto_shrink([false, true])
+        .max_height(height)
+        .show(ui, add);
+}
+
+/// The lines of a log in a part of the page of this height, which follows the newest line
+/// unless it is scrolled away from it. Only the lines in sight are drawn.
+pub fn log(ui: &mut Ui, name: &str, height: f32, lines: &[String]) {
+    let row = ui.text_style_height(&egui::TextStyle::Monospace);
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        egui::ScrollArea::both()
+            .id_salt(name)
+            .auto_shrink([false, false])
+            .max_height(height)
+            .min_scrolled_height(height)
+            .stick_to_bottom(true)
+            .show_rows(ui, row, lines.len(), |ui, shown| {
+                for line in &lines[shown] {
+                    let text = RichText::new(line).monospace();
+                    ui.add(egui::Label::new(text).extend());
+                }
+            });
+    });
+}
+
+/// A line of a report: a mark in the colour of how it went, then what it is about, and
+/// what is said of it, quieter, on the same lines.
+pub fn report_line(ui: &mut Ui, tone: Tone, subject: &str, about: &str) {
+    let palette = Palette::of(ui.ctx());
+    let (mark, colour) = tone.mark(ui);
+    ui.scope(|ui| {
+        // As tall as its words, and not as a button.
+        ui.spacing_mut().interact_size.y = 0.0;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(mark).color(colour));
+            if !subject.is_empty() {
+                ui.label(RichText::new(subject).color(palette.text_strong));
+            }
+            ui.muted_label(about);
+        });
+    });
+}
+
 /// Text that says something went wrong.
 pub fn error_text(ui: &mut Ui, text: &str) -> Response {
     let colour = Palette::of(ui.ctx()).danger;
@@ -69,6 +257,12 @@ pub fn error_text(ui: &mut Ui, text: &str) -> Response {
 /// Text that says something was done.
 pub fn done_text(ui: &mut Ui, text: &str) -> Response {
     let colour = Palette::of(ui.ctx()).success;
+    ui.label(RichText::new(text).color(colour))
+}
+
+/// Text that says something may need looking at.
+pub fn warning_text(ui: &mut Ui, text: &str) -> Response {
+    let colour = Palette::of(ui.ctx()).warning;
     ui.label(RichText::new(text).color(colour))
 }
 

@@ -4,10 +4,11 @@
 use crate::common;
 
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use placewright_pack::image::Effort;
 use placewright_packager::Hosting;
+use placewright_wizard::build::{time_left, Said, Stage, REPORT_FILE};
 use placewright_wizard::{Notice, Standalone, Step, Wizard};
 
 /// The outputs step's choices: the single-player game, the client, the server, the
@@ -86,7 +87,8 @@ fn every_combination_of_outputs_offered_builds() {
             Some(Ok(report)) => report.clone(),
             other => panic!("{choice:?}: {other:?}"),
         };
-        assert_eq!(report.skipped, 0, "{choice:?}: {:?}", report.lines);
+        assert!(report.skipped.is_empty(), "{choice:?}: {:?}", report.lines);
+        assert_eq!(report.notes().len() + report.made.len(), report.lines.len());
         assert_eq!(report.out, folder.join("build"));
         let (single, client, server, browser, hosting) = *choice;
         let one = server && hosting == Hosting::Run;
@@ -211,6 +213,114 @@ fn a_build_needs_the_project_saved_and_says_why_it_fails() {
         Some(Err(why)) => assert!(why.contains("are build another-build"), "{why}"),
         other => panic!("{other:?}"),
     }
+    // Why is kept in the output folder too.
+    let file = folder.join("build").join(REPORT_FILE);
+    let ended = wizard.build_ended().unwrap();
+    assert_eq!(ended.file, Ok(file.clone()));
+    let text = std::fs::read_to_string(file).unwrap();
+    assert!(text.contains("Game: the build failed"), "{text}");
+    assert!(text.contains("are build another-build"), "{text}");
+}
+
+#[test]
+fn the_report_is_kept_in_the_output_folder() {
+    let folder = common::folder("build-report");
+    let runtimes = common::runtimes(&folder, false);
+    let choice = (Standalone::Beside, true, false, false, Hosting::Run);
+    let mut wizard = wizard_for(&folder, &runtimes, choice);
+    // One output of which a part is skipped.
+    std::fs::remove_file(runtimes.join("linux-x86_64/placewright-player")).unwrap();
+    wizard
+        .save_as(&folder.join(placewright_packager::project::FILE_NAME))
+        .unwrap();
+    wizard.start_build().unwrap();
+    common::wait_for_build(&mut wizard);
+    let ended = wizard.build_ended().unwrap();
+    let report = ended.result.as_ref().unwrap();
+    assert_eq!(report.skipped.len(), 2, "{:?}", report.lines);
+    let file = folder.join("build").join(REPORT_FILE);
+    assert_eq!(ended.file, Ok(file.clone()));
+    let text = std::fs::read_to_string(&file).unwrap();
+    for line in report.lines.iter().chain([&report.build]) {
+        assert!(text.contains(line), "{line} is not in {text}");
+    }
+    assert!(text.contains(&report.out.display().to_string()), "{text}");
+    assert!(text.contains("2 skipped"), "{text}");
+    // An output folder that cannot be written does not stop the window: it is said.
+    let blocked = folder.join("a-file");
+    std::fs::write(&blocked, "in the way").unwrap();
+    wizard.set_out_folder(&blocked);
+    wizard.start_build().unwrap();
+    common::wait_for_build(&mut wizard);
+    let ended = wizard.build_ended().unwrap();
+    assert!(ended.result.is_err());
+    assert!(ended.file.as_ref().unwrap_err().contains("cannot write"));
+}
+
+#[test]
+fn how_far_a_build_is_never_goes_back() {
+    let folder = common::folder("build-progress");
+    let runtimes = common::runtimes(&folder, false);
+    let choice = (Standalone::Beside, true, true, true, Hosting::Agents);
+    let mut wizard = wizard_for(&folder, &runtimes, choice);
+    let file = folder.join(placewright_packager::project::FILE_NAME);
+    wizard.save_as(&file).unwrap();
+    // Everything a real build says, one at a time, with the runtimes built before it.
+    let project = placewright_packager::project::read(&file).unwrap();
+    let from = placewright_packager::outputs::Runtimes { folder: runtimes };
+    let mut said = vec![Said::At(Stage::Runtimes, "Compiling".to_owned())];
+    let out = folder.join("build");
+    placewright_wizard::build::run(&project, &from, &out, Effort::Quick, &mut |one| {
+        said.push(one);
+    })
+    .unwrap();
+    let (step, steps) = std::sync::mpsc::channel::<Said>();
+    wizard.run_as_build(move |say| {
+        for one in steps {
+            say(one);
+        }
+        Err("the end".to_owned())
+    });
+    assert_eq!(wizard.build_track().unwrap().done(), None);
+    let mut last = None;
+    let mut seen = Vec::new();
+    for one in said {
+        let Said::At(_, doing) = &one else { continue };
+        let doing = doing.clone();
+        step.send(one).unwrap();
+        let started = Instant::now();
+        loop {
+            assert!(wizard.poll_build());
+            if wizard.build_track().unwrap().doing() == doing {
+                break;
+            }
+            assert!(started.elapsed() < Duration::from_secs(60), "not {doing}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let done = wizard.build_track().unwrap().done();
+        assert!(done >= last, "{done:?} after {last:?}");
+        assert!(done.unwrap_or_default() <= 1.0);
+        last = done;
+        seen.push(done);
+    }
+    // Not told while cargo builds, then from the start to near the end.
+    assert_eq!(seen[..2], [None, Some(0.0)]);
+    assert!(last.unwrap() > 0.99, "{last:?}");
+    assert!(wizard.build_track().unwrap().refreshed_runtimes());
+    drop(step);
+    common::wait_for_build(&mut wizard);
+    assert!(wizard.build_track().is_none());
+}
+
+#[test]
+fn the_time_left_is_told_once_there_is_enough_to_go_by() {
+    let seconds = Duration::from_secs;
+    assert_eq!(time_left(seconds(1), 0.5), None);
+    assert_eq!(time_left(seconds(60), 0.05), None);
+    assert_eq!(time_left(seconds(60), 1.0), None);
+    assert_eq!(time_left(seconds(60), 0.5), Some(seconds(60)));
+    let left = time_left(seconds(30), 0.75).unwrap();
+    assert!(left.abs_diff(seconds(10)) < Duration::from_millis(1));
 }
 
 /// With no runtime every output is skipped, which must not read as a build that worked.
@@ -229,7 +339,7 @@ fn a_build_that_makes_nothing_says_so() {
     wizard.start_build().unwrap();
     common::wait_for_build(&mut wizard);
     let report = wizard.build_report().unwrap().as_ref().unwrap();
-    assert_eq!((report.made, report.skipped), (0, 1));
+    assert_eq!((report.made.len(), report.skipped.len()), (0, 1));
     match &wizard.notice {
         Some(Notice::Refused(why)) => assert!(why.contains("Nothing was built"), "{why}"),
         _ => panic!("a build of nothing was not refused"),

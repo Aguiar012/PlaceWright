@@ -20,7 +20,7 @@ use placewright_packager::project::{
 use placewright_packager::{icon, ids, PlaceReport, Resolution};
 
 use crate::assets::{Assets, Services, Typed};
-use crate::build::{Report, Running};
+use crate::build::{self, Ended, Report, Running, Said, Track};
 use crate::scan::{Looking, Progress, Read, Scanning};
 
 pub use place_ids::PlaceId;
@@ -179,7 +179,7 @@ pub struct Wizard {
     /// What the last build said, step by step.
     log: Vec<String>,
     /// How the last build ended.
-    report: Option<Result<Report, String>>,
+    ended: Option<Ended>,
 }
 
 impl Default for Wizard {
@@ -212,7 +212,7 @@ impl Wizard {
             effort: Effort::Small,
             running: None,
             log: Vec::new(),
-            report: None,
+            ended: None,
         }
     }
 
@@ -432,7 +432,7 @@ impl Wizard {
         self.step = Step::Places;
         self.out = None;
         self.log.clear();
-        self.report = None;
+        self.ended = None;
         let mut message = format!("Opened {}.", path.display());
         if !notes.is_empty() {
             message.push_str(&format!(
@@ -1135,16 +1135,28 @@ impl Wizard {
         if self.saved.is_none() || self.changed {
             return self.refuse("save the project before building it".to_owned());
         }
-        self.log.clear();
-        self.report = None;
-        self.notice = None;
-        self.running = Some(Running::start(
-            self.project.clone(),
-            self.runtimes.clone(),
-            self.out_folder(),
-            self.effort,
-        ));
+        let project = self.project.clone();
+        let folder = self.runtimes.clone();
+        let runtimes = placewright_packager::outputs::Runtimes { folder };
+        let (out, effort) = (self.out_folder(), self.effort);
+        self.run_as_build(move |say| {
+            build::refresh_runtimes(&runtimes, say)?;
+            build::run(&project, &runtimes, &out, effort, say)
+        });
         Ok(())
+    }
+
+    /// Runs `work` as the build, into the output folder, on a thread of its own: a test's
+    /// way to stand at any point of one.
+    pub fn run_as_build(
+        &mut self,
+        work: impl FnOnce(&mut dyn FnMut(Said)) -> Result<Report, String> + Send + 'static,
+    ) {
+        self.log.clear();
+        self.ended = None;
+        self.notice = None;
+        let name = self.project.name.clone();
+        self.running = Some(Running::start(name, self.out_folder(), work));
     }
 
     /// Takes what the running build has said; called each frame. Whether a build is
@@ -1153,28 +1165,28 @@ impl Wizard {
         let Some(running) = &mut self.running else {
             return false;
         };
-        let (lines, done) = running.poll();
-        self.log.extend(lines);
-        match done {
+        match running.poll(&mut self.log) {
             None => true,
-            Some(result) => {
+            Some(ended) => {
                 self.running = None;
-                match &result {
-                    Ok(report) if report.made == 0 => {
+                match &ended.result {
+                    // The step's own page says how it ended.
+                    _ if self.step == Step::Build => {}
+                    Ok(report) if report.made.is_empty() => {
                         self.notice = Some(Notice::Refused(format!(
                             "Nothing was built: the runtimes it needs are not in {}. Choose \
                              the runtimes folder that came with PlaceWright, and build again.",
                             self.runtimes.display()
                         )));
                     }
-                    Ok(report) if report.skipped > 0 => self.done(format!(
+                    Ok(report) if !report.skipped.is_empty() => self.done(format!(
                         "Built into {}, but not all of it: the report says what was skipped.",
                         report.out.display()
                     )),
                     Ok(report) => self.done(format!("Built into {}.", report.out.display())),
                     Err(why) => self.notice = Some(Notice::Refused(capitalise(why))),
                 }
-                self.report = Some(result);
+                self.ended = Some(ended);
                 false
             }
         }
@@ -1191,7 +1203,17 @@ impl Wizard {
 
     /// How the last build ended, if one has.
     pub fn build_report(&self) -> Option<&Result<Report, String>> {
-        self.report.as_ref()
+        self.ended.as_ref().map(|ended| &ended.result)
+    }
+
+    /// The same, with the report's file and how long the build took.
+    pub fn build_ended(&self) -> Option<&Ended> {
+        self.ended.as_ref()
+    }
+
+    /// How far the running build is, if one is running.
+    pub fn build_track(&self) -> Option<&Track> {
+        self.running.as_ref().map(Running::track)
     }
 
     pub fn can_next(&self) -> bool {
