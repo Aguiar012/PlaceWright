@@ -48,7 +48,12 @@ struct Work<'a> {
 
 /// Makes what the images and meshes of `builder` are wanted as, and adds it to them. What
 /// `kept` holds of an earlier build is taken from there, and what is made is put there.
-pub fn add(builder: &mut PackBuilder, wants: &Wants, kept: Option<&Path>) -> Baked {
+pub fn add(
+    builder: &mut PackBuilder,
+    wants: &Wants,
+    kept: Option<&Path>,
+    told: &mut dyn FnMut(usize, usize),
+) -> Baked {
     let mut work = Vec::new();
     for (names, bytes) in builder.named(Kind::Image) {
         // The window's icon is read by the player itself.
@@ -76,7 +81,7 @@ pub fn add(builder: &mut PackBuilder, wants: &Wants, kept: Option<&Path>) -> Bak
         }
     }
     let kept = kept.filter(|folder| std::fs::create_dir_all(folder).is_ok());
-    let made = on_threads(&work, &|work| made_or_kept(work, kept));
+    let made = on_threads(&work, &|work| made_or_kept(work, kept), told);
     if let Some(folder) = kept {
         let used = made.iter().map(|(name, _)| name.as_str()).collect();
         forget_others(folder, &used);
@@ -98,12 +103,17 @@ pub fn add(builder: &mut PackBuilder, wants: &Wants, kept: Option<&Path>) -> Bak
 }
 
 /// Does each piece of work on as many threads as the machine runs at once, and gives the
-/// results in the work's order.
-fn on_threads<W: Sync, R: Send>(work: &[W], of: &(dyn Fn(&W) -> R + Sync)) -> Vec<R> {
+/// results in the work's order. `told` is given how many are done, of how many, as each is.
+fn on_threads<W: Sync, R: Send>(
+    work: &[W],
+    of: &(dyn Fn(&W) -> R + Sync),
+    told: &mut dyn FnMut(usize, usize),
+) -> Vec<R> {
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     let next = AtomicUsize::new(0);
     let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
-        let run = || {
+        let (one_done, each_done) = std::sync::mpsc::channel();
+        let run = |one_done: std::sync::mpsc::Sender<()>| {
             let mut done = Vec::new();
             loop {
                 let at = next.fetch_add(1, Ordering::Relaxed);
@@ -111,11 +121,20 @@ fn on_threads<W: Sync, R: Send>(work: &[W], of: &(dyn Fn(&W) -> R + Sync)) -> Ve
                     return done;
                 };
                 done.push((at, of(one)));
+                let _ = one_done.send(());
             }
         };
         let threads: Vec<_> = (0..threads.min(work.len()))
-            .map(|_| scope.spawn(run))
+            .map(|_| {
+                let one_done = one_done.clone();
+                scope.spawn(move || run(one_done))
+            })
             .collect();
+        // Ends when every thread has, each of which holds a sender until then.
+        drop(one_done);
+        for (n, ()) in each_done.iter().enumerate() {
+            told(n + 1, work.len());
+        }
         let joined = threads.into_iter().map(|thread| match thread.join() {
             Ok(done) => done,
             Err(panicked) => std::panic::resume_unwind(panicked),
@@ -244,7 +263,7 @@ mod tests {
         wants.note("rbxassetid://1", Want::Fit(Fit::Cut));
         let bake = |wants: &Wants| {
             let mut builder = builder.clone();
-            let baked = add(&mut builder, wants, Some(&folder));
+            let baked = add(&mut builder, wants, Some(&folder), &mut |_, _| {});
             assert_eq!((baked.meshes, baked.hulls), (1, 1));
             let pack = builder.build("b", placewright_pack::Sides::BOTH).unwrap();
             let piece = |form: Form| {
