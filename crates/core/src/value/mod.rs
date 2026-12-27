@@ -11,7 +11,7 @@ use std::rc::Rc;
 use crate::motion::tween::TweenInfo;
 use crate::tree::datamodel::InstanceId;
 
-pub use cframe::{slerp, RotationOrder};
+pub use cframe::{slerp, CFrameWay, RotationOrder};
 
 /// A position and a row-major 3 by 3 rotation.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -65,10 +65,7 @@ fn joined_parts(model: &DataModel, id: InstanceId) -> Option<(InstanceId, Instan
 }
 
 fn place(model: &DataModel, part: InstanceId) -> CFrame {
-    model
-        .read(part)
-        .cframe("CFrame")
-        .unwrap_or(CFrame::IDENTITY)
+    model.place(part, "CFrame").unwrap_or(CFrame::IDENTITY)
 }
 
 /// Every joint under an instance, in tree order.
@@ -118,7 +115,7 @@ fn place_joined<'a>(
             }
             let child = at * joint.c0 * joint.transform * joint.c1.inverse();
             if place(model, joint.part1) != child {
-                let set = model.set_quietly(joint.part1, "CFrame", Value::CFrame(child));
+                let set = model.place_quietly(joint.part1, "CFrame", child);
                 moved += usize::from(set.is_ok());
             }
             todo.push((joint.part1, child));
@@ -308,7 +305,7 @@ fn moved_by(model: &DataModel, id: InstanceId) -> Option<(InstanceId, Rc<str>)> 
 }
 
 fn transform_of(model: &DataModel, id: InstanceId) -> CFrame {
-    let transform = model.read(id).cframe("Transform");
+    let transform = model.place(id, "Transform");
     transform.unwrap_or(CFrame::IDENTITY)
 }
 
@@ -372,7 +369,7 @@ pub fn apply_pose(
         };
         if transform != transform_of(model, *id) {
             // Fails only for a joint already gone, which needs nothing more.
-            let _ = model.set_quietly(*id, "Transform", Value::CFrame(transform));
+            let _ = model.place_quietly(*id, "Transform", transform);
         }
     }
     joints.sort_unstable();

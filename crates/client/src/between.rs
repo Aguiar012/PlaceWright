@@ -12,8 +12,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use placewright_core::placed::Moved;
-use placewright_core::value::CFrame;
-use placewright_core::{DataModel, InstanceId, Value};
+use placewright_core::value::{CFrame, CFrameWay};
+use placewright_core::{DataModel, InstanceId};
 use placewright_simulation::World;
 
 use crate::Client;
@@ -41,6 +41,16 @@ struct Way {
     by: Option<usize>,
     was: CFrame,
     put: CFrame,
+    /// The way from the one to the other, once a frame has shown it.
+    going: Option<CFrameWay>,
+}
+
+impl Way {
+    /// Where it is a share of the way along.
+    fn at(&mut self, share: f64) -> CFrame {
+        let way = || self.was.way_to(&self.put);
+        self.going.get_or_insert_with(way).at(share)
+    }
 }
 
 /// Something shown elsewhere than it is.
@@ -83,7 +93,7 @@ fn jumped(was: &CFrame, put: &CFrame) -> bool {
 }
 
 fn place(model: &DataModel, id: InstanceId, property: &str) -> Option<CFrame> {
-    model.read(id).cframe(property)
+    model.place(id, property)
 }
 
 impl Between {
@@ -138,6 +148,7 @@ impl Between {
                 by: one.by,
                 was,
                 put,
+                going: None,
             });
         }
         self.ways.extend(posed.into_iter().filter_map(|one| {
@@ -147,6 +158,7 @@ impl Between {
                 property: one.property,
                 by: None,
                 was: one.was,
+                going: None,
             })
         }));
         self.leave_jumps();
@@ -185,7 +197,7 @@ impl Between {
         if into_next < 1.0 {
             // Where each is and is shown.
             let mut places: Vec<Option<[CFrame; 2]>> = Vec::with_capacity(self.ways.len());
-            for (index, way) in self.ways.iter().enumerate() {
+            for (index, way) in self.ways.iter_mut().enumerate() {
                 let Some(at) = place(model, way.id, &way.property) else {
                     places.push(None);
                     continue;
@@ -197,15 +209,13 @@ impl Between {
                     Some([holder, held]) if turns || holder != held => {
                         let from_it = holder.inverse().times(&now);
                         let from_it = if turns && alike(&from_it, &way.put) {
-                            way.was.lerp(&way.put, into_next)
+                            way.at(into_next)
                         } else {
                             from_it
                         };
                         held.times(&from_it)
                     }
-                    None if way.by.is_none() && turns && now == way.put => {
-                        way.was.lerp(&way.put, into_next)
-                    }
+                    None if way.by.is_none() && turns && now == way.put => way.at(into_next),
                     _ => now,
                 };
                 places.push(Some([now, shown]));
@@ -238,7 +248,7 @@ impl Between {
         self.show_hanging(model, world);
         for one in &self.shown {
             // Fails only for one already gone, which needs nothing more.
-            let _ = model.set_quietly(one.id, &one.property, Value::CFrame(one.shown));
+            let _ = model.place_quietly(one.id, &one.property, one.shown);
         }
     }
 
@@ -305,7 +315,7 @@ impl Between {
                 one.at
             } else if model.read(way.id).is("Camera") {
                 // It stays where it is to be seen from.
-                (way.was, way.put) = (now, now);
+                (way.was, way.put, way.going) = (now, now, None);
                 now
             } else if let Some([to, at, _, _]) = holder.filter(|[_, _, shown, is]| {
                 // It went along with what holds it.
@@ -317,11 +327,12 @@ impl Between {
                 if way.by.is_none() {
                     way.was = moved_as(&way.was, &one.shown, &now);
                     way.put = moved_as(&one.at, &one.shown, &now);
+                    way.going = None;
                 }
                 moved_as(&one.at, &one.shown, &now)
             };
             places.push(Some([settled, one.at, one.shown, now]));
-            let _ = model.set_quietly(one.id, &one.property, Value::CFrame(settled));
+            let _ = model.place_quietly(one.id, &one.property, settled);
         }
         for one in shown.iter().filter(|one| one.way.is_none()) {
             if let Some(now) = place(model, one.id, &one.property) {
@@ -330,7 +341,7 @@ impl Between {
                 } else {
                     moved_as(&one.at, &one.shown, &now)
                 };
-                let _ = model.set_quietly(one.id, &one.property, Value::CFrame(settled));
+                let _ = model.place_quietly(one.id, &one.property, settled);
             }
         }
     }
@@ -443,7 +454,7 @@ impl Client {
                 (None, Some([was, is])) if was != is && !self.simulates(own, one.part) => {
                     let to = is.times(&was.inverse().times(&now));
                     // Fails only for one already gone, which needs nothing more.
-                    let _ = model.set_quietly(one.part, "CFrame", Value::CFrame(to));
+                    let _ = model.place_quietly(one.part, "CFrame", to);
                     [now, to]
                 }
                 _ => [now, now],

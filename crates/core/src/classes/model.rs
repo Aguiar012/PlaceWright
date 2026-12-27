@@ -152,7 +152,7 @@ fn place(model: &mut DataModel, id: InstanceId, frame: CFrame) -> Result<(), Err
     if before == Some(frame) {
         return Ok(());
     }
-    model.set_quietly(id, "CFrame", Value::CFrame(frame))?;
+    model.place_quietly(id, "CFrame", frame)?;
     model.fire(id, &Signal::Changed, &[Value::string("CFrame")])?;
     model.fire(id, &Signal::property_changed("CFrame"), &[])
 }

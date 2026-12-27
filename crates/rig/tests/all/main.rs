@@ -6,5 +6,6 @@ mod clips;
 mod description;
 mod graph;
 mod kept;
+mod placing;
 mod rig;
 mod support;

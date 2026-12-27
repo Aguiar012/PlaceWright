@@ -118,8 +118,7 @@ impl<W: PhysicsWorld> Physics<W> {
             } else {
                 continue;
             };
-            if now != tracked.placed && model.set_quietly(*id, "CFrame", Value::CFrame(now)).is_ok()
-            {
+            if now != tracked.placed && model.place_quietly(*id, "CFrame", now).is_ok() {
                 self.touches
                     .fly(*id, tracked.placed, now, tracked.desc.size);
                 tracked.placed = now;

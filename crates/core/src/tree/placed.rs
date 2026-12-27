@@ -1,6 +1,7 @@
 //! What moved in a span of time, such as one step, and from where: for whoever shows
 //! it on its way.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::tree::datamodel::DataModel;
@@ -28,13 +29,17 @@ pub(super) struct Places {
     moved: Vec<Moved>,
 }
 
-/// What an instance keeps of the last recording that heard of it.
+/// What an instance keeps of the last recording that heard of it, and of the journals that
+/// have.
 #[derive(Debug, Default)]
 pub(super) struct Marks {
     /// The recording that has its place from before.
     noted: u32,
     /// The recording during which it came into `Workspace`.
     came: u32,
+    /// For each of the [`PLACES`](super::datamodel::PLACES), the journals that hold a
+    /// change of it still to be read, one bit each.
+    pub(super) held: [Cell<u32>; 2],
 }
 
 impl DataModel {

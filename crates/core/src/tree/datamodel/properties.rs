@@ -21,6 +21,13 @@ impl Properties {
         self.find(name).ok().map(|at| &self.0[at].1)
     }
 
+    /// The name and the value that are there, to change the value where it is.
+    pub(super) fn get_mut(&mut self, name: &str) -> Option<(&Rc<str>, &mut Value)> {
+        let at = self.find(name).ok()?;
+        let (name, value) = &mut self.0[at];
+        Some((name, value))
+    }
+
     /// Puts a value under a name, and gives the one that was there.
     pub(super) fn insert(&mut self, name: Rc<str>, value: Value) -> Option<Value> {
         match self.find(&name) {

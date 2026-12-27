@@ -22,7 +22,7 @@ use crate::classes::value_objects;
 use crate::tree::classdb::{ClassDb, ClassInfo, Member};
 use crate::tree::placed::{Marks, Places};
 use crate::tree::tags::{self, TagIndex};
-use crate::value::{Value, ValueType};
+use crate::value::{CFrame, Value, ValueType};
 
 pub use error::Error;
 pub use journal::{Follower, TreeChange};
@@ -79,6 +79,10 @@ const MOTION: [&str; 3] = [
 
 /// The properties an animation writes at every step it plays.
 const POSING: [&str; 2] = ["Transform", "TimePosition"];
+
+/// The properties that say where an instance is or how it is posed. What they are set to
+/// is stored as it is, under their own names.
+pub(super) const PLACES: [&str; 2] = ["CFrame", "Transform"];
 
 /// Whether a property is one a simulation writes at every step.
 pub fn is_motion(property: &str) -> bool {
@@ -692,6 +696,47 @@ impl DataModel {
         self.quietly(|model| model.set(id, property, value))
     }
 
+    /// Where an instance is, or how it is posed: its `CFrame` or its `Transform`, read as
+    /// [`read`](Self::read) reads it. For what looks at a great many at every step.
+    pub fn place(&self, id: InstanceId, property: &str) -> Option<CFrame> {
+        if PLACES.contains(&property) {
+            if let Some(Value::CFrame(at)) = self.inst(id).ok()?.properties.get(property) {
+                return Some(*at);
+            }
+        }
+        self.read(id).cframe(property)
+    }
+
+    /// Puts an instance somewhere, or poses it: sets its `CFrame` or its `Transform` as
+    /// [`set_quietly`](Self::set_quietly) does. For what moves a great many at every step.
+    pub fn place_quietly(
+        &mut self,
+        id: InstanceId,
+        property: &str,
+        to: CFrame,
+    ) -> Result<(), Error> {
+        let instance = self.inst_mut(id)?;
+        let name = match instance.properties.get_mut(property) {
+            Some((name, Value::CFrame(at))) if PLACES.contains(&property) => {
+                if *at == to {
+                    return Ok(());
+                }
+                name.clone()
+            }
+            // One that has never been put anywhere, or has no such property.
+            _ => return self.set_quietly(id, property, Value::CFrame(to)),
+        };
+        self.note_property(id, &name);
+        self.note_place(id, &name);
+        let instance = self.inst_mut(id)?;
+        instance.settings += u64::from(!is_motion(property));
+        instance.edits = instance.edits.wrapping_add(1);
+        if let Some((_, at)) = instance.properties.get_mut(property) {
+            *at = Value::CFrame(to);
+        }
+        Ok(())
+    }
+
     /// Does something with none of the events it would queue.
     fn quietly<R>(&mut self, act: impl FnOnce(&mut Self) -> R) -> R {
         let queued = self.pending.len();
@@ -797,10 +842,7 @@ impl DataModel {
             }
         };
         if !unchanged {
-            self.note(|| TreeChange::Property {
-                id,
-                property: property.clone(),
-            });
+            self.note_property(id, &property);
             self.note_place(id, &property);
             let is_setting = !is_motion(&property);
             if is_setting && !POSING.contains(&&*property) {

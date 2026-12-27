@@ -191,23 +191,65 @@ fn matrix_quaternion(m: Mat3) -> [f64; 4] {
 /// The rotation `alpha` of the way from one unit quaternion to another, at a steady rate
 /// along the shortest turn. An `alpha` outside 0 to 1 carries on past either end. The
 /// result may be a little off unit length.
-pub fn slerp(from: [f64; 4], mut to: [f64; 4], alpha: f64) -> [f64; 4] {
-    let mut cosine: f64 = from.iter().zip(to).map(|(x, y)| x * y).sum();
-    if cosine < 0.0 {
-        to = to.map(|n| -n);
-        cosine = -cosine;
+pub fn slerp(from: [f64; 4], to: [f64; 4], alpha: f64) -> [f64; 4] {
+    Turning::new(from, to).at(alpha)
+}
+
+/// The shortest turn from one rotation to another, to be asked for many places on it.
+#[derive(Clone, Copy, Debug)]
+struct Turning {
+    from: [f64; 4],
+    to: [f64; 4],
+    angle: f64,
+    sine: f64,
+}
+
+impl Turning {
+    fn new(from: [f64; 4], mut to: [f64; 4]) -> Turning {
+        let mut cosine: f64 = from.iter().zip(to).map(|(x, y)| x * y).sum();
+        if cosine < 0.0 {
+            to = to.map(|n| -n);
+            cosine = -cosine;
+        }
+        let angle = cosine.clamp(-1.0, 1.0).acos();
+        Turning {
+            from,
+            to,
+            angle,
+            sine: angle.sin(),
+        }
     }
-    let angle = cosine.clamp(-1.0, 1.0).acos();
-    let sine = angle.sin();
-    let (keep, take) = if sine.abs() < 1e-9 {
-        (1.0 - alpha, alpha)
-    } else {
-        (
-            ((1.0 - alpha) * angle).sin() / sine,
-            (alpha * angle).sin() / sine,
-        )
-    };
-    std::array::from_fn(|i| from[i] * keep + to[i] * take)
+
+    fn at(&self, alpha: f64) -> [f64; 4] {
+        let (keep, take) = if self.sine.abs() < 1e-9 {
+            (1.0 - alpha, alpha)
+        } else {
+            (
+                ((1.0 - alpha) * self.angle).sin() / self.sine,
+                (alpha * self.angle).sin() / self.sine,
+            )
+        };
+        std::array::from_fn(|i| self.from[i] * keep + self.to[i] * take)
+    }
+}
+
+/// The way from one frame to another, as [`CFrame::lerp`] goes it, to be asked for many
+/// places on it: what is the same for all of them is worked out once.
+#[derive(Clone, Copy, Debug)]
+pub struct CFrameWay {
+    from: [f64; 3],
+    to: [f64; 3],
+    turning: Turning,
+}
+
+impl CFrameWay {
+    /// The frame `alpha` of the way along.
+    pub fn at(&self, alpha: f64) -> CFrame {
+        let position = [0, 1, 2].map(|i| self.from[i] + (self.to[i] - self.from[i]) * alpha);
+        let mixed = self.turning.at(alpha);
+        let length = mixed.iter().map(|n| n * n).sum::<f64>().sqrt();
+        frame(position, quaternion_matrix(mixed.map(|n| n / length)))
+    }
 }
 
 impl CFrame {
@@ -500,19 +542,16 @@ impl CFrame {
     /// straight line, the rotation at a steady rate along the shortest turn. An
     /// `alpha` outside 0 to 1 carries on past either end.
     pub fn lerp(&self, goal: &CFrame, alpha: f64) -> CFrame {
-        let (from, to) = (wide(self.position), wide(goal.position));
-        let position = [
-            from[0] + (to[0] - from[0]) * alpha,
-            from[1] + (to[1] - from[1]) * alpha,
-            from[2] + (to[2] - from[2]) * alpha,
-        ];
-        let mixed = slerp(
-            matrix_quaternion(self.wide_rotation()),
-            matrix_quaternion(goal.wide_rotation()),
-            alpha,
-        );
-        let length = mixed.iter().map(|n| n * n).sum::<f64>().sqrt();
-        frame(position, quaternion_matrix(mixed.map(|n| n / length)))
+        self.way_to(goal).at(alpha)
+    }
+
+    /// The way that [`lerp`](Self::lerp) goes to `goal`.
+    pub fn way_to(&self, goal: &CFrame) -> CFrameWay {
+        CFrameWay {
+            from: wide(self.position),
+            to: wide(goal.position),
+            turning: Turning::new(self.to_quaternion(), goal.to_quaternion()),
+        }
     }
 }
 
