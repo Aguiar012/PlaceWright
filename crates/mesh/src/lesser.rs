@@ -9,6 +9,9 @@
 //! moved across it, the images of one side are carried on past their end, so the way it
 //! went counts as straying too. A mesh whose images are in many small pieces would
 //! otherwise have no lesser level.
+//!
+//! The front and the back of a leaf, two triangles at one place, are one surface that ends
+//! where they do.
 
 use std::collections::HashMap;
 
@@ -34,6 +37,10 @@ const ROUNDS: usize = 60;
 /// How high a triangle has to be for how long it is: one left lower is all but a line, and
 /// says nothing of how its images run.
 const THIN: f64 = 0.01;
+
+/// The cosine of the widest angle at which two triangles that meet are a surface folded back
+/// on itself, whose fold is an edge.
+const FOLDED: f64 = 0.95;
 
 /// How much of the way a vertex goes across a parting counts as straying.
 const ACROSS: f64 = 0.5;
@@ -215,14 +222,39 @@ impl Work {
         self.around(a).filter(holds).count()
     }
 
-    /// Whether each point is on an edge of the surface, one that a lone triangle has.
+    /// Whether the surface ends at the side from `a` to `b`: every triangle there lies the
+    /// same way from it. One alone does, and so do the front and the back of a leaf made with
+    /// both, whose corners are at the same places.
+    fn ends(&self, a: u32, b: u32) -> bool {
+        let start = self.at[a as usize];
+        let along = minus(self.at[b as usize], start);
+        let long = dot(along, along);
+        // Which way each triangle lies from the side, square to it.
+        let mut ways = self.around(a).filter_map(|triangle| {
+            let points = self.points(triangle);
+            let third = points
+                .into_iter()
+                .find(|point| *point != a && *point != b)?;
+            points.contains(&b).then(|| {
+                let way = minus(self.at[third as usize], start);
+                let on = dot(way, along) / long;
+                minus(way, along.map(|n| n * on))
+            })
+        });
+        let Some(first) = ways.next() else {
+            return false;
+        };
+        ways.all(|way| dot(first, way) > FOLDED * (dot(first, first) * dot(way, way)).sqrt())
+    }
+
+    /// Whether each point is on an edge of the surface.
     fn edges(&self) -> Vec<bool> {
         let mut on = vec![false; self.at.len()];
         for triangle in &self.triangles {
             let points = self.points(*triangle);
             for side in 0..3 {
                 let (a, b) = (points[side], points[(side + 1) % 3]);
-                if self.shared(a, b) == 1 {
+                if self.ends(a, b) {
                     on[a as usize] = true;
                     on[b as usize] = true;
                 }
@@ -248,7 +280,7 @@ impl Work {
             }
             for side in 0..3 {
                 let (a, b) = (points[side], points[(side + 1) % 3]);
-                if self.shared(a, b) != 1 {
+                if !self.ends(a, b) {
                     continue;
                 }
                 let along = minus(self.at[b as usize], self.at[a as usize]);
@@ -393,7 +425,7 @@ impl Work {
             near.dedup();
             let mut best: Option<(f64, u32)> = None;
             for &to in near.iter().filter(|to| **to != from) {
-                let may = || !self.holds_edges && self.shared(from, to) == 1;
+                let may = || !self.holds_edges && self.ends(from, to);
                 if edge[from as usize] && !may() {
                     continue;
                 }

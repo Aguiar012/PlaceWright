@@ -69,6 +69,42 @@ fn a_flat_sheet_is_made_of_few_triangles_that_cover_the_same() {
     }
 }
 
+/// Gives a sheet a back: each triangle once more, the other way round, its corners at the
+/// same places. With `crossed`, each square of the back is parted along its other diagonal.
+fn backed(front: &Mesh, crossed: bool) -> Mesh {
+    let mut mesh = front.clone();
+    let first = front.vertices.len() as u32;
+    mesh.vertices
+        .extend(front.vertices.iter().map(|vertex| Vertex {
+            normal: vertex.normal.map(|n| -n),
+            ..*vertex
+        }));
+    for two in front.triangles.chunks(2) {
+        let [a, c, b, d] = [two[0][0], two[0][1], two[0][2], two[1][2]].map(|v| v + first);
+        mesh.triangles.extend(if crossed {
+            [[a, b, d], [a, d, c]]
+        } else {
+            [[a, b, c], [b, d, c]]
+        });
+    }
+    mesh
+}
+
+#[test]
+fn a_leaf_with_a_back_of_its_own_does_not_shrink() {
+    // Every edge of the leaf is one of two triangles, a front and a back.
+    for crossed in [false, true] {
+        let mut mesh = backed(&sheet(24, |_, _| 0.0), crossed);
+        let made = make_lesser(&mut mesh);
+        assert!(!made.is_empty() && made[0] < 1e-3, "{made:?}");
+        let up = |triangle: &[u32; 3]| area(&mesh, &[*triangle]) > 0.0;
+        let (front, back): (Vec<_>, Vec<_>) = mesh.lesser[0].iter().partition(|t| up(t));
+        let covers = [front, back].map(|side| area(&mesh, &side));
+        assert!((covers[0] - 4.0).abs() < 1e-3, "{covers:?}");
+        assert!((covers[1] + 4.0).abs() < 1e-3, "{covers:?}");
+    }
+}
+
 #[test]
 fn a_lesser_level_strays_no_further_than_it_says() {
     let hill = |x: f32, z: f32| 0.3 * (3.0 * x).sin() * (2.0 * z).cos();
