@@ -38,7 +38,7 @@ Each line is Built, Partial or Not built, as in the feature list. The lists hold
 | Friction and elasticity by material | Built | From the same table parts use, or those of the `MaterialVariant` that overrides the material |
 | `Humanoid.FloorMaterial` on terrain | Built | Read under the middle of the character, not at the point it touches |
 | Rays and water: `RaycastParams.IgnoreWater` | Built | A ray stops at water and names it, or passes through when asked to |
-| Water pushing parts | Built | Parts float or sink by their density and are slowed; how much is ours, [not compared with Studio](../design/to-verify.md) |
+| Water pushing parts | Built | Parts float or sink by their density, those made from a mesh too, and are slowed; how much is ours, [not compared with Studio](../design/to-verify.md) |
 | Swimming | Built | A character in water swims, floats, dives, leaps and walks out [as Studio's does](../terrain-place.md#swimming), its body lying along the way it swims, with a stroke and treading water; `SetStateEnabled` can turn it off. Its capsule stays upright |
 | Rebuilding only the chunks that changed | Built | A write rebuilds the colliders of the chunks whose surface it changed, at most 32 chunks a step and the rest in the steps after |
 

@@ -5,9 +5,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use placewright_core::value::CFrame;
+use placewright_core::value::{CFrame, CustomPhysicalProperties};
 use placewright_core::{DataModel, InstanceId, Value};
-use placewright_physics::{BodyId, Physics, PhysicsWorld};
+use placewright_physics::{BodyId, MeshShape, Physics, PhysicsWorld};
 use placewright_terrain::{Live, Material, Voxel};
 use placewright_testkit::places::{terrain_place, terrain_rays};
 use placewright_testkit::tree::position;
@@ -250,6 +250,101 @@ fn water_written_to_the_live_grid_takes_effect_after_sync() {
     let work = physics.water_work();
     physics.step(&mut model, DT);
     assert_eq!(physics.water_work(), work);
+}
+
+/// A bent post, thin in its box: it fills about an eighth of it.
+fn bent_post() -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
+    let rings = [(0.0, 3.0), (20.0, -3.0), (40.0, 3.0)];
+    let square = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)];
+    let corners = rings
+        .iter()
+        .flat_map(|(y, bend)| square.map(|(x, z)| [x + bend, *y, z * 4.0 / 3.0]))
+        .collect();
+    let mut triangles = vec![[0, 2, 1], [0, 3, 2], [8, 9, 10], [8, 10, 11]];
+    for ring in [0, 4] {
+        for n in 0..4 {
+            let (a, b) = (ring + n, ring + (n + 1) % 4);
+            triangles.extend([[a, b, b + 4], [a, b + 4, a + 4]]);
+        }
+    }
+    (corners, triangles)
+}
+
+/// A post of a density made from the bent mesh, lying in the air over deep water, with a
+/// great light crown that does not collide welded to it: the highest and the last heights
+/// it is at in 10 seconds.
+fn post_in_deep_water(density: f32) -> (f32, f32) {
+    let (mut model, terrain, mut physics) = floor();
+    let water_deep = [[-8, 0, -8], [7, 9, 7]];
+    live(&model, terrain)
+        .borrow_mut()
+        .grid_mut()
+        .fill(water_deep[0], water_deep[1], water(255));
+    let workspace = model.service("Workspace").unwrap();
+    let mut at = CFrame::from_position([0.0, 46.0, 0.0]);
+    at.rotation = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    let post = model.create("MeshPart").unwrap();
+    let crown = model.create("MeshPart").unwrap();
+    for (part, size) in [(post, [8.0, 40.0, 8.0]), (crown, [30.0; 3])] {
+        let size = Value::Vector3(size);
+        model.set_unchecked(part, "Size", size).unwrap();
+        model.set(part, "CFrame", Value::CFrame(at)).unwrap();
+        model
+            .set_unchecked(part, "MeshId", Value::string("post"))
+            .unwrap();
+    }
+    let hull = Value::enum_item("CollisionFidelity", 1);
+    model
+        .set_unchecked(post, "CollisionFidelity", hull)
+        .unwrap();
+    let wood = Value::PhysicalProperties(Some(CustomPhysicalProperties {
+        density,
+        friction: 0.3,
+        elasticity: 0.5,
+        friction_weight: 1.0,
+        elasticity_weight: 1.0,
+        acoustic_absorption: 0.0,
+    }));
+    model.set(post, "CustomPhysicalProperties", wood).unwrap();
+    model.set(crown, "CanCollide", Value::Bool(false)).unwrap();
+    model.set(crown, "Massless", Value::Bool(true)).unwrap();
+    let weld = model.create("WeldConstraint").unwrap();
+    model
+        .set(weld, "Part0", Value::Instance(Some(post)))
+        .unwrap();
+    model
+        .set(weld, "Part1", Value::Instance(Some(crown)))
+        .unwrap();
+    for part in [post, crown] {
+        model.set_parent(part, Some(workspace)).unwrap();
+    }
+    model.set_parent(weld, Some(post)).unwrap();
+    physics.sync(&model);
+    let (corners, triangles) = bent_post();
+    let mesh = MeshShape {
+        corners: &corners,
+        triangles: &triangles,
+    };
+    physics.give_mesh(&model, "post", Some(mesh));
+    let mut highest = f32::MIN;
+    for _ in 0..600 {
+        physics.step(&mut model, DT);
+        highest = highest.max(position(&model, post)[1]);
+    }
+    (highest, position(&model, post)[1])
+}
+
+/// Water lifts a part made from a mesh by what the mesh encloses, which is what it weighs
+/// too, and not by its box: a dense felled trunk sinks and is not thrown out of a river.
+#[test]
+fn a_part_made_from_a_mesh_floats_or_sinks_by_its_density() {
+    // The water's top is at 40, and the floor at 2.
+    let (highest, last) = post_in_deep_water(5.0);
+    assert!(highest < 46.1, "{highest}");
+    assert!(last < 8.0, "{last}");
+    let (highest, last) = post_in_deep_water(0.5);
+    assert!(highest < 46.1, "{highest}");
+    assert!((last - 40.0).abs() < 3.0, "{last}");
 }
 
 #[test]
