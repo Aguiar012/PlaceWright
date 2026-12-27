@@ -45,6 +45,14 @@ They are built twice, to be made for what runs most. The first build counts what
 - The browser client is built apart, for its size, and the Linux programs built in WSL have no profile; those of the release workflow do.
 - `panic` stays `unwind` in every profile. The player catches a panic to end a run with its words, as do the renderer's work on other threads, the image reader and the script engine, and Lua errors unwind through Rust.
 
+What each is worth, as the player's own work for a frame in the constraints place, which is among those played (medians of 6 runs of 3000 frames): `release` 1.69 ms, the whole program as one 1.56, and with the counts 1.43. The two builds take 17 and 11 minutes on a busy machine of 16 cores, against 3 for the player with `release`.
+
+**Proposed**, none of it on:
+
+- **Newer processors only** (`-C target-cpu=x86-64-v3`): no gain that shows, and a processor without AVX2 could not start the game.
+- **clang for the C and C++ code**, with or without optimising it as one with the Rust: no gain that shows over the whole program as one, and one more tool to install.
+- **mimalloc committing pages as they are used** (`MIMALLOC_PAGE_COMMIT_ON_DEMAND=1` tries it with no build): 0.2 to 0.7 GB less memory held in a large world, for perhaps 5% more work a frame. Its other settings gained nothing: `PURGE_DELAY=0` holds about as much, and `ARENA_EAGER_COMMIT=1` holds 2 GB more.
+
 ## The installer
 
 `installer/placewright.iss`, for [Inno Setup](https://jrsoftware.org/isinfo.php) 6, which the `windows-latest` runner has; `release.sh` compiles it with `ISCC` when it finds it. It installs for the user alone, with no administrator, to `%LOCALAPPDATA%\Programs\PlaceWright`, with a Start menu shortcut to `PlaceWright.exe`, the folder added to the user's `PATH` (a task, on by default) and an optional desktop shortcut; a new version replaces `runtimes` whole. The uninstaller, listed in Apps, removes the files, the shortcuts and the `PATH` entry. Its `AppId` stays the same in every version.
