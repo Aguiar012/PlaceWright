@@ -266,31 +266,47 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
 
     // Every output: the single-player game beside its pack, the client, the server
     // and the browser client, hosted on one machine after many machines is tried.
-    labelled(
-        &harness,
-        Role::CheckBox,
-        "Client for players, for each platform the runtimes hold: Windows and Linux",
-    )
-    .click();
+    // The single-player game is made for both platforms until one is cleared; with
+    // neither it is not made, and the file says only that.
+    assert_eq!(harness.state().0.standalone_platforms(), (true, true));
+    labelled(&harness, Role::CheckBox, "Linux").click();
+    harness.run();
+    let outputs = harness.state().0.project().outputs;
+    assert!(outputs.standalone && outputs.standalone_windows && !outputs.standalone_linux);
+    labelled(&harness, Role::RadioButton, "Attached to its exe").click();
+    harness.run();
+    assert!(harness.state().0.project().outputs.attach);
+    labelled(&harness, Role::CheckBox, "Windows").click();
+    harness.run();
+    let outputs = harness.state().0.project().outputs;
+    assert!(!outputs.standalone && !outputs.attach);
+    assert!(outputs.standalone_windows && outputs.standalone_linux);
+    assert!(harness.state().0.problem(Step::Outputs).is_some());
+    labelled(&harness, Role::CheckBox, "Windows").click();
+    harness.run();
+    labelled(&harness, Role::CheckBox, "Linux").click();
+    harness.run();
+    assert_eq!(harness.state().0.standalone_platforms(), (true, true));
+    // The hosted game's client and server, each for the systems ticked.
+    labelled(&harness, Role::CheckBox, "Linux client").click();
+    harness.run();
+    let outputs = harness.state().0.project().outputs;
+    assert!(outputs.client && outputs.client_linux && !outputs.client_windows);
+    labelled(&harness, Role::CheckBox, "Windows client").click();
     harness.run();
     assert!(harness.state().0.problem(Step::Outputs).is_some());
     assert!(
         !harness.state().0.can_next(),
         "the client needs where players join"
     );
-    labelled(
-        &harness,
-        Role::CheckBox,
-        "Server, for each platform the runtimes hold: Windows and Linux",
-    )
-    .click();
+    labelled(&harness, Role::CheckBox, "Windows server").click();
     harness.run();
-    labelled(
-        &harness,
-        Role::CheckBox,
-        "Browser client, served by the server",
-    )
-    .click();
+    let outputs = harness.state().0.project().outputs;
+    assert!(outputs.server && outputs.server_windows && !outputs.server_linux);
+    labelled(&harness, Role::CheckBox, "Linux server").click();
+    harness.run();
+    assert_eq!(harness.state().0.server_platforms(), (true, true));
+    labelled(&harness, Role::CheckBox, "Browser client").click();
     harness.run();
     let address = labelled(&harness, Role::TextInput, "Where players join");
     address.focus();
@@ -298,20 +314,11 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
     harness.run();
     // Many machines asks where the hosts join the coordinator, if not where players
     // do; the choice is then put back to one machine, the address for hosts kept.
-    assert!(harness
-        .query_by_label("Where host machines join the coordinator")
-        .is_none());
-    let choice = "Many machines: a coordinator on one, and the game's servers on each host machine";
-    labelled(&harness, Role::RadioButton, choice).scroll_to_me();
-    harness.run();
-    labelled(&harness, Role::RadioButton, choice).click();
+    assert!(harness.query_by_label("Where hosts join").is_none());
+    labelled(&harness, Role::RadioButton, "Many machines").click();
     harness.run();
     assert_eq!(harness.state().0.project().hosting, Hosting::Agents);
-    let hosts = labelled(
-        &harness,
-        Role::TextInput,
-        "Where host machines join the coordinator",
-    );
+    let hosts = labelled(&harness, Role::TextInput, "Where hosts join");
     hosts.focus();
     hosts.type_text("https://10.0.0.2:50000");
     harness.run();
@@ -321,10 +328,9 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
     );
     assert_eq!(harness.state().0.problem(Step::Outputs), None);
     picture(&mut harness, "5-outputs-many-machines");
-    let choice = "One machine: the server program runs the game's coordinator and its servers";
-    labelled(&harness, Role::RadioButton, choice).scroll_to_me();
-    harness.run();
-    labelled(&harness, Role::RadioButton, choice).click();
+    // Every choice and both addresses fit the window: the wheel moves nothing.
+    assert_eq!(scrolled(&mut harness, "Outputs"), 0.0);
+    labelled(&harness, Role::RadioButton, "One machine").click();
     harness.run();
     assert_eq!(harness.state().0.project().hosting, Hosting::Run);
     let outputs = harness.state().0.project().outputs;
@@ -502,10 +508,11 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
     assert_eq!(report.build, built.game.index.build);
     let name = &expected_name;
     for file in [
-        format!("single-player/{name}.exe"),
-        format!("single-player/{name}.pwpack"),
-        format!("{name}.zip"),
-        format!("single-player/{name}-linux"),
+        format!("single-player/windows/{name}.exe"),
+        format!("single-player/windows/{name}.pwpack"),
+        format!("{name} windows.zip"),
+        format!("single-player/linux/{name}-linux"),
+        format!("{name} linux.zip"),
         format!("client/{name}.exe"),
         format!("client/{name}-linux"),
         "client/join.toml".to_owned(),
@@ -516,7 +523,7 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
     }
     // The exe is named for the game and carries its icon, made 256 pixels.
     if with_icon {
-        let exe = &ours[&format!("single-player/{name}.exe")];
+        let exe = &ours[&format!("single-player/windows/{name}.exe")];
         let carried = icon::exe_icon(exe).unwrap().expect("the exe has an icon");
         assert_eq!(Some(&carried), built.icon.as_ref());
         assert_eq!(
@@ -536,11 +543,11 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
 }
 
 /// Turns the mouse wheel over the page, and says how far the page's title went up.
-fn scrolled(harness: &mut Harness<'_, State>) -> f32 {
+fn scrolled(harness: &mut Harness<'_, State>, page: &str) -> f32 {
     use eframe::egui;
 
     let title = |harness: &Harness<'_, State>| {
-        let nodes = harness.get_all_by_role_and_label(egui::accesskit::Role::Label, "Game");
+        let nodes = harness.get_all_by_role_and_label(egui::accesskit::Role::Label, page);
         nodes.map(|node| node.rect().top()).next().unwrap()
     };
     let before = title(harness);
@@ -576,7 +583,7 @@ fn the_game_step_fits_the_window_with_no_scrolling() {
     harness.run();
     picture(&mut harness, "6-game-light");
     assert_eq!(
-        scrolled(&mut harness),
+        scrolled(&mut harness, "Game"),
         0.0,
         "the step is taller than the window"
     );
@@ -615,7 +622,7 @@ fn the_game_step_fits_the_window_with_no_scrolling() {
     harness.set_size(eframe::egui::vec2(640.0, 480.0));
     harness.run_steps(20);
     picture(&mut harness, "6-game-smallest");
-    assert!(scrolled(&mut harness) > 0.0);
+    assert!(scrolled(&mut harness, "Game") > 0.0);
 }
 
 #[test]

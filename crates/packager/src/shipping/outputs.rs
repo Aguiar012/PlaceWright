@@ -4,10 +4,11 @@
 //! on request, a pack attached to one.
 //!
 //! ```text
-//! <out>/single-player/<Game>.exe     the player, renamed  (single player)
-//! <out>/single-player/<Game>.pwpack  both sides' pack
-//! <out>/single-player/<Game>-linux   the Linux player, both sides' pack attached
-//! <out>/<Game>.zip               that folder, zipped, as <Game>/
+//! <out>/single-player/windows/<Game>.exe     the player, renamed  (single player)
+//! <out>/single-player/windows/<Game>.pwpack  both sides' pack
+//! <out>/<Game> windows.zip       that folder, zipped, as <Game>/
+//! <out>/single-player/linux/<Game>-linux     the Linux player, both sides' pack attached
+//! <out>/<Game> linux.zip         that folder, zipped, as <Game>/
 //! <out>/client/<Game>.exe        the player, renamed       (client)
 //! <out>/client/<Game>.pwpack     the client pack
 //! <out>/client/<Game>-linux      the Linux player, the client pack attached
@@ -66,6 +67,9 @@ pub const LINUX_SUFFIX: &str = "-linux";
 /// The single-player game's folder in the outputs. Its zip holds it under the
 /// game's name, as a player is given it.
 pub const STANDALONE_FOLDER: &str = "single-player";
+/// Each platform's folder in it, which its zip is named for too.
+pub const WINDOWS_FOLDER: &str = "windows";
+pub const LINUX_FOLDER: &str = "linux";
 
 /// The client output's file of where to join, beside the exe.
 pub const JOIN_FILE: &str = "join.toml";
@@ -166,8 +170,10 @@ impl Runtimes {
     /// output `what` with; each platform without one is said in `skipped`.
     fn any(&self, programs: &Programs, name: &str, what: &str, skipped: &mut Vec<String>) -> bool {
         if programs.iter().all(|(_, program)| program.is_none()) {
+            let platforms: Vec<&str> = programs.iter().map(|(platform, _)| *platform).collect();
             skipped.push(format!(
-                "{what}: there is no {name} runtime for {WINDOWS} or {LINUX} in `{}`",
+                "{what}: there is no {name} runtime for {} in `{}`",
+                platforms.join(" or "),
                 self.folder.display()
             ));
             return false;
@@ -237,6 +243,11 @@ pub fn write_with(
 
     if outputs.standalone {
         let what = "the single-player game";
+        let players = asked(
+            &players,
+            outputs.standalone_windows,
+            outputs.standalone_linux,
+        );
         if runtimes.any(&players, PLAYER, what, &mut written.skipped) {
             say(format!("making {what}"));
             standalone(project, built, &players, out, &mut written, say)?;
@@ -263,11 +274,24 @@ pub fn write_with(
             .coordinator
             .as_deref()
             .ok_or_else(|| format!("{}: {CLIENT_NEEDS_COORDINATOR}", project.path.display()))?;
+        let players = asked(&players, outputs.client_windows, outputs.client_linux);
         if runtimes.any(&players, PLAYER, "the client", &mut written.skipped) {
             say("making the client".to_owned());
             let folder = out.join("client");
             fresh_folder(&folder)?;
-            game_programs(project, built, &players, &built.client, false, &folder)?;
+            for (platform, player) in &players {
+                if let Some(player) = player {
+                    game_program(
+                        project,
+                        built,
+                        platform,
+                        player,
+                        &built.client,
+                        false,
+                        &folder,
+                    )?;
+                }
+            }
             let public = key.as_ref().map(|(key, _)| key.public().to_string());
             let join = join_file(coordinator, public.as_deref().unwrap_or_default());
             disk::write(folder.join(JOIN_FILE), join.as_bytes())?;
@@ -283,6 +307,7 @@ pub fn write_with(
 
     if outputs.server {
         let programs = runtimes.programs(SERVER);
+        let programs = asked(&programs, outputs.server_windows, outputs.server_linux);
         if !runtimes.any(&programs, SERVER, "the server", &mut written.skipped) {
             if outputs.browser {
                 written
@@ -321,6 +346,17 @@ pub fn write_with(
 
 /// A runtime's program for each platform, `None` where it is not there.
 type Programs<'a> = [(&'a str, Option<PathBuf>)];
+
+/// Those of the platforms the project asks an output for.
+fn asked<'a>(
+    programs: &Programs<'a>,
+    windows: bool,
+    linux: bool,
+) -> Vec<(&'a str, Option<PathBuf>)> {
+    let wanted = |platform: &str| if platform == WINDOWS { windows } else { linux };
+    let programs = programs.iter().filter(|(platform, _)| wanted(platform));
+    programs.cloned().collect()
+}
 
 /// A server's folder, emptied: each server runtime present, the server pack, and
 /// the game key's halves named.
@@ -482,9 +518,9 @@ fn agents_folders(
     zip_folder(&folder, &prefix, zip, what, built.effort, written, say)
 }
 
-/// The single-player game: each player present, renamed, with its pack, and the
-/// folder zipped, or, if the project asks, the pack attached to the Windows one too,
-/// no zip, and the developer's signing command run on that exe.
+/// The single-player game: a folder for each platform's player, renamed, with its
+/// pack, and each folder zipped, or, if the project asks, the pack attached to the
+/// Windows one too, no zip, and the developer's signing command run on that exe.
 fn standalone(
     project: &Project,
     built: &Built,
@@ -494,71 +530,83 @@ fn standalone(
     say: &mut dyn FnMut(String),
 ) -> Result<(), String> {
     let name = &project.name;
-    let folder = out.join(STANDALONE_FOLDER);
-    fresh_folder(&folder)?;
+    let root = out.join(STANDALONE_FOLDER);
+    fresh_folder(&root)?;
     let build = &built.game.index.build;
     let attach = project.outputs.attach;
-    let made = game_programs(project, built, players, &built.game, attach, &folder)?;
-    if attach {
-        for (platform, program) in made {
+    for (platform, player) in players {
+        let Some(player) = player else { continue };
+        let (short, shown) = match *platform {
+            WINDOWS => (WINDOWS_FOLDER, "Windows"),
+            _ => (LINUX_FOLDER, "Linux"),
+        };
+        let folder = root.join(short);
+        disk::make_folder(&folder)?;
+        let program = game_program(
+            project,
+            built,
+            platform,
+            player,
+            &built.game,
+            attach,
+            &folder,
+        )?;
+        if attach {
             written.made.push((
                 program.clone(),
-                format!("the single-player game, its pack attached, build {build}"),
+                format!("the single-player game for {shown}, its pack attached, build {build}"),
             ));
-            if let (WINDOWS, Some(command)) = (platform, &project.sign) {
+            if let (WINDOWS, Some(command)) = (*platform, &project.sign) {
                 sign(project, command, &program)?;
                 written
                     .made
                     .push((program, "signed by the project's sign command".into()));
             }
+            continue;
         }
-        return Ok(());
+        written.made.push((
+            folder.clone(),
+            format!("the single-player game for {shown}, build {build}"),
+        ));
+        let zip = out.join(format!("{name} {short}.zip"));
+        let what = format!("the single-player game's folder for {shown}, zipped");
+        zip_folder(&folder, name, zip, &what, built.effort, written, say)?;
     }
-    written.made.push((
-        folder.clone(),
-        format!("the single-player game, build {build}"),
-    ));
-    let zip = out.join(format!("{name}.zip"));
-    let what = "the single-player game's folder, zipped";
-    zip_folder(&folder, name, zip, what, built.effort, written, say)
+    Ok(())
 }
 
-/// Each player present, renamed for the game, in `folder`, with `pack`; gives each
-/// one's platform and path. The Windows one has the pack beside it, or attached to it
-/// with `attach`. The Linux one always has it attached: a player looks for a pack
-/// under its own name, which `-linux` makes another than the Windows one's.
-fn game_programs<'a>(
+/// A platform's player, renamed for the game, in `folder`, with `pack`; gives its
+/// path. The Windows one has the pack beside it, or attached to it with `attach`. The
+/// Linux one always has it attached: a player looks for a pack under its own name,
+/// which `-linux` makes another than the Windows one's.
+fn game_program(
     project: &Project,
     built: &Built,
-    players: &Programs<'a>,
+    platform: &str,
+    player: &Path,
     pack: &Pack,
     attach: bool,
     folder: &Path,
-) -> Result<Vec<(&'a str, PathBuf)>, String> {
+) -> Result<PathBuf, String> {
     let name = &project.name;
-    let mut made = Vec::new();
-    for (platform, player) in players {
-        let Some(player) = player else { continue };
-        let windows = *platform == WINDOWS;
-        let (file, mut bytes) = if windows {
-            (format!("{name}.exe"), player_exe(project, player, built)?)
-        } else {
-            (packaged_name(platform, name), disk::read(player)?)
-        };
-        if attach || !windows {
-            bytes.extend_from_slice(&pack.bundle());
-        } else {
-            let beside = format!("{name}.{}", placewright_assets::BUNDLE_EXTENSION);
-            placewright_assets::write_bundle(pack, &folder.join(beside))?;
-        }
-        let program = folder.join(file);
-        disk::write(&program, &bytes)?;
-        if !windows {
-            make_runnable(&program)?;
-        }
-        made.push((*platform, program));
+    let windows = platform == WINDOWS;
+    let (file, mut bytes) = if windows {
+        (format!("{name}.exe"), player_exe(project, player, built)?)
+    } else {
+        (packaged_name(platform, name), disk::read(player)?)
+    };
+    if attach || !windows {
+        bytes.extend_from_slice(&pack.bundle());
+    } else {
+        let beside = format!("{name}.{}", placewright_assets::BUNDLE_EXTENSION);
+        placewright_assets::write_bundle(pack, &folder.join(beside))?;
     }
-    Ok(made)
+    let program = folder.join(file);
+    disk::write(&program, &bytes)?;
+    if !windows {
+        make_runnable(&program)?;
+    }
+    Ok(program)
 }
 
 /// Marks a program as one to run, where files have a mode; elsewhere its zip alone

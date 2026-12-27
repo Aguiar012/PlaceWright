@@ -176,7 +176,7 @@ def main():
     say("build: " + "; ".join(l for l in done.stdout.splitlines() if l.startswith("made")))
 
     # 3. The single-player game, hidden.
-    games = [out / "single-player" / f"{GAME}.exe", out / GAME / f"{GAME}.exe"]
+    games = [out / "single-player" / "windows" / f"{GAME}.exe"]
     game = next((g for g in games if g.is_file()), None)
     if game is None:
         fail(f"no single-player game in {out}: {sorted(p.name for p in out.iterdir())}")

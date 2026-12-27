@@ -33,7 +33,7 @@ Open **PlaceWright** from the Start menu (or `PlaceWright.exe` in the zip's fold
 1. **Project:** start a new project, or open a `placewright.toml` made earlier.
 2. **Places:** add your place files, by the button or by dropping them on the window. Each one is checked and shows what it holds; choose the start place.
 3. **Assets:** see the images, sounds and other assets your places name. Download your own with your API key, or give their files yourself; images, sounds, meshes and animations are used in the game.
-4. **Outputs:** the single-player game, and for a hosted game the client, the server and the browser client. For a hosted game, say where players join, as `https://play.example.com:50000`.
+4. **Outputs:** the single-player game, for Windows, Linux or both, and for a hosted game the client and the server, each for Windows, Linux or both, and the browser client. For a hosted game, say where players join, as `https://play.example.com:50000`.
 5. **Game:** its name, a version and an icon (a square PNG); whether it starts fullscreen, and whether to hide the core menu, the one the button at the game's top left opens; whether the game has the chat and the list of players; and where saves are kept.
 6. **Build:** saves the project file and builds, then opens the output folder.
 
@@ -75,7 +75,7 @@ placewright-cli help                      # every command and option
 
 | Folder | What it is | What to do with it |
 |---|---|---|
-| `single-player/` | The game's exe for Windows and its pack, and `<Game>-linux` for Linux, which carries its own | Give players its zip: they unpack it and open the exe on Windows, or run `./<Game>-linux` on Linux |
+| `single-player/` | A folder for each platform: `windows/`, with the game's exe and its pack, and `linux/`, with `<Game>-linux`, which carries its own | Give players the zip for their system, `<Game> windows.zip` or `<Game> linux.zip`: they unpack it and open the exe on Windows, or run `./<Game>-linux` on Linux |
 | `client/` | The client's exe and its pack, `<Game>-linux`, and `join.toml`, which says where to join | Give its zip to players of your hosted game: opening the program for their system joins your server |
 | `server/` | The server for Windows, `placewright-server.exe`, and for Linux, `placewright-server-linux`; the server pack; the game key; `server.toml`; with the browser client, `web/` | Copy it to the server machine and start the server there. Its zip holds the game key's private half: keep it to yourself |
 

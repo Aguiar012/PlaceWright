@@ -15,7 +15,7 @@ use placewright_packager::project::{Hosting, Saves};
 
 use crate::assets::Fetch;
 use crate::scan::Progress;
-use crate::state::{plural, Notice, Standalone, Step, Wizard};
+use crate::state::{plural, Notice, Step, Wizard};
 use crate::style;
 
 /// The native file dialogs and file manager, or a test's stand-in for them.
@@ -706,145 +706,186 @@ fn row(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, asset: &Asse
     }
 }
 
+/// The whole step fits the window as it opens, with no scrolling: one line a choice,
+/// with what each means in its hover text.
 fn outputs(ui: &mut Ui, wizard: &mut Wizard) {
     style::page_title(ui, "Outputs");
     style::muted(
         ui,
-        "What to build: the game for one player, and the client and server of a game \
-         you host for players to join.",
+        "What to build. Point at a choice or its ? to read more about it.",
     );
-    style::space_section(ui);
-    style::card(ui, |ui| {
-        style::card_title(ui, "Single-player game");
-        style::muted(
-            ui,
-            "For each platform the runtimes hold: Windows and Linux. The Linux program \
-             always has its pack attached.",
-        );
-        let mut how = wizard.standalone();
-        let before = how;
-        ui.radio_value(&mut how, Standalone::Off, "Do not make it");
-        ui.radio_value(
-            &mut how,
-            Standalone::Beside,
-            "The game's exe with its pack beside it, in a folder and a zip",
-        );
-        ui.radio_value(
-            &mut how,
-            Standalone::Attached,
-            "One exe, the pack attached to it",
-        );
-        if how != before {
-            wizard.set_standalone(how);
-        }
-    });
     style::space_group(ui);
     let outputs = wizard.project().outputs;
-    style::card(ui, |ui| {
-        style::card_title(ui, "Hosted game");
-        let mut client = outputs.client;
-        if ui
-            .checkbox(
-                &mut client,
-                "Client for players, for each platform the runtimes hold: Windows and Linux",
-            )
-            .changed()
-        {
-            wizard.set_client(client);
-        }
-        let mut server = outputs.server;
-        if ui
-            .checkbox(
-                &mut server,
-                "Server, for each platform the runtimes hold: Windows and Linux",
-            )
-            .changed()
-        {
-            wizard.set_server(server);
-        }
-        let mut browser = outputs.browser;
-        let check = ui.add_enabled(
-            outputs.server,
-            egui::Checkbox::new(&mut browser, "Browser client, served by the server"),
-        );
-        if check.changed() {
-            wizard.set_browser(browser);
-        }
-    });
+    // A line of choices, with what they mean in a mark after them.
+    let line = |ui: &mut Ui, choices: &mut [(&mut bool, bool, &str)], help: &str| {
+        ui.horizontal(|ui| {
+            for (on, enabled, name) in choices.iter_mut() {
+                ui.add_enabled(*enabled, egui::Checkbox::new(on, *name))
+                    .on_hover_text(help);
+                ui.add_space(8.0);
+            }
+            style::help_mark(ui, help);
+        });
+    };
+    let (mut windows, mut linux) = wizard.standalone_platforms();
+    let single = (windows, linux);
+    let mut attach = outputs.attach;
+    let mut client = wizard.client_platforms();
+    let mut server = wizard.server_platforms();
+    let mut browser = outputs.browser;
+    style::card_pair(
+        ui,
+        |ui| {
+            style::card_title(ui, "Single-player game");
+            line(
+                ui,
+                &mut [(&mut windows, true, "Windows")],
+                "The game for one player on Windows, in single-player/windows of the output \
+                 folder, and a zip of it for players.",
+            );
+            line(
+                ui,
+                &mut [(&mut linux, true, "Linux")],
+                "The game for one player on Linux, in single-player/linux of the output \
+                 folder, and a zip of it for players. It is one program, with its pack \
+                 attached.",
+            );
+            let help = "Beside: the Windows exe with its pack in a file beside it, and a zip of \
+                        both. Attached: one exe that holds its pack, and no zip.";
+            ui.add_enabled_ui(single.0, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Windows pack").on_hover_text(help);
+                    ui.radio_value(&mut attach, false, "Beside its exe");
+                    ui.radio_value(&mut attach, true, "Attached to its exe");
+                    style::help_mark(ui, help);
+                });
+            });
+        },
+        |ui| {
+            style::card_title(ui, "Hosted game");
+            line(
+                ui,
+                &mut [
+                    (&mut client.0, true, "Windows client"),
+                    (&mut client.1, true, "Linux client"),
+                ],
+                "The program players join your server with, for each system ticked. It \
+                 needs where players join, below.",
+            );
+            line(
+                ui,
+                &mut [(&mut browser, outputs.server, "Browser client")],
+                "The game as a web page, which the server serves to players' browsers. It \
+                 is made only with a server.",
+            );
+            line(
+                ui,
+                &mut [
+                    (&mut server.0, true, "Windows server"),
+                    (&mut server.1, true, "Linux server"),
+                ],
+                "The server's files, with the server program for each system ticked: the \
+                 one your server machines run.",
+            );
+        },
+    );
+    if (windows, linux) != single {
+        wizard.set_standalone_platforms(windows, linux);
+    }
+    if attach != outputs.attach {
+        wizard.set_attach(attach);
+    }
+    if client != wizard.client_platforms() {
+        wizard.set_client_platforms(client.0, client.1);
+    }
+    if server != wizard.server_platforms() {
+        wizard.set_server_platforms(server.0, server.1);
+    }
+    if browser != outputs.browser {
+        wizard.set_browser(browser);
+    }
+    let outputs = wizard.project().outputs;
     if outputs.client || outputs.server {
         style::space_group(ui);
-        style::card(ui, |ui| {
-            style::card_title(ui, "Hosting");
-            let mut hosting = wizard.project().hosting;
-            let before = hosting;
-            ui.radio_value(
-                &mut hosting,
-                Hosting::Run,
-                "One machine: the server program runs the game's coordinator and its servers",
-            );
-            ui.radio_value(
-                &mut hosting,
-                Hosting::Agents,
-                "Many machines: a coordinator on one, and the game's servers on each host machine",
-            );
-            if hosting != before {
-                wizard.set_hosting(hosting);
-            }
-            style::space_group(ui);
-            let label = ui.label("Where players join");
-            let mut address = wizard.project().coordinator.clone().unwrap_or_default();
-            let field = ui
-                .add(
-                    egui::TextEdit::singleline(&mut address)
-                        .hint_text("https://play.example.com:50000")
-                        .desired_width(360.0),
-                )
-                .labelled_by(label.id);
-            if field.changed() {
-                wizard.set_coordinator(&address);
-            }
-            let here = if hosting == Hosting::Agents {
-                "the coordinator's machine"
-            } else {
-                "this machine"
-            };
-            style::muted(
-                ui,
-                &format!(
-                    "https:// with the host and port players reach {here} by, or \
-                     http://127.0.0.1:50000 to play on this machine alone."
-                ),
-            );
-            if hosting == Hosting::Agents {
-                style::space_group(ui);
-                let label = ui.label("Where host machines join the coordinator");
-                let mut hosts = wizard
-                    .project()
-                    .coordinator_for_hosts
-                    .clone()
-                    .unwrap_or_default();
-                let field = ui
-                    .add(
-                        egui::TextEdit::singleline(&mut hosts)
-                            .hint_text("where players join")
-                            .desired_width(360.0),
-                    )
-                    .labelled_by(label.id);
-                if field.changed() {
-                    wizard.set_coordinator_for_hosts(&hosts);
-                }
-                style::muted(
-                    ui,
-                    "Empty if the host machines join where players do; otherwise the address \
-                     they reach the coordinator by, as https://10.0.0.2:50000 on a network of \
-                     their own. The build makes a folder for the coordinator's machine and one \
-                     for each host machine; the coordinator makes the hosts' secret when it \
-                     first starts, and its README says how to copy it to them.",
-                );
-            }
-        });
+        style::card(ui, |ui| hosting(ui, wizard));
     }
 }
+
+/// How the hosted game is laid out over machines, and its addresses: one line each.
+fn hosting(ui: &mut Ui, wizard: &mut Wizard) {
+    style::card_title(ui, "Hosting");
+    let mut hosting = wizard.project().hosting;
+    let before = hosting;
+    let help = "One machine: the server program runs the game's coordinator and its servers. \
+                Many machines: a coordinator on one machine, and the game's servers on each \
+                host machine. The build then makes a folder for the coordinator's machine and \
+                one for each host machine; the coordinator makes the hosts' secret when it \
+                first starts, and its README says how to copy it to them.";
+    style::setting(ui, "Server runs on", HOSTING_NAMES, help, |ui, _| {
+        ui.radio_value(&mut hosting, Hosting::Run, "One machine");
+        ui.radio_value(&mut hosting, Hosting::Agents, "Many machines");
+    });
+    if hosting != before {
+        wizard.set_hosting(hosting);
+    }
+    let here = if hosting == Hosting::Agents {
+        "the coordinator's machine"
+    } else {
+        "this machine"
+    };
+    let help = format!(
+        "https:// with the host and port players reach {here} by, or http://127.0.0.1:50000 \
+         to play on this machine alone."
+    );
+    style::setting(
+        ui,
+        "Where players join",
+        HOSTING_NAMES,
+        &help,
+        |ui, label| {
+            let mut address = wizard.project().coordinator.clone().unwrap_or_default();
+            let field = egui::TextEdit::singleline(&mut address)
+                .hint_text("https://play.example.com:50000")
+                .desired_width(ADDRESS_WIDTH);
+            if ui
+                .add(field)
+                .labelled_by(label.id)
+                .on_hover_text(&help)
+                .changed()
+            {
+                wizard.set_coordinator(&address);
+            }
+        },
+    );
+    if hosting != Hosting::Agents {
+        return;
+    }
+    let help = "Empty if the host machines join where players do; otherwise the address they \
+                reach the coordinator by, as https://10.0.0.2:50000 on a network of their own.";
+    style::setting(ui, "Where hosts join", HOSTING_NAMES, help, |ui, label| {
+        let mut hosts = wizard
+            .project()
+            .coordinator_for_hosts
+            .clone()
+            .unwrap_or_default();
+        let field = egui::TextEdit::singleline(&mut hosts)
+            .hint_text("where players join")
+            .desired_width(ADDRESS_WIDTH);
+        if ui
+            .add(field)
+            .labelled_by(label.id)
+            .on_hover_text(help)
+            .changed()
+        {
+            wizard.set_coordinator_for_hosts(&hosts);
+        }
+    });
+}
+
+/// How wide the names of the Hosting card's settings are, so that they line up, and
+/// how wide an address's field is.
+const HOSTING_NAMES: f32 = 140.0;
+const ADDRESS_WIDTH: f32 = 360.0;
 
 /// The whole step fits the window as it opens, with no scrolling: each setting is one
 /// line, and what it means is in its hover text.

@@ -361,7 +361,7 @@ def main():
 
     env = bare_env()
     # 3. The single-player game: beside, then attached with a signature after it.
-    game = first / "single-player" / "Packed Baseplate.exe"
+    game = first / "single-player" / "windows" / "Packed Baseplate.exe"
     done = play(game, WORK / "save-single", env)
     if done.returncode != 0:
         fail(f"the single-player game did not play:\n{done.stderr}")
@@ -373,7 +373,7 @@ def main():
     attached_project.parent.mkdir()
     attached_project.write_text(text)
     build(placewright, attached_project, attached, runtimes)
-    exe = attached / "single-player" / "Packed Baseplate.exe"
+    exe = attached / "single-player" / "windows" / "Packed Baseplate.exe"
     add_certificate_table(exe)
     done = play(exe, WORK / "save-attached", env)
     if done.returncode != 0:
@@ -389,12 +389,17 @@ def main():
         fail(f"the Linux server in the zip is not runnable: {linux[0]}")
     # The players' zips: the Linux program, if there is a runtime for it, keeps its mode.
     linux_player = (runtimes / "linux-x86_64" / "placewright-player").is_file()
-    for zip_name in ["Packed Baseplate.zip", "Packed Baseplate client.zip"]:
+    if (first / "Packed Baseplate linux.zip").is_file() != linux_player:
+        fail("the single-player game has a zip for Linux only if there is a runtime for it")
+    zips = ["Packed Baseplate windows.zip", "Packed Baseplate client.zip"]
+    if linux_player:
+        zips.append("Packed Baseplate linux.zip")
+    for zip_name in zips:
         listing = run([tar, "-tvf", first / zip_name]).stdout
         if not listing.strip():
             fail(f"{zip_name} is empty")
         linux = [l for l in listing.splitlines() if l.rstrip().endswith("/Packed Baseplate-linux")]
-        if bool(linux) != linux_player:
+        if bool(linux) != (linux_player and "windows" not in zip_name):
             fail(f"{zip_name} should hold the Linux player only if there is a runtime:\n{listing}")
         if linux and not linux[0].startswith("-rwxr-xr-x"):
             fail(f"the Linux player in {zip_name} is not runnable: {linux[0]}")

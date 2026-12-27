@@ -61,7 +61,18 @@ else
     cargo build --release -p placewright-player -p placewright-server -p placewright-cli
 fi
 mkdir -p "$out"
-"$target/release/placewright-cli" build-id > "$out/build"
+id="$("$target/release/placewright-cli" build-id)"
+if [[ -f "$out/build" && "$(cat "$out/build")" != "$id" ]]; then
+    # What was built elsewhere, or with an option not given now, is of another build,
+    # and must not stay under this one's id. The packager says what is then missing.
+    if [[ "$here" == windows ]]; then
+        rm -rf "$out/linux-x86_64"
+    else
+        rm -rf "$out/windows-x86_64"
+    fi
+    rm -rf "$out/web"
+fi
+echo "$id" > "$out/build"
 
 if [[ "$here" == windows ]]; then
     mkdir -p "$out/windows-x86_64"

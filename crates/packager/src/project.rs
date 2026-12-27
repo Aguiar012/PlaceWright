@@ -210,10 +210,20 @@ impl Default for Avatar {
 pub struct Outputs {
     /// The single-player game: one program holding every role.
     pub standalone: bool,
+    /// The platforms the single-player game is made for: `standalone-windows` and
+    /// `standalone-linux`.
+    pub standalone_windows: bool,
+    pub standalone_linux: bool,
     /// The client for players of a hosted game.
     pub client: bool,
+    /// The platforms the client is made for: `client-windows` and `client-linux`.
+    pub client_windows: bool,
+    pub client_linux: bool,
     /// The server executables and the server pack.
     pub server: bool,
+    /// The platforms the server is made for: `server-windows` and `server-linux`.
+    pub server_windows: bool,
+    pub server_linux: bool,
     /// The browser client's files.
     pub browser: bool,
     /// Attach the pack into the single-player exe, rather than beside it. The Linux
@@ -225,8 +235,14 @@ impl Default for Outputs {
     fn default() -> Self {
         Outputs {
             standalone: true,
+            standalone_windows: true,
+            standalone_linux: true,
             client: false,
+            client_windows: true,
+            client_linux: true,
             server: false,
+            server_windows: true,
+            server_linux: true,
             browser: false,
             attach: false,
         }
@@ -304,10 +320,16 @@ const PLACE_FIELDS: [(&str, bool); 4] = [
     ("start", true),
     ("max-players", true),
 ];
-const OUTPUT_FIELDS: [(&str, bool); 9] = [
+const OUTPUT_FIELDS: [(&str, bool); 15] = [
     ("standalone", true),
+    ("standalone-windows", true),
+    ("standalone-linux", true),
     ("client", true),
+    ("client-windows", true),
+    ("client-linux", true),
     ("server", true),
+    ("server-windows", true),
+    ("server-linux", true),
     ("browser", true),
     ("attach", true),
     ("sign", true),
@@ -551,8 +573,14 @@ fn parse_with(path: &Path, text: &str, needs_ids: bool) -> Result<Project, Proje
         };
         outputs = Outputs {
             standalone: flag("standalone", outputs.standalone)?,
+            standalone_windows: flag("standalone-windows", outputs.standalone_windows)?,
+            standalone_linux: flag("standalone-linux", outputs.standalone_linux)?,
             client: flag("client", outputs.client)?,
+            client_windows: flag("client-windows", outputs.client_windows)?,
+            client_linux: flag("client-linux", outputs.client_linux)?,
             server: flag("server", outputs.server)?,
+            server_windows: flag("server-windows", outputs.server_windows)?,
+            server_linux: flag("server-linux", outputs.server_linux)?,
             browser: flag("browser", outputs.browser)?,
             attach: flag("attach", outputs.attach)?,
         };
@@ -727,6 +755,27 @@ pub fn check_outputs(outputs: &Outputs) -> Result<(), (Option<&'static str>, &'s
             Some("attach"),
             "attach = true attaches the pack to the single-player exe, but standalone \
              is false. Set standalone = true, or remove attach",
+        ));
+    }
+    if outputs.standalone && !(outputs.standalone_windows || outputs.standalone_linux) {
+        return Err((
+            Some("standalone"),
+            "standalone = true makes the single-player game, but standalone-windows and \
+             standalone-linux are both false. Set one of them to true, or standalone = false",
+        ));
+    }
+    if outputs.client && !(outputs.client_windows || outputs.client_linux) {
+        return Err((
+            Some("client"),
+            "client = true makes the client, but client-windows and client-linux are both \
+             false. Set one of them to true, or client = false",
+        ));
+    }
+    if outputs.server && !(outputs.server_windows || outputs.server_linux) {
+        return Err((
+            Some("server"),
+            "server = true makes the server, but server-windows and server-linux are both \
+             false. Set one of them to true, or server = false",
         ));
     }
     if !(outputs.standalone || outputs.client || outputs.server || outputs.browser) {
@@ -1047,8 +1096,18 @@ impl Project {
         let d = Outputs::default();
         let flags = [
             ("standalone", o.standalone, d.standalone),
+            (
+                "standalone-windows",
+                o.standalone_windows,
+                d.standalone_windows,
+            ),
+            ("standalone-linux", o.standalone_linux, d.standalone_linux),
             ("client", o.client, d.client),
+            ("client-windows", o.client_windows, d.client_windows),
+            ("client-linux", o.client_linux, d.client_linux),
             ("server", o.server, d.server),
+            ("server-windows", o.server_windows, d.server_windows),
+            ("server-linux", o.server_linux, d.server_linux),
             ("browser", o.browser, d.browser),
             ("attach", o.attach, d.attach),
         ];

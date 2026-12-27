@@ -104,10 +104,11 @@ fn every_output_is_laid_out_as_players_and_hosts_are_given_it() {
     assert_eq!(&built.server.index.build, build);
 
     for file in [
-        "single-player/Game.exe",
-        "single-player/Game.pwpack",
-        "single-player/Game-linux",
-        "Game.zip",
+        "single-player/windows/Game.exe",
+        "single-player/windows/Game.pwpack",
+        "single-player/linux/Game-linux",
+        "Game windows.zip",
+        "Game linux.zip",
         "Game client.zip",
         "Game server.zip",
         "client/Game.exe",
@@ -129,20 +130,24 @@ fn every_output_is_laid_out_as_players_and_hosts_are_given_it() {
     }
     // The runtime is not changed: the copy is the same bytes.
     assert_eq!(
-        std::fs::read(out.join("single-player/Game.exe")).unwrap(),
+        std::fs::read(out.join("single-player/windows/Game.exe")).unwrap(),
         b"MZ a runtime"
     );
-    let zip = std::fs::read(out.join("Game.zip")).unwrap();
+    // A zip for each platform, each holding its folder under the game's name.
+    let zip = std::fs::read(out.join("Game windows.zip")).unwrap();
     assert!(zip.starts_with(b"PK\x03\x04"));
     assert!(zip.windows(13).any(|name| name == b"Game/Game.exe"));
+    assert_eq!(mode(&zip, "Game/Game-linux"), None);
+    let linux_zip = std::fs::read(out.join("Game linux.zip")).unwrap();
+    assert_eq!(mode(&linux_zip, "Game/Game.exe"), None);
     // The Linux player carries its pack, and is runnable where the zip is unpacked.
     for (program, pack) in [
-        ("single-player/Game-linux", &built.game),
+        ("single-player/linux/Game-linux", &built.game),
         ("client/Game-linux", &built.client),
     ] {
         assert_attached(&out.join(program), pack);
     }
-    assert_eq!(mode(&zip, "Game/Game-linux"), Some(0o100_755));
+    assert_eq!(mode(&linux_zip, "Game/Game-linux"), Some(0o100_755));
     assert_eq!(mode(&zip, "Game/Game.pwpack"), Some(0o100_644));
     assert_eq!(index(&out.join("server/web/pack/index")).build, *build);
     // The server's zip keeps the Linux program runnable, and the client's holds the
@@ -298,7 +303,16 @@ fn a_players_game_is_made_for_the_platforms_there_is_a_player_for() {
             assert!(skipped.starts_with(&words), "{skipped}");
         }
         let windows = missing == outputs::LINUX;
-        for (folder, zip) in [("single-player", "Game.zip"), ("client", "Game client.zip")] {
+        let (single, single_zip) = if windows {
+            ("single-player/windows", "Game windows.zip")
+        } else {
+            ("single-player/linux", "Game linux.zip")
+        };
+        // The platform with no player has no folder and no zip.
+        let other = if windows { "linux" } else { "windows" };
+        assert!(!out.join("single-player").join(other).exists());
+        assert!(!out.join(format!("Game {other}.zip")).exists());
+        for (folder, zip) in [(single, single_zip), ("client", "Game client.zip")] {
             let zip = std::fs::read(out.join(zip)).unwrap();
             for (file, is_there) in [
                 (made, true),
@@ -312,6 +326,86 @@ fn a_players_game_is_made_for_the_platforms_there_is_a_player_for() {
             }
         }
     }
+}
+
+#[test]
+fn the_single_player_game_is_made_for_the_platforms_the_project_asks_for() {
+    let mut baked = None;
+    for (name, field, made, left) in [
+        (
+            "only-windows",
+            "standalone-linux = false",
+            "windows",
+            "linux",
+        ),
+        (
+            "only-linux",
+            "standalone-windows = false",
+            "linux",
+            "windows",
+        ),
+    ] {
+        let dir = folder(name);
+        let project = project(&dir, &format!("standalone = true\n{field}"), "4288914085");
+        let built = baked.get_or_insert_with(|| bake(&project));
+        let out = dir.join("build");
+        // The other platform's runtime is there, and is not asked for.
+        let written = outputs::write(&project, built, &runtimes(&dir, &ALL, false), &out).unwrap();
+        assert!(written.skipped.is_empty(), "{:?}", written.skipped);
+        assert!(out.join("single-player").join(made).is_dir());
+        assert!(out.join(format!("Game {made}.zip")).is_file());
+        assert!(!out.join("single-player").join(left).exists());
+        assert!(!out.join(format!("Game {left}.zip")).exists());
+
+        // With no runtime for the one asked for, only that one is said to be missing.
+        let missing = dir.join("runtimes").join(format!("{made}-x86_64"));
+        std::fs::remove_dir_all(&missing).unwrap();
+        let runtimes = Runtimes {
+            folder: dir.join("runtimes"),
+        };
+        let written = outputs::write(&project, built, &runtimes, &out).unwrap();
+        let words = format!(
+            "the single-player game: there is no placewright-player runtime for {made}-x86_64 in"
+        );
+        assert_eq!(written.skipped.len(), 1, "{:?}", written.skipped);
+        assert!(
+            written.skipped[0].starts_with(&words),
+            "{:?}",
+            written.skipped
+        );
+    }
+}
+
+#[test]
+fn the_client_and_the_server_are_made_for_the_platforms_the_project_asks_for() {
+    let dir = folder("hosted-platforms");
+    let project = project(
+        &dir,
+        "standalone = false\nclient = true\nclient-windows = false\nserver = true\n\
+         server-linux = false\ncoordinator = \"https://a:1\"",
+        "4288914085",
+    );
+    let out = dir.join("build");
+    let written = outputs::write(
+        &project,
+        &bake(&project),
+        &runtimes(&dir, &ALL, false),
+        &out,
+    )
+    .unwrap();
+    assert!(written.skipped.is_empty(), "{:?}", written.skipped);
+    for (file, is_there) in [
+        ("client/Game-linux", true),
+        ("client/Game.exe", false),
+        ("client/Game.pwpack", false),
+        ("server/placewright-server.exe", true),
+        ("server/placewright-server-linux", false),
+    ] {
+        assert_eq!(out.join(file).is_file(), is_there, "{file}");
+    }
+    // The readme names only the server that is there.
+    let readme = std::fs::read_to_string(out.join("server/README.txt")).unwrap();
+    assert!(!readme.contains("linux"), "{readme}");
 }
 
 #[test]
@@ -359,14 +453,14 @@ fn the_attached_exe_is_signed_by_the_projects_command() {
     let built = bake(&project);
     let out = dir.join("build");
     outputs::write(&project, &built, &runtimes(&dir, &ALL, false), &out).unwrap();
-    let exe = std::path::absolute(out.join("single-player/Game.exe")).unwrap();
+    let exe = std::path::absolute(out.join("single-player/windows/Game.exe")).unwrap();
     let bytes = std::fs::read(&exe).unwrap();
     // The runtime, and the pack after it.
     assert!(bytes.starts_with(b"MZ a runtime"));
     assert_eq!(&bytes["MZ a runtime".len()..], built.game.bundle());
-    assert!(!out.join("Game.zip").exists());
+    assert!(!out.join("Game windows.zip").exists() && !out.join("Game linux.zip").exists());
     // The Linux program has its pack attached as ever, and is not the one signed.
-    assert_attached(&out.join("single-player/Game-linux"), &built.game);
+    assert_attached(&out.join("single-player/linux/Game-linux"), &built.game);
     let signed = std::fs::read_to_string(dir.join("signed.txt")).unwrap();
     assert_eq!(signed.trim(), exe.display().to_string());
 
@@ -479,9 +573,9 @@ fn the_games_exe_carries_its_name_and_icon() {
         let written = outputs::write(&project, built, &runtimes, &out).unwrap();
         assert!(written.skipped.is_empty(), "{:?}", written.skipped);
         // A Linux program has no place for an icon: its pack alone carries it.
-        assert_attached(&out.join("single-player/Game-linux"), &built.game);
+        assert_attached(&out.join("single-player/linux/Game-linux"), &built.game);
         assert_attached(&out.join("client/Game-linux"), &built.client);
-        for exe in ["single-player/Game.exe", "client/Game.exe"] {
+        for exe in ["single-player/windows/Game.exe", "client/Game.exe"] {
             let exe = out.join(exe);
             let bytes = std::fs::read(&exe).unwrap();
             assert_eq!(
@@ -508,7 +602,8 @@ fn the_games_exe_carries_its_name_and_icon() {
         }
         if attach {
             // The pack attached after the icon is still found through the headers.
-            placewright_assets::FileFetch::attached(&out.join("single-player/Game.exe")).unwrap();
+            placewright_assets::FileFetch::attached(&out.join("single-player/windows/Game.exe"))
+                .unwrap();
         }
     }
     // Windows reads the same: what Task Manager and Properties show.
@@ -588,7 +683,7 @@ fn where_players_keep_saves_goes_in_the_packs_players_read() {
     assert_eq!(built.server.index.saves, None);
     let out = dir.join("build");
     outputs::write(&project, &built, &runtimes(&dir, &ALL, false), &out).unwrap();
-    let pack = std::fs::read(out.join("single-player/Game.pwpack")).unwrap();
+    let pack = std::fs::read(out.join("single-player/windows/Game.pwpack")).unwrap();
     assert!(String::from_utf8_lossy(&pack).contains("\nsaves beside saves\n"));
 }
 

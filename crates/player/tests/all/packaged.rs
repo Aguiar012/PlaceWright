@@ -113,12 +113,18 @@ fn attached(dir: &Path, project: &Path) -> (PathBuf, placewright_packager::Built
         placewright_packager::build_with(&project, BUILD_ID, Effort::Quick, &mut |_| {}).unwrap();
     let out = dir.join("out");
     outputs::write(&project, &built, &runtimes(dir), &out).unwrap();
-    let file = if cfg!(windows) {
-        format!("{}.exe", project.name)
+    let (platform, file) = if cfg!(windows) {
+        (outputs::WINDOWS_FOLDER, format!("{}.exe", project.name))
     } else {
-        outputs::packaged_name(outputs::LINUX, &project.name)
+        (
+            outputs::LINUX_FOLDER,
+            outputs::packaged_name(outputs::LINUX, &project.name),
+        )
     };
-    let program = out.join(outputs::STANDALONE_FOLDER).join(file);
+    let program = out
+        .join(outputs::STANDALONE_FOLDER)
+        .join(platform)
+        .join(file);
     assert!(!program.with_extension("pwpack").exists());
     (program, built)
 }

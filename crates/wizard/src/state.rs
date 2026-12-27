@@ -37,6 +37,17 @@ pub enum Standalone {
     Attached,
 }
 
+/// Whether an output is made for Windows, and for Linux, from the project's three fields.
+fn made_for(made: bool, windows: bool, linux: bool) -> (bool, bool) {
+    (made && windows, made && linux)
+}
+
+/// The project's three fields for an output made for these platforms. With neither,
+/// the file says the output is not made and no more.
+fn make_for(windows: bool, linux: bool) -> (bool, bool, bool) {
+    (windows || linux, windows || !linux, linux || !windows)
+}
+
 /// The wizard's steps, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -567,6 +578,54 @@ impl Wizard {
             outputs.standalone = how != Standalone::Off;
             outputs.attach = how == Standalone::Attached;
         });
+    }
+
+    /// Whether the single-player game is made for Windows, and for Linux.
+    pub fn standalone_platforms(&self) -> (bool, bool) {
+        let o = self.project.outputs;
+        made_for(o.standalone, o.standalone_windows, o.standalone_linux)
+    }
+
+    /// Has the single-player game made for these platforms; for neither, it is not
+    /// made, and no pack is attached to it.
+    pub fn set_standalone_platforms(&mut self, windows: bool, linux: bool) {
+        self.set_outputs(|o| {
+            (o.standalone, o.standalone_windows, o.standalone_linux) = make_for(windows, linux);
+            o.attach &= o.standalone;
+        });
+    }
+
+    /// Whether the client of a hosted game is made for Windows, and for Linux.
+    pub fn client_platforms(&self) -> (bool, bool) {
+        let o = self.project.outputs;
+        made_for(o.client, o.client_windows, o.client_linux)
+    }
+
+    /// Has the client made for these platforms; for neither, it is not made.
+    pub fn set_client_platforms(&mut self, windows: bool, linux: bool) {
+        self.set_outputs(|o| {
+            (o.client, o.client_windows, o.client_linux) = make_for(windows, linux);
+        });
+    }
+
+    /// Whether the server of a hosted game is made for Windows, and for Linux.
+    pub fn server_platforms(&self) -> (bool, bool) {
+        let o = self.project.outputs;
+        made_for(o.server, o.server_windows, o.server_linux)
+    }
+
+    /// Has the server made for these platforms; for neither, it is not made, and nor
+    /// is the browser client, which it serves.
+    pub fn set_server_platforms(&mut self, windows: bool, linux: bool) {
+        self.set_outputs(|o| {
+            (o.server, o.server_windows, o.server_linux) = make_for(windows, linux);
+            o.browser &= o.server;
+        });
+    }
+
+    /// Whether the Windows exe of the single-player game has its pack attached.
+    pub fn set_attach(&mut self, on: bool) {
+        self.set_outputs(|outputs| outputs.attach = on && outputs.standalone);
     }
 
     /// The client for players of a hosted game.

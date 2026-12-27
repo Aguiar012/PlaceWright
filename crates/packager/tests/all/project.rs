@@ -67,8 +67,14 @@ fn a_project_file_is_read_with_every_field() {
         project.outputs,
         Outputs {
             standalone: true,
+            standalone_windows: true,
+            standalone_linux: true,
             client: false,
+            client_windows: true,
+            client_linux: true,
             server: true,
+            server_windows: true,
+            server_linux: true,
             browser: false,
             attach: false,
         }
@@ -538,8 +544,14 @@ fn an_icon_that_is_not_there_is_named() {
 fn the_outputs_and_the_address_are_checked_by_the_same_rules_the_file_is() {
     let all = Outputs {
         standalone: false,
+        standalone_windows: true,
+        standalone_linux: true,
         client: false,
+        client_windows: true,
+        client_linux: true,
         server: true,
+        server_windows: true,
+        server_linux: true,
         browser: true,
         attach: false,
     };
@@ -561,6 +573,39 @@ fn the_outputs_and_the_address_are_checked_by_the_same_rules_the_file_is() {
         .0,
         Some("attach")
     );
+    // The single-player game for no platform is not one.
+    assert_eq!(
+        project::check_outputs(&Outputs {
+            standalone: true,
+            standalone_windows: false,
+            standalone_linux: false,
+            ..all
+        })
+        .unwrap_err()
+        .0,
+        Some("standalone")
+    );
+    for (field, none) in [
+        (
+            "client",
+            Outputs {
+                client: true,
+                client_windows: false,
+                client_linux: false,
+                ..all
+            },
+        ),
+        (
+            "server",
+            Outputs {
+                server_windows: false,
+                server_linux: false,
+                ..all
+            },
+        ),
+    ] {
+        assert_eq!(project::check_outputs(&none).unwrap_err().0, Some(field));
+    }
     for good in [
         "https://play.example.com:50000",
         "http://127.0.0.1:50000",

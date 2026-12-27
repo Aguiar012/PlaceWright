@@ -94,16 +94,20 @@ fn every_combination_of_outputs_offered_builds() {
         let out = &report.out;
         let has = |file: &str| out.join(file).is_file();
         assert_eq!(
-            has("single-player/Game.exe"),
+            has("single-player/windows/Game.exe"),
             single != Standalone::Off,
             "{choice:?}"
         );
-        assert_eq!(has("single-player/Game-linux"), single != Standalone::Off);
         assert_eq!(
-            has("single-player/Game.pwpack"),
+            has("single-player/linux/Game-linux"),
+            single != Standalone::Off
+        );
+        assert_eq!(
+            has("single-player/windows/Game.pwpack"),
             single == Standalone::Beside
         );
-        assert_eq!(has("Game.zip"), single == Standalone::Beside);
+        assert_eq!(has("Game windows.zip"), single == Standalone::Beside);
+        assert_eq!(has("Game linux.zip"), single == Standalone::Beside);
         assert_eq!(has("client/join.toml"), client);
         assert_eq!(has("client/Game-linux"), client);
         assert_eq!(has("Game client.zip"), client);

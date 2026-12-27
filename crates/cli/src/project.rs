@@ -152,21 +152,25 @@ fn describe(project: &Project) -> String {
     }
     let o = project.outputs;
     let mut outputs = Vec::new();
+    // An output made for one platform alone says which.
+    let made = |name: &str, windows: bool, linux: bool| match (windows, linux) {
+        (true, false) => format!("{name} for Windows"),
+        (false, true) => format!("{name} for Linux"),
+        _ => name.to_owned(),
+    };
     if o.standalone {
-        outputs.push(if o.attach {
-            "single player (pack attached)"
-        } else {
-            "single player"
-        });
+        let name = made("single player", o.standalone_windows, o.standalone_linux);
+        let attached = if o.attach { " (pack attached)" } else { "" };
+        outputs.push(format!("{name}{attached}"));
     }
-    for (on, name) in [
-        (o.client, "client"),
-        (o.server, "server"),
-        (o.browser, "browser"),
-    ] {
-        if on {
-            outputs.push(name);
-        }
+    if o.client {
+        outputs.push(made("client", o.client_windows, o.client_linux));
+    }
+    if o.server {
+        outputs.push(made("server", o.server_windows, o.server_linux));
+    }
+    if o.browser {
+        outputs.push("browser".to_owned());
     }
     let _ = writeln!(text, "outputs: {}", outputs.join(", "));
     for (ids, what) in [
