@@ -159,10 +159,14 @@ fn kept(id: &str, bytes: &[u8], uses: &[Use]) -> Option<Vec<(String, Made)>> {
 }
 
 /// Makes of what came each thing it is wanted as. `away` is whether it is done away from
-/// the frames, where there is time to make a mesh lesser levels of detail.
-fn make(id: &str, result: Result<Vec<u8>, String>, uses: &[Use], away: bool) -> Done {
+/// the frames, where there is time to make a mesh lesser levels of detail. `file` is
+/// whether it was asked for as its file, and not as what the pack made ready of it.
+fn make(id: &str, result: Result<Vec<u8>, String>, uses: &[Use], away: bool, file: bool) -> Done {
     if let Ok(bytes) = &result {
-        if let Some(kept) = kept(id, bytes, uses) {
+        // Blocks that come for a file are all the pack has of the image: what they hold
+        // ready is not what is wanted, or the device takes none, so their pixels are read.
+        let pixels_alone = file && is_texture(bytes);
+        if let Some(kept) = kept(id, bytes, uses).filter(|_| !pixels_alone) {
             return (kept, None);
         }
     }
@@ -573,11 +577,12 @@ impl ImageFeed {
             let Some(uses) = self.uses.remove(&*id) else {
                 continue;
             };
-            let id = Form::split(&id).0.to_owned();
+            let (of, form) = Form::split(&id);
+            let (id, file) = (of.to_owned(), form.is_none());
             let result = result.map_err(|error| error.to_string());
             match &self.runner {
                 None => {
-                    let done = make(&id, result, &uses, false);
+                    let done = make(&id, result, &uses, false, file);
                     self.keep(done, &mut warnings);
                 }
                 Some((run, _)) => {
@@ -586,10 +591,16 @@ impl ImageFeed {
                     run(Box::new(move || {
                         // One that stops the work is told as one that does not load, and
                         // not waited for for ever.
-                        let work = || make(&id, result, &uses, true);
+                        let work = || make(&id, result, &uses, true, file);
                         let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
                             .unwrap_or_else(|_| {
-                                make(&id, Err("it could not be read".to_owned()), &uses, true)
+                                make(
+                                    &id,
+                                    Err("it could not be read".to_owned()),
+                                    &uses,
+                                    true,
+                                    file,
+                                )
                             });
                         // The feed is gone if its game has been left.
                         let _ = back.send(done);

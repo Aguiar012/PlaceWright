@@ -3,6 +3,9 @@
 //! grow, and lose nothing it still has, by being written again as a PNG. An image of
 //! another type a game is given is made a PNG before it is packed, by
 //! `placewright_place::supply`, so a client decodes these two alone.
+//!
+//! A pack may hold an image as [blocks](is_blocks) in place of its file, which read back
+//! to pixels too, not quite the file's.
 
 use std::io::Cursor;
 
@@ -11,11 +14,12 @@ use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
+pub use crate::blocks::is_blocks;
 use crate::FileType;
 
 /// The most pixels a side an image may have, far above what a game's images have, so
 /// that a damaged or hostile file cannot ask for more memory than there is.
-const MOST_SIDE: u32 = 8192;
+pub(crate) const MOST_SIDE: u32 = 8192;
 
 /// An image as rows of RGBA bytes from the top, colour in sRGB, alpha straight.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,9 +67,12 @@ pub fn encode_png_with(
     Ok(out)
 }
 
-/// Decodes an image of either kind a pack holds, told by its first bytes.
+/// Decodes an image of either kind a pack holds, or one it holds in blocks, told by its
+/// first bytes.
 pub fn decode(bytes: &[u8]) -> Result<Rgba, String> {
-    if FileType::of(bytes) == FileType::Jpeg {
+    if is_blocks(bytes) {
+        crate::blocks::pixels(bytes)
+    } else if FileType::of(bytes) == FileType::Jpeg {
         decode_jpeg(bytes)
     } else {
         decode_png(bytes)

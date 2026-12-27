@@ -12,6 +12,7 @@ sha2.workspace = true
 miniz_oxide.workspace = true
 png.workspace = true
 zune-jpeg.workspace = true
+bcdec_rs.workspace = true
 
 [lints]
 workspace = true

@@ -21,6 +21,7 @@ use placewright_pack::{Encoding, Hash, Kind, PackBuilder, Stored};
 use placewright_physics::{write_cuts, Fit};
 use placewright_render::ModelMesh;
 
+use crate::project::Compression;
 pub use wants::{Want, Wants};
 
 /// The folder in a project's outputs that keeps what was made.
@@ -28,7 +29,7 @@ pub const FOLDER: &str = "baked";
 
 /// Raised when what is made of the same file changes, so that nothing an older build kept
 /// is taken for it.
-const MADE_AS: u32 = 2;
+const MADE_AS: u32 = 3;
 
 /// How many of each were made for the packs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -44,13 +45,17 @@ struct Work<'a> {
     kind: Kind,
     bytes: &'a [u8],
     wants: BTreeSet<Want>,
+    /// How much smaller an image is made; a mesh is made the same whatever this is.
+    compression: Compression,
 }
 
 /// Makes what the images and meshes of `builder` are wanted as, and adds it to them. What
 /// `kept` holds of an earlier build is taken from there, and what is made is put there.
+/// Images are made as small as `compression` says.
 pub fn add(
     builder: &mut PackBuilder,
     wants: &Wants,
+    compression: Compression,
     kept: Option<&Path>,
     told: &mut dyn FnMut(usize, usize),
 ) -> Baked {
@@ -65,6 +70,7 @@ pub fn add(
             kind: Kind::Texture,
             bytes,
             wants: wants.of_image(&names),
+            compression,
         });
     }
     for (names, bytes) in builder.named(Kind::Mesh) {
@@ -77,6 +83,7 @@ pub fn add(
                     Form::Drawn => BTreeSet::new(),
                     Form::Hulls => wants.of_mesh(&names),
                 },
+                compression: Compression::None,
             });
         }
     }
@@ -148,13 +155,14 @@ fn on_threads<W: Sync, R: Send>(
 /// What an earlier build kept of this, or what is made now and kept, with the name of the
 /// file it is kept in.
 fn made_or_kept(work: &Work<'_>, folder: Option<&Path>) -> (String, Option<Stored>) {
-    let said = format!("{MADE_AS} {} {:?} ", work.kind.name(), work.wants);
+    let how = work.compression.text();
+    let said = format!("{MADE_AS} {} {:?} {how} ", work.kind.name(), work.wants);
     let name = Hash::of(format!("{said}{}", Hash::of(work.bytes)).as_bytes()).to_string();
     let path = folder.map(|folder| folder.join(&name));
     if let Some(piece) = path.as_deref().and_then(read_kept) {
         return (name, piece);
     }
-    let made = make(work.kind, work.bytes, &work.wants);
+    let made = make(work.kind, work.bytes, &work.wants, work.compression);
     let piece = made.map(|bytes| Stored::new(&bytes, work.kind, Effort::Small));
     if let Some(path) = path {
         // One that cannot be kept is made again by the next build.
@@ -164,9 +172,14 @@ fn made_or_kept(work: &Work<'_>, folder: Option<&Path>) -> (String, Option<Store
 }
 
 /// Makes one form of a file. `None` where it has none.
-fn make(kind: Kind, bytes: &[u8], wants: &BTreeSet<Want>) -> Option<Vec<u8>> {
+fn make(
+    kind: Kind,
+    bytes: &[u8],
+    wants: &BTreeSet<Want>,
+    compression: Compression,
+) -> Option<Vec<u8>> {
     match kind {
-        Kind::Texture => blocks::texture(bytes, wants),
+        Kind::Texture => blocks::texture(bytes, wants, compression),
         Kind::DrawnMesh => {
             let mesh = placewright_mesh::read(bytes).ok()?;
             ModelMesh::with_levels(mesh).write()
@@ -263,7 +276,13 @@ mod tests {
         wants.note("rbxassetid://1", Want::Fit(Fit::Cut));
         let bake = |wants: &Wants| {
             let mut builder = builder.clone();
-            let baked = add(&mut builder, wants, Some(&folder), &mut |_, _| {});
+            let baked = add(
+                &mut builder,
+                wants,
+                Compression::None,
+                Some(&folder),
+                &mut |_, _| {},
+            );
             assert_eq!((baked.meshes, baked.hulls), (1, 1));
             let pack = builder.build("b", placewright_pack::Sides::BOTH).unwrap();
             let piece = |form: Form| {

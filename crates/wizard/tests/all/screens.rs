@@ -601,6 +601,52 @@ fn wait_until(harness: &mut Harness<'_, State>, there: impl Fn(&Wizard) -> bool)
     harness.run_steps(3);
 }
 
+/// How small the images are made is folded shut on the Build step, and holds three choices,
+/// each with what it does and what it costs a build in its hover text.
+#[test]
+fn the_build_step_folds_the_compression_and_takes_a_choice() {
+    use eframe::egui::accesskit::Role;
+    use placewright_packager::Compression;
+
+    let folder = common::folder("screens-compression");
+    let wizard = at_build(&folder);
+    let mut harness = harness((wizard, TestDialogs::default()), eframe::egui::Theme::Dark);
+    harness.run();
+    let names = ["No compression", "Minimal compression", "High compression"];
+    for name in names {
+        assert!(harness.query_by_label(name).is_none(), "{name}");
+    }
+    assert_eq!(
+        harness.state().0.project().compression,
+        Compression::Minimal
+    );
+    harness.get_by_label("Compression").click();
+    harness.run_steps(30);
+    // The page still fits the window with it open.
+    assert_eq!(
+        scrolled(&mut harness, "Build"),
+        0.0,
+        "taller than the window"
+    );
+    let choices = [Compression::None, Compression::Minimal, Compression::High];
+    for (name, choice) in names.into_iter().zip(choices) {
+        labelled(&harness, Role::RadioButton, name).click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().0.project().compression, choice);
+        assert!(harness.state().0.changed());
+    }
+    // Each says what it does to the game and to the time a build takes.
+    labelled(&harness, Role::RadioButton, "High compression").hover();
+    harness.run_steps(30);
+    harness.get_by_label_contains("Images look softer up close");
+    harness.get_by_label_contains("Build time:");
+    picture(&mut harness, "7-build-compression");
+    // It is a field of the project file, written when it is not what a file without it
+    // means.
+    let text = harness.state().0.project().to_toml();
+    assert!(text.contains("compression = \"high\""), "{text}");
+}
+
 /// Each state of the Build step fits the window: while cargo builds the runtimes, in the
 /// packs, part of it skipped with assets missing, and failed.
 #[test]

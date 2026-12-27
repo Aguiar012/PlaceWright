@@ -49,10 +49,14 @@ impl fmt::Display for Progress<'_> {
 /// What a build made.
 #[derive(Clone, Debug)]
 pub struct Built {
-    /// Both sides' pack, which single player reads.
+    /// Both sides' pack, which single player reads. It and the client's hold no file of an
+    /// image they have in blocks: every device they are for reads the blocks, and what
+    /// wants the file's pixels reads them from those.
     pub game: Pack,
     /// The pack a client reads: no server scripts and no baked place.
     pub client: Pack,
+    /// The pack a browser's client reads.
+    web: Pack,
     /// The pack a game server reads: no images and no sounds.
     pub server: Pack,
     /// What each place holds, in the project's order.
@@ -209,7 +213,8 @@ pub fn build_for(
         let what = "making the images and meshes ready to draw and to collide";
         tell(what, (0, 1));
         wants.note_scripts(assets.iter().flat_map(|asset| &asset.uses));
-        baked = bake::add(&mut builder, &wants, Some(&kept), &mut |done, of| {
+        let how = project.compression;
+        baked = bake::add(&mut builder, &wants, how, Some(&kept), &mut |done, of| {
             tell(what, (done, of));
         });
     }
@@ -251,7 +256,10 @@ pub fn build_for(
     game.index.build = game_build(build_id, &game.index);
     let client = game.subset(Side::Client);
     let server = game.subset(Side::Server);
-    for pack in [&game, &client, &server] {
+    let web = client.subset_of(Side::Client, &|kind| kind != Kind::Texture);
+    let client = client.images_in_blocks_alone();
+    let game = game.images_in_blocks_alone();
+    for pack in [&game, &client, &web, &server] {
         let wrong = check(&pack.index);
         if !wrong.is_empty() {
             return Err(wrong.join("\n"));
@@ -260,6 +268,7 @@ pub fn build_for(
     Ok(Built {
         game,
         client,
+        web,
         server,
         places,
         assets,
@@ -274,9 +283,8 @@ impl Built {
     /// The pack a browser's client reads: the client's, without what only a native one
     /// takes. A page is given each image as its file, as many devices with a browser read
     /// no blocks of the kinds these are packed in.
-    pub fn browser(&self) -> Pack {
-        let wanted = |kind| kind != Kind::Texture;
-        self.client.subset_of(Side::Client, &wanted)
+    pub fn browser(&self) -> &Pack {
+        &self.web
     }
 }
 

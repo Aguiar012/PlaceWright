@@ -182,6 +182,7 @@ fn describe(project: &Project) -> String {
             let _ = writeln!(text, "{what}: {}", ids.join(", "));
         }
     }
+    let _ = writeln!(text, "compression: {}", project.compression.text());
     if o.client || o.server {
         let joined = project.coordinator.as_deref().unwrap_or("not given");
         let _ = writeln!(text, "players join at: {joined}");

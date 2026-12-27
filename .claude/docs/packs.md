@@ -105,7 +105,7 @@ The packager attaches the pack, and a developer who wants their own name on the 
 | `image` | A PNG, or a JPEG as the game was given it: written again as a PNG it would only grow. The packager makes a PNG of any other type. Each is decoded as it is loaded, a JPEG by `zune-jpeg` | Yes | No |
 | `font` | A font file, TrueType or OpenType, whole, or [the faces of a game's own family](design/text.md#fonts-of-a-games-own); see [text](design/text.md#fonts-in-the-pack) | Yes | No |
 | `mesh` | A [mesh file](design/meshes.md) as the game was given it; a server's parts [collide as it](design/physics.md#meshes) | Yes | Yes |
-| `texture` | An image as [blocks a graphics card reads](#ready-forms), beside the image | Yes, but a browser's | No |
+| `texture` | An image as [blocks a graphics card reads](#ready-forms), in the image's stead | Yes, but a browser's | No |
 | `drawn-mesh` | A mesh as the renderer takes it, with its lesser levels of detail, beside the mesh | Yes | No |
 | `hulls` | The hulls a mesh collides as, beside the mesh | Yes | Yes |
 | `sound` | A WAV, an Ogg Vorbis or an MP3 file; see [sound](design/sound.md#clips-in-a-pack) | Yes | No |
@@ -132,14 +132,15 @@ What a player or a server would else make of an image or a mesh each time it loa
 
 | Id | Kind | Holds | Written and read by |
 |---|---|---|---|
-| `<image>#drawn` | `texture` | The image and each smaller copy of it in blocks, for each thing the game draws it as: whole, or over a mesh as each `MapKind`. BC7 for colour, BC5 for normals, BC4 for one number. Uses whose pixels are alike share their levels | `placewright_render::Texture` |
+| `<image>#drawn` | `texture` | The image's own size, and the image and each smaller copy of it in blocks, for each thing the game draws it as: whole, or over a mesh as each `MapKind`. BC7 for colour, or BC1, half the bytes, for colour with nothing clear in it where [the project's compression](packager.md#images-and-meshes) takes it; BC5 for normals, BC4 for one number. Uses whose pixels are alike share their levels | `placewright_render::Texture` |
 | `<mesh>#drawn` | `drawn-mesh` | A `ModelMesh`: corners, triangles, levels of detail, how far each strays, and the box round it | `ModelMesh::write`, `ModelMesh::read` |
 | `<mesh>#hulls` | `hulls` | The hulls for each `Fit` a part asks for, and what the mesh encloses | `placewright_physics::write_cuts`, `read_cuts` |
 
 - **A form is asked for by its id** (`ids::Form::of`), and where the pack has none the loader answers with the asset itself. The bytes' first six say which came. So a pack without them, a loose place and a form that lacks the use wanted all go the way they would without this: the file is read and the thing made then.
 - **One function makes each**, called by the packager and by whatever loads the file, so a mesh and its hulls are the same to the bit either way. A texture's levels are the same pixels before they are packed.
-- **A device that reads no such blocks** is given the images' files: `Renderer::takes_blocks` says, and `ImageFeed::take_blocks` is told before anything is asked for. Every desktop graphics card reads them.
-- **A browser's pack has no `texture`.** Browsers on phones read other blocks, ETC2 or ASTC, and those on desktops these; a page would need a pack of each kind and to choose by what WebGPU says its device offers. It has the other two forms.
+- **An image in blocks has no file in a native pack.** The single-player game's pack and the client's leave out the `image` of each one they hold a `texture` of (`Pack::images_in_blocks_alone`), and what stood for the image stands for its blocks. `Index::resolve` gives the blocks for the image's own id, for any reference to it and for its thumbnail, so whatever asks for the file is given them, and `placewright_pack::image::decode` reads them back to pixels at the image's own size, with `bcdec_rs`: the largest copy of the image whole, or of its colour where it was packed only to lie over a mesh. The pixels are the blocks' and not quite the file's. An image the packager made no blocks of keeps its file.
+- **What reads the file.** The `ImageFeed`, for a use the blocks were not made for, for the image a fitted garment reads, and whole on a device that reads no such blocks (`Renderer::takes_blocks` says, and `ImageFeed::take_blocks` is told before anything is asked for; every desktop graphics card reads them); and a script's `EditableImage` made of an asset. Blocks that come for a file are read to pixels and never asked for again as a file.
+- **A browser's pack has no `texture`**, and has every image's file. Browsers on phones read other blocks, ETC2 or ASTC, and those on desktops these; a page would need a pack of each kind and to choose by what WebGPU says its device offers. It has the other two forms.
 - A mesh with bones has no `drawn-mesh`: it is bent by what its file says.
 
 ## The loader

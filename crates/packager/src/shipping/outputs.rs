@@ -467,7 +467,7 @@ fn browser_files(
     };
     let to = folder.join(WEB_FOLDER);
     copy_folder(&web, &to)?;
-    placewright_assets::write_folder(&built.browser(), &to.join(WEB_PACK))?;
+    placewright_assets::write_folder(built.browser(), &to.join(WEB_PACK))?;
     written.made.push((
         to,
         format!(

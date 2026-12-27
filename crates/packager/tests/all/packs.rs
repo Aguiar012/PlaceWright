@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use common::{bake, load, load_all, BUILD};
 use placewright_core::{DataModel, InstanceId, Value};
+use placewright_pack::ids::Form;
 use placewright_pack::{Kind, Pack, Side};
 use placewright_packager::{project, Resolution};
 use placewright_script::User;
@@ -278,15 +279,20 @@ fn the_games_translations_are_a_table_in_each_place() {
 fn a_build_for_players_is_a_quick_bake_made_smaller_and_ready() {
     let project = project_for(&test_place("small"), "small");
     let quick = bake(&project);
-    let small = placewright_packager::build(&project, BUILD, &mut |_| {}).unwrap();
+    let built = placewright_packager::build(&project, BUILD, &mut |_| {}).unwrap();
     for (small, quick, side) in [
-        (&small.client, &quick.client, Side::Client),
-        (&small.server, &quick.server, Side::Server),
+        (&built.client, &quick.client, Side::Client),
+        (&built.server, &quick.server, Side::Server),
     ] {
         let ready = |kind| [Kind::Texture, Kind::DrawnMesh, Kind::Hulls].contains(&kind);
         let textures = small.index.assets.values();
         let textures = textures.filter(|asset| asset.kind == Kind::Texture).count();
         assert_eq!(textures > 10, side == Side::Client, "{textures}");
+        // With the file of every image, as a browser's pack has them.
+        let small = match side {
+            Side::Client => built.browser(),
+            Side::Server => small,
+        };
         let small = &small.subset_of(side, &|kind| !ready(kind));
         let (index, other) = (&small.index, &quick.index);
         assert_eq!(index.aliases, other.aliases);
@@ -303,6 +309,91 @@ fn a_build_for_players_is_a_quick_bake_made_smaller_and_ready() {
             }
         }
     }
+    // The client's pack and the single-player game's hold no file of an image they have
+    // in blocks, and give the blocks to what asks for the file, by any of its names.
+    let files = &quick.client.index;
+    for pack in [&built.client, &built.game] {
+        let index = &pack.index;
+        let in_blocks = |id: &str| index.assets.contains_key(&Form::Drawn.of(id));
+        let images = files
+            .assets
+            .iter()
+            .filter(|(_, asset)| asset.kind == Kind::Image);
+        let mut left_out = 0;
+        for (id, _) in images {
+            let held = index.assets.get(id).map(|asset| asset.kind);
+            let given = index.resolve(id).map(|(_, asset)| asset.kind);
+            if in_blocks(id) {
+                left_out += 1;
+                assert_eq!((held, given), (None, Some(Kind::Texture)), "{id}");
+            } else {
+                assert_eq!(
+                    (held, given),
+                    (Some(Kind::Image), Some(Kind::Image)),
+                    "{id}"
+                );
+            }
+        }
+        assert!(left_out > 10, "{left_out}");
+        for (name, id) in &files.aliases {
+            let given = index.resolve(name).map(|(_, asset)| asset.kind);
+            let wanted = match files.assets[id].kind {
+                Kind::Image if in_blocks(id) => Kind::Texture,
+                kind => kind,
+            };
+            assert_eq!(given, Some(wanted), "{name}");
+        }
+        assert!(placewright_packager::build::check(index).is_empty());
+    }
+    // What is read of the blocks is the image, at its own size.
+    let loaded = load_all(&built.client, Side::Client);
+    let from_files = load_all(built.browser(), Side::Client);
+    let of_file = |id: &str| {
+        let at = built
+            .browser()
+            .index
+            .assets
+            .keys()
+            .position(|key| key == id);
+        placewright_pack::image::decode(&from_files[at.unwrap()]).unwrap()
+    };
+    let mut read = 0;
+    for ((id, asset), bytes) in built.client.index.assets.iter().zip(&loaded) {
+        if asset.kind != Kind::Texture {
+            continue;
+        }
+        let (own, _) = Form::split(id);
+        let (blocks, file) = (
+            placewright_pack::image::decode(bytes).unwrap(),
+            of_file(own),
+        );
+        assert_eq!(
+            (blocks.width, blocks.height),
+            (file.width, file.height),
+            "{id}"
+        );
+        // A colour counts for as much as it shows: where an image is clear its blocks
+        // hold the colours about it.
+        let shown = |pixel: &[u8]| {
+            let alpha = f64::from(pixel[3]);
+            [0, 1, 2, 3].map(|n| {
+                if n == 3 {
+                    alpha
+                } else {
+                    f64::from(pixel[n]) * alpha / 255.0
+                }
+            })
+        };
+        let pixels = blocks.rgba.chunks_exact(4).zip(file.rgba.chunks_exact(4));
+        let off = pixels.map(|(a, b)| {
+            let (a, b) = (shown(a), shown(b));
+            (0..4).map(|n| (a[n] - b[n]).powi(2)).sum::<f64>()
+        });
+        let off = (off.sum::<f64>() / file.rgba.len() as f64).sqrt();
+        assert!(off < 12.0, "{id}: {off}");
+        read += 1;
+    }
+    assert!(read > 10, "{read}");
 }
 
 #[test]

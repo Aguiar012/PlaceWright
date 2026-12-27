@@ -1,5 +1,5 @@
-//! The Build step: where the runtimes and the outputs are, how far the build is and how
-//! it ended, its log, folded shut, and the report. The page fits the window: the log and
+//! The Build step: where the runtimes and the outputs are, how small the images are made,
+//! folded shut, how far the build is and how it ended, its log, folded shut, and the report. The page fits the window: the log and
 //! the report scroll by themselves in what room is left.
 
 use std::path::Path;
@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use eframe::egui::Ui;
 use placewright_packager::outputs::Runtimes;
+use placewright_packager::Compression;
 
 use super::Dialogs;
 use crate::build::{Ended, Report, Stage, Track, REPORT_FILE};
@@ -17,7 +18,7 @@ use crate::style::{self, Tone};
 const NAMES: f32 = 110.0;
 /// How tall the log is once the build is over, with the report below it, and the least
 /// that the log or the report is.
-const LOG: f32 = 68.0;
+const LOG: f32 = 55.0;
 /// What is left free below a part that fills the page: its card's edge.
 const CARD_EDGE: f32 = 18.0;
 
@@ -104,6 +105,64 @@ fn folders(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         }
         style::path_line(ui, &wizard.out_folder());
     });
+    style::fold(ui, COMPRESSION_FOLD, |ui| {
+        compression(ui, wizard, can_change)
+    });
+}
+
+/// The title of the part that says how small the images are made.
+const COMPRESSION_FOLD: &str = "Compression";
+
+/// What every choice says of the time it costs, after its own.
+const KEPT: &str = "Each image is packed once and kept for the next build, so only the first \
+                    build and images that changed take the time. Changing this choice packs \
+                    every image again.";
+
+/// What each choice of compression is called, what it does to the game, and what it does to
+/// the time a build takes. The sizes and times are those of a game of 2,300 images.
+fn compression_choice(compression: Compression) -> (&'static str, String) {
+    let (name, does, time) = match compression {
+        Compression::None => (
+            "No compression",
+            "Every image keeps its full size, in the best quality a graphics card holds. The \
+             game looks as it does in Studio, and is at its largest.",
+            "the longest of the three. A game of 2,300 images takes about 2 minutes.",
+        ),
+        Compression::Minimal => (
+            "Minimal compression",
+            "Images with no transparency are stored in half the space wherever that comes as \
+             close to the original as the best quality must; the rest are left as they are. \
+             The game looks the same, and its images take about a fifth less room.",
+            "no longer than with no compression, and often shorter.",
+        ),
+        Compression::High => (
+            "High compression",
+            "Images over 256 pixels a side are stored at half their width and height, and \
+             every image with no transparency in half the space again. Images look softer up \
+             close, and smooth colours may show bands. The game's images take about a fifth \
+             of the room.",
+            "the shortest, about a third of the time of no compression.",
+        ),
+    };
+    (name, format!("{does}\n\nBuild time: {time} {KEPT}"))
+}
+
+/// How small the game's images are made: one choice a line, each with what it means.
+fn compression(ui: &mut Ui, wizard: &mut Wizard, can_change: bool) {
+    let chosen = wizard.project().compression;
+    for one in Compression::ALL {
+        let (name, help) = compression_choice(one);
+        ui.horizontal(|ui| {
+            let choice = ui.add_enabled(
+                can_change,
+                eframe::egui::RadioButton::new(chosen == one, name),
+            );
+            if choice.on_hover_text(&help).clicked() {
+                wizard.set_compression(one);
+            }
+            style::help_mark(ui, &help);
+        });
+    }
 }
 
 /// What Build would make.

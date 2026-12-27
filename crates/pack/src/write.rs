@@ -276,6 +276,15 @@ impl Pack {
         Pack { index, pieces }
     }
 
+    /// The pack without the file of each image it also holds in blocks; see
+    /// [`Index::images_in_blocks_alone`].
+    pub fn images_in_blocks_alone(&self) -> Pack {
+        let index = self.index.images_in_blocks_alone();
+        let mut pieces = self.pieces.clone();
+        pieces.retain(|hash, _| index.pieces.contains_key(hash));
+        Pack { index, pieces }
+    }
+
     /// The files of the pack laid out as a folder: each path from the folder, and
     /// its bytes. The index comes first.
     pub fn folder(&self) -> Vec<(String, Vec<u8>)> {

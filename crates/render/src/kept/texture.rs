@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! "PWTEXT" | version u8
+//!   | the image's own width u32, height u32
 //!   | the small copy: width u8, height u8, four bytes a pixel
 //!   | runs u8: kind u8, levels u8: width u32, height u32, bytes u32
 //!   | uses u8: use u8, run u8, first level u8
@@ -10,13 +11,14 @@
 //! ```
 //!
 //! Numbers are little-endian. Two uses whose pixels are the same share a run of levels,
-//! and one that is held smaller starts further into it.
+//! and one that is held smaller starts further into it. An image packed
+//! [smaller](Packing::smaller) holds no copy as large as itself, and still says its size.
 
 use crate::device::images::{shown_levels, small_of};
 use crate::kept::{take, take_bytes, take_u32};
 use crate::{Image, MapKind, ModelMap};
 
-const HEAD: &[u8] = b"PWTEXT\x01";
+const HEAD: &[u8] = b"PWTEXT\x02";
 
 /// How blocks of four pixels by four hold them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -27,31 +29,41 @@ pub enum BlockKind {
     Two,
     /// Red: BC4, eight bytes a block.
     One,
+    /// Colour in sRGB with no alpha: BC1, eight bytes a block, half of what
+    /// [`Color`](Self::Color) takes and not as near.
+    Opaque,
 }
 
 impl BlockKind {
-    const ALL: [BlockKind; 3] = [BlockKind::Color, BlockKind::Two, BlockKind::One];
+    const ALL: [BlockKind; 4] = [
+        BlockKind::Color,
+        BlockKind::Two,
+        BlockKind::One,
+        BlockKind::Opaque,
+    ];
 
     pub(crate) fn format(self) -> wgpu::TextureFormat {
         match self {
             BlockKind::Color => wgpu::TextureFormat::Bc7RgbaUnormSrgb,
             BlockKind::Two => wgpu::TextureFormat::Bc5RgUnorm,
             BlockKind::One => wgpu::TextureFormat::Bc4RUnorm,
+            BlockKind::Opaque => wgpu::TextureFormat::Bc1RgbaUnormSrgb,
         }
     }
 
     /// Bytes a pixel is given to the [`Encoder`] in.
     pub fn channels(self) -> usize {
         match self {
-            BlockKind::Color => 4,
+            BlockKind::Color | BlockKind::Opaque => 4,
             BlockKind::Two => 2,
             BlockKind::One => 1,
         }
     }
 
-    fn block_bytes(self) -> usize {
+    /// Bytes a block of sixteen pixels takes.
+    pub fn block_bytes(self) -> usize {
         match self {
-            BlockKind::One => 8,
+            BlockKind::One | BlockKind::Opaque => 8,
             BlockKind::Color | BlockKind::Two => 16,
         }
     }
@@ -68,6 +80,24 @@ impl BlockKind {
 /// Packs pixels into blocks: the kind, the width and height, each a multiple of four, and
 /// the pixels, [`channels`](BlockKind::channels) bytes each.
 pub type Encoder<'a> = dyn FnMut(BlockKind, u32, u32, &[u8]) -> Vec<u8> + 'a;
+
+/// Says which kind of blocks the copies of one use are packed in, given the kind they
+/// would be, and the width, the height and the pixels of the largest: that kind, or for
+/// [`BlockKind::Color`] with no alpha, [`BlockKind::Opaque`].
+pub type Chooser<'a> = dyn FnMut(BlockKind, u32, u32, &[u8]) -> BlockKind + 'a;
+
+/// How an image is packed.
+pub struct Packing<'a, 'b> {
+    /// Leaves out the largest copy of an image of over [`SMALLER_OVER`] pixels a side, so
+    /// that it is held at half its width and height.
+    pub smaller: bool,
+    pub choose: &'a mut Chooser<'b>,
+    pub encode: &'a mut Encoder<'b>,
+}
+
+/// The most pixels a side of an image that is not made [smaller](Packing::smaller): an
+/// icon shows each of its pixels.
+pub const SMALLER_OVER: u32 = 256;
 
 /// The width, the height and the pixels or blocks of a copy of an image.
 type Level = (u32, u32, Vec<u8>);
@@ -91,11 +121,18 @@ pub struct BlockTexture {
     pub(crate) levels: Vec<Level>,
     /// The image a few pixels each way.
     pub(crate) small: Image,
+    /// The image's own width and height, which its largest copy may be smaller than.
+    pub(crate) size: [u32; 2],
 }
 
 impl BlockTexture {
-    /// The image's width and height.
+    /// The image's width and height, as its file has them.
     pub fn size(&self) -> [u32; 2] {
+        self.size
+    }
+
+    /// The width and height of the largest copy held.
+    pub(crate) fn held(&self) -> [u32; 2] {
         self.levels.first().map_or([0; 2], |(w, h, _)| [*w, *h])
     }
 }
@@ -103,6 +140,8 @@ impl BlockTexture {
 /// An image in blocks for each thing it was packed for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Texture {
+    /// The image's own width and height.
+    size: [u32; 2],
     small: Image,
     runs: Vec<(BlockKind, Vec<Level>)>,
     /// For each use, the run it reads and the level it starts at.
@@ -118,6 +157,20 @@ impl Texture {
     /// Packs an image for each of `uses`, by `encode`. `None` for one whose sides are no
     /// multiples of four, which no device takes in blocks.
     pub fn new(image: &Image, uses: &[Option<MapKind>], encode: &mut Encoder<'_>) -> Option<Self> {
+        let packing = Packing {
+            smaller: false,
+            choose: &mut |kind, _, _, _| kind,
+            encode,
+        };
+        Texture::packed(image, uses, packing)
+    }
+
+    /// As [`new`](Self::new), packed as `packing` says.
+    pub fn packed(
+        image: &Image,
+        uses: &[Option<MapKind>],
+        packing: Packing<'_, '_>,
+    ) -> Option<Self> {
         if !image.width().is_multiple_of(4) || !image.height().is_multiple_of(4) {
             return None;
         }
@@ -149,13 +202,36 @@ impl Texture {
             });
             found.push((used, run, runs[run].1.len() - levels.len()));
         }
+        if packing.smaller {
+            for (at, (_, levels)) in runs.iter_mut().enumerate() {
+                let fits =
+                    |level: Option<&Level>| level.is_some_and(|(w, h, _)| w % 4 == 0 && h % 4 == 0);
+                let large = (levels.first()).is_some_and(|(w, h, _)| *w.max(h) > SMALLER_OVER);
+                if !large || !fits(levels.get(1)) {
+                    continue;
+                }
+                levels.remove(0);
+                // Each use reads the copy after the one it read, where a device takes that
+                // one first.
+                for (_, _, first) in found.iter_mut().filter(|(_, run, _)| *run == at) {
+                    if !fits(levels.get(*first)) {
+                        *first -= 1;
+                    }
+                }
+            }
+        }
         for (kind, levels) in &mut runs {
+            if let Some((width, height, pixels)) = levels.first() {
+                let (across, down, filled) = filled(*width, *height, kind.channels(), pixels);
+                *kind = (packing.choose)(*kind, across, down, &filled);
+            }
             for (width, height, pixels) in levels {
                 let (across, down, filled) = filled(*width, *height, kind.channels(), pixels);
-                *pixels = encode(*kind, across, down, &filled);
+                *pixels = (packing.encode)(*kind, across, down, &filled);
             }
         }
         Some(Texture {
+            size: [image.width(), image.height()],
             small,
             runs,
             uses: found,
@@ -169,6 +245,7 @@ impl Texture {
             kind,
             levels,
             small: self.small.clone(),
+            size: self.size,
         })
     }
 
@@ -197,6 +274,9 @@ impl Texture {
     /// Writes it to be kept.
     pub fn write(&self) -> Vec<u8> {
         let mut out = HEAD.to_vec();
+        for side in self.size {
+            out.extend(side.to_le_bytes());
+        }
         out.extend([self.small.width() as u8, self.small.height() as u8]);
         out.extend(self.small.rgba());
         out.push(self.runs.len() as u8);
@@ -223,6 +303,7 @@ impl Texture {
     pub fn read(bytes: &[u8]) -> Option<Texture> {
         let mut left = bytes.strip_prefix(HEAD)?;
         let left = &mut left;
+        let size = [take_u32(left)?, take_u32(left)?];
         let [width, height] = take(left)?;
         let pixels = take_bytes(left, usize::from(width) * usize::from(height) * 4)?;
         let small = Image::new(width.into(), height.into(), pixels.to_vec())?;
@@ -268,6 +349,7 @@ impl Texture {
             read.push((kind, levels?));
         }
         left.is_empty().then_some(Texture {
+            size,
             small,
             runs: read,
             uses,
@@ -332,6 +414,52 @@ mod tests {
         let see_through = Texture::new(&picture(64, 64, true), &USES[..4], &mut mark).unwrap();
         assert!(see_through.runs.len() > 1);
         assert_eq!(see_through.map(MapKind::Normal), None);
+    }
+
+    #[test]
+    fn an_image_packed_smaller_keeps_its_size_and_its_kind_is_chosen() {
+        let image = picture(1024, 512, false);
+        let mut asked = Vec::new();
+        let packing = Packing {
+            smaller: true,
+            choose: &mut |kind, width, height, pixels| {
+                assert_eq!(pixels.len(), (width * height) as usize * kind.channels());
+                asked.push((kind, width, height));
+                match kind {
+                    BlockKind::Color => BlockKind::Opaque,
+                    kind => kind,
+                }
+            },
+            encode: &mut mark,
+        };
+        let uses = [None, Some(MapKind::Over), Some(MapKind::Grey)];
+        let small = Texture::packed(&image, &uses, packing).unwrap();
+        // The kind is asked of each run once, by its largest copy that is kept.
+        assert_eq!(
+            asked,
+            [(BlockKind::Color, 512, 256), (BlockKind::One, 256, 128)]
+        );
+        let whole = small.whole().unwrap();
+        assert_eq!((whole.size(), whole.held()), ([1024, 512], [512, 256]));
+        assert_eq!(whole.kind, BlockKind::Opaque);
+        assert_eq!(whole.levels[0].2.len(), 128 * 64 * 8);
+        let over = small.map(MapKind::Over).unwrap();
+        assert_eq!((over.levels[0].0, over.levels[0].1), (512, 256));
+        assert_eq!(over.format(), BlockKind::Opaque.format());
+        let grey = small.map(MapKind::Grey).unwrap();
+        assert_eq!((grey.levels[0].0, grey.levels[0].1), (256, 128));
+        assert_eq!(Texture::read(&small.write()), Some(small));
+
+        // An icon is kept at its size, and so is one whose half no device takes.
+        for (width, height) in [(256, 256), (1004, 1004)] {
+            let packing = Packing {
+                smaller: true,
+                choose: &mut |kind, _, _, _| kind,
+                encode: &mut mark,
+            };
+            let kept = Texture::packed(&picture(width, height, false), &[None], packing);
+            assert_eq!(kept.unwrap().whole().unwrap().held(), [width, height]);
+        }
     }
 
     #[test]

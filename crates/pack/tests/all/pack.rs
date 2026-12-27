@@ -735,3 +735,59 @@ fn an_id_of_a_form_names_what_was_made_of_the_asset_or_the_asset() {
     let plain = pack.subset_of(Side::Client, &|kind| kind != Kind::Hulls);
     assert_eq!(plain.index.assets.len(), 2);
 }
+
+#[test]
+fn a_pack_with_an_image_in_blocks_alone_gives_the_blocks_for_its_file() {
+    use placewright_pack::ids::Form;
+    let (one, two) = ("placewright://assets/1", "placewright://assets/2");
+    let png = image::encode_png(2, 2, &[255; 16]).unwrap();
+    let mut builder = PackBuilder::new();
+    builder.add(one, Kind::Image, vec![1; 40]);
+    builder.add(&Form::Drawn.of(one), Kind::Texture, vec![7; 40]);
+    // One the packager made no blocks of keeps its file.
+    builder.add(two, Kind::Image, png.clone());
+    builder.add("placewright://meshes/m", Kind::Mesh, vec![3]);
+    builder.add("placewright://meshes/m#drawn", Kind::DrawnMesh, vec![4]);
+    builder.alias("rbxassetid://1", one);
+    builder.alias("rbxassetid://2", two);
+    let whole = builder.build(BUILD, Sides::CLIENT).unwrap();
+    let pack = whole.images_in_blocks_alone();
+    assert_eq!(pack.index.assets.len(), whole.index.assets.len() - 1);
+    assert!(!pack.index.assets.contains_key(one));
+    assert_eq!(pack.pieces.len(), 4);
+    assert_eq!(
+        pack.pieces.keys().collect::<Vec<_>>(),
+        pack.index.pieces.keys().collect::<Vec<_>>()
+    );
+    // It is written and read as any index is.
+    assert_eq!(
+        Index::parse(pack.index.write().as_bytes()),
+        Ok(pack.index.clone())
+    );
+    let mut loader = Loader::new(
+        Box::new(folder_fetch(&pack)),
+        Location::Folder("pack".into()),
+    );
+    let mut had = |id: &str| {
+        loader.request(id);
+        settle(&mut loader).remove(0).result
+    };
+    // By its id, by what stands for it, as a thumbnail and as what is drawn.
+    for name in [
+        one,
+        "rbxassetid://1",
+        "rbxthumb://type=Asset&id=1&w=150&h=150",
+        "placewright://assets/1#drawn",
+        "rbxassetid://1#drawn",
+    ] {
+        assert_eq!(had(name), Ok(vec![7; 40]), "{name}");
+    }
+    for name in [two, "rbxassetid://2", "rbxassetid://2#drawn"] {
+        assert_eq!(had(name), Ok(png.clone()), "{name}");
+    }
+    assert_eq!(had("placewright://meshes/m"), Ok(vec![3]));
+    assert!(had("placewright://assets/3").is_err());
+    // A pack with no blocks is as it was.
+    let plain = whole.subset_of(Side::Client, &|kind| kind != Kind::Texture);
+    assert_eq!(plain.images_in_blocks_alone(), plain);
+}

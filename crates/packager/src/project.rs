@@ -105,6 +105,8 @@ pub struct Project {
     /// Whether the hosted game's server runs on one machine or is spread over
     /// several: a coordinator and host machines.
     pub hosting: Hosting,
+    /// How much smaller the images of the packs are made, at what loss.
+    pub compression: Compression,
     /// The address the host machines join the coordinator at, if not
     /// [`Project::coordinator`], as on a network of the hosts' own.
     pub coordinator_for_hosts: Option<String>,
@@ -271,6 +273,35 @@ impl Hosting {
     }
 }
 
+/// How much smaller a build makes the images in the blocks a graphics card reads, at
+/// what loss: `outputs.compression`. Whichever it is, a pack for a device that reads the
+/// blocks holds no file of an image it has in them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Compression {
+    /// Each image at its own size, in the blocks that come nearest to it.
+    None,
+    /// An image with nothing clear in it goes in blocks of half the bytes wherever those
+    /// come as near to it as any blocks must.
+    #[default]
+    Minimal,
+    /// Every image with nothing clear in it goes in those, and each image of over 256
+    /// pixels a side at half its width and height: what shows is less sharp.
+    High,
+}
+
+impl Compression {
+    pub const ALL: [Compression; 3] = [Compression::None, Compression::Minimal, Compression::High];
+
+    /// The value a project file gives it by.
+    pub fn text(self) -> &'static str {
+        match self {
+            Compression::None => "none",
+            Compression::Minimal => "minimal",
+            Compression::High => "high",
+        }
+    }
+}
+
 /// A field the file gives that this version does not act on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Note {
@@ -320,7 +351,7 @@ const PLACE_FIELDS: [(&str, bool); 4] = [
     ("start", true),
     ("max-players", true),
 ];
-const OUTPUT_FIELDS: [(&str, bool); 15] = [
+const OUTPUT_FIELDS: [(&str, bool); 16] = [
     ("standalone", true),
     ("standalone-windows", true),
     ("standalone-linux", true),
@@ -336,6 +367,7 @@ const OUTPUT_FIELDS: [(&str, bool); 15] = [
     ("coordinator", true),
     ("hosting", true),
     ("coordinator-for-hosts", true),
+    ("compression", true),
 ];
 const ASSET_FIELDS: [(&str, bool); 4] = [
     ("folder", true),
@@ -562,6 +594,7 @@ fn parse_with(path: &Path, text: &str, needs_ids: bool) -> Result<Project, Proje
     let mut outputs = Outputs::default();
     let mut coordinator = None;
     let mut hosting = Hosting::default();
+    let mut compression = Compression::default();
     let mut coordinator_for_hosts = None;
     let mut sign = None;
     if let Some(table) = checker.table(root, "outputs", false)? {
@@ -607,6 +640,20 @@ fn parse_with(path: &Path, text: &str, needs_ids: bool) -> Result<Project, Proje
                     &format!("outputs.hosting must be {how}"),
                 ))
             }
+        };
+        let how = "\"none\", \"minimal\" or \"high\", as compression = \"minimal\"";
+        let given = checker.string(table, "outputs", "compression", how)?;
+        compression = match given.as_deref() {
+            None => Compression::default(),
+            Some(text) => match Compression::ALL.into_iter().find(|one| one.text() == text) {
+                Some(one) => one,
+                None => {
+                    return Err(checker.error(
+                        checker.value_line(table, "compression"),
+                        &format!("outputs.compression must be {how}"),
+                    ))
+                }
+            },
         };
         coordinator_for_hosts = checker.string(
             table,
@@ -733,6 +780,7 @@ fn parse_with(path: &Path, text: &str, needs_ids: bool) -> Result<Project, Proje
         outputs,
         coordinator,
         hosting,
+        compression,
         coordinator_for_hosts,
         sign,
         assets: PathBuf::from(assets.as_deref().unwrap_or(DEFAULT_ASSETS)),
@@ -965,6 +1013,7 @@ impl Project {
             outputs: Outputs::default(),
             coordinator: None,
             hosting: Hosting::Run,
+            compression: Compression::default(),
             coordinator_for_hosts: None,
             sign: None,
             assets: PathBuf::from(DEFAULT_ASSETS),
@@ -1112,7 +1161,8 @@ impl Project {
             ("attach", o.attach, d.attach),
         ];
         let hosted = self.hosting != Hosting::Run || self.coordinator_for_hosts.is_some();
-        if root.contains_key("outputs") || o != d || hosted {
+        let compressed = self.compression != Compression::default();
+        if root.contains_key("outputs") || o != d || hosted || compressed {
             let outputs = root.entry("outputs").or_insert_with(toml_edit::table);
             if let Some(outputs) = outputs.as_table_like_mut() {
                 for (field, on, default) in flags {
@@ -1124,6 +1174,8 @@ impl Project {
                 put(outputs, "hosting", default, hosting.text().into());
                 let for_hosts = self.coordinator_for_hosts.as_deref();
                 put_text(outputs, "coordinator-for-hosts", for_hosts);
+                let compression = self.compression.text();
+                put(outputs, "compression", !compressed, compression.into());
             }
         }
         let assets = path_text(&self.assets);

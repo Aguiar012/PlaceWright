@@ -52,7 +52,9 @@ pub use gui::{
 };
 pub use highlight::MOST_HIGHLIGHTS;
 pub use image::Image;
-pub use kept::{is_texture, BlockKind, BlockTexture, Encoder, Texture};
+pub use kept::{
+    is_texture, BlockKind, BlockTexture, Chooser, Encoder, Packing, Texture, SMALLER_OVER,
+};
 pub use live::{LiveImage, Patch};
 pub use models::model::ModelMesh;
 pub use models::model_map::{MapKind, ModelMap};

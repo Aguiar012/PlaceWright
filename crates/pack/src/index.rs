@@ -569,20 +569,50 @@ impl Index {
     /// The asset a content id or a reference names, with the id it is held under. A
     /// thumbnail, `rbxthumb://`, is one the pack has a picture for, whatever its size: its
     /// own, the image it is of, the game's icon, or our figure for a person. An id of a
-    /// [`Form`] names that form, or in a pack without it the asset itself.
+    /// [`Form`] names that form, or in a pack without it the asset itself. An image a pack
+    /// holds [in blocks alone](Self::images_in_blocks_alone) is named by its own id too,
+    /// and its blocks are what is given.
     pub fn resolve<'a>(&'a self, id: &'a str) -> Option<(&'a str, &'a Asset)> {
         if let (of, Some(form)) = Form::split(id) {
             let own = self.resolve(of)?;
             return self.named(&form.of(own.0)).or(Some(own));
         }
-        self.named(id).or_else(|| {
+        self.image(id).or_else(|| {
             let thumbnail = Thumbnail::read(id)?;
-            self.named(&thumbnail.reference()).or_else(|| {
+            self.image(&thumbnail.reference()).or_else(|| {
                 let of = thumbnail.stands_for()?;
-                self.named(&of)
-                    .filter(|(_, asset)| asset.kind == Kind::Image)
+                self.image(&of)
+                    .filter(|(_, asset)| matches!(asset.kind, Kind::Image | Kind::Texture))
             })
         })
+    }
+
+    /// The asset of this name, or the blocks of an image of this name that has no file.
+    fn image(&self, id: &str) -> Option<(&str, &Asset)> {
+        self.named(id).or_else(|| {
+            let drawn = self.assets.get_key_value(&Form::Drawn.of(id))?;
+            (drawn.1.kind == Kind::Texture).then_some((drawn.0.as_str(), drawn.1))
+        })
+    }
+
+    /// The index without the file of each image it also holds in blocks, which every
+    /// reader of the file is then given: for a pack whose device reads the blocks. What
+    /// stood for such an image stands for its blocks.
+    pub fn images_in_blocks_alone(&self) -> Index {
+        let in_blocks = |id: &str, asset: &Asset| {
+            let drawn = self.assets.get(&Form::Drawn.of(id));
+            asset.kind == Kind::Image && drawn.is_some_and(|drawn| drawn.kind == Kind::Texture)
+        };
+        let mut index = self.clone();
+        index.assets.retain(|id, asset| !in_blocks(id, asset));
+        for id in index.aliases.values_mut() {
+            if !index.assets.contains_key(id) {
+                *id = Form::Drawn.of(id);
+            }
+        }
+        let named: BTreeSet<Hash> = index.assets.values().map(|asset| asset.piece).collect();
+        index.pieces.retain(|hash, _| named.contains(hash));
+        index
     }
 
     fn named(&self, id: &str) -> Option<(&str, &Asset)> {

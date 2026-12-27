@@ -624,6 +624,40 @@ fn the_outputs_and_the_address_are_checked_by_the_same_rules_the_file_is() {
 }
 
 #[test]
+fn how_small_the_images_are_made_is_read_written_and_checked() {
+    use placewright_packager::Compression;
+
+    let text = "[game]\nname = \"G\"\n\n[[places]]\nid = 1\nfile = \"G.rbxl\"\n\n[outputs]\n\
+                compression = \"high\"   # for a small download\n";
+    let mut project = parse(text).unwrap();
+    assert_eq!(project.compression, Compression::High);
+    assert!(project.notes.is_empty(), "{:?}", project.notes);
+    assert_eq!(project.to_toml(), text);
+    project.compression = Compression::None;
+    let changed = project.to_toml();
+    assert!(
+        changed.contains("compression = \"none\"   # for a small download"),
+        "{changed}"
+    );
+    assert_eq!(parse(&changed).unwrap().compression, Compression::None);
+
+    // A file that says nothing of it is built with minimal, and a new project says
+    // nothing of it until it is another.
+    let plain = text.replace("compression = \"high\"   # for a small download\n", "");
+    assert_eq!(parse(&plain).unwrap().compression, Compression::Minimal);
+    let mut new = project::Project::new(PathBuf::from("n/placewright.toml"), "N".into());
+    assert_eq!(new.compression, Compression::Minimal);
+    assert!(!new.to_toml().contains("compression"));
+    new.compression = Compression::High;
+    assert!(new.to_toml().contains("[outputs]\ncompression = \"high\""));
+
+    let wrong = text.replace("\"high\"", "\"most\"");
+    assert!(
+        error(&wrong).contains(":9: outputs.compression must be \"none\", \"minimal\" or \"high\"")
+    );
+}
+
+#[test]
 fn how_the_server_is_hosted_is_read_written_and_checked() {
     use placewright_packager::Hosting;
 

@@ -7,7 +7,9 @@
 mod mesh;
 mod texture;
 
-pub use texture::{is_texture, BlockKind, BlockTexture, Encoder, Texture};
+pub use texture::{
+    is_texture, BlockKind, BlockTexture, Chooser, Encoder, Packing, Texture, SMALLER_OVER,
+};
 
 /// Takes a number, or anything else of so many bytes, off the front.
 fn take<const N: usize>(left: &mut &[u8]) -> Option<[u8; N]> {

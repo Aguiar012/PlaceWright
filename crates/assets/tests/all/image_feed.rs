@@ -332,6 +332,63 @@ fn what_the_pack_made_ready_is_taken_and_the_file_where_it_is_not_for_the_use() 
     }
 }
 
+#[test]
+fn an_image_the_pack_holds_in_blocks_alone_is_read_from_them_where_they_are_not_for_the_use() {
+    let model = showing("paint");
+    let blocks = blocks(&model);
+    let pixels = Image::new(4, 4, vec![200; 64]).unwrap();
+    // Packed to be shown whole, and not to cover a mesh: one block of one colour.
+    let block = [
+        0x10, 0xc8, 0x90, 0x21, 0x43, 0x86, 0x0c, 0xff, 0xff, 0x03, 0, 0, 0, 0, 0, 0,
+    ];
+    let texture = Texture::new(&pixels, &[None], &mut |_, _, _, _| block.to_vec()).unwrap();
+    let mesh = ModelMesh::with_levels(placewright_mesh::read(MESH).unwrap());
+    let mut pack = PackBuilder::new();
+    pack.add("mesh", Kind::Mesh, MESH.to_vec());
+    pack.add(
+        &Form::Drawn.of("mesh"),
+        Kind::DrawnMesh,
+        mesh.write().unwrap(),
+    );
+    pack.add(
+        "paint",
+        Kind::Image,
+        image::encode_png(4, 4, &[200; 64]).unwrap(),
+    );
+    pack.add(&Form::Drawn.of("paint"), Kind::Texture, texture.write());
+    let pack = pack.build("test", Sides::CLIENT).unwrap();
+    let pack = pack.images_in_blocks_alone();
+    assert!(!pack.index.assets.contains_key("paint"));
+    // The pixels are the blocks', which every reader of the file is given.
+    let read = image::decode(&texture.write()).unwrap();
+    assert_eq!((read.width, read.height), (4, 4));
+    for takes in [true, false] {
+        let mut told = Models {
+            blocks: takes.then(Vec::new),
+            ..Models::default()
+        };
+        let mut fetch = MemoryFetch::new();
+        fetch.insert_folder("pack", pack.folder());
+        let folder = Location::Folder("pack".into());
+        let mut feed = ImageFeed::new(Loader::new(Box::new(fetch), folder));
+        feed.take_blocks(told.takes_blocks());
+        feed.want(&blocks, &lighting(&model));
+        feed.want_models(&blocks);
+        for now in 0..4 {
+            assert!(feed.poll(f64::from(now)).is_empty());
+        }
+        assert_eq!(feed.pending(), 0);
+        feed.deliver(&mut told);
+        // What covers the mesh is made of the blocks' pixels, and so is the image whole
+        // for a device that takes no blocks.
+        let map = ("paint".to_owned(), MapKind::Over);
+        assert_eq!(told.maps, HashMap::from([(map, true)]));
+        assert_eq!(told.images.len(), usize::from(!takes));
+        assert_eq!(told.blocks, takes.then(|| vec!["paint".to_owned()]));
+        assert_eq!(feed.size_of("paint"), Some([4, 4]));
+    }
+}
+
 fn drawn(feed: &mut ImageFeed, model: &DataModel) -> Models {
     feed.follow(model);
     let blocks = blocks(model);

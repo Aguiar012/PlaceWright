@@ -14,6 +14,7 @@
 //! The crate is client-safe: no files, threads, sockets or clock. The host passes the
 //! time in.
 
+mod blocks;
 pub mod bundle;
 mod encoding;
 mod fetch;
