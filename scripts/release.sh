@@ -15,7 +15,7 @@
 #   PlaceWright-<version>-setup.exe              the installer, when ISCC is found
 #
 # <version> is the workspace's version in Cargo.toml. The runtimes are those of
-# fill-runtimes.sh, with --web unless --no-web; --web-from takes the browser client
+# fill-runtimes.sh --dist, with --web unless --no-web; --web-from takes the browser client
 # build-web.sh made elsewhere (as CI does on Linux) in its place. --linux builds the Linux server and
 # player in WSL as fill-runtimes.sh does; --linux-server and --linux-player put ones built
 # elsewhere (as CI does on Linux, from the same commit) in runtimes/linux-x86_64. Without
@@ -68,9 +68,9 @@ if [[ "$package_only" == 1 ]]; then
     [[ -d "$folder" ]] || { echo "release: no $folder to package" >&2; exit 1; }
     rm -f "$dist/$name.zip"
 else
-# The runtimes, then the two programs with the same flags, so nothing builds twice and
-# none needs the Visual C++ runtime installed.
-fill=()
+# The runtimes, then the two programs, with the C runtime linked in, so that none needs
+# the Visual C++ runtime installed.
+fill=(--dist)
 [[ "$web" == 1 ]] && fill+=(--web)
 [[ "$linux" == 1 ]] && fill+=(--linux)
 bash scripts/fill-runtimes.sh "${fill[@]}"

@@ -14,8 +14,10 @@ permissions:
   contents: read
 
 env:
-  # What the player builds with: the ALSA and udev headers.
-  LINUX_PACKAGES: "libasound2-dev libudev-dev"
+  # What the player builds with, the ALSA and udev headers; and, for the play the programs
+  # are made faster by, a display with nothing behind it, the libraries a window needs
+  # there, and Mesa's Vulkan driver that draws in software, as in ci.yml.
+  LINUX_PACKAGES: "libasound2-dev libudev-dev xvfb xauth mesa-vulkan-drivers libvulkan1 libx11-xcb1 libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0"
   WASI_SDK_VERSION: "34"
   WASI_SDK_SHA256: "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4"
   # The version Cargo.lock holds; build-web.sh refuses any other.
@@ -50,15 +52,17 @@ jobs:
           echo "$RUNNER_TEMP/${archive}" >> "$GITHUB_PATH"
       - name: Build the browser client
         run: bash scripts/build-web.sh
-      - name: Build the Linux server
-        run: cargo build --release --locked -p placewright-server
-      - name: Build the Linux player
-        run: cargo build --release --locked -p placewright-player
+      # Built twice, the second time for what the first ran most; no runner has a
+      # graphics card. See scripts/dist.sh.
+      - name: Build the Linux server and player
+        run: |
+          rustup component add llvm-tools
+          xvfb-run -a bash scripts/dist.sh --gpu software --locked
       - name: Gather
         shell: bash
         run: |
           mkdir -p linux-runtimes
-          cp target/release/placewright-server target/release/placewright-player linux-runtimes/
+          cp target/dist-programs/placewright-server target/dist-programs/placewright-player linux-runtimes/
           cp -r target/web linux-runtimes/web
       - uses: actions/upload-artifact@v4
         with:
@@ -84,7 +88,10 @@ jobs:
       - name: Lay out the release, its zip and its installer
         id: layout
         shell: bash
+        env:
+          DIST_ARGS: "--gpu software --locked"
         run: |
+          rustup component add llvm-tools
           bash scripts/release.sh --web-from linux-runtimes/web \
             --linux-server linux-runtimes/placewright-server \
             --linux-player linux-runtimes/placewright-player
