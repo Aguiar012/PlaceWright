@@ -204,6 +204,7 @@ impl App {
             camera: FlyCamera::looking_at(START.0, START.1),
             fly,
             replay,
+            quality_asked: None,
             shown_at: 0.0,
             mouse: Mouse::default(),
             // Not what a runtime starts with, so the first frame sets the pointer up.

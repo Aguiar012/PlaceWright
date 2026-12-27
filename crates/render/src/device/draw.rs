@@ -288,11 +288,18 @@ impl WgpuRenderer {
             let last = small.is_none() && !over && !pointer_last;
             self.post.run(&mut encoder, finished, timed(last));
         }
+        // The shown picture as the numbers it is stored as, where the device can view it so:
+        // it is stretched, and an interface's colours are mixed, as those.
+        let flat = picture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("flat shown"),
+            format: Some(self.flat),
+            ..Default::default()
+        });
         if let (Some((_, group)), Some(stretch)) = (&small, self.stretch.get()) {
             let mut pass = picture_pass(
                 &mut encoder,
                 "stretch",
-                shown,
+                &flat,
                 wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                 timed(!over && !pointer_last),
             );
@@ -301,13 +308,6 @@ impl WgpuRenderer {
             pass.draw(0..3, 0..1);
         }
         if over {
-            // Drawn as sRGB numbers, as an interface's colours are mixed, where the
-            // device can view the picture so.
-            let flat = picture.create_view(&wgpu::TextureViewDescriptor {
-                label: Some("gui"),
-                format: Some(self.flat),
-                ..Default::default()
-            });
             let mut pass = picture_pass(
                 &mut encoder,
                 "gui",

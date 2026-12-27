@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fills the packager's runtimes folder from release builds on this machine:
-#   bash scripts/fill-runtimes.sh [--linux] [--web]
+#   bash scripts/fill-runtimes.sh [--dist] [--linux] [--web]
 #
 # Writes <target>/release/runtimes, beside the release `placewright-cli`, which is where
 # `placewright-cli build` looks for them (or give it --runtimes):
@@ -14,6 +14,11 @@
 # no Visual C++ runtime installed. Release builds use their own settings, so this build
 # shares nothing with the debug one.
 #
+# With --dist the player and the server are those of dist.sh: as fast as the compiler
+# makes them, at many times the build time, as a release ships. The Linux ones built in
+# WSL are then optimised as one program too, with no profile. DIST_ARGS holds options to
+# hand to dist.sh.
+#
 # --linux from Windows builds in WSL, on the distribution's own disk, offline, as
 # .claude/docs/hosting.md describes: PLACEWRIGHT_WSL_DIR (default ~/placewright-linux)
 # holds the toolchain in rust/, the vendored crates in vendor/, the source in src/, and
@@ -26,10 +31,12 @@ cd "$(dirname "$0")/.."
 target="${CARGO_TARGET_DIR:-target}"
 out="$target/release/runtimes"
 
+dist=0
 linux=0
 web=0
 for arg in "$@"; do
     case "$arg" in
+        --dist) dist=1 ;;
         --linux) linux=1 ;;
         --web) web=1 ;;
         *) echo "fill-runtimes: unknown option $arg" >&2; exit 2 ;;
@@ -44,20 +51,31 @@ esac
 if [[ "$here" == windows ]]; then
     export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static"
 fi
-cargo build --release -p placewright-player -p placewright-server -p placewright-cli
+built="$target/release"
+if [[ "$dist" == 1 ]]; then
+    # shellcheck disable=SC2086 # Options, parted by spaces.
+    bash scripts/dist.sh ${DIST_ARGS:-}
+    built="$target/dist-programs"
+    cargo build --release -p placewright-cli
+else
+    cargo build --release -p placewright-player -p placewright-server -p placewright-cli
+fi
 mkdir -p "$out"
 "$target/release/placewright-cli" build-id > "$out/build"
 
 if [[ "$here" == windows ]]; then
     mkdir -p "$out/windows-x86_64"
-    cp "$target/release/placewright-player.exe" "$target/release/placewright-server.exe" \
+    cp "$built/placewright-player.exe" "$built/placewright-server.exe" \
         "$out/windows-x86_64/"
 else
     mkdir -p "$out/linux-x86_64"
-    cp "$target/release/placewright-player" "$target/release/placewright-server" "$out/linux-x86_64/"
+    cp "$built/placewright-player" "$built/placewright-server" "$out/linux-x86_64/"
 fi
 
 if [[ "$linux" == 1 && "$here" == windows ]]; then
+    # The profile they are built with, whose name is its folder's too.
+    profile=release
+    [[ "$dist" == 1 ]] && profile=dist
     wsl_dir="${PLACEWRIGHT_WSL_DIR:-~/placewright-linux}"
     if wsl.exe -e bash -c "test -d $wsl_dir/src && test -d $wsl_dir/vendor"; then
         echo "fill-runtimes: building the Linux runtimes in WSL, in $wsl_dir" >&2
@@ -68,12 +86,12 @@ if [[ "$linux" == 1 && "$here" == windows ]]; then
             | tar --null -T - -cf - \
             | wsl.exe -e bash -c "rm -rf $wsl_dir/src && mkdir $wsl_dir/src && cd $wsl_dir/src && tar -xf -"
         wsl.exe -e bash -lc "cd $wsl_dir/src && PATH=$wsl_dir/rust/bin:\$PATH \
-            cargo build --release --offline -p placewright-server --target-dir $wsl_dir/target"
+            cargo build --profile $profile --offline -p placewright-server --target-dir $wsl_dir/target"
         mkdir -p "$out/linux-x86_64"
-        wsl.exe -e bash -c "cat $wsl_dir/target/release/placewright-server" \
+        wsl.exe -e bash -c "cat $wsl_dir/target/$profile/placewright-server" \
             > "$out/linux-x86_64/placewright-server"
-        built="$(wsl.exe -e bash -c "$wsl_dir/target/release/placewright-server --version" | tr -d '\r')"
-        echo "fill-runtimes: $built for Linux" >&2
+        version="$(wsl.exe -e bash -c "$wsl_dir/target/$profile/placewright-server --version" | tr -d '\r')"
+        echo "fill-runtimes: $version for Linux" >&2
 
         # The player: one of an earlier build must not stay if this one does not build.
         rm -f "$out/linux-x86_64/placewright-player"
@@ -83,9 +101,9 @@ if [[ "$linux" == 1 && "$here" == windows ]]; then
         elif ! wsl.exe -e bash -c "test -f /usr/include/libudev.h"; then
             left_out="the udev headers are not installed in WSL (libudev-dev)"
         elif ! wsl.exe -e bash -lc "cd $wsl_dir/src && PATH=$wsl_dir/rust/bin:\$PATH \
-            cargo build --release --offline -p placewright-player --target-dir $wsl_dir/target"; then
+            cargo build --profile $profile --offline -p placewright-player --target-dir $wsl_dir/target"; then
             left_out="it did not build in WSL; cargo's error is above"
-        elif ! wsl.exe -e bash -c "cat $wsl_dir/target/release/placewright-player" \
+        elif ! wsl.exe -e bash -c "cat $wsl_dir/target/$profile/placewright-player" \
             > "$out/linux-x86_64/placewright-player"; then
             rm -f "$out/linux-x86_64/placewright-player"
             left_out="it could not be copied out of WSL"

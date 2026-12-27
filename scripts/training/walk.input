@@ -1,0 +1,26 @@
+# What the player does in each place a release build is trained on.
+1.0 key down W
+2.0 button down Right
+2.1 move 160 -20
+2.6 move 160 40
+3.0 move -90 0
+3.1 button up Right
+3.5 key down Space
+3.7 key up Space
+4.5 key down D
+5.5 key up D
+6.0 wheel -4
+6.5 button down Right
+6.6 move 300 0
+7.2 move 300 -30
+7.3 button up Right
+8.0 key up W
+8.5 key down S
+9.5 key up S
+10.0 wheel 3
+10.5 click 640 360
+11.0 key down W
+11.2 key down Space
+11.4 key up Space
+13.0 key up W
+14.0 close

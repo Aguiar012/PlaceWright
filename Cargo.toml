@@ -246,6 +246,13 @@ opt-level = 1
 # linker then fails with LNK2019, "unresolved external symbol ... .llvm.<number>".
 incremental = false
 
+# What a release ships and what a speed is measured on: as fast as the compiler makes
+# them, at the price of a build many times as long. `scripts/dist.sh` builds with it.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+
 # The browser client's module: small, as it is downloaded. `scripts/build-web.sh` builds
 # with it.
 [profile.web]

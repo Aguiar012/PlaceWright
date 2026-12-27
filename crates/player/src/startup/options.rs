@@ -8,7 +8,7 @@ pub const USAGE: &str = "usage: placewright-player <place> [--script <file.luau>
                           [--hidden] [--size <width>x<height>]
                           [--scale <number>] [--locale <id>]
                           [--fullscreen | --windowed] [--gpu best|low|software]
-                          [--quality auto|1..10]
+                          [--quality auto|1..10] [--resolution <share>]
                           [--save <folder>]
                           [--loading-screenshot <file.png>] [--timings]
                           [--device-timings] [--unpaced]
@@ -71,6 +71,10 @@ pub const USAGE: &str = "usage: placewright-player <place> [--script <file.luau>
                        all there is, or `auto` (the default) to have it picked by
                        how long frames take to draw. With --hidden the default is
                        10, so a picture taken is the same on any machine
+  --resolution <share> draw the world at this share of the window's width and height,
+                       from 0.5 to 1, and scale it up, whatever the quality; the
+                       interface is always drawn at full size (default: as --quality
+                       says)
   --size <w>x<h>       open the window this many pixels wide and high, so a
                        screenshot has a known size (default: 1280x720)
   --scale <number>     show the interface this many times as large, as a display
@@ -152,10 +156,20 @@ pub struct Options {
     pub gpu: Gpu,
     /// How much detail is drawn.
     pub quality: Quality,
+    /// What share of the window's width and height the world is drawn at, if not what the
+    /// quality says.
+    pub resolution: Option<f32>,
     /// Where the game's saved data goes, if not the user's own folder for it.
     pub save: Option<String>,
     /// The client pack to read, if not the engine's own.
     pub pack: Option<String>,
+}
+
+/// What share of the window's width and height the world is to be drawn at, if `given` is
+/// one it may be.
+pub fn share_drawn(given: &str) -> Option<f32> {
+    let share = given.parse().ok()?;
+    (0.5..=1.0).contains(&share).then_some(share)
 }
 
 pub fn parse(args: &[String]) -> Result<Options, String> {
@@ -183,6 +197,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
     let mut fullscreen = None;
     let mut gpu = Gpu::Best;
     let mut quality = None;
+    let mut resolution = None;
     let mut save = None;
     let mut pack = None;
     let mut rest = args.iter();
@@ -231,6 +246,11 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
                         .ok_or("`--quality` needs `auto` or a level from 1 to 10")?
                         .parse()?,
                 );
+            }
+            "--resolution" => {
+                const WORDS: &str = "`--resolution` needs a number from 0.5 to 1, such as 0.75";
+                let given = rest.next().map(String::as_str);
+                resolution = Some(given.and_then(share_drawn).ok_or(WORDS)?);
             }
             "--scale" => {
                 const WORDS: &str = "`--scale` needs a number from 0.5 to 8, such as 1.5";
@@ -340,6 +360,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
         }),
         gpu,
         // A run no one sees is a check, whose pictures are the same on any machine.
+        resolution,
         quality: quality.unwrap_or(if hidden {
             Quality::Fixed(Level::HIGHEST)
         } else {

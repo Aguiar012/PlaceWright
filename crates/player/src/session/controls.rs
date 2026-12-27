@@ -109,6 +109,7 @@ impl Game {
                 Action::Screenshot(path) => shots.push(path),
                 Action::Print(words) => timings.say(&words),
                 Action::Timings(label) => timings.sum_up(label),
+                Action::Quality(quality, share) => self.quality_asked = Some((quality, share)),
                 Action::Close => close = true,
             }
         }

@@ -29,9 +29,29 @@ PlaceWright-<version>-windows-x86_64.zip    that folder, under its name
 PlaceWright-<version>-setup.exe              the installer, when Inno Setup is found
 ```
 
-`<version>` is the workspace's version in `Cargo.toml`. The runtimes come from [`fill-runtimes.sh`](packager.md#the-runtimes), with `--web` unless `--no-web` or `--web-from` gives the browser client built elsewhere; `--linux` builds the Linux server and player in WSL, and `--linux-server` and `--linux-player` each take one built elsewhere from the same commit. All the release's programs link the C runtime in (`+crt-static`). A licence file, when the repo has one, is copied in beside the programs.
+`<version>` is the workspace's version in `Cargo.toml`. The runtimes come from [`fill-runtimes.sh --dist`](packager.md#the-runtimes), with `--web` unless `--no-web` or `--web-from` gives the browser client built elsewhere; `--linux` builds the Linux server and player in WSL, and `--linux-server` and `--linux-player` each take one built elsewhere from the same commit. All the release's programs link the C runtime in (`+crt-static`). A licence file, when the repo has one, is copied in beside the programs.
 
 `python scripts/release-check.py [<folder>]` checks a laid-out folder as a developer would use it: `PlaceWright.exe` read by its headers alone, never started (the window subsystem, an icon, version information naming PlaceWright at the version), `placewright-cli.exe` a console program; then that folder's `placewright-cli --version`, `check` on the Baseplate, `check` and `build` of a single-player project with no `--runtimes`, and the game it made played hidden for 150 frames with a bare environment. It writes only under `<target>/release-check`.
+
+## The programs a game ships with
+
+`bash scripts/dist.sh` builds `placewright-player` and `placewright-server` as fast as the compiler makes them, in `<target>/dist-programs`; `release.sh` ships those. `cargo build --release` stays the quick build, and a speed worth writing down is measured on these. The `dist` profile in `Cargo.toml` is `release` with the whole program optimised as one (`lto = "fat"`, `codegen-units = 1`).
+
+They are built twice, to be made for what runs most. The first build counts what it runs while `scripts/train.py` plays the fixture places with it, a client joined to a server among them, with the scripts and input in `scripts/training/`; `llvm-profdata` puts the counts together, and the second build reads them.
+
+- It needs `llvm-profdata` (`rustup component add llvm-tools`), Python 3, and somewhere to draw; `--gpu software` draws with no graphics card. Where one is missing or the play fails, it says `NO PROFILE` and why, and builds once without. `--no-profile` asks for that; `--profile <file>` takes the counts of an earlier run from the same source.
+- Both builds must have the same settings and the same packages. A function's name holds a hash of them, and counts under another name are passed over in silence; what was never counted is built small and slow. So what a game does and no fixture place does is worth adding to `train.py`.
+- Only places in `fixtures/places/` are played, so the build is the same for everyone.
+- The browser client is built apart, for its size, and the Linux programs built in WSL have no profile; those of the release workflow do.
+- `panic` stays `unwind` in every profile. The player catches a panic to end a run with its words, as do the renderer's work on other threads, the image reader and the script engine, and Lua errors unwind through Rust.
+
+What each is worth, as the player's own work for a frame in the constraints place, which is among those played (medians of 6 runs of 3000 frames): `release` 1.69 ms, the whole program as one 1.56, and with the counts 1.43. The two builds take 17 and 11 minutes on a busy machine of 16 cores, against 3 for the player with `release`.
+
+**Proposed**, none of it on:
+
+- **Newer processors only** (`-C target-cpu=x86-64-v3`): no gain that shows, and a processor without AVX2 could not start the game.
+- **clang for the C and C++ code**, with or without optimising it as one with the Rust: no gain that shows over the whole program as one, and one more tool to install.
+- **mimalloc committing pages as they are used** (`MIMALLOC_PAGE_COMMIT_ON_DEMAND=1` tries it with no build): 0.2 to 0.7 GB less memory held in a large world, for perhaps 5% more work a frame. Its other settings gained nothing: `PURGE_DELAY=0` holds about as much, and `ARENA_EAGER_COMMIT=1` holds 2 GB more.
 
 ## The installer
 
@@ -110,7 +130,7 @@ A test of exact pixels allows for the least a software adapter may differ by, st
 
 ## The workflow
 
-`.github/workflows/release.yml` runs on a tag `v*` or by hand. A Linux job builds the Linux server, the Linux player and the browser client, with the headers the player needs as `LINUX_PACKAGES` and the WASI SDK and `wasm-bindgen` downloaded from their GitHub releases at pinned versions and checked against SHA-256 sums recorded from the first download; a Windows job takes them, runs `release.sh` with `--web-from`, `--linux-server` and `--linux-player`, and attaches the zip and the installer to a draft prerelease. Publishing the draft is left to the owner. It has not been run. It runs no tests: CI does.
+`.github/workflows/release.yml` runs on a tag `v*` or by hand. A Linux job builds the browser client, and the Linux server and player with [`dist.sh`](#the-programs-a-game-ships-with) under `xvfb-run`, with what the player needs to build and to draw in software as `LINUX_PACKAGES` and the WASI SDK and `wasm-bindgen` downloaded from their GitHub releases at pinned versions and checked against SHA-256 sums recorded from the first download; a Windows job takes them, runs `release.sh`, which plays its places in software too, with `--web-from`, `--linux-server` and `--linux-player`, and attaches the zip and the installer to a draft prerelease. Publishing the draft is left to the owner. It has not been run. It runs no tests: CI does.
 
 ## Open decisions
 

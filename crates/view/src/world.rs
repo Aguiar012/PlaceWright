@@ -384,16 +384,16 @@ impl WorldView {
         quality: Quality,
     ) -> Detail {
         automatic.choose(quality);
-        let detail = automatic.level().detail();
+        let detail = automatic.detail();
         renderer.set_detail(detail);
         self.set_detail(&detail);
         detail
     }
 
-    /// Tells `automatic`, which picks the quality level, of a frame that was shown:
-    /// `interval` seconds after the one before it, for which the host worked `work`
-    /// seconds before drawing it. When it picks another level the renderer and this
-    /// draw as that says. Returns the new detail then, and words to log of it.
+    /// Tells `automatic`, which picks the quality level and the resolution, of a frame
+    /// that was shown: `interval` seconds after the one before it, for which the host
+    /// worked `work` seconds before drawing it. When it picks others the renderer and
+    /// this draw as that says. Returns the new detail then, and words to log of it.
     pub fn pick_detail(
         &mut self,
         automatic: &mut Automatic,
@@ -410,9 +410,11 @@ impl WorldView {
         renderer.set_detail(detail);
         self.set_detail(&detail);
         let words = format!(
-            "quality level {} to {}: a frame took {:.1} ms to draw",
-            change.from.number(),
-            change.to.number(),
+            "quality level {} at {:.0}% of the size to {} at {:.0}%: a frame took {:.1} ms to draw",
+            change.from.level.number(),
+            change.from.resolution * 100.0,
+            change.to.level.number(),
+            change.to.resolution * 100.0,
             change.took * 1000.0
         );
         Some((detail, words))
