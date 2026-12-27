@@ -142,3 +142,39 @@ fn a_slot_laid_as_cubes_meshes_as_its_base() {
     );
     assert_eq!(live.grid().material_near([6.0, 6.0, 6.0]), brick);
 }
+
+/// The nearest solid voxel is found by looking at no more of them than are needed: it is
+/// the one that looking at every voxel round the point finds, the first of any as near.
+#[test]
+fn the_material_near_a_point_is_that_of_the_nearest_solid_voxel() {
+    let solids = ["Rock", "Sand", "Grass", "Mud"].map(|name| Material::from_name(name).unwrap());
+    let mut grid = Grid::new();
+    let mut draw = 7_u32;
+    let mut next = move || {
+        draw = draw.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (draw >> 16) as usize
+    };
+    let span =
+        || (-3..4_i32).flat_map(|z| (-3..4_i32).flat_map(move |y| (-3..4).map(move |x| [x, y, z])));
+    for at in span().filter(|_| next() % 3 == 0) {
+        grid.set(
+            at,
+            Voxel::full(solids[(at[0] + 2 * at[1] + 5 * at[2]).unsigned_abs() as usize % 4]),
+        );
+    }
+    for _ in 0..2000 {
+        // Quarters of a stud, so that some are on the sides of voxels and at their corners.
+        let point = [0; 3].map(|_| (next() % 65) as f32 / 4.0 - 8.0);
+        let home = point.map(|v| (v / 4.0).floor() as i32);
+        let far = |at: &[i32; 3]| -> f32 {
+            (0..3)
+                .map(|axis| ((at[axis] as f32 + 0.5) * 4.0 - point[axis]).powi(2))
+                .sum()
+        };
+        let round = span().filter(|at| (0..3).all(|axis| (at[axis] - home[axis]).abs() <= 1));
+        let solid = round.filter(|at| grid.voxel(*at).is_solid());
+        let nearest = solid.min_by(|a, b| far(a).total_cmp(&far(b)));
+        let expected = nearest.map_or(Material::AIR, |at| grid.voxel(at).material);
+        assert_eq!(grid.material_near(point), expected, "{point:?}");
+    }
+}

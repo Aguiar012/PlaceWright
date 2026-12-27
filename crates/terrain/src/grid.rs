@@ -594,21 +594,27 @@ impl Grid {
     /// whose centre is nearest. Air if none of them is solid.
     pub fn material_near(&self, point: [f32; 3]) -> Material {
         let home = point.map(|v| (v / VOXEL_STUDS).floor() as i32);
+        let own = self.voxel(home);
+        // On a side it shares with the voxel before it, that one is as near.
+        let within = (0..3).all(|axis| point[axis] > home[axis] as f32 * VOXEL_STUDS);
+        if own.is_solid() && within {
+            return self.base(own.material);
+        }
         let mut best: Option<(f32, Material)> = None;
         for dz in -1..=1 {
             for dy in -1..=1 {
                 for dx in -1..=1 {
                     let at = [home[0] + dx, home[1] + dy, home[2] + dz];
-                    let voxel = self.voxel(at);
-                    if !voxel.is_solid() {
-                        continue;
-                    }
                     let mut distance = 0.0;
                     for axis in 0..3 {
                         let centre = (at[axis] as f32 + 0.5) * VOXEL_STUDS;
                         distance += (centre - point[axis]).powi(2);
                     }
-                    if best.is_none_or(|b| distance < b.0) {
+                    if best.is_some_and(|b| distance >= b.0) {
+                        continue;
+                    }
+                    let voxel = self.voxel(at);
+                    if voxel.is_solid() {
                         best = Some((distance, voxel.material));
                     }
                 }
