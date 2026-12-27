@@ -245,7 +245,8 @@ pub fn set_free(
 /// What an animation has to move under one rig, and what the last step moved there.
 #[derive(Clone, Debug, Default)]
 pub struct Posed {
-    joints: BTreeSet<InstanceId>,
+    /// In order, to be looked through.
+    joints: Vec<InstanceId>,
     numbers: BTreeSet<Rc<str>>,
     /// What there is to pose, unless it is to be looked for anew each time.
     found: Option<Found>,
@@ -258,7 +259,8 @@ struct Found {
     under: InstanceId,
     below: u64,
     faces: Vec<InstanceId>,
-    /// Each with the name an animation knows it by.
+    /// Each with the name an animation knows it by, in the order of the names, as those
+    /// of a pose are.
     joints: Vec<(InstanceId, Rc<str>)>,
 }
 
@@ -281,6 +283,7 @@ impl Found {
                 found.joints.push((id, name));
             }
         }
+        found.joints.sort_by(|a, b| a.1.cmp(&b.1));
         (found, whole)
     }
 }
@@ -353,14 +356,18 @@ pub fn apply_pose(
             let _ = model.set_quietly(*id, name, Value::Number(number));
         }
     }
-    let mut joints = BTreeSet::new();
+    let mut joints = Vec::with_capacity(found.joints.len());
+    // Both are in the order of the names, so one goes along with the other.
+    let mut poses = pose.iter().peekable();
     for (id, name) in &found.joints {
-        let transform = match pose.get(name) {
-            Some(pose) => {
-                joints.insert(*id);
+        while poses.next_if(|(posed, _)| *posed < name).is_some() {}
+        let posed = poses.peek().filter(|(posed, _)| *posed == name);
+        let transform = match posed {
+            Some((_, pose)) => {
+                joints.push(*id);
                 pose.to_cframe()
             }
-            None if last.joints.contains(id) => CFrame::IDENTITY,
+            None if last.joints.binary_search(id).is_ok() => CFrame::IDENTITY,
             None => continue,
         };
         if transform != transform_of(model, *id) {
@@ -368,6 +375,7 @@ pub fn apply_pose(
             let _ = model.set_quietly(*id, "Transform", Value::CFrame(transform));
         }
     }
+    joints.sort_unstable();
     *last = Posed {
         joints,
         numbers: numbers.keys().cloned().collect(),

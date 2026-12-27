@@ -352,27 +352,32 @@ impl Given<'_> {
 /// The tracks of the highest priority are mixed by their weights. If those weights add
 /// up to less than one, the rest is given to the next priority down in the same way,
 /// and what is still left at the bottom to `rest`. `levels` gives what each priority has,
-/// the highest first, and is asked for no more than are needed.
-fn mix<P: Copy>(
-    mut levels: impl Iterator<Item = Vec<(f64, P)>>,
+/// the highest first, and is asked for no more than are needed. `room` is lists that are
+/// used again from one joint to the next, as this is done for every joint at every step.
+fn mix<P: Copy, L: IntoIterator<Item = (f64, P)>>(
+    mut levels: impl Iterator<Item = L>,
     rest: P,
     blend: impl Fn(&[(f64, P)]) -> P,
+    room: &mut [Vec<(f64, P)>; 2],
 ) -> P {
     let mut left = 1.0;
-    let mut shares = Vec::new();
+    let [poses, shares] = room;
+    shares.clear();
     while left > 0.0 {
-        let Some(poses) = levels.next() else {
+        let Some(level) = levels.next() else {
             break;
         };
+        poses.clear();
+        poses.extend(level);
         let total: f64 = poses.iter().map(|(weight, _)| weight).sum();
         let share = left * total.min(1.0);
-        shares.push((share, blend(&poses)));
+        shares.push((share, blend(poses)));
         left -= share;
     }
     if left > 0.0 {
         shares.push((left, rest));
     }
-    blend(&shares)
+    blend(shares)
 }
 
 /// The weighted mean of numbers.
@@ -568,15 +573,24 @@ impl Animator {
         // By joint and then from the highest priority; of one priority, in track order.
         given.sort_by(|a, b| a.0.cmp(b.0).then(b.1.cmp(&a.1)));
         let joints = given.chunk_by(|a, b| a.0 == b.0);
+        let mut room = Default::default();
         let mixed = joints.map(|joint| {
+            // Most often one track has the joint to itself, and there is nothing to mix.
+            let (part, highest, weight, first) = &joint[0];
+            let shared = joint.get(1).is_some_and(|next| next.1 == *highest);
+            if *weight >= 1.0 && !shared {
+                let JointPose {
+                    rotation,
+                    translation,
+                } = first.pose();
+                return ((*part).clone(), JointPose::new(rotation, translation));
+            }
             let levels = joint.chunk_by(|a, b| a.1 == b.1).map(|level| {
-                let poses = level
-                    .iter()
-                    .map(|(_, _, weight, pose)| (*weight, pose.pose()));
-                poses.collect()
+                let poses = level.iter();
+                poses.map(|(_, _, weight, pose)| (*weight, pose.pose()))
             });
-            let pose = mix(levels, JointPose::REST, JointPose::blend);
-            (joint[0].0.clone(), pose)
+            let pose = mix(levels, JointPose::REST, JointPose::blend, &mut room);
+            ((*part).clone(), pose)
         });
         mixed.collect()
     }
@@ -607,9 +621,13 @@ impl Animator {
                 give(control.clone(), track.weight, number);
             }
         }
+        let mut room = Default::default();
         let mixed = given.into_iter().map(|(control, levels)| {
             let highest_first = levels.into_values().rev();
-            (control, mix(highest_first, 0.0, mean).clamp(0.0, 1.0))
+            (
+                control,
+                mix(highest_first, 0.0, mean, &mut room).clamp(0.0, 1.0),
+            )
         });
         mixed.collect()
     }
