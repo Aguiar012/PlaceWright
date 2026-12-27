@@ -1,13 +1,17 @@
 //! How two surfaces that touch rub, bounce and carry each other along, in place of the
 //! engine's own ways.
 
+use rapier3d::parry::shape::Shape;
+
+use super::ground::{is_ground, keep_outward};
 use super::*;
 
 /// The collider with the surface's density and friction. It carries the surface's
 /// elasticity and both weights for [`RapierWorld::bounce`] and [`Weighted`], and has
 /// no elasticity the engine knows of. Where the friction weight is not 1 it asks for
 /// [`Weighted`], which the engine's own mean cannot stand in for. A cylinder always
-/// asks for it, to have its contacts put [under its axis](under_axis).
+/// asks for it, to have its contacts put [under its axis](under_axis), and ground does,
+/// to [keep](keep_outward) what it meets out of it.
 pub(super) fn with_surface(collider: ColliderBuilder, surface: &Surface) -> ColliderBuilder {
     let or = |n: f32, fallback: f32| if n.is_finite() { n } else { fallback };
     let weight = |n: f32| or(n, 1.0).max(0.0);
@@ -24,7 +28,7 @@ pub(super) fn with_surface(collider: ColliderBuilder, surface: &Surface) -> Coll
             weights[1],
             or(surface.elasticity, 0.0).clamp(0.0, 1.0),
         ]));
-    if weights[0] == 1.0 && collider.shape.as_cylinder().is_none() {
+    if weights[0] == 1.0 && !shape_needs_hook(&*collider.shape) {
         collider
     } else {
         collider.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS)
@@ -34,7 +38,11 @@ pub(super) fn with_surface(collider: ColliderBuilder, surface: &Surface) -> Coll
 /// Whether a collider asks for [`Weighted`] whatever it touches, as
 /// [`with_surface`] has it.
 pub(super) fn needs_weighing(collider: &Collider) -> bool {
-    unpack(collider.user_data)[0] != 1.0 || collider.shape().as_cylinder().is_some()
+    unpack(collider.user_data)[0] != 1.0 || shape_needs_hook(collider.shape())
+}
+
+fn shape_needs_hook(shape: &dyn Shape) -> bool {
+    shape.as_cylinder().is_some() || shape.as_trimesh().is_some()
 }
 
 /// A collider's friction weight, elasticity weight and elasticity, as the number it
@@ -91,12 +99,15 @@ pub(super) fn elasticity(one: &Collider, two: &Collider) -> f32 {
 }
 
 /// Gives each touching pair the mean of the two frictions, each counted by its
-/// weight, and puts a cylinder's contacts [under its axis](under_axis). A pair with a
-/// capsule keeps the lower friction.
+/// weight, puts a cylinder's contacts [under its axis](under_axis), and has ground
+/// [keep](keep_outward) what it meets out of it. A pair with a capsule keeps the lower
+/// friction.
 ///
 /// Pairs told to pass through each other have no contact at all.
 pub(super) struct Weighted<'a> {
     pub(super) by_collider: &'a BTreeMap<(u32, u32), BodyId>,
+    /// The bodies sunk into the ground, which is [lifting](RapierWorld::lift_sunk) them.
+    pub(super) sunk: &'a BTreeSet<(u32, u32)>,
     pub(super) passing: &'a BTreeSet<(BodyId, BodyId)>,
     /// How the surfaces of fixed bodies move, about their centres.
     pub(super) belts: &'a BTreeMap<BodyId, [Vector; 2]>,
@@ -144,8 +155,23 @@ impl PhysicsHooks for Weighted<'_> {
             Round::of(one).map(|round| (round, 1.0)),
             Round::of(two).map(|round| (round, -1.0)),
         ];
+        let ground = [is_ground(one), is_ground(two)];
+        let sunk = |body: Option<RigidBodyHandle>| {
+            body.is_some_and(|body| self.sunk.contains(&body.into_raw_parts()))
+        };
+        let lifted =
+            ground[0] && sunk(context.rigid_body2) || ground[1] && sunk(context.rigid_body1);
         if let Some(manifold) = context.rigid_mut() {
             *manifold.friction = friction;
+            if lifted {
+                manifold.solver_contacts.clear();
+                return;
+            }
+            match ground {
+                [true, false] => keep_outward([one, two], false, manifold),
+                [false, true] => keep_outward([two, one], true, manifold),
+                _ => {}
+            }
             for (second, side) in sides.into_iter().enumerate() {
                 if let Some((round, sign)) = side {
                     under_axis(&round, *manifold.normal * sign, second, manifold);

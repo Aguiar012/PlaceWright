@@ -508,3 +508,4 @@ Part of the [headless core design](../core-design.md): behaviour still to check 
 544. The words of a `SharedTable`'s errors, what `tostring` gives for one, the order its elements are gone through in, and whether it takes a buffer, an instance or a table that holds itself.
 545. How `GuiService.TopbarInset` moves when `SetCoreGuiEnabled` takes the chat or the list of players away. The design closes the bar up; Studio was only seen with both on, where it begins at 164.
 546. What `GetAlliesAsync`, `GetEnemiesAsync` and `GetGroupInfoAsync` do for a group that does not exist, and what `PromptJoinAsync` does when a server calls it. The design gives empty pages, an error, and `None`.
+547. How terrain treats a loose part sunk into it: whether one whose middle is under the surface always comes out, which way and how fast, and whether one wholly under it rises, stays or falls. The design lifts the first at 10 studs/s the way the surface faces, and lets the second fall.
