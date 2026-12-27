@@ -666,7 +666,10 @@ mod tests {
             }
         }
         // The last of them is told before the next frame is given, however the threads run.
-        drop(renderer.shared.wait(|now| now.size.is_some()));
+        // Looked at again and again: nothing is told when a size is taken.
+        while renderer.shared.now().size.is_some() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         renderer.show(frame(2.0));
         renderer.resize(9, 1);
         drop(renderer);
