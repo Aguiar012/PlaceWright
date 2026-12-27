@@ -243,3 +243,78 @@ fn a_tag_the_server_adds_and_removes_reaches_the_client() {
         ["added Baseplate", "true 1", "removed Baseplate"]
     );
 }
+
+/// A server script makes a folder, puts something new in it and moves a part the client
+/// has there, once it has marked it: what a client that watches both places hears.
+fn heard_of_a_move_into_a_new_folder(behaviour: u32) -> Vec<String> {
+    let mut pair = pair();
+    pair.server.run_source(
+        "before",
+        r#"
+        local old = Instance.new("Folder")
+        old.Name = "Old"
+        local tree = Instance.new("Model")
+        tree.Name = "Tree"
+        local part = Instance.new("Part")
+        part.Name = "Trunk"
+        part.Anchored = true
+        part.Parent = tree
+        tree.Parent = old
+        old.Parent = workspace
+        "#,
+    );
+    pair.frames(2);
+    {
+        let mut model = pair.client.runtime.model().borrow_mut();
+        let workspace = model.service("Workspace").unwrap();
+        let behaviour = Value::enum_item("SignalBehavior", behaviour);
+        model
+            .set_unchecked(workspace, "SignalBehavior", behaviour)
+            .unwrap();
+    }
+    pair.client.runtime.run_source(
+        "client",
+        r#"
+        local trunk = workspace.Old.Tree.Trunk
+        workspace.Old.DescendantRemoving:Connect(function(i)
+            if i == trunk then print("left", trunk:GetAttribute("Felled")) end
+        end)
+        workspace.ChildAdded:Connect(function(folder)
+            if folder.Name ~= "New" then return end
+            print("folder", folder:FindFirstChild("Stump") ~= nil, folder:FindFirstChild("Trunk") ~= nil)
+            folder.DescendantAdded:Connect(function(i)
+                if i == trunk then print("came", trunk:GetAttribute("Felled")) end
+            end)
+        end)
+        "#,
+    );
+    heard(
+        &mut pair,
+        r#"
+        local new = Instance.new("Folder")
+        new.Name = "New"
+        new.Parent = workspace
+        local stump = Instance.new("Part")
+        stump.Name = "Stump"
+        stump.Anchored = true
+        stump.Parent = new
+        local trunk = workspace.Old.Tree.Trunk
+        trunk:SetAttribute("Felled", true)
+        trunk.Parent = new
+        workspace.Old.Tree:Destroy()
+        "#,
+    )
+}
+
+/// Where events are heard at once, a client's scripts hear each of the server's changes
+/// as it is made there, not all of them once the last is made: a folder is heard of
+/// before what is moved into it comes, so what a script connects then hears that. What
+/// was set on what moved is there by then.
+#[test]
+fn a_client_hears_each_change_as_it_is_made_where_events_are_heard_at_once() {
+    let heard = heard_of_a_move_into_a_new_folder(1);
+    assert_eq!(heard, ["folder true false", "left true", "came true"]);
+    // Deferred, they are heard once all of it is made.
+    let heard = heard_of_a_move_into_a_new_folder(2);
+    assert_eq!(heard, ["folder true true", "left true"]);
+}

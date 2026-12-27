@@ -25,11 +25,15 @@ struct Lists {
     new_sets: Vec<Change>,
     assembled: Vec<Change>,
     attached: Vec<Change>,
+    /// The changed properties of instances that are among those moved in `attached`.
+    moved_sets: Vec<Change>,
     old_sets: Vec<Change>,
     removed: Vec<Change>,
     /// The instances made in this list, in the order made.
     fresh: Vec<InstanceId>,
     fresh_seen: HashSet<InstanceId>,
+    /// The instances the client has that go under another parent.
+    moved: HashSet<InstanceId>,
 }
 
 /// Whether the property is the source of a script that runs on the server only,
@@ -187,7 +191,11 @@ impl Replicator {
             let value =
                 value.and_then(|value| self.wire(model, view, id, &property, &value, false));
             if let Some(value) = value {
-                lists.old_sets.push(Change::Set {
+                let sets = match lists.moved.contains(&id) {
+                    true => &mut lists.moved_sets,
+                    false => &mut lists.old_sets,
+                };
+                sets.push(Change::Set {
                     id: net,
                     property: property.to_string(),
                     value,
@@ -236,6 +244,7 @@ impl Replicator {
         let mut changes = lists.made;
         changes.extend(lists.new_sets);
         changes.extend(lists.assembled);
+        changes.extend(lists.moved_sets);
         changes.extend(lists.attached);
         changes.extend(lists.old_sets);
         changes.extend(lists.removed);
@@ -273,6 +282,7 @@ impl Replicator {
                 if told.parent != parent {
                     told.parent = parent;
                     if let Some(parent) = parent {
+                        lists.moved.insert(id);
                         lists.attached.push(Change::Parent {
                             id: told.net,
                             parent: self.name(parent),

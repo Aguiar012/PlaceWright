@@ -46,7 +46,7 @@ The core never calls a listener. A change **queues** events; the host takes them
 Both modes are supported. Which one applies is read from `Workspace.SignalBehavior`: Immediate means immediate; Deferred and AncestryDeferred mean deferred. The Baseplate is Deferred.
 
 - **Deferred:** the queue is flushed at the scheduler's resumption points, never in the middle of the code that caused the event.
-- **Immediate:** the binding flushes after every script call that changed the tree, so listeners run before that call returns to the script.
+- **Immediate:** the binding flushes after every script call that changed the tree, so listeners run before that call returns to the script. A client does so after each change its server sent.
 
 The core is the same in both. Only when the host flushes differs.
 

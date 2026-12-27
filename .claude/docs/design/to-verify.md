@@ -2,7 +2,7 @@
 
 Part of the [headless core design](../core-design.md): behaviour still to check against Studio or public documentation, across every topic.
 
-1. What `SignalBehavior.Default` means today. The design treats it as Deferred. A script cannot read the property, so this needs public documentation or a play-test.
+1. What `SignalBehavior.Default` means today, in a place that does not set it, as one built outside Studio may not. The design treats it as Deferred. Roblox's page on the enum says "currently equivalent to `Immediate` but this will eventually change to `Deferred`", and its page on deferred events the same; a play-test has not settled it. The enum's page also says `AncestryDeferred` defers only the events of changes in ancestry; the design defers all.
 2. Whether "Attempt to set `X` as its own parent" shows the full name or the name alone. The design shows the full name; the measurement used an instance with no parent, where the two are the same.
 3. `Stepped` receiving the time and the step length. Public documentation says so; it could not be measured in edit mode.
 4. What happens to the task that would be the 81st in a chain of deferred tasks. The design keeps it for the next resumption point.

@@ -30,6 +30,13 @@ impl Runtime {
         self.resumption_point();
     }
 
+    /// Runs the signals queued so far where `Workspace.SignalBehavior` has events heard
+    /// at once, and nothing elsewhere. A host that makes several changes to the tree
+    /// calls it after each, holding no borrow of the tree.
+    pub fn deliver_if_immediate(&self) {
+        super::signal::flush_if_immediate(&self.shared);
+    }
+
     /// Runs deferred threads and deferred signals until none are left.
     pub(crate) fn resumption_point(&self) {
         let mut host = StepDriver::new(&self.shared);
