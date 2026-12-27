@@ -62,3 +62,27 @@ fn a_host_with_time_reads_all_that_have_come() {
     feed.run(&world.runtime, 0.0, &|| true);
     world.run("assert(_G.come() == '123', _G.come())");
 }
+
+#[test]
+fn a_host_with_threads_reads_them_there_and_a_call_waits_for_none() {
+    let world = asking();
+    let (give, jobs) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
+    let mut feed = feed().with_runner(Box::new(move |job| give.send(job).unwrap()));
+    for _ in 0..3 {
+        feed.run(&world.runtime, 0.0, &|| true);
+    }
+    world.run("assert(_G.come() == '', _G.come())");
+    let all: Vec<_> = jobs.try_iter().collect();
+    assert_eq!(all.len(), 1, "all that came are read in one piece of work");
+    let read = std::thread::spawn(|| all.into_iter().for_each(|job| job()));
+    read.join().unwrap();
+    feed.run(&world.runtime, 0.0, &|| true);
+    world.run("assert(_G.come() == '123', _G.come())");
+    // They play as those read between the steps do, and have their instances.
+    world.run(
+        r#"
+        local clips = game:GetService("AnimationClipProvider")
+        assert(clips:GetAnimationClipAsync("rbxassetid://1"):IsA("AnimationClip"))
+        "#,
+    );
+}

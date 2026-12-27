@@ -199,6 +199,60 @@ pub struct Clip {
     numbers: BTreeMap<Rc<str>, NumberChannel>,
 }
 
+/// A clip on its way from the thread that read it to the one that plays it: a [`Clip`]
+/// shares its names within one thread.
+pub struct SentClip {
+    name: String,
+    length: f64,
+    looped: bool,
+    priority: Priority,
+    authored_speed: Option<f64>,
+    authored_hip_height: Option<f64>,
+    markers: Vec<Marker>,
+    channels: Vec<(Box<str>, Channel)>,
+    numbers: Vec<(Box<str>, NumberChannel)>,
+}
+
+impl From<Clip> for SentClip {
+    fn from(clip: Clip) -> SentClip {
+        fn named<T>(all: BTreeMap<Rc<str>, T>) -> Vec<(Box<str>, T)> {
+            let all = all.into_iter();
+            all.map(|(name, of)| (Box::from(&*name), of)).collect()
+        }
+        SentClip {
+            name: clip.name,
+            length: clip.length,
+            looped: clip.looped,
+            priority: clip.priority,
+            authored_speed: clip.authored_speed,
+            authored_hip_height: clip.authored_hip_height,
+            markers: clip.markers,
+            channels: named(clip.channels),
+            numbers: named(clip.numbers),
+        }
+    }
+}
+
+impl From<SentClip> for Clip {
+    fn from(sent: SentClip) -> Clip {
+        fn named<T>(all: Vec<(Box<str>, T)>) -> BTreeMap<Rc<str>, T> {
+            let all = all.into_iter();
+            all.map(|(name, of)| (Rc::from(name), of)).collect()
+        }
+        Clip {
+            name: sent.name,
+            length: sent.length,
+            looped: sent.looped,
+            priority: sent.priority,
+            authored_speed: sent.authored_speed,
+            authored_hip_height: sent.authored_hip_height,
+            markers: sent.markers,
+            channels: named(sent.channels),
+            numbers: named(sent.numbers),
+        }
+    }
+}
+
 impl Clip {
     /// A clip with no keys.
     pub fn empty(name: &str) -> Clip {

@@ -32,7 +32,7 @@ mod text;
 
 pub use animator::{Animator, Track, TrackEvent, TrackId, DEFAULT_FADE};
 pub use channel::{turn_of, Channel, JointCurves, NumberChannel, NumberKey, Turn};
-pub use clip::{Clip, Easing, Key, Marker, Priority};
+pub use clip::{Clip, Easing, Key, Marker, Priority, SentClip};
 pub use clip_tree::{
     axis_curves, build_sequence, find_animation, float_keys, marker_keys, read_clip, rotation_keys,
     rotation_order, ClipReport, KEYS_PROPERTY,

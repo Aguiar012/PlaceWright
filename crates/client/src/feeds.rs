@@ -19,7 +19,8 @@ impl Client {
     /// `open` makes a loader of the pack, once for each of them, and each tells
     /// [`fetches`](Self::fetches) what it fetches. The sounds are heard through `output`;
     /// with none the client has no sounds to hear. `runner` decodes the videos, reads
-    /// the sounds, cuts the meshes into hulls and makes the terrain's body, if the host has somewhere to do that between the frames.
+    /// the sounds and the animations, cuts the meshes into hulls and makes the terrain's body,
+    /// if the host has somewhere to do that between the frames.
     pub fn set_pack<E>(
         &mut self,
         open: impl Fn() -> Result<Loader, E>,
@@ -37,15 +38,18 @@ impl Client {
             self.set_sounds(sounds);
         }
         let (mut videos, mut meshes) = (Videos::new(open()?), MeshFeed::new(open()?));
+        let mut animations = AnimationFeed::new(open()?);
         if let Some(runner) = runner {
             let (cuts, ground) = (Rc::clone(&runner), Rc::clone(&runner));
+            let reads = Rc::clone(&runner);
+            animations = animations.with_runner(Box::new(move |job| reads(job)));
             videos.set_runner(Box::new(move |job| runner(job)));
             meshes = meshes.with_runner(Box::new(move |job| cuts(job)));
             (self.world.borrow_mut()).make_terrain_with(Box::new(move |job| ground(job)));
         }
         self.set_videos(videos);
         self.set_fonts(FontFeed::new(open()?));
-        self.set_animations(AnimationFeed::new(open()?));
+        self.set_animations(animations);
         self.set_details(DetailFeed::new(open()?));
         self.set_meshes(meshes);
         self.set_content(ContentFeed::new(open()?));
