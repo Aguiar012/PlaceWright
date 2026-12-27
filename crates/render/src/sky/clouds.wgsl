@@ -18,6 +18,8 @@ const BASE: f32 = 1800.0;
 const DEEP: f32 = 700.0;
 // How wide the largest lumps are.
 const LUMP: f32 = 1500.0;
+// How far into a lump, as the noise counts, its edge goes on thickening.
+const EDGE: f32 = 0.26;
 
 fn mixed(cell: vec3<f32>) -> f32 {
     var p = fract(cell * vec3<f32>(0.1031, 0.1030, 0.0973));
@@ -48,7 +50,8 @@ fn cloud(at: vec3<f32>, up: f32) -> f32 {
     let p = (at + vec3<f32>(clouds.more.x, 0.0, clouds.more.y)) / LUMP;
     // Flat below and rounded above.
     let shape = smoothstep(0.0, 0.12, up) * (1.0 - smoothstep(0.35, 1.0, up) * 0.7);
-    let least = mix(0.74, 0.24, clouds.color.w);
+    // Few clouds until the cover is over a half, most of the sky at 0.8, and by 0.9 no gap.
+    let least = 0.74 - 0.85 * pow(clouds.color.w, 3.3);
     let near = 0.55 + 0.45 * shape;
     // The finer lumps are looked up only where they could still make cloud of it: where the
     // sky is clear the largest say so alone, and the look-ups are what the clouds cost.
@@ -61,7 +64,7 @@ fn cloud(at: vec3<f32>, up: f32) -> f32 {
         return 0.0;
     }
     lumps += noise(p * 5.1 + 3.7) * 0.14 + noise(p * 11.3 + 1.9) * 0.07;
-    return smoothstep(least, least + 0.16, lumps * near) * shape;
+    return smoothstep(least, least + EDGE, lumps * near) * shape;
 }
 
 @fragment
@@ -93,7 +96,7 @@ fn fragment(in: VertexOut) -> @location(0) vec4<f32> {
         let lit = exp(-1.6 * cloud(at + towards * 220.0, up + towards.y * 0.3));
         let share = 1.0 - exp(-here * thick * stride);
         let shone = globals.light.rgb * (0.55 * lit * glint)
-            + (sky * 0.75 + globals.ambient.rgb * 0.25) * (0.55 + 0.45 * up);
+            + (sky * 0.9 + globals.ambient.rgb * 0.3) * (0.8 + 0.2 * up);
         light += left * share * shone;
         left *= 1.0 - share;
         if left < 0.02 {

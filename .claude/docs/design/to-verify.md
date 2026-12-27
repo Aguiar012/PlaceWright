@@ -54,7 +54,7 @@ Part of the [headless core design](../core-design.md): behaviour still to check 
 50. How `Ambient` and `OutdoorAmbient` combine, and what counts as indoors. The design takes the larger outdoors and `Ambient` alone under a roof, within 160 studs of the camera, with an edge a few studs soft.
 51. How `ColorShift_Top` and `ColorShift_Bottom` tint the light. The design multiplies the sun's light by one plus the first, and lights what faces away from it by the second, a quarter as strong as the sun.
 52. How the light and the sky change as the sun rises and sets, and how strong moonlight and its shadows are. The design is fitted at 06:30 and midnight only.
-53. How `Atmosphere` thins the view, and how strong `Haze`, `Glare`, `Decay` and `Offset` are. The design is a plain exponential in `Density`, fitted to the Baseplate's ground towards the horizon; the other four follow the words of their pages and are fitted to nothing.
+53. How `Atmosphere` thins the view, and how strong `Haze`, `Glare`, `Decay` and `Offset` are. The design is near a plain exponential in `Density`, held to Studio's boards at 0.3; that twice the `Density` hides as much in half the distance is a guess, and the other four follow the words of their pages and are fitted to nothing.
 54. Which way round the six `Sky` images lie. The design is in [light, shadow and sky](rendering.md#light-shadow-and-sky); the Baseplate's sky is the same all the way round and cannot tell.
 55. How the sun and moon images are blended with the sky. The design adds them, so black adds nothing.
 56. When `CharacterAdded` fires. Public documentation says both that it fires before the character is parented to `Workspace` and, for `LoadCharacterAsync`, that `Character` is set, `CharacterAdded` fires and then `Changed` fires. The design parents the character, sets `Character`, which queues `Changed`, and then fires `CharacterAdded`.
@@ -188,7 +188,7 @@ Part of the [headless core design](../core-design.md): behaviour still to check 
 222. In what order a `ColorCorrectionEffect` works, and in which colours. The design takes brightness, contrast, saturation and then tint, in sRGB numbers.
 223. What `ColorGradingEffect`'s `Retro` tones are. The design cuts light off at white.
 224. How far the sun's rays reach for each `Spread`, and how bright they are.
-225. How high and thick the clouds are, what `Cover` and `Density` do between 0 and 1, and whether they drift in still air. The design has them 1,800 studs up and 700 deep, drifting slowly.
+225. How high and thick the clouds are, what `Density` does between 0 and 1, `Cover` below 0.65, how light the clouds are from below, and whether they drift in still air. The design has them 1,800 studs up and 700 deep, drifting slowly. One Studio picture, at a `Cover` of 0.9 and a `Density` of 0.8, is about 20 of 255 levels lighter than ours.
 226. Whether a post effect blurs a GUI in the world. The design blurs that and not the screen's.
 227. What counts as a ladder: the space between rungs, how far one may stand ahead of another, and how near a character takes hold. The design says 0.25 to 2.5 studs, 0.5 and 0.75.
 228. How long a character lies in `FallingDown` and in `Ragdoll`, when one trips by itself, and whether `PlatformStand` tips it over. The design says 3 seconds, 1 second, never, and yes.

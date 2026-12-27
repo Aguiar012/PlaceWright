@@ -25,11 +25,11 @@ const AMBIENT_SHARE: f32 = 1.62;
 /// The sky at night, where by day its images show: all but black, a little blue.
 const NIGHT_SKY: [f32; 3] = [0.0005, 0.0018, 0.0030];
 /// The haze's colour, as a multiple of the atmosphere's `Color` times the sky's light
-/// from the way one looks.
-const HAZE_GAIN: f32 = 5.1;
+/// from the way one looks. The haze is bluer than the horizon of the sky's images is.
+const HAZE_GAIN: [f32; 3] = [3.5, 5.1, 4.4];
 /// How thick the haze is in one stud, for each unit of `Density`: one over how many
 /// studs of it leave 1/e of the light. The shaders' `through_haze` is the rule.
-const HAZE_PER_STUD: f32 = 0.002;
+const HAZE_PER_STUD: f32 = 0.0025;
 /// How much thicker the haze is for each unit of `Haze`.
 const HAZE_THICKENS: f32 = 0.1;
 /// How bright the haze glows round the sun for each unit of `Glare`, as a share of the
@@ -122,8 +122,11 @@ fn atmosphere(air: &Atmosphere, sunlight: f32) -> ([f32; 3], f32, Air) {
     let glare = air.glare.clamp(0.0, 10.0);
     let offset = air.offset.clamp(0.0, 1.0);
     let past = ((offset - OFFSET_LEVEL) / (1.0 - OFFSET_LEVEL)).max(0.0);
-    let gain = HAZE_GAIN * (1.0 - OFFSET_DARKENS * past);
-    let tinted = |color: crate::Color| color.linear().map(|channel| channel * gain);
+    let left = 1.0 - OFFSET_DARKENS * past;
+    let tinted = |color: crate::Color| {
+        let color = color.linear();
+        [0, 1, 2].map(|i| color[i] * HAZE_GAIN[i] * left)
+    };
     let glow = if haze > 0.0 {
         GLARE_GAIN * glare * haze.min(1.0) * sunlight
     } else {
@@ -448,7 +451,7 @@ mod tests {
         lighting.moon_direction = [0.0, 1.0, 0.0];
         assert_eq!(Lit::new(&lighting).shadow, MOON_SHADOW);
         assert!((hazy.haze_per_stud - 0.3 * HAZE_PER_STUD).abs() < 1e-9);
-        assert_eq!(hazy.haze, [HAZE_GAIN; 3]);
+        assert_eq!(hazy.haze, HAZE_GAIN);
     }
 
     #[test]

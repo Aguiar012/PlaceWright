@@ -190,9 +190,6 @@ fn lit(in: VertexOut, stuff: Stuff) -> vec4<f32> {
     let distance = length(to_eye);
     let to_eye_unit = to_eye / distance;
     let seen = stuff.seen;
-    // Haze takes a share of the light for every stud and gives back its own.
-    let clear = through_haze(distance);
-    let haze = haze_light(-to_eye);
 
     if kind == M_NEON || kind == M_FORCEFIELD {
         // Both shine by themselves and take no light. A force field shows mostly at
@@ -201,7 +198,7 @@ fn lit(in: VertexOut, stuff: Stuff) -> vec4<f32> {
         if kind == M_FORCEFIELD {
             alpha *= clamp(max(0.05 + 0.7 * pow(1.0 - seen, 3.0), stuff.field), 0.0, 1.0);
         }
-        color = tonemap(mix(haze, color, clear) * globals.eye.w);
+        color = tonemap(hazed(color, to_eye) * globals.eye.w);
         return vec4<f32>(to_target(color), alpha);
     }
 
@@ -280,8 +277,7 @@ fn lit(in: VertexOut, stuff: Stuff) -> vec4<f32> {
         alpha = whole;
     }
 
-    color = mix(haze, color, clear);
-    color = tonemap(color * globals.eye.w);
+    color = tonemap(hazed(color, to_eye) * globals.eye.w);
     return vec4<f32>(to_target(color), alpha);
 }
 

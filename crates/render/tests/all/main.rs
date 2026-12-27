@@ -6,5 +6,6 @@ mod gui;
 mod highlight;
 mod live;
 mod models;
+mod sky;
 mod support;
 mod terrain;

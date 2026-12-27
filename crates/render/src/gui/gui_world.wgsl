@@ -45,8 +45,7 @@ fn fragment_in_world(in: Corner) -> @location(0) vec4<f32> {
         rgb = mix(own * view.light.rgb, lit, influence);
     } else {
         let left = own * mix(view.light.rgb * UNLIT, light, influence);
-        let clear = through_haze(distance);
-        rgb = tonemap(mix(haze_light(-to_eye), left, clear) * globals.eye.w);
+        rgb = tonemap(hazed(left, to_eye) * globals.eye.w);
     }
     return vec4<f32>(to_target(rgb) * shown.a, shown.a);
 }

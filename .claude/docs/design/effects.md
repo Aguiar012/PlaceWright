@@ -51,7 +51,7 @@ An `Explosion` goes off once, on the scheduler step after it enters `Workspace`,
 - They work on the picture after the tone curve, 8 bits a channel, as [there is no bright intermediate picture](rendering.md#light-shadow-and-sky). So a bloom's threshold is met by how near white a thing is shown, worked back to a brightness, and everything past white glows alike.
 - Every `ColorCorrectionEffect` is a matrix, and several are multiplied into one.
 - Words and images in the world are part of the picture and blur with it; the interface on the screen and the pointer are not.
-- Clouds are drawn as the last of the sky, by steps through a flat layer of noise. They are not in the water's mirror, and cast no shadow: no public source says Roblox's do.
+- Clouds are drawn as the last of the sky, by steps through a flat layer of noise. `Cover` closes the sky slowly at first and then fast: few clouds at 0.5, about a third of the sky at 0.65, all but gaps at 0.8, as in the public documentation's pictures, and one unbroken sheet from 0.9, as in Studio. Their edges thicken over a wide band, so they are soft at any `Density`. **Proposed:** how light their undersides are. They are not in the water's mirror, and cast no shadow: no public source says Roblox's do.
 
 ## What a quality level gives
 
@@ -81,4 +81,4 @@ In the effects place the effects take under 1 ms of the frame's work on the proc
 
 ## Checks
 
-`crates/scene/tests/all/effects.rs`, `crates/script/tests/all/effects.rs`, and the unit tests in `scene::effects`, `scene::lighting::post`, `render::effects`, `render::lighting::local_lights` and `render::post`. `every_shader_is_valid` reads the shaders with no device.
+`crates/scene/tests/all/effects.rs`, `crates/script/tests/all/effects.rs`, and the unit tests in `scene::effects`, `scene::lighting::post`, `render::effects`, `render::lighting::local_lights` and `render::post`. `crates/render/tests/all/sky.rs` holds the haze to Studio's colours and the clouds to how much of the sky each `Cover` leaves open. `every_shader_is_valid` reads the shaders with no device.

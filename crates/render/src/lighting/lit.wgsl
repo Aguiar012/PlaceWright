@@ -169,15 +169,36 @@ fn all_round(world: vec3<f32>, normal: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(mix(globals.indoors.rgb, globals.ambient.rgb, open) + behind, open);
 }
 
-// How much of what is this many studs away shows through the haze. It thickens slowly at
-// first and faster further off, as Studio's does. The older fog takes an even share of
-// it for each stud.
+// How much of what is this many studs away shows through the haze. The older fog takes an
+// even share of it for each stud.
 fn through_haze(distance: f32) -> f32 {
     let through = max(distance - globals.air.x, 0.0);
     if globals.air.y > 0.0 {
         return 1.0 - min(through * globals.air.y, 1.0);
     }
-    return exp(-pow(through * globals.haze.w, 1.55));
+    return exp(-pow(through * globals.haze.w, HAZE_HIDES));
+}
+
+// The share of `haze_light` that the haze between the eye and what is this many studs away
+// gives. It is less than what the haze hides, and red the least, so what is dark and near
+// turns a deep blue before all that is far goes the pale colour of the horizon.
+fn haze_given(distance: f32) -> vec3<f32> {
+    if globals.air.y > 0.0 {
+        return vec3<f32>(1.0 - through_haze(distance));
+    }
+    let through = max(distance - globals.air.x, 0.0) * globals.haze.w * HAZE_LAG;
+    return 1.0 - exp(-pow(vec3<f32>(through), HAZE_GIVES));
+}
+
+// Fitted to Studio's black, grey, white and red boards 20 to 2000 studs off.
+const HAZE_HIDES: f32 = 1.1;
+const HAZE_GIVES: vec3<f32> = vec3<f32>(1.38, 1.265, 1.18);
+const HAZE_LAG: f32 = 0.83;
+
+// A light as it is seen through the haze before it.
+fn hazed(color: vec3<f32>, to_eye: vec3<f32>) -> vec3<f32> {
+    let distance = length(to_eye);
+    return color * through_haze(distance) + haze_light(-to_eye) * haze_given(distance);
 }
 
 // The light the haze gives back on the way from the eye along `way`, of any length: the

@@ -362,12 +362,6 @@ fn noise(at: vec3<f32>) -> f32 {
 const BLEND_RAGGED: f32 = 0.45;
 const BLEND_EDGE: f32 = 0.3;
 
-// The haze between the eye and a point, and how much of the point shows through it.
-fn hazed(color: vec3<f32>, to_eye: vec3<f32>) -> vec3<f32> {
-    let level = normalize(vec3<f32>(-to_eye.x, 0.0, -to_eye.z) + vec3<f32>(0.0, 0.0, 0.00001));
-    return mix(haze_light(-to_eye), color, through_haze(length(to_eye)));
-}
-
 // The light of the sun or moon that reaches a point facing `normal`, and how much of
 // the sky's light it keeps.
 struct Lighting {

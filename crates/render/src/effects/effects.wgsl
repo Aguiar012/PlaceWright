@@ -76,8 +76,11 @@ fn tinted(color: vec3<f32>, brightness: f32, influence: f32, middle: vec3<f32>) 
 
 fn haze_before(world: vec3<f32>) -> vec4<f32> {
     let to_eye = way_to_eye(world);
-    let clear = through_haze(length(to_eye));
-    return vec4<f32>(tonemap(haze_light(-to_eye) * globals.eye.w), clear);
+    let distance = length(to_eye);
+    let clear = through_haze(distance);
+    // `over` mixes it in by the share the haze hides, which is more than the haze gives.
+    let light = haze_light(-to_eye) * haze_given(distance) / max(1.0 - clear, 0.0001);
+    return vec4<f32>(tonemap(light * globals.eye.w), clear);
 }
 
 struct SpriteIn {
