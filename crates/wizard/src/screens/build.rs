@@ -32,6 +32,8 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, 
     style::space_group(ui);
     style::card(ui, |ui| folders(ui, wizard, dialogs));
     style::space_group(ui);
+    style::card(ui, |ui| compression(ui, wizard));
+    style::space_group(ui);
     let ended = wizard.build_ended().cloned();
     style::card(ui, |ui| {
         match (wizard.build_track(), &ended) {
@@ -105,7 +107,6 @@ fn folders(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         }
         style::path_line(ui, &wizard.out_folder());
     });
-    compression(ui, wizard, can_change);
 }
 
 /// The title of the part that says how small the game is made.
@@ -279,9 +280,10 @@ fn all_help(level: Option<Compression>) -> &'static str {
     }
 }
 
-/// How small the game is made: one box for all of its content, and folded under it one
-/// for each kind. The mark beside a box says what its level does and costs a build.
-fn compression(ui: &mut Ui, wizard: &mut Wizard, can_change: bool) {
+/// How small the game is made, in a card of its own: one box for all of its content, and
+/// folded under it one for each kind. The mark beside a box says what its level does and costs a build.
+fn compression(ui: &mut Ui, wizard: &mut Wizard) {
+    let can_change = !wizard.is_building();
     let chosen = wizard.project().compression;
     let mut now = chosen;
     let level_at = |level: Compression| Compression::ALL.iter().position(|one| *one == level);
