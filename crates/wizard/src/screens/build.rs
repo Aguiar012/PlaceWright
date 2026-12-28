@@ -16,9 +16,12 @@ use crate::style::{self, Tone};
 
 /// How wide the names of the page's settings are.
 const NAMES: f32 = 110.0;
-/// How tall the log is once the build is over, with the report below it, and the least
-/// that the log or the report is.
+/// The most that the log is tall once the build is over, with the report below it.
 const LOG: f32 = 55.0;
+/// The least that the log or the report is tall.
+const LEAST: f32 = 30.0;
+/// What is between the log and the report's lines: two cards' edges and the report's title.
+const TO_REPORT: f32 = 90.0;
 /// What is left free below a part that fills the page: its card's edge.
 const CARD_EDGE: f32 = 18.0;
 
@@ -27,7 +30,7 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, 
     // The page may be scrolled, in a window made small, so what is left is counted from
     // where the page starts.
     let bottom = ui.cursor().top() + room;
-    let left = |ui: &Ui| (bottom - ui.cursor().top() - CARD_EDGE).max(LOG);
+    let left = |ui: &Ui| (bottom - ui.cursor().top() - CARD_EDGE).max(LEAST);
     style::page_title(ui, "Build");
     style::space_group(ui);
     style::card(ui, |ui| folders(ui, wizard, dialogs));
@@ -44,7 +47,9 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, 
         if !wizard.build_log().is_empty() {
             let made = matches!(&ended, Some(ended) if ended.result.is_ok());
             style::fold(ui, "Show every line of the build", |ui| {
-                let height = if made { LOG } else { left(ui) };
+                // With a report below, the two share what is left where it is little.
+                let shared = ((left(ui) - TO_REPORT) / 2.0).clamp(LEAST, LOG);
+                let height = if made { shared } else { left(ui) };
                 style::log(ui, "build log", height, wizard.build_log());
             });
         }
