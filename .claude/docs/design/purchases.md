@@ -9,9 +9,12 @@ What a game sells for Robux on Roblox it sells for real money here, through `Mar
 - The products and passes a game sells are found in its places as [the ids of places](../packager.md#which-id-each-place-has) are, looked up on Roblox, and kept in a list the developer can change; that list is what the game reads.
 - In a hosted game a purchase is never given on the client's word.
 - A hosted game reaches PayPal by its REST Orders API, with a client id and a secret. Every call goes out from the game's own servers: nothing outside has to reach them.
-- The wizard asks for what the chosen outputs need, for a server, the single-player game or both.
+- The single-player game sells through PayPal too, by a serverless [relay](purchase-relay.md) that the wizard deploys, on Cloudflare or one other host.
+- The wizard asks for what the chosen outputs need, for a server, the single-player game or both, and leads the developer through setting up PayPal, the relay's host and the keys.
 
 ## Who does what
+
+The game server here is the developer's for a hosted game. In the single-player game it is the one inside the game, and the provider is reached through the [relay](purchase-relay.md): the rest is the same.
 
 ```text
 script: PromptProductPurchase
@@ -28,11 +31,12 @@ script: PromptProductPurchase
 |---|---|
 | Orders, money and the `Checkout` a game server takes payments with | `crates/roles/src/purchases/` |
 | Providers, the list of what is sold, the `Till` and the `Cashier` at work on a thread of its own | `crates/payments` |
+| The relay, its hosts and what deploys it | `crates/payments/relay`, `src/relay`, `src/hosts` |
 | `MarketplaceService`, both sides, and what becomes of an order | `crates/script/src/market/` |
 | The default prompt | `crates/client/src/shop.rs` |
 | Finding ids | `crates/packager/src/purchases.rs` |
 | Looking them up | `crates/download/src/sold.rs`, `open_cloud.rs` |
-| The wizard's step | `crates/wizard/src/screens/purchases.rs`, `state/purchases.rs` |
+| The wizard's step | `crates/wizard/src/screens/purchases.rs`, `setup.rs`, `state/purchases.rs`, `setup.rs` |
 
 ## Orders
 
@@ -56,27 +60,28 @@ Servers on many machines must share the data store, so each host needs the same 
 |---|---|
 | `name`, `title` | Its name in the project file, and as people know it |
 | `fields` | What it needs of the developer: each a key, a label, an example, a help text, a check, what there is to choose from if it is a choice, which `Use` it is needed for, and whether it is secret |
-| `guide` | How the developer gets those, a step each |
+| `guide` | How the developer gets those, a step each, with the page it is done on |
+| `check(settings, asks)` | Whether it knows the developer by those, asked of the provider itself |
+| `relay` | Its module of the [relay](purchase-relay.md#the-code), for the single-player game |
 | `serves(use)` | Whether players can pay in a game played so, and if not why, as a sentence for the developer |
 | `takes(currency)` | Whether it takes a currency |
 | `open(settings, asks)` | A `Teller` at work. `asks` is how it reaches its servers: `Internet`, or a test's stand-in |
 
-A `Use` is `Hosted` or `Alone`: on the developer's servers, or on the player's machine with none. The outputs of a project say which it has. The project file, the wizard, the packager and the server ask only these functions, and know no provider's fields.
+A `Use` is `Hosted` or `Alone`: on the developer's servers, or on the player's machine with a relay. The outputs of a project say which it has. The project file, the wizard, the packager and the server ask only these functions, and know no provider's fields.
 
 A `Teller` has `begin(bill)`, which gives the page the player pays on and the provider's name for the payment, and `look(order, payment)`, which says how it stands and takes the money if the player has agreed.
 
-**To add a provider:** write a module in `crates/payments/src` that implements `Provider`, and add it to the list in `providers()`. With more than one, the wizard shows a choice. One that serves `Alone` also needs a runtime that takes its payments with no server, which is not built. `fake.rs` is a second provider, for tests, which no project can name.
+**To add a provider:** write a module in `crates/payments/src` that implements `Provider`, and add it to the list in `providers()`. With more than one, the wizard shows a choice. One that serves `Alone` also gives its module of the relay. `fake.rs` is a second provider, for tests, which no project can name.
 
-**Secrets.** A field marked secret is refused in the project file, which others may come to have. The wizard remembers it [where it keeps keys](../wizard.md#where-keys-are-kept); a build by the command line and a server take it from the environment, as `PLACEWRIGHT_PAYPAL_SECRET`. A build writes it to one file, the `payments.toml` of the folder that runs game servers, and to no pack, client, single-player game or browser file.
+**Secrets.** A field marked secret is refused in the project file, which others may come to have. The wizard remembers it [where it keeps keys](../wizard.md#where-keys-are-kept); a build by the command line and a server take it from the environment, as `PLACEWRIGHT_PAYPAL_SECRET`. A build writes it to one file, the `payments.toml` of the folder that runs game servers, and to no pack, client, single-player game or browser file. The relay has it as a secret of its host.
 
 ## PayPal
 
-It serves hosted games by the [Orders API, version 2](https://developer.paypal.com/api/orders/v2/). The developer gives the mode, live or sandbox, and the client id and secret of an app made for it at developer.paypal.com. The game server asks for a token with the two, and keeps it until it runs out; creates an order (`POST /v2/checkout/orders`); has the player's browser open its `payer-action` page; reads the order until it is `APPROVED`; and captures it. A capture counts only if it is `COMPLETED`: the order says so of itself even when the money was declined.
+It is reached by the [Orders API, version 2](https://developer.paypal.com/api/orders/v2/). The developer gives the mode, live or sandbox, and the client id and secret of an app made for it at developer.paypal.com. The game server, or the relay, asks for a token with the two, and keeps it until it runs out; creates an order (`POST /v2/checkout/orders`); has the player's browser open its `payer-action` page; reads the order until it is `APPROVED`; and captures it. A capture counts only if it is `COMPLETED`: the order says so of itself even when the money was declined.
 
 - PayPal's [create call](https://developer.paypal.com/api/orders/v2/orders-create) gives a player 6 hours to open the page and 6 more to agree. One agreed to whose player does not come back in that time lapses, and is never charged.
 - Once done, PayPal sends the browser to a page that says to go back to the game: the native client listens for it on a port of its own machine, and the browser client has `back.html`. Nothing is believed of it, and without it the purchase goes the same.
 - PayPal recommends webhooks over asking again and again, and [says that it limits rates](https://developer.paypal.com/api/rate-limiting) without giving a number. A webhook would need a public address.
-- **Nothing is sold in the single-player game.** PayPal's documentation leaves no way to take a payment without a server: version 6 of its browser kit [has no `actions.order.create` or `capture`](https://developer.paypal.com/v4-v6), and says orders are made and captured on a server; version 5 [is deprecated](https://developer.paypal.com/v5-v6); and the only scope of the Orders API for a browser is named as one being withdrawn, for limited merchants. A secret in the player's files would be anyone's.
 - **It has not been tried with PayPal**, live or in the sandbox: the tests stand in for its servers with the answers its documentation gives. Not verified: that it takes a return address of `http://127.0.0.1`, and what a player sees with no return address.
 - A refund or a dispute takes nothing back from the player.
 
@@ -108,19 +113,19 @@ Both need the experience's id, which no place file holds and the developer types
 
 The prompt is the panel `CoreGui.Purchase.Panel`, drawn by us: the item, its price in real money, Buy and Cancel. The client opens only an `https://` page, and only after its player pressed Buy; in a browser a page that is blocked opens from the panel's button.
 
-A place played from its file charges nobody, as in Studio: the prompt says it is a test purchase, and gives it at once. Its names and prices are those of the project file beside it, if there is one. A game that was built and has no provider set says that nothing can be bought.
+A place played from its file charges nobody, as in Studio: the prompt says it is a test purchase, and gives it at once. Its names and prices are those of the project file beside it, if there is one. A game that was built and has no provider set, or no relay for the single-player game, says that nothing can be bought.
 
 ## Guests
 
-A guest is a key on one computer, so what a guest bought is gone when the key is. The wizard warns when a hosted game that sells lets guests in.
+A guest is a key on one computer, so what a guest bought is gone when the key is. The wizard warns when a hosted game that sells lets guests in. In the single-player game everything bought is in the save, however the player logs in, and the wizard says that too.
 
 ## Not built
 
-- Purchases in the single-player game: [PayPal allows none](#paypal). The owner wants them, so a provider that serves a game with no server is what is missing.
+- [Restoring](purchase-relay.md#restoring-what-was-bought) what was bought in the single-player game on another machine or after a lost save.
 - Subscriptions, Premium, bulk purchases and `BindReceiptHandler`, `GetDeveloperProductsAsync`, `GetPassOwnershipAsync`.
 - Taking back what was refunded.
 - The item's icon in the prompt. A game's own text that says `R$` is left as it is.
 
 ## Tests
 
-None calls a provider or Roblox. `crates/payments` asks a stand-in for PayPal's servers (`stand_in.rs`) for tokens, orders and captures, with each way they fail; `crates/player/src/tests/purchases_place.rs` plays [the fixture place](../purchases-place.md) from both sides through the same stand-in: a purchase, a server that stops between the player's agreeing and the taking, one that stops after it, a decline, a player who never pays, a receipt put off, a pass, and a client that cheats. `crates/packager/tests/all/purchases.rs` finds ids, says what each choice of outputs needs, and builds every output to find the secret in the game servers' folder and nowhere else; `crates/download/tests/fetch.rs` looks ids up from a stand-in; `crates/wizard/tests/all/purchases.rs` drives the step, with a fetch that hangs while the window goes on.
+None calls a provider or Roblox. `crates/payments` asks a stand-in for PayPal's servers (`stand_in.rs`) for tokens, orders and captures, with each way they fail; `crates/player/src/tests/purchases_place.rs` plays [the fixture place](../purchases-place.md) from both sides through the same stand-in: a purchase, a server that stops between the player's agreeing and the taking, one that stops after it, a decline, a player who never pays, a receipt put off, a pass, and a client that cheats; and the same place through a [stand-in for the relay](purchase-relay.md#tests). `crates/packager/tests/all/purchases.rs` finds ids, says what each choice of outputs needs, and builds every output to find the provider's secret in the game servers' folder and nowhere else, and the relay's private key and the host's token nowhere at all; `crates/download/tests/fetch.rs` looks ids up from a stand-in; `crates/wizard/tests/all/purchases.rs` drives the step and its stages, with a fetch and checks that hang while the window goes on.

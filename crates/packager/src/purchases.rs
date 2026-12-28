@@ -5,12 +5,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use placewright_core::{InstanceId, Value};
-use placewright_payments::env_var;
+use placewright_payments::{env_var, Use};
 use placewright_roles::Goods;
 
 use crate::asset_refs::ids;
 use crate::place_ids::check_id;
-use crate::project::{Project, Purchases};
+use crate::project::{Project, Purchases, Standing};
 use crate::report::PlaceReport;
 use crate::scripts::follow::{At, Follower, Origin, Seen, Val, Why};
 use crate::scripts::luau::{Node, Source, Tree};
@@ -149,7 +149,13 @@ pub fn missing(project: &Project, found: &Evidence) -> Vec<String> {
     let mut missing = Vec::new();
     let provider = purchases.provider();
     let uses = project.outputs.uses();
-    for field in purchases.missing_fields(&uses) {
+    // What the game played alone needs is its relay, which had the rest when it was made.
+    let hosted: Vec<_> = uses
+        .iter()
+        .copied()
+        .filter(|how| *how == Use::Hosted)
+        .collect();
+    for field in purchases.missing_fields(&hosted) {
         missing.push(if field.secret {
             format!(
                 "nothing can be bought until the {} is given, in the wizard or as {}",
@@ -167,6 +173,21 @@ pub fn missing(project: &Project, found: &Evidence) -> Vec<String> {
     }
     let refused = uses.iter().filter_map(|how| provider.serves(*how).err());
     missing.extend(refused.map(|why| why.trim_end_matches('.').to_owned()));
+    if uses.contains(&Use::Alone) && provider.serves(Use::Alone).is_ok() {
+        missing.extend(match purchases.relay_stands(project.game_id) {
+            Standing::None => Some(
+                "nothing can be bought in the single-player game until its relay is deployed, \
+                 in the wizard's Purchases step"
+                    .to_owned(),
+            ),
+            Standing::OutOfDate => Some(
+                "the single-player game's relay has older items or prices than this project: \
+                 deploy it again, in the wizard's Purchases step"
+                    .to_owned(),
+            ),
+            Standing::Current => None,
+        });
+    }
     let sales = &purchases.sales;
     for (goods, items, what, list) in [
         (Goods::Product, &sales.products, "product", "products"),

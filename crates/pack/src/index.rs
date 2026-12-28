@@ -14,6 +14,7 @@
 //! google-client <client id>
 //! google-client-secret <secret>
 //! google-web-client <client id>
+//! relay <address> <public key>
 //! piece <hash> <stored size> <encoding> <size> [at <offset>]
 //! asset <kind> <hash> <content id>
 //! alias <content id> <reference>
@@ -260,6 +261,16 @@ pub enum Saves {
     Beside(String),
 }
 
+/// Where what the game sells is paid for when it is played on the player's own machine
+/// alone, and what the receipts of it are signed with. Neither is a secret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelayAt {
+    /// Its address, one word.
+    pub address: String,
+    /// The public key of its receipts, one word.
+    pub key: String,
+}
+
 /// What the game's developer chose of the window the game is played in, and of the
 /// engine's own interface in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -502,6 +513,9 @@ pub struct Index {
     pub options: GameOptions,
     /// The ways a player may log in. A pack for one side alone holds no secret.
     pub logins: Logins,
+    /// The relay of the game played alone. A pack for one side alone has none: that game's
+    /// servers are the ones who sell.
+    pub relay: Option<RelayAt>,
     pub pieces: BTreeMap<Hash, Piece>,
     /// Each content id and its asset.
     pub assets: BTreeMap<String, Asset>,
@@ -685,6 +699,9 @@ impl Index {
                 }
             }
         }
+        if let Some(relay) = &self.relay {
+            let _ = writeln!(out, "relay {} {}", relay.address, relay.key);
+        }
         for piece in self.pieces.values() {
             let _ = write!(
                 out,
@@ -750,6 +767,7 @@ impl Index {
         let mut saves = None;
         let mut options = GameOptions::default();
         let mut logins = Logins::default();
+        let mut relay = None;
         let mut pieces = BTreeMap::new();
         let mut assets = BTreeMap::new();
         let mut aliases = BTreeMap::new();
@@ -811,6 +829,15 @@ impl Index {
                 }
                 "google-web-client" if !rest.is_empty() => {
                     logins.google_web_client = Some(rest.to_owned());
+                }
+                "relay" => {
+                    let Some((address, key)) = rest.split_once(' ') else {
+                        return Err(malformed(number, "a relay is `relay <address> <key>`"));
+                    };
+                    relay = Some(RelayAt {
+                        address: address.to_owned(),
+                        key: key.to_owned(),
+                    });
                 }
                 "sides" => {
                     let mut found = Sides {
@@ -875,6 +902,7 @@ impl Index {
             saves,
             options,
             logins,
+            relay,
             pieces,
             assets,
             aliases,
@@ -911,6 +939,7 @@ impl Index {
                 Side::Server => self.options.of_server(),
             },
             logins: self.logins.told(),
+            relay: None,
             pieces: self
                 .pieces
                 .iter()

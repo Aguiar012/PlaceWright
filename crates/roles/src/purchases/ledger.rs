@@ -82,6 +82,16 @@ pub enum Goods {
     Pass,
 }
 
+impl Goods {
+    /// Its name, as orders and receipts have it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Goods::Product => "product",
+            Goods::Pass => "pass",
+        }
+    }
+}
+
 /// One order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Order {
@@ -104,10 +114,7 @@ pub struct Order {
 impl Order {
     /// The order as it is kept.
     pub fn write(&self) -> Vec<u8> {
-        let goods = match self.goods {
-            Goods::Product => "product",
-            Goods::Pass => "pass",
-        };
+        let goods = self.goods.name();
         let plain = |name: &Option<String>| {
             let name = name.as_deref().unwrap_or_default();
             name.replace(char::is_control, " ")

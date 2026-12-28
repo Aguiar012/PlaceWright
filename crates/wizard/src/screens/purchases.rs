@@ -3,20 +3,18 @@
 
 use eframe::egui::{self, Ui};
 use placewright_packager::project::{MOST_ROBUX, MOST_SALE_NAME};
-use placewright_payments::{providers, Use};
+use placewright_payments::Use;
 use placewright_roles::{Goods, Money};
 
+use super::setup::NAMES;
+use super::Dialogs;
 use crate::state::{plural, LookUp, Wizard};
 use crate::style;
-
-/// How wide the names of the section's settings are, and its fields.
-const NAMES: f32 = 140.0;
-const FIELD: f32 = 320.0;
 
 /// How many rows are shown before the rest are asked for.
 const SHOWN: usize = 100;
 
-pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard) {
+pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     style::page_title(ui, "Purchases");
     style::muted(
         ui,
@@ -49,17 +47,22 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard) {
              the Game step to prevent this.",
         );
     }
+    if uses.contains(&Use::Alone) {
+        style::muted(
+            ui,
+            "In the single-player game, what a player bought is kept in their save, on their \
+             computer alone. Nobody signs in to a server there, so a lost save or another \
+             computer does not bring it back.",
+        );
+    }
     style::space_group(ui);
     style::card(ui, |ui| {
         style::card_title(ui, "Payment");
-        provider(ui, wizard, &uses);
         worth(ui, wizard);
-        if wizard.project().purchases.fields(&uses).next().is_some() {
-            guide(ui, wizard);
-        }
+        ui.separator();
+        super::setup::show(ui, wizard, dialogs);
     });
     style::space_group(ui);
-    look_up(ui, wizard);
     for (goods, title) in [
         (Goods::Product, "Developer products"),
         (Goods::Pass, "Game passes"),
@@ -67,91 +70,6 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard) {
         list(ui, wizard, goods, title);
     }
     style::card(ui, |ui| add(ui, wizard));
-}
-
-/// Who takes the money, and what they need to be told for the outputs chosen: each field
-/// as the provider itself declares it. What was typed for an output no longer chosen is
-/// kept, and not shown.
-fn provider(ui: &mut Ui, wizard: &mut Wizard, uses: &[Use]) {
-    let chosen = wizard.project().purchases.provider();
-    let help = "Who takes your players' money and passes it on to you.";
-    style::setting(ui, "Paid through", NAMES, help, |ui, label| {
-        if providers().len() == 1 {
-            ui.label(chosen.title());
-            return;
-        }
-        let mut name = chosen.name();
-        egui::ComboBox::from_id_salt("provider")
-            .selected_text(chosen.title())
-            .show_ui(ui, |ui| {
-                for one in providers() {
-                    ui.selectable_value(&mut name, one.name(), one.title());
-                }
-            })
-            .response
-            .labelled_by(label.id);
-        if let Some(one) = providers().iter().find(|one| one.name() == name) {
-            wizard.set_provider(*one);
-        }
-    });
-    let fields: Vec<_> = wizard.project().purchases.fields(uses).collect();
-    for field in fields {
-        style::setting(ui, field.label, NAMES, field.help, |ui, label| {
-            let settings = &wizard.project().purchases.settings;
-            let mut given = settings.get(field.key).cloned().unwrap_or_default();
-            if !field.choices.is_empty() {
-                let mut picked = field.given(settings).unwrap_or_default();
-                let before = picked;
-                let shown = field.choices.iter().find(|(value, _)| *value == picked);
-                egui::ComboBox::from_id_salt(field.key)
-                    .selected_text(shown.map_or("", |(_, title)| title))
-                    .show_ui(ui, |ui| {
-                        for (value, title) in field.choices {
-                            ui.selectable_value(&mut picked, *value, *title);
-                        }
-                    })
-                    .response
-                    .labelled_by(label.id);
-                if picked != before {
-                    let picked = picked.to_owned();
-                    wizard.set_provider_field(field.key, &picked);
-                }
-                return;
-            }
-            let edit = egui::TextEdit::singleline(&mut given)
-                .password(field.secret)
-                .hint_text(field.hint)
-                .desired_width(FIELD);
-            let edit = ui.add(edit).labelled_by(label.id);
-            if edit.on_hover_text(field.help).changed() {
-                wizard.set_provider_field(field.key, &given);
-            }
-            if given.is_empty() {
-                style::warning_text(ui, "Needed to sell");
-            }
-        });
-    }
-}
-
-/// How to get what the provider needs, in its own words.
-fn guide(ui: &mut Ui, wizard: &Wizard) {
-    let provider = wizard.project().purchases.provider();
-    let title = format!("How to get these from {}", provider.title());
-    style::fold(ui, &title, |ui| {
-        for (at, step) in provider.guide().iter().enumerate() {
-            ui.label(format!("{}. {step}", at + 1));
-        }
-        if provider.fields().iter().any(|field| field.secret) {
-            let place = wizard.secret_place();
-            style::muted(
-                ui,
-                &format!(
-                    "A secret is kept {place}, never in the project file. A build puts it in \
-                     the game servers' folder alone, and in nothing a player is given."
-                ),
-            );
-        }
-    });
 }
 
 /// What one Robux is worth, and in what.
@@ -182,66 +100,6 @@ fn worth(ui: &mut Ui, wizard: &mut Wizard) {
         }
     });
     wizard.set_robux_value(&currency, robux);
-}
-
-/// Fetching what each is called and costs, with how far that is.
-fn look_up(ui: &mut Ui, wizard: &mut Wizard) {
-    let (new, all) = (wizard.sold_to_look_up(false), wizard.sold_to_look_up(true));
-    let running = wizard.looking_up();
-    if all.is_empty() && running.is_none() {
-        return;
-    }
-    style::card(ui, |ui| {
-        style::card_title(ui, "Names and prices from Roblox");
-        super::keys(ui, wizard, running.is_some());
-        let help = "The number of the experience itself, and not of its start place.";
-        style::setting(ui, "Experience id", NAMES, help, |ui, label| {
-            let id = wizard.project().purchases.experience;
-            let mut text = id.map(|id| id.to_string()).unwrap_or_default();
-            let edit = egui::TextEdit::singleline(&mut text)
-                .hint_text("1234567890")
-                .desired_width(160.0);
-            if ui.add(edit).labelled_by(label.id).changed() {
-                let digits: String = text.chars().filter(char::is_ascii_digit).collect();
-                let id = placewright_packager::place_ids::check_id(&digits).ok();
-                wizard.set_experience(id);
-            }
-        });
-        style::fold(ui, "How to find the experience id", |ui| {
-            ui.label("1. Open create.roblox.com and find the experience.");
-            ui.label("2. Open its menu and choose Copy Universe ID.");
-        });
-        style::space_group(ui);
-        if let Some((done, of)) = running {
-            ui.horizontal(|ui| {
-                if style::secondary_button(ui, "Stop", true).clicked() {
-                    wizard.stop_looking_up();
-                }
-                let text = format!("Fetching product details: {done} of {of}");
-                style::progress(ui, done, of, &text);
-            });
-            return;
-        }
-        let able = wizard.project().purchases.experience.is_some();
-        ui.horizontal(|ui| {
-            if !new.is_empty() {
-                let text = format!("Fetch {} {}", new.len(), plural(new.len(), "item", "items"));
-                if style::primary_button(ui, &text, able).clicked() {
-                    // A refusal is shown by the notice it sets.
-                    let _ = wizard.look_up_sold(new.clone());
-                }
-            }
-            if all.len() > new.len() {
-                let again = style::secondary_button(ui, "Fetch all again", able);
-                let help = "Those you changed by hand stay as they are.";
-                if again.on_hover_text(help).clicked() {
-                    // A refusal is shown by the notice it sets.
-                    let _ = wizard.look_up_sold(all.clone());
-                }
-            }
-        });
-    });
-    style::space_group(ui);
 }
 
 /// What is sold of one kind, a row for each.

@@ -59,6 +59,17 @@ else
     echo "check: Python 3 missing, skipping the checks of links and features" >&2
 fi
 
+# The relay of single-player purchases is JavaScript, as its hosts run it. Needs Node 20 or
+# later; REQUIRE_NODE=1 (set in CI) makes a missing one an error instead of a skip.
+if command -v node >/dev/null; then
+    node --test crates/payments/relay/tests/relay.test.mjs
+elif [[ "${REQUIRE_NODE:-0}" == 1 ]]; then
+    echo "check: Node missing, which the relay's tests need" >&2
+    exit 1
+else
+    echo "check: Node missing, skipping the relay's tests" >&2
+fi
+
 # --quick is the loop while working on native code: format, lint and tests, with no
 # browser lint. The whole check still runs before a slice is called done.
 if [[ "$MODE" == --quick ]]; then

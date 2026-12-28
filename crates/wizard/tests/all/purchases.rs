@@ -9,9 +9,10 @@ use eframe::egui::Theme;
 use egui_kittest::kittest::Queryable;
 use placewright_packager::project;
 use placewright_payments::fake::Fake;
+use placewright_payments::hosts;
 use placewright_roles::Goods;
 use placewright_testkit::places;
-use placewright_wizard::{LookUp, Notice, Standalone, Step, Wizard};
+use placewright_wizard::{LookUp, Notice, Stage, Standalone, Stands, Step, Wizard};
 
 use crate::common;
 use crate::screens::{button, harness, labelled, picture, State, TestDialogs};
@@ -242,17 +243,23 @@ fn choose(wizard: &mut Wizard, alone: bool, hosted: bool) {
 fn what_is_asked_goes_by_the_outputs_and_what_was_typed_is_kept() {
     let mut harness = at_purchases(fixture());
     let secret = "a-made-up-secret";
-    let needs_server = "PayPal needs a server";
+    let alone_keeps = "a lost save or another computer";
+    let relay = "Deploy the relay";
     let guests = "purchases can be lost";
 
-    // Nothing is asked for a game PayPal cannot sell in, and nothing stops it.
+    // The game played alone sells through a relay, and may be built before it has one.
     choose(&mut harness.state_mut().0, true, false);
     harness.run();
     let asked = |harness: &egui_kittest::Harness<'_, State>| {
-        ["PayPal mode", "PayPal client id", "PayPal secret"].map(|label| has(harness, label))
+        let fields = [
+            (Role::ComboBox, "PayPal mode"),
+            (Role::TextInput, "PayPal client id"),
+            (Role::PasswordInput, "PayPal secret"),
+        ];
+        fields.map(|(role, label)| harness.query_by_role_and_label(role, label).is_some())
     };
-    assert_eq!(asked(&harness), [false; 3]);
-    assert!(has(&harness, needs_server) && !has(&harness, guests));
+    assert_eq!(asked(&harness), [true; 3]);
+    assert!(has(&harness, alone_keeps) && has(&harness, relay) && !has(&harness, guests));
     assert_eq!(harness.state().0.problem(Step::Purchases), None);
     picture(&mut harness, "6-purchases-single-player");
 
@@ -261,7 +268,8 @@ fn what_is_asked_goes_by_the_outputs_and_what_was_typed_is_kept() {
         choose(&mut harness.state_mut().0, alone, true);
         harness.run();
         assert_eq!(asked(&harness), [true; 3], "single-player: {alone}");
-        assert_eq!(has(&harness, needs_server), alone);
+        assert_eq!(has(&harness, alone_keeps), alone);
+        assert_eq!(has(&harness, relay), alone);
         assert!(has(&harness, guests));
         let problem = harness.state().0.problem(Step::Purchases).unwrap();
         assert!(problem.starts_with("Give the PayPal secret"), "{problem}");
@@ -288,6 +296,7 @@ fn what_is_asked_goes_by_the_outputs_and_what_was_typed_is_kept() {
     let problem = wizard.problem(Step::Purchases).unwrap();
     assert!(problem.starts_with("The PayPal client id"), "{problem}");
     choose(wizard, true, false);
+    assert_eq!(wizard.problem(Step::Purchases), Some(problem));
     wizard.set_provider_field("client-id", "");
     assert_eq!(wizard.problem(Step::Purchases), None);
     choose(wizard, true, true);
@@ -305,10 +314,10 @@ fn another_providers_fields_are_asked_for_with_no_word_of_the_first() {
     let (mut wizard, _) = wizard_on(&folder, SHOP);
     wizard.set_provider(&Fake);
     let mut harness = at_purchases(wizard);
-    for (alone, hosted, expected, needs) in [
-        (true, false, [true, false], "Give the Fake account"),
-        (false, true, [true, true], "Give the Fake account"),
-        (true, true, [true, true], "Give the Fake account"),
+    for (alone, hosted, needs) in [
+        (true, false, None),
+        (false, true, Some("Give the Fake account")),
+        (true, true, Some("Give the Fake account")),
     ] {
         choose(&mut harness.state_mut().0, alone, hosted);
         harness.run();
@@ -319,10 +328,14 @@ fn another_providers_fields_are_asked_for_with_no_word_of_the_first() {
             };
             harness.query_by_role_and_label(role, label).is_some()
         });
-        assert_eq!(asked, expected);
+        assert_eq!(asked, [true; 2]);
         assert!(!has(&harness, "PayPal"));
-        let problem = harness.state().0.problem(Step::Purchases).unwrap();
-        assert!(problem.starts_with(needs), "{problem}");
+        let problem = harness.state().0.problem(Step::Purchases);
+        let as_expected = match (&problem, needs) {
+            (Some(problem), Some(needs)) => problem.starts_with(needs),
+            (problem, needs) => problem.is_none() && needs.is_none(),
+        };
+        assert!(as_expected, "{problem:?}");
     }
     let (wizard, _) = harness.state_mut();
     wizard.set_provider_field("account", "us");
@@ -388,6 +401,11 @@ fn a_slow_fetch_shows_how_far_it_is_and_the_window_goes_on() {
     let mut harness = at_purchases(wizard);
     harness.set_size([900.0, 1500.0].into());
     harness.run();
+    // Any stage can be opened, whatever comes before it.
+    harness
+        .get_by_label("2. Names and prices from Roblox")
+        .click();
+    harness.run();
     button(&harness, "Fetch 3 items").click();
     // The window asks to be drawn again while it goes on, so it is drawn a frame at a time.
     harness.step();
@@ -420,4 +438,294 @@ fn a_slow_fetch_shows_how_far_it_is_and_the_window_goes_on() {
     harness.get_by_label("Product details fetched.");
     harness.get_by_label("$4.99");
     assert_eq!(fake.take_asked(), [71, 72, 81]);
+}
+
+/// Waits until no service is asked any more.
+fn wait_setup(wizard: &mut Wizard) {
+    let started = Instant::now();
+    while wizard.poll_setup() {
+        assert!(started.elapsed().as_secs() < 60, "it did not end");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// A saved single-player game that sells what [`SHOP`] does, with a price for one of it.
+fn alone(name: &str) -> (Wizard, std::sync::Arc<common::Fake>, std::path::PathBuf) {
+    let folder = common::folder(name);
+    let (mut wizard, fake) = wizard_on(&folder, SHOP);
+    choose(&mut wizard, true, false);
+    price(&mut wizard, 300);
+    let file = folder.join(project::FILE_NAME);
+    wizard.save_as(&file).unwrap();
+    (wizard, fake, file)
+}
+
+fn price(wizard: &mut Wizard, robux: u64) {
+    let mut item = wizard.project().purchases.items(Goods::Product)[0].clone();
+    item.robux = Some(robux);
+    wizard.set_sold(Goods::Product, item);
+}
+
+fn give_paypal(wizard: &mut Wizard) {
+    wizard.set_provider_field("client-id", "our-app");
+    wizard.set_provider_field("secret", "our-secret");
+    wizard.set_provider_field("mode", "sandbox");
+}
+
+fn said_of(wizard: &Wizard, stage: Stage) -> String {
+    match wizard.stands(stage) {
+        Stands::Done(said) | Stands::Wrong(said) => said,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn each_service_says_whether_what_was_given_is_right() {
+    let (mut wizard, fake, _) = alone("purchases-checks");
+    let all = [Stage::Provider, Stage::Catalog, Stage::Host, Stage::Relay];
+    assert_eq!(wizard.stages(), all);
+    choose(&mut wizard, false, true);
+    assert_eq!(wizard.stages(), all[..2]);
+    choose(&mut wizard, true, false);
+
+    // PayPal: nothing, one that is wrong, one that is right, and that changed.
+    assert_eq!(wizard.stands(Stage::Provider), Stands::ToDo);
+    give_paypal(&mut wizard);
+    wizard.set_provider_field("secret", "not-it");
+    assert_eq!(wizard.stands(Stage::Provider), Stands::Given);
+    wizard.check_stage(Stage::Provider).unwrap();
+    assert!(wizard.check_stage(Stage::Host).is_err(), "one at a time");
+    wait_setup(&mut wizard);
+    let why = said_of(&wizard, Stage::Provider);
+    assert!(
+        why.contains("PayPal does not know") && !why.contains("not-it"),
+        "{why}"
+    );
+    wizard.set_provider_field("secret", "our-secret");
+    assert_eq!(wizard.stands(Stage::Provider), Stands::Given);
+    wizard.check_stage(Stage::Provider).unwrap();
+    wait_setup(&mut wizard);
+    assert!(
+        matches!(wizard.stands(Stage::Provider), Stands::Done(said) if said.contains("sandbox"))
+    );
+
+    // The host, which is down first. Its check finds the account.
+    let token = hosts::stand_in::token("cloudflare");
+    assert_eq!(wizard.stands(Stage::Host), Stands::ToDo);
+    wizard.set_host_field("token", token);
+    fake.servers.break_down(true);
+    wizard.check_stage(Stage::Host).unwrap();
+    wait_setup(&mut wizard);
+    assert!(said_of(&wizard, Stage::Host).contains("503"));
+    fake.servers.break_down(false);
+    wizard.check_stage(Stage::Host).unwrap();
+    wait_setup(&mut wizard);
+    assert!(
+        matches!(wizard.stands(Stage::Host), Stands::Done(said) if said.contains("Made Up Games"))
+    );
+    assert_eq!(wizard.project().purchases.relay.told["account"], "acc1");
+
+    // Another host has a token of its own, and each is remembered.
+    wizard.save().unwrap();
+    wizard.set_host(hosts::host("deno").unwrap());
+    assert_eq!(wizard.stands(Stage::Host), Stands::ToDo);
+    wizard.set_host_field("token", hosts::stand_in::token("deno"));
+    wizard.check_stage(Stage::Host).unwrap();
+    wait_setup(&mut wizard);
+    assert!(matches!(wizard.stands(Stage::Host), Stands::Done(_)));
+    wizard.save().unwrap();
+    wizard.set_host(hosts::host("cloudflare").unwrap());
+    assert_eq!(wizard.project().purchases.relay.told["token"], token);
+    wizard.start_new();
+    assert_eq!(wizard.project().purchases.relay.told["token"], token);
+}
+
+#[test]
+fn a_relay_is_deployed_and_deployed_again_when_what_is_sold_changes() {
+    let (mut wizard, fake, file) = alone("purchases-deploy");
+    let token = hosts::stand_in::token("cloudflare");
+    assert!(wizard.cannot_deploy().unwrap().contains("PayPal"));
+    give_paypal(&mut wizard);
+    assert!(wizard.cannot_deploy().unwrap().contains("Cloudflare"));
+    wizard.set_host_field("token", token);
+    assert_eq!(wizard.cannot_deploy(), None, "no stage need be walked");
+    assert_eq!(wizard.stands(Stage::Relay), Stands::ToDo);
+
+    // PayPal does not know the relay at first: it is said, and the next try goes on.
+    fake.servers.know_paypal(false);
+    wizard.deploy().unwrap();
+    wait_setup(&mut wizard);
+    assert!(said_of(&wizard, Stage::Relay).contains("cannot take payments"));
+    let name = wizard.project().purchases.relay.name.clone().unwrap();
+    fake.servers.know_paypal(true);
+    wizard.deploy().unwrap();
+    wait_setup(&mut wizard);
+    assert!(
+        matches!(wizard.stands(Stage::Relay), Stands::Done(_)),
+        "{:?}",
+        wizard.stands(Stage::Relay)
+    );
+    assert!(!wizard.changed(), "it is saved with its relay");
+    let relay = wizard.project().purchases.relay.at.clone().unwrap();
+    assert!(relay.address().contains(&name));
+    let there = fake.servers.relay(relay.address()).unwrap();
+    assert!(there.files.contains("\"3.00\""));
+    assert_eq!(there.secrets["PAYPAL_SECRET"], "our-secret");
+
+    // No secret is in the file, nor the key anywhere here.
+    let text = std::fs::read_to_string(&file).unwrap();
+    let private = there.secrets["RECEIPT_KEY"]
+        .split("\"d\":\"")
+        .nth(1)
+        .unwrap();
+    let private = private.split('"').next().unwrap();
+    for secret in [token, "our-secret", private] {
+        assert!(!text.contains(secret), "{text}");
+    }
+    assert!(text.contains(relay.address()) && text.contains(relay.key()));
+
+    // Opened again it is as it was, its token remembered.
+    wizard.open(&file).unwrap();
+    assert!(matches!(wizard.stands(Stage::Relay), Stands::Done(_)));
+    assert_eq!(wizard.stands(Stage::Host), Stands::Given);
+
+    // Dearer, and then with another secret.
+    price(&mut wizard, 400);
+    assert_eq!(wizard.stands(Stage::Relay), Stands::Behind);
+    wizard.deploy().unwrap();
+    wait_setup(&mut wizard);
+    assert!(matches!(wizard.stands(Stage::Relay), Stands::Done(_)));
+    let there = fake.servers.relay(relay.address()).unwrap();
+    assert!(there.files.contains("\"4.00\""));
+    assert_eq!(
+        wizard.project().purchases.relay.at,
+        Some(relay.clone()),
+        "its key stays"
+    );
+    wizard.set_provider_field("secret", "a-newer-secret");
+    assert_eq!(wizard.stands(Stage::Relay), Stands::Behind);
+    wizard.deploy().unwrap();
+    wait_setup(&mut wizard);
+    let there = fake.servers.relay(relay.address()).unwrap();
+    assert_eq!(there.secrets["PAYPAL_SECRET"], "a-newer-secret");
+
+    // Taken down at the host, it needs a new key.
+    fake.servers.forget_relays();
+    price(&mut wizard, 500);
+    wizard.deploy().unwrap();
+    wait_setup(&mut wizard);
+    assert!(said_of(&wizard, Stage::Relay).contains("new key"));
+    wizard.renew_relay_key();
+    assert_eq!(wizard.stands(Stage::Relay), Stands::ToDo);
+    wizard.deploy().unwrap();
+    wait_setup(&mut wizard);
+    let new = wizard.project().purchases.relay.at.clone().unwrap();
+    assert_eq!(new.address(), relay.address());
+    assert_ne!(new.key(), relay.key());
+}
+
+/// Draws frames until something is so.
+fn frames_until(harness: &mut egui_kittest::Harness<'_, State>, so: impl Fn(&Wizard) -> bool) {
+    let started = Instant::now();
+    while !so(&harness.state().0) {
+        assert!(started.elapsed().as_secs() < 60, "it did not come to be");
+        std::thread::sleep(Duration::from_millis(5));
+        harness.step();
+    }
+    harness.run();
+}
+
+#[test]
+fn the_stages_lead_from_one_to_the_next() {
+    let (mut wizard, fake, _) = alone("purchases-guide");
+    // Nothing is left to look up.
+    for goods in [Goods::Product, Goods::Pass] {
+        for mut item in wizard.project().purchases.items(goods).clone() {
+            item.robux = Some(100);
+            wizard.set_sold(goods, item);
+        }
+    }
+    let mut harness = at_purchases(wizard);
+    harness.set_size([900.0, 1000.0].into());
+    harness.run();
+    picture(&mut harness, "6-purchases-setup");
+    // The first is open, with the pages it is done on.
+    let secret = |harness: &egui_kittest::Harness<'_, State>, label| {
+        harness
+            .query_by_role_and_label(Role::PasswordInput, label)
+            .is_some()
+    };
+    assert!(secret(&harness, "PayPal secret") && !secret(&harness, "Cloudflare token"));
+    button(&harness, "Open PayPal's dashboard").click();
+    harness.run();
+    let pages = harness.state().1.pages.clone();
+    assert_eq!(pages, ["https://developer.paypal.com/dashboard/"]);
+
+    // A slow PayPal holds nothing up, and can be stopped.
+    give_paypal(&mut harness.state_mut().0);
+    harness.run();
+    fake.servers.hold(true);
+    button(&harness, "Check with PayPal").click();
+    harness.step();
+    harness.step();
+    harness.get_by_label("Asking PayPal whether it knows you...");
+    picture(&mut harness, "6-purchases-checking");
+    for _ in 0..10 {
+        let began = Instant::now();
+        harness.step();
+        assert!(began.elapsed() < Duration::from_secs(2), "a frame waited");
+    }
+    button(&harness, "Stop").click();
+    frames_until(&mut harness, |wizard| wizard.setting_up().is_none());
+    assert_eq!(harness.state().0.stands(Stage::Provider), Stands::Given);
+    fake.servers.hold(false);
+
+    // Done, it folds shut and the next opens.
+    button(&harness, "Check with PayPal").click();
+    harness.step();
+    frames_until(&mut harness, |wizard| wizard.setting_up().is_none());
+    assert!(!secret(&harness, "PayPal secret") && secret(&harness, "Cloudflare token"));
+    harness.get_by_label("Done");
+    picture(&mut harness, "6-purchases-host");
+    let token = hosts::stand_in::token("cloudflare");
+    harness.state_mut().0.set_host_field("token", token);
+    harness.run();
+    button(&harness, "Check with Cloudflare Workers").click();
+    harness.step();
+    frames_until(&mut harness, |wizard| wizard.setting_up().is_none());
+    assert!(!secret(&harness, "Cloudflare token"));
+
+    // The relay, held up half way and stopped, then put there.
+    fake.servers.hold(true);
+    button(&harness, "Deploy").click();
+    harness.step();
+    frames_until_words(&mut harness, "Checking the Cloudflare token...");
+    picture(&mut harness, "6-purchases-deploying");
+    button(&harness, "Stop").click();
+    harness.step();
+    harness.step();
+    harness.get_by_label("Stopping after this request");
+    fake.servers.hold(false);
+    frames_until(&mut harness, |wizard| wizard.setting_up().is_none());
+    assert!(has(&harness, "Stopped."));
+    button(&harness, "Deploy").click();
+    harness.step();
+    frames_until(&mut harness, |wizard| wizard.setting_up().is_none());
+    assert_eq!(harness.query_all_by_label("Done").count(), 3);
+    picture(&mut harness, "6-purchases-deployed");
+
+    price(&mut harness.state_mut().0, 700);
+    harness.run();
+    harness.get_by_label("Out of date");
+    button(&harness, "Deploy again");
+    picture(&mut harness, "6-purchases-out-of-date");
+}
+
+fn frames_until_words(harness: &mut egui_kittest::Harness<'_, State>, words: &str) {
+    let started = Instant::now();
+    while !has(harness, words) {
+        assert!(started.elapsed().as_secs() < 60, "never: {words}");
+        std::thread::sleep(Duration::from_millis(5));
+        harness.step();
+    }
 }

@@ -6,8 +6,8 @@ use std::rc::Rc;
 use placewright_pack::bundle::{Trailer, TRAILER_LEN};
 use placewright_pack::{
     image, Fetch, GameOptions, Hash, Index, IndexError, Kind, LoadError, Loaded, Loader, Location,
-    Logins, MemoryFetch, Pack, PackBuilder, Place, Reply, Saves, Side, Sides, Span, INDEX_PATH,
-    MAX_ATTEMPTS, RETRY_DELAYS,
+    Logins, MemoryFetch, Pack, PackBuilder, Place, RelayAt, Reply, Saves, Side, Sides, Span,
+    INDEX_PATH, MAX_ATTEMPTS, RETRY_DELAYS,
 };
 
 const BUILD: &str = "test-build";
@@ -848,4 +848,22 @@ fn a_pack_with_a_mesh_ready_alone_gives_that_for_its_file_and_its_hulls_by_its_n
     assert_eq!(had("placewright://meshes/3#drawn"), Ok(vec![3; 30]));
     // The image keeps its file: that is another choice.
     assert_eq!(had("placewright://assets/i"), Ok(vec![9; 30]));
+}
+
+#[test]
+fn where_the_game_played_alone_sells_is_in_its_pack_and_in_no_other() {
+    let mut pack = whole();
+    assert!(!pack.index.write().contains("\nrelay"));
+    let relay = RelayAt {
+        address: "https://game.example".to_owned(),
+        key: "a-public-key".to_owned(),
+    };
+    pack.index.relay = Some(relay.clone());
+    let text = pack.index.write();
+    assert!(text.contains("\nrelay https://game.example a-public-key\n"));
+    let read = Index::parse(text.as_bytes()).unwrap();
+    assert_eq!(read.relay, Some(relay));
+    for side in [Side::Client, Side::Server] {
+        assert_eq!(read.subset(side).relay, None);
+    }
 }

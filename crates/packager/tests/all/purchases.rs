@@ -3,14 +3,18 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use crate::common;
 
 use common::tree::{item, place_text, script};
 use placewright_pack::Side;
-use placewright_packager::project::{self, Project};
+use placewright_packager::project::{self, Project, Standing};
 use placewright_packager::purchases::{self, Evidence};
 use placewright_packager::{inspect, outputs};
+use placewright_payments::hosts::stand_in::Servers;
+use placewright_payments::hosts::{self, Job};
 use placewright_payments::Use;
 
 fn found(test: &str, source: &str) -> Evidence {
@@ -182,8 +186,20 @@ fn how_players_pay_is_read_and_written_back() {
         keys(&usual.purchases, &[Use::Hosted]),
         ["client-id", "secret"]
     );
-    assert_eq!(keys(&usual.purchases, &[Use::Alone]), [""; 0]);
+    assert_eq!(
+        keys(&usual.purchases, &[Use::Alone]),
+        ["client-id", "secret"],
+        "its relay needs them"
+    );
     assert!(!usual.to_toml().contains("purchases"));
+    let mut told = usual.clone();
+    told.purchases.take_secrets(secret);
+    let token = ("token".to_owned(), "a-token".to_owned());
+    told.purchases.relay.told.extend([token]);
+    assert!(
+        !told.to_toml().contains("purchases"),
+        "a secret is not said"
+    );
 
     let mut full = parse(FULL).unwrap();
     assert!(full.notes.is_empty(), "{:?}", full.notes);
@@ -279,7 +295,7 @@ fn what_is_still_needed_goes_by_the_outputs() {
     let id = "until [purchases.paypal] has client-id";
     let word = "until the PayPal secret is given, in the wizard or as PLACEWRIGHT_PAYPAL_SECRET";
     let price = "product 71 has no price";
-    let server = "PayPal needs a server";
+    let server = "until its relay is deployed";
     for (outputs, more, expected) in [
         (hosted, unpriced, vec![id, word, price]),
         (hosted, priced, vec![word]),
@@ -299,7 +315,86 @@ fn what_is_still_needed_goes_by_the_outputs() {
         project.purchases.take_secrets(secret);
         let missing = purchases::missing(&project, &found);
         assert!(!missing.iter().any(|one| one.contains(word)), "{missing:?}");
+
+        // With a relay there is nothing left to say of the game played alone, until what
+        // it sells changes.
+        deploy(&mut project, &Servers::default());
+        let missing = purchases::missing(&project, &found);
+        assert!(
+            !missing.iter().any(|one| one.contains("relay")),
+            "{missing:?}"
+        );
+        project.purchases.sales.robux = 0.5;
+        let missing = purchases::missing(&project, &found);
+        let old = missing
+            .iter()
+            .any(|one| one.contains("older items or prices"));
+        let expected = outputs.contains("standalone = true") && more == priced;
+        assert_eq!(old, expected, "{missing:?}");
     }
+}
+
+/// Deploys the project's relay as the wizard does, to hosts played by a stand-in.
+fn deploy(project: &mut Project, servers: &Servers) {
+    let purchases = &mut project.purchases;
+    let host = purchases.relay.host();
+    let token = hosts::stand_in::token(host.name()).to_owned();
+    purchases.relay.told.insert("token".to_owned(), token);
+    let told = &mut purchases.relay.told;
+    host.check(told, servers).unwrap();
+    let work = purchases.deployment(&project.name, project.game_id);
+    let job = Job {
+        asks: servers,
+        stop: &AtomicBool::new(false),
+        say: &|_, _| {},
+        wait: Duration::ZERO,
+    };
+    let deployed = work.unwrap().run(&job).unwrap();
+    purchases.relay.is_at(deployed);
+}
+
+#[test]
+fn the_relay_is_written_back_without_its_token() {
+    for host in hosts::hosts() {
+        let mut project = parse(FULL).unwrap();
+        project.purchases.take_secrets(secret);
+        project.purchases.relay.set_host(*host);
+        assert_eq!(project.purchases.relay_stands(0), Standing::None);
+        deploy(&mut project, &Servers::default());
+        assert_eq!(project.purchases.relay_stands(0), Standing::Current);
+        assert_eq!(project.purchases.relay_stands(5), Standing::OutOfDate);
+        let token = hosts::stand_in::token(host.name());
+        let text = project.to_toml();
+        assert!(!text.contains(token), "{text}");
+        assert!(!format!("{:?}", project.purchases).contains(token));
+
+        let mut again = project::parse(&project.path, &text).unwrap();
+        assert!(again.notes.is_empty(), "{:?}", again.notes);
+        assert_eq!(again.purchases.relay.at, project.purchases.relay.at);
+        assert_eq!(again.purchases.relay_stands(0), Standing::Current);
+        assert_eq!(again.to_toml(), text);
+        assert_eq!(again.purchases.relay.host().name(), host.name());
+        // Elsewhere there is nothing yet.
+        let mut all = hosts::hosts().iter();
+        let other = all.find(|one| one.name() != host.name()).unwrap();
+        again.purchases.relay.set_host(*other);
+        assert_eq!(again.purchases.relay_stands(0), Standing::None);
+        assert!(!again.to_toml().contains("address"));
+
+        let own = format!("[purchases.relay.{}]\n", host.name());
+        let leaked = format!(
+            "{FULL}\n[purchases.relay]\nhost = \"{}\"\n\n{own}token = \"{token}\"\n",
+            host.name()
+        );
+        let why = parse(&leaked).unwrap_err();
+        assert!(why.contains("may not be in this file"), "{why}");
+    }
+    let odd = format!("{FULL}\n[purchases.relay]\naddress = \"http://here\"\nkey = \"x\"\n");
+    assert!(parse(&odd).unwrap_err().contains("https://"));
+    let odd = format!("{FULL}\n[purchases.relay]\nhost = \"moon\"\n");
+    assert!(parse(&odd)
+        .unwrap_err()
+        .contains("one of these: cloudflare, deno"));
 }
 
 /// Every file under a folder.
@@ -330,16 +425,31 @@ fn the_secret_is_in_the_files_of_the_game_servers_alone() {
         let mut project = selling(&folder, &outputs_of, FULL);
         project.purchases.take_secrets(secret);
         assert!(!format!("{project:?}").contains(SECRET));
+        let servers = Servers::default();
+        deploy(&mut project, &servers);
+        let relay = project.purchases.relay.at.clone().unwrap();
+        let there = servers.relay(relay.address()).unwrap();
+        assert_eq!(there.secrets["PAYPAL_SECRET"], SECRET);
+        // The number the private key is, as it is written.
+        let private: serde_json::Value =
+            serde_json::from_str(&there.secrets["RECEIPT_KEY"]).unwrap();
+        let private = private["d"].as_str().unwrap().to_owned();
+        let token = hosts::stand_in::token("cloudflare").to_owned();
         std::fs::write(&project.path, project.to_toml()).unwrap();
         let built = common::bake(&project);
         let runtimes = crate::outputs::runtimes(&folder, &crate::outputs::ALL, true);
         let out = folder.join("build");
         let written = outputs::write(&project, &built, &runtimes, &out).unwrap();
-        assert_eq!(written.skipped.len(), 1, "{:?}", written.skipped);
+        assert!(written.skipped.is_empty(), "{:?}", written.skipped);
 
+        let has = |bytes: &[u8], text: &str| {
+            let mut parts = bytes.windows(text.len());
+            parts.any(|part| part == text.as_bytes())
+        };
         let holds = |bytes: &[u8]| {
-            let mut parts = bytes.windows(SECRET.len());
-            parts.any(|part| part == SECRET.as_bytes())
+            // No file at all has these two.
+            assert!(!has(bytes, &private) && !has(bytes, &token));
+            has(bytes, SECRET)
         };
         let mut held = Vec::new();
         for path in files(&folder) {
@@ -369,6 +479,16 @@ fn the_secret_is_in_the_files_of_the_game_servers_alone() {
             (&built.server, Side::Server),
         ] {
             assert!(!common::load_all(pack, side).iter().any(|one| holds(one)));
+        }
+
+        // The game played alone knows its relay, and no other.
+        let known = built.game.index.relay.clone().unwrap();
+        assert_eq!(
+            (&*known.address, &*known.key),
+            (relay.address(), relay.key())
+        );
+        for pack in [&built.client, built.browser(), &built.server] {
+            assert_eq!(pack.index.relay, None);
         }
 
         let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();

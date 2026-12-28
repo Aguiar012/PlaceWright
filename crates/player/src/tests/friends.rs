@@ -28,6 +28,7 @@ fn host(test: &str) -> (Roles, Hosting) {
             bytes: Arc::new(super::packaged::baked(super::network::PLACE)),
         },
         scripts: Vec::new(),
+        relay: None,
         outside: Default::default(),
         failed: Arc::new(AtomicBool::new(false)),
     };

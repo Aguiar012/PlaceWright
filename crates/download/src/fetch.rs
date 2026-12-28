@@ -298,9 +298,9 @@ impl Fetching {
 }
 
 impl<E: Send + 'static> Fetching<E> {
-    /// Starts `work` on a thread of this name, with what stops it and what it says its
+    /// Starts `work`, whatever it is, on a thread of this name, with what stops it and what it says its
     /// events by.
-    pub(crate) fn on_a_thread(
+    pub fn on_a_thread(
         name: &str,
         work: impl FnOnce(&AtomicBool, &(dyn Fn(E) + Sync)) + Send + 'static,
     ) -> Fetching<E> {

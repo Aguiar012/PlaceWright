@@ -7,6 +7,7 @@
 //! way.
 
 mod purchases;
+mod relay;
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -16,6 +17,7 @@ use std::path::{Path, PathBuf};
 pub use placewright_pack::{GameOptions, Logins, Saves};
 use placewright_payments::Use;
 pub use purchases::{check_currency, check_worth, Purchases, Told, MOST_ROBUX, MOST_SALE_NAME};
+pub use relay::{Deployed, Deployment, Relay, Standing};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike};
 
 use crate::asset_refs::ids::{self, Sure};

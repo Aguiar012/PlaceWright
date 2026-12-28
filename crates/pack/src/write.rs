@@ -242,6 +242,7 @@ impl PackBuilder {
                 saves: self.saves.clone(),
                 options: self.options,
                 logins: self.logins.clone(),
+                relay: None,
                 pieces,
                 assets,
                 aliases,

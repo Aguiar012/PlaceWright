@@ -1,5 +1,5 @@
-//! Asking a provider's own servers. Every call goes out from the game server: no provider
-//! ever calls it.
+//! Asking the servers of a provider, of a relay or of a relay's host. Every call goes out
+//! from here: none of them ever calls the game.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,6 +11,8 @@ use ureq::Agent;
 pub enum Method {
     Get,
     Post,
+    Put,
+    Patch,
 }
 
 /// One request.
@@ -19,7 +21,7 @@ pub struct Request {
     pub method: Method,
     pub address: String,
     pub headers: Vec<(&'static str, String)>,
-    /// Sent with [`Method::Post`] alone.
+    /// Sent with any method but [`Method::Get`].
     pub body: String,
 }
 
@@ -32,8 +34,25 @@ pub struct Reply {
 
 /// Asks a provider's servers. Each call waits for its answer, on a thread that may. An
 /// error is of the connection alone.
-pub trait Asks: Send {
+pub trait Asks: Send + Sync {
     fn ask(&self, request: &Request) -> Result<Reply, String>;
+}
+
+impl<A: Asks + ?Sized> Asks for Box<A> {
+    fn ask(&self, request: &Request) -> Result<Reply, String> {
+        (**self).ask(request)
+    }
+}
+
+impl<A: Asks + ?Sized> Asks for &A {
+    fn ask(&self, request: &Request) -> Result<Reply, String> {
+        (**self).ask(request)
+    }
+}
+
+/// Whether a text can be a part of an address, as every id a provider gives can.
+pub(crate) fn is_plain(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// The most bytes of an answer that are read.
@@ -78,8 +97,13 @@ impl Asks for Internet {
                 }
                 asked.call()
             }
-            Method::Post => {
-                let mut asked = self.0.post(&request.address);
+            Method::Post | Method::Put | Method::Patch => {
+                let address = &request.address;
+                let mut asked = match request.method {
+                    Method::Put => self.0.put(address),
+                    Method::Patch => self.0.patch(address),
+                    _ => self.0.post(address),
+                };
                 for (name, value) in &request.headers {
                     asked = asked.header(*name, value);
                 }

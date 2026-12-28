@@ -1,5 +1,5 @@
-//! Where the developer's API keys and their payment provider's secrets are remembered, for
-//! every project: the system's own credential store on Windows and macOS, and files only
+//! Where the developer's API keys, their payment provider's secrets and the tokens of the
+//! hosts of their relays are remembered, for every project: the system's own credential store on Windows and macOS, and files only
 //! the user can read elsewhere. They are never written to a project file. No part of the
 //! packager is given an API key; it is given the provider's secret for a server's folder.
 
@@ -42,6 +42,10 @@ pub const API_KEYS: Kept = Kept {
 pub const PAYMENT_SECRETS: Kept = Kept {
     service: "PlaceWright payments",
     file: "payment-secrets",
+};
+pub const HOST_TOKENS: Kept = Kept {
+    service: "PlaceWright relay hosts",
+    file: "host-tokens",
 };
 
 /// The user's own store of a kind.

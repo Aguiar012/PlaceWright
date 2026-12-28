@@ -11,6 +11,7 @@ use placewright_payments::{
 use placewright_roles::{Goods, Money};
 use toml_edit::{ArrayOfTables, Item, Table, TableLike};
 
+use super::relay::{self, Relay};
 use super::{put, put_ids, put_text, Checker, Note, ProjectError, LARGEST_ID};
 
 /// The most Robux a product or a pass may cost, as on Roblox.
@@ -19,7 +20,7 @@ pub const MOST_ROBUX: u64 = 1_000_000_000;
 /// The longest name of what is sold, in characters.
 pub const MOST_SALE_NAME: usize = 100;
 
-const FIELDS: [(&str, bool); 8] = [
+const FIELDS: [(&str, bool); 9] = [
     ("provider", true),
     ("currency", true),
     ("robux", true),
@@ -28,6 +29,7 @@ const FIELDS: [(&str, bool); 8] = [
     ("skipped-passes", true),
     ("products", true),
     ("passes", true),
+    ("relay", true),
 ];
 const SALE_FIELDS: [(&str, bool); 6] = [
     ("id", true),
@@ -52,6 +54,8 @@ pub struct Purchases {
     /// The products and the passes the scripts name that the developer took off the list.
     pub skipped_products: Vec<u64>,
     pub skipped_passes: Vec<u64>,
+    /// What a game played on the player's own machine sells through.
+    pub relay: Relay,
 }
 
 /// A provider, which is the one of its name.
@@ -102,6 +106,7 @@ impl Default for Purchases {
             experience: None,
             skipped_products: Vec::new(),
             skipped_passes: Vec::new(),
+            relay: Relay::default(),
         }
     }
 }
@@ -276,6 +281,7 @@ impl Checker<'_> {
         purchases.experience = self.integer(table, within, "experience", 1, LARGEST_ID)?;
         purchases.skipped_products = self.ids(table, within, "skipped-products")?;
         purchases.skipped_passes = self.ids(table, within, "skipped-passes")?;
+        purchases.relay = self.relay(table, notes)?;
         Ok(purchases)
     }
 
@@ -335,7 +341,19 @@ impl Checker<'_> {
 /// Writes the table, if it says anything or was there.
 pub(super) fn write(root: &mut Table, purchases: &Purchases) {
     let usual = Purchases::default();
-    if !root.contains_key("purchases") && *purchases == usual {
+    // A secret given is not said here, so it is no reason for a table.
+    let mut open = purchases.clone();
+    let secret = |fields: &[Field], key: &str| {
+        let mut fields = fields.iter();
+        fields.any(|field| field.secret && field.key == key)
+    };
+    let (own, host) = (
+        purchases.provider().fields(),
+        purchases.relay.host().fields(),
+    );
+    open.settings.retain(|key, _| !secret(own, key));
+    open.relay.told.retain(|key, _| !secret(host, key));
+    if !root.contains_key("purchases") && open == usual {
         return;
     }
     let table = root.entry("purchases").or_insert_with(toml_edit::table);
@@ -364,6 +382,7 @@ pub(super) fn write(root: &mut Table, purchases: &Purchases) {
             }
         }
     }
+    relay::write(table, &purchases.relay);
     write_sales(table, "products", &sales.products);
     write_sales(table, "passes", &sales.passes);
 }

@@ -77,6 +77,30 @@ impl Dialogs for NativeDialogs {
         // The file manager is left to run; if it cannot start there is nothing to show.
         let _ = std::process::Command::new(program).arg(folder).spawn();
     }
+
+    fn open_page(&mut self, address: &str) {
+        // The button shows the address too, for one whose browser does not open.
+        let _ = open_page(address);
+    }
+}
+
+/// Opens an address with the program the system has for it.
+fn open_page(address: &str) -> std::io::Result<()> {
+    let mut command = if cfg!(windows) {
+        let mut command = std::process::Command::new("rundll32");
+        command.arg("url.dll,FileProtocolHandler");
+        command
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    let mut opened = command.arg(address).spawn()?;
+    // Waited for, so that it does not stay behind as a finished process.
+    std::thread::Builder::new()
+        .name("browser".to_owned())
+        .spawn(move || opened.wait())
+        .map(drop)
 }
 
 /// The mark, as the window's and the taskbar's icon. `scripts/release.sh` puts the

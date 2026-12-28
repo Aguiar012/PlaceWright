@@ -8,6 +8,7 @@
 
 mod place_ids;
 mod purchases;
+mod setup;
 
 use std::path::{Path, PathBuf};
 
@@ -28,6 +29,8 @@ pub use place_ids::PlaceId;
 use place_ids::PlaceIds;
 use purchases::Shop;
 pub use purchases::{LookUp, Sold};
+use setup::Setup;
+pub use setup::{Stage, Stands};
 
 /// How the single-player game is made, if it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,6 +160,7 @@ pub struct Wizard {
     ids: PlaceIds,
     /// What the places sell.
     shop: Shop,
+    setup: Setup,
     /// The places being read now, if any are.
     reading: Option<Reading>,
     /// Whether long work is done on threads of its own.
@@ -204,6 +208,7 @@ impl Wizard {
             reports: Vec::new(),
             ids: PlaceIds::default(),
             shop: Shop::default(),
+            setup: Setup::default(),
             reading: None,
             off_thread: false,
             looking: None,
@@ -286,6 +291,7 @@ impl Wizard {
         self.runtimes = runtimes;
         self.effort = effort;
         self.assets = assets;
+        self.recall_token();
         self.step = Step::Places;
     }
 
@@ -452,6 +458,7 @@ impl Wizard {
         self.close_shop();
         self.changed |= self.take_sold();
         self.recall_secrets();
+        self.recall_token();
         self.assets.start_again();
         self.step = Step::Places;
         self.out = None;
@@ -1338,13 +1345,17 @@ impl Wizard {
             return self.refuse(format!("cannot write {}: {error}", path.display()));
         }
         // The file has no secrets: the project goes on with those it was given.
-        let told = std::mem::take(&mut self.project.purchases.settings);
+        let old = &mut self.project.purchases;
+        let told = std::mem::take(&mut old.settings);
+        let relay_told = std::mem::take(&mut old.relay.told);
         self.project = checked;
         self.project.purchases.settings = told;
+        self.project.purchases.relay.told = relay_told;
         self.saved = Some(path.to_owned());
         self.changed = false;
         self.done(format!("Saved {}.", path.display()));
         self.remember_secrets();
+        self.remember_token();
         self.look_at_assets()
     }
 

@@ -5,10 +5,10 @@ use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
-use placewright_roles::{hex, Begun, Bill, Checkout, Heard, OrderId};
+use placewright_roles::{hex, Begun, Bill, Checkout, Heard, Order, OrderId};
 use toml_edit::{DocumentMut, Item};
 
-use crate::{env_var, provider, Asks, Provider, Settings, Use};
+use crate::{env_var, provider, Asks, Provider, Settings, Teller, Use};
 
 /// The provider and its settings.
 #[derive(Clone)]
@@ -85,10 +85,16 @@ impl Till {
         text
     }
 
-    /// Goes to work, on a thread of its own that waits for the provider. The thread ends
-    /// with what is returned.
+    /// Goes to work.
     pub fn open(&self, asks: Box<dyn Asks>) -> Result<Cashier, String> {
-        let mut teller = self.provider.open(&self.settings, asks);
+        Cashier::start(self.provider.open(&self.settings, asks))
+    }
+}
+
+impl Cashier {
+    /// Puts one to work on a thread of its own, which waits for the provider. The thread
+    /// ends with what is returned.
+    pub fn start(mut teller: Box<dyn Teller>) -> Result<Cashier, String> {
         let (asked, work) = channel::<Work>();
         let (said, heard) = channel();
         let run = move || {
@@ -98,9 +104,9 @@ impl Till {
                         let begun = teller.begin(&bill);
                         Heard::Begun(bill.order, begun)
                     }
-                    Work::Look(order, payment) => {
-                        let looked = teller.look(&order, &payment);
-                        Heard::Looked(order, looked)
+                    Work::Look(id, order) => {
+                        let looked = teller.look(&id, &order);
+                        Heard::Looked(id, looked)
                     }
                 };
                 if said.send(answer).is_err() {
@@ -118,10 +124,10 @@ impl Till {
 
 enum Work {
     Begin(Bill),
-    Look(OrderId, String),
+    Look(OrderId, Order),
 }
 
-/// A provider at work for a game server.
+/// A payment provider, or the relay to one, at work for a game server.
 pub struct Cashier {
     asked: Sender<Work>,
     heard: Receiver<Heard>,
@@ -144,8 +150,8 @@ impl Checkout for Cashier {
         let _ = self.asked.send(Work::Begin(bill.clone()));
     }
 
-    fn look(&mut self, order: &OrderId, payment: &str) {
-        let work = Work::Look(order.clone(), payment.to_owned());
+    fn look(&mut self, id: &OrderId, order: &Order) {
+        let work = Work::Look(id.clone(), order.clone());
         let _ = self.asked.send(work);
     }
 
@@ -168,9 +174,9 @@ impl Checkout for Practice {
         self.0.push_back(begun);
     }
 
-    fn look(&mut self, order: &OrderId, _: &str) {
+    fn look(&mut self, id: &OrderId, _: &Order) {
         let looked = placewright_roles::Looked::Waiting;
-        self.0.push_back(Heard::Looked(order.clone(), looked));
+        self.0.push_back(Heard::Looked(id.clone(), looked));
     }
 
     fn poll(&mut self) -> Vec<Heard> {

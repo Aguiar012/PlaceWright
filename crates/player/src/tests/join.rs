@@ -362,6 +362,7 @@ fn a_join_through_the_roles_and_a_clean_leave() {
         places: roles::Places::of(None),
         place: crate::session::roles::PlaceFrom::File(place),
         scripts: vec![("hello".to_owned(), "print('hello')".to_owned())],
+        relay: None,
         outside: Default::default(),
         failed: Arc::clone(&failed),
     };

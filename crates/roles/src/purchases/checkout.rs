@@ -1,13 +1,16 @@
 //! A game server's way to whoever takes the players' money. It is asked, and polled for
 //! the answers: the provider is somewhere on the internet.
 
-use super::ledger::OrderId;
+use super::ledger::{Goods, Order, OrderId};
 use super::money::Money;
 
 /// What a payment provider is told of an order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bill {
     pub order: OrderId,
+    pub goods: Goods,
+    /// The id of the product or the pass.
+    pub item: i64,
     /// What is bought, in the words of the game.
     pub name: String,
     pub amount: Money,
@@ -65,9 +68,9 @@ pub trait Checkout {
     /// one payment.
     fn begin(&mut self, bill: &Bill);
 
-    /// Asks how an order's payment stands, by the provider's name for it, and takes the
-    /// money if the player has agreed. It is taken once, however often this is asked.
-    fn look(&mut self, order: &OrderId, payment: &str);
+    /// Asks how the payment of an order that has begun stands, and takes the money if the
+    /// player has agreed. It is taken once, however often this is asked.
+    fn look(&mut self, id: &OrderId, order: &Order);
 
     /// The answers that have come.
     fn poll(&mut self) -> Vec<Heard>;

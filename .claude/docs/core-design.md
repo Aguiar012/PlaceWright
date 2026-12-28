@@ -53,6 +53,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | [localization.md](design/localization.md) | Working on `LocalizationService`, tables, translators, the interface's words in the player's language, or how that language is known |
 | [identity.md](design/identity.md) | Working on the identity role: guest keys, accounts, sessions, user records or the login wire |
 | [login-screen.md](design/login-screen.md) | Working on the ways to log in, the login screen, Steam's and Google's pages, the kept login or Logoff, or setting them up for a game |
+| [purchase-relay.md](design/purchase-relay.md) | Working on purchases in the single-player game: the relay, its protocol, the hosts it runs on, or adding a host |
 | [purchases.md](design/purchases.md) | Working on `MarketplaceService`, orders, prices, the prompt, PayPal, or adding a payment provider |
 | [server-executable.md](design/server-executable.md) | Working on `placewright-server`, its `run` command or the launcher's control lines |
 | [http-api.md](design/http-api.md) | Working on the coordinator's HTTP API or the game key |
@@ -95,7 +96,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | `placewright-pack` | `sha2`, `miniz_oxide`, `png`, `zune-jpeg` | Yes |
 | `placewright-assets` | core, classdata, mesh, render, scene, rig, replication, pack, sound, text, http1, native | No |
 | `placewright-roles` | Nothing | Yes |
-| `placewright-payments` | roles, `toml_edit`, `serde_json`, `base64`, `getrandom`, `rustls`, `ureq` | No |
+| `placewright-payments` | roles, `toml_edit`, `serde_json`, `base64`, `getrandom`, `ed25519-dalek`, `sha2`, `rustls`, `ureq` | No |
 | `placewright-native` | core, classdata, roles, payments, pack, place, players, sound, `serde_json`, `toml_edit` | No |
 | `placewright-datasql` | roles | No |
 | `placewright-store` | datasql, native, roles, login, `sqlx` with SQLite, `tokio`, `getrandom`; on Windows, `windows-sys` | No |

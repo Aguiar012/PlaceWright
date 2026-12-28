@@ -1,0 +1,20 @@
+{
+  "about": "A receipt of a made-up key, which both the relay (relay.test.mjs) and the game (src/relay/receipt.rs) must agree on.",
+  "jwk": {
+    "kty": "OKP",
+    "crv": "Ed25519",
+    "x": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+    "d": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+  },
+  "said": {
+    "game": "9",
+    "player": "1",
+    "order": "9/1/abababababababababababababababab",
+    "item": "product/71",
+    "payment": "ORDER1",
+    "taken": "TAKEN1",
+    "amount": "3.00",
+    "currency": "USD"
+  },
+  "receipt": "eyJnYW1lIjoiOSIsInBsYXllciI6IjEiLCJvcmRlciI6IjkvMS9hYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiIsIml0ZW0iOiJwcm9kdWN0LzcxIiwicGF5bWVudCI6Ik9SREVSMSIsInRha2VuIjoiVEFLRU4xIiwiYW1vdW50IjoiMy4wMCIsImN1cnJlbmN5IjoiVVNEIn0.iTuJggkgTtIuZksK8WqdGDOGzpzLslGKT0SL4q_6wDKwjoOU0nJAKRHJJWNk0V74KpyblFVPkmyAT_oFQMr0BA"
+}

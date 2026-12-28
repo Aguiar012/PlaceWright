@@ -2,9 +2,9 @@
 //! It shows that nothing outside a provider's module knows PayPal: it needs other things,
 //! and one of them for a game played alone too.
 
-use placewright_roles::{Begun, Bill, Looked, OrderId};
+use placewright_roles::{Begun, Bill, Looked, Order, OrderId};
 
-use crate::{Asks, Field, Provider, Settings, Teller, Use};
+use crate::{Asks, Field, Provider, Settings, Step, Teller, Use};
 
 pub struct Fake;
 
@@ -35,15 +35,26 @@ impl Provider for Fake {
                 hint: "hush",
                 help: "What nobody may know.",
                 choices: &[],
-                needed: &[Use::Hosted],
+                needed: &[Use::Hosted, Use::Alone],
                 secret: true,
                 check: |_| Ok(()),
             },
         ]
     }
 
-    fn guide(&self) -> &'static [&'static str] {
-        &["Make them up."]
+    fn guide(&self) -> &'static [Step] {
+        const { &[Step::plain("Make them up.")] }
+    }
+
+    fn relay(&self) -> Option<&'static str> {
+        Some("export const open = () => ({ check() {}, begin() {}, look() {} });\n")
+    }
+
+    fn check(&self, settings: &Settings, _: &dyn Asks) -> Result<String, String> {
+        match settings.get("word").map(String::as_str) {
+            Some("hush") => Ok("Fake knows you.".to_owned()),
+            _ => Err("Fake does not know that word".to_owned()),
+        }
     }
 
     fn serves(&self, _: Use) -> Result<(), &'static str> {
@@ -67,7 +78,7 @@ impl Teller for Given {
         Ok(Begun::Paid)
     }
 
-    fn look(&mut self, _: &OrderId, _: &str) -> Looked {
+    fn look(&mut self, _: &OrderId, _: &Order) -> Looked {
         Looked::Waiting
     }
 }

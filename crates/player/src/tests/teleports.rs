@@ -88,6 +88,7 @@ fn setup(folder: &Path, game: &PackBuilder) -> ServerSetup {
             found: Found::Given(file.display().to_string()),
         },
         scripts: Vec::new(),
+        relay: None,
         outside: Default::default(),
         failed: Arc::new(AtomicBool::new(false)),
     }

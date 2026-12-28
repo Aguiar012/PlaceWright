@@ -6,6 +6,7 @@
 mod build;
 mod places;
 mod purchases;
+mod setup;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -37,6 +38,8 @@ pub trait Dialogs {
     fn pick_out(&mut self) -> Option<PathBuf>;
     /// Shows a folder in the system's file manager.
     fn open_folder(&mut self, folder: &Path);
+    /// Opens a page in the system's browser.
+    fn open_page(&mut self, address: &str);
 }
 
 /// Draws the wizard, and does what was clicked or dropped.
@@ -54,6 +57,7 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     }
     let fetching = wizard.poll_assets();
     let fetching = wizard.poll_sold() || fetching;
+    let fetching = wizard.poll_setup() || fetching;
     let reading = wizard.poll_places();
     let reading = wizard.poll_assets_folder() || reading;
     if wizard.poll_build() || fetching || reading {
@@ -156,7 +160,7 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
             Step::Assets => assets(ui, wizard, dialogs),
             Step::Outputs => outputs(ui, wizard),
             Step::Game => game(ui, wizard, dialogs),
-            Step::Purchases => purchases::show(ui, wizard),
+            Step::Purchases => purchases::show(ui, wizard, dialogs),
             Step::Build => build::show(ui, wizard, dialogs, room),
         });
     });
@@ -318,7 +322,7 @@ fn download(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     style::card(ui, |ui| {
         style::card_title(ui, "Download");
         let fetching = wizard.assets().is_fetching();
-        keys(ui, wizard, fetching);
+        keys(ui, wizard, fetching, true);
         owners_without_a_key(ui, wizard);
         style::space_group(ui);
         let new = wizard.assets().wanted(false).len();
@@ -393,7 +397,7 @@ fn owners_without_a_key(ui: &mut Ui, wizard: &Wizard) {
 }
 
 /// The API keys: those kept, and the fields for another.
-fn keys(ui: &mut Ui, wizard: &mut Wizard, fetching: bool) {
+fn keys(ui: &mut Ui, wizard: &mut Wizard, fetching: bool, guides: bool) {
     let kept = wizard.assets().keys().to_vec();
     for key in &kept {
         ui.horizontal(|ui| {
@@ -455,24 +459,26 @@ fn keys(ui: &mut Ui, wizard: &mut Wizard, fetching: bool) {
                 *wizard.typed_key() = Default::default();
             }
         });
-        style::fold(ui, "How to get a key", |ui| {
-            ui.label("1. Open create.roblox.com/dashboard/credentials.");
-            ui.label("2. Create an API key on your own account, not on a group.");
-            ui.label(format!(
-                "3. Give it {}. Adding {} as well names the owner of anything refused.",
-                placewright_download::SCOPE,
-                placewright_download::OWNER_SCOPE
-            ));
-            if wizard.sells() {
+        if guides {
+            style::fold(ui, "How to get a key", |ui| {
+                ui.label("1. Open create.roblox.com/dashboard/credentials.");
+                ui.label("2. Create an API key on your own account, not on a group.");
                 ui.label(format!(
-                    "4. For what your game sells, give it {} and {} for the experience too.",
-                    placewright_download::PRODUCT_SCOPE,
-                    placewright_download::PASS_SCOPE
+                    "3. Give it {}. Adding {} as well names the owner of anything refused.",
+                    placewright_download::SCOPE,
+                    placewright_download::OWNER_SCOPE
                 ));
-            }
-            let place = wizard.assets().key_place().unwrap_or_default();
-            style::muted(ui, &format!("The key is kept {place}, never in a project."));
-        });
+                if wizard.sells() {
+                    ui.label(format!(
+                        "4. For what your game sells, give it {} and {} for the experience too.",
+                        placewright_download::PRODUCT_SCOPE,
+                        placewright_download::PASS_SCOPE
+                    ));
+                }
+            });
+        }
+        let place = wizard.assets().key_place().unwrap_or_default();
+        style::muted(ui, &format!("The key is kept {place}, never in a project."));
     };
     if kept.is_empty() || wizard.typed_key().open {
         add(ui, wizard);

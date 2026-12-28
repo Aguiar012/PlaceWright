@@ -11,7 +11,7 @@ use std::path::Path;
 use placewright_assets::content;
 use placewright_core::{DataModel, Value};
 use placewright_pack::image::Effort;
-use placewright_pack::{Hash, Index, Kind, Pack, Place, Side, Sides};
+use placewright_pack::{Hash, Index, Kind, Pack, Place, RelayAt, Side, Sides};
 
 use crate::asset_refs::assets::{self, Asset, Files, Seen};
 use crate::bake::{self, Baked, Wants};
@@ -258,6 +258,11 @@ pub fn build_for(
     let mut game = builder
         .build(build_id, Sides::BOTH)
         .map_err(|error| error.to_string())?;
+    // Where the game sells when it is played alone. The packs of one side do without.
+    game.index.relay = project.purchases.relay.at.as_ref().map(|at| RelayAt {
+        address: at.address().to_owned(),
+        key: at.key().to_owned(),
+    });
     // Every pack of this build carries the game's build id: the runtime's, and the
     // start of the hash of the game's whole index, which names every piece by its
     // hash. Another build of the same game with any content changed has another id,

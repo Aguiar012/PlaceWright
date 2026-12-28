@@ -10,6 +10,8 @@ Played from its file, its names and prices are those of the project file beside 
 
 **To pay in PayPal's sandbox:** put the client id of a sandbox app of yours in `placewright.toml`, build the server and the client with the app's secret in `PLACEWRIGHT_PAYPAL_SECRET` or typed in the wizard, and pay as one of the sandbox's personal accounts. The mode is `sandbox` already.
 
+**To pay in the single-player game:** open `placewright.toml` in the wizard with that output chosen, and go through the stages of its Purchases step: PayPal, the relay's host, Deploy. Then build and buy, in the sandbox as above.
+
 | Button | Sells | What it should do |
 |---|---|---|
 | `BuyCoins` | Product 3754210372, 300 Robux | Asks `$3.00`; `ProcessReceipt` gives 100 coins |
@@ -23,4 +25,4 @@ The labels `Coins`, `Chest` and `Passes` show what the player has, and `Info` wh
 
 No id is written where it is used: the products are in a table of the module `ReplicatedStorage.Shop`, Gold's in a variable there, and VIP's in the module's attribute `Vip`. The scripts are `StarterPlayerScripts.Panel`, which prompts, and `ServerScriptService.Receipts`, which gives.
 
-`crates/player/src/tests/purchases_place.rs` presses the buttons with a stand-in for PayPal's servers, and `crates/packager/tests/all/purchases.rs` finds the five ids. [The design](design/purchases.md) says how purchases work.
+`crates/player/src/tests/purchases_place.rs` presses the buttons with a stand-in for PayPal's servers and one for the relay, and `crates/packager/tests/all/purchases.rs` finds the five ids. [The design](design/purchases.md) says how purchases work.

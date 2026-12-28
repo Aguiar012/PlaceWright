@@ -4378,10 +4378,12 @@ name = "placewright-payments"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
+ "ed25519-dalek",
  "getrandom 0.4.4",
  "placewright-roles",
  "rustls",
  "serde_json",
+ "sha2",
  "toml_edit",
  "ureq",
 ]

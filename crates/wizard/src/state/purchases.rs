@@ -9,9 +9,10 @@ use placewright_pack::Hash;
 use placewright_packager::place_ids::check_id;
 use placewright_packager::project::{check_currency, check_worth, Purchases, MOST_SALE_NAME};
 use placewright_packager::purchases::{self, Evidence};
-use placewright_payments::{Field, Item, Provider};
+use placewright_payments::{Field, Item, Provider, Settings, Use};
 use placewright_roles::Goods;
 
+use super::setup::Setup;
 use super::{capitalise, Notice, Wizard};
 
 /// One of what the game sells: its kind and its id.
@@ -72,9 +73,10 @@ impl Wizard {
     /// The step for another project.
     pub(super) fn close_shop(&mut self) {
         self.shop = Shop::default();
+        self.setup = Setup::default();
     }
 
-    fn set_purchases(&mut self, change: impl FnOnce(&mut Purchases)) {
+    pub(super) fn set_purchases(&mut self, change: impl FnOnce(&mut Purchases)) {
         let mut purchases = self.project.purchases.clone();
         change(&mut purchases);
         if purchases != self.project.purchases {
@@ -104,6 +106,8 @@ impl Wizard {
         let fields = self.project.purchases.provider().fields();
         if fields.iter().any(|field| field.key == key && field.secret) {
             self.shop.typed_secrets.insert(key.to_owned());
+            // The relay has the one from before.
+            self.set_purchases(|purchases| purchases.relay.version = None);
         } else {
             self.recall_secrets();
         }
@@ -408,20 +412,39 @@ impl Wizard {
         });
     }
 
-    /// What stops the step: what one of the outputs needs of the provider that is not given,
-    /// and what is wrong in what was given. A price not given stops nothing.
+    /// What stops the step: what the hosted game needs of the provider that is not given, and
+    /// what is wrong in what was given. A price not given stops nothing, and nor does a
+    /// relay not deployed: the single-player game is then one that sells nothing.
     pub(super) fn purchases_problem(&self) -> Option<String> {
         let purchases = &self.project.purchases;
         let provider = purchases.provider();
         let uses = self.project.outputs.uses();
-        let wrong = purchases.missing_fields(&uses).first().map(|field| {
-            let given = field.given(&purchases.settings);
-            match given.and_then(|given| (field.check)(given).err()) {
-                Some(why) => format!("The {} {why}.", field.label),
-                None => format!("Give the {}: no one can pay without it.", field.label),
-            }
-        });
-        wrong
+        let hosted: Vec<_> = uses
+            .iter()
+            .copied()
+            .filter(|how| *how == Use::Hosted)
+            .collect();
+        let missing = purchases.missing_fields(&hosted);
+        let wrong = |fields: Vec<&'static Field>, told: &Settings| {
+            fields.into_iter().find_map(|field| {
+                let why = (field.check)(field.given(told)?).err()?;
+                Some(format!("The {} {why}.", field.label))
+            })
+        };
+        wrong(purchases.fields(&uses).collect(), &purchases.settings)
+            .or_else(|| {
+                let relay = &purchases.relay;
+                let alone = uses.contains(&Use::Alone);
+                let fields = relay.host().fields().iter().filter(|_| alone);
+                wrong(fields.collect(), &relay.told)
+            })
+            .or_else(|| {
+                let field = missing.first()?;
+                Some(format!(
+                    "Give the {}: no one can pay without it.",
+                    field.label
+                ))
+            })
             .or_else(|| {
                 check_currency(provider, &purchases.sales.currency)
                     .err()

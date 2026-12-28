@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use placewright_pack::image::Effort;
 use placewright_pack::{ids, Kind, Loader, Location, MemoryFetch, Sides};
+use placewright_payments::relay::stand_in as relays;
 use placewright_payments::stand_in::{self, StandIn};
 use placewright_payments::{Practice, Sales, Till};
 use placewright_roles::{Checkout, DataRequest, DataResult, DataStore, RequestId};
@@ -395,4 +396,181 @@ fn a_place_played_from_its_file_charges_nobody() {
     pair.fed_frames(A_WHILE);
     assert!(pair.client.take_shop_page().is_none());
     assert_eq!(label(&pair, "Coins"), "Coins: 100");
+}
+
+/// The relay of the game played alone, which sells what the place does.
+fn relay() -> relays::StandIn {
+    relays::StandIn::new(&[
+        ("product/3754210372", "3.00"),
+        ("product/3754210613", "1.50"),
+        ("pass/2134460523", "12.50"),
+    ])
+}
+
+/// The game's way to its relay, as the game played alone opens it.
+fn through(relay: &relays::StandIn) -> Box<dyn Checkout> {
+    Box::new(relay.relay().open(Box::new(relay.clone())).unwrap())
+}
+
+#[test]
+fn alone_a_product_is_given_once_by_the_relays_receipt() {
+    let (pack, store, relay) = (pack(), Shared::new(), relay());
+    let mut pair = playing(&pack, &store, through(&relay));
+    assert_eq!(prompt(&mut pair, "BuyCoins")[1], "$3.00");
+    let order = go_to_pay(&mut pair);
+    pair.fed_frames(A_WHILE);
+    assert_eq!(label(&pair, "Coins"), "Coins: 0", "nobody has paid");
+    relay.approve(&order);
+    until(&mut pair, "the coins are given", has_coins(100));
+    press(&mut pair, "Close");
+    drop(pair);
+
+    // The next time the game is played it has nothing to ask, and gives nothing more.
+    let asked = relay.asked();
+    let mut pair = playing(&pack, &store, through(&relay));
+    pair.fed_frames(A_WHILE);
+    assert_eq!(label(&pair, "Coins"), "Coins: 100");
+    assert_eq!((relay.asked(), relay.taken()), (asked, 1));
+
+    // The receipt of what was given is of no use for another order of the same thing.
+    prompt(&mut pair, "BuyCoins");
+    let second = go_to_pay(&mut pair);
+    relay.answer_receipts(Some(relay.receipt(&order)));
+    relay.approve(&second);
+    pair.fed_frames(3 * A_WHILE);
+    assert_eq!(label(&pair, "Coins"), "Coins: 100");
+    relay.answer_receipts(None);
+    until(&mut pair, "its own is", has_coins(200));
+    assert_eq!(relay.taken(), 2);
+}
+
+#[test]
+fn alone_a_receipt_nobody_but_the_relay_signed_gives_nothing() {
+    let (pack, store, relay) = (pack(), Shared::new(), relay());
+    let mut pair = playing(&pack, &store, through(&relay));
+    prompt(&mut pair, "BuyVip");
+    let order = go_to_pay(&mut pair);
+    let other = [9; 32];
+    let own = [7; 32];
+    let altered = {
+        // What it says is changed after it was signed.
+        let theirs = relay.forge(&order, own, |said| said["item"] = "pass/1".into());
+        let (_, signature) = theirs.split_once('.').unwrap();
+        let ours = relay.receipt(&order);
+        format!("{}.{signature}", ours.split_once('.').unwrap().0)
+    };
+    relay.approve(&order);
+    let owned = "Gold: not owned, Vip: owned";
+    for bad in [
+        relay.forge(&order, other, |_| {}),
+        altered,
+        relay.forge(&order, own, |said| said["item"] = "pass/2134157908".into()),
+        relay.forge(&order, own, |said| said["game"] = "5".into()),
+        relay.forge(&order, own, |said| said["player"] = "7".into()),
+        "nonsense".to_owned(),
+    ] {
+        relay.answer_receipts(Some(bad));
+        let asked = relay.asked();
+        until(&mut pair, "it is looked at", |_| relay.asked() > asked + 1);
+        assert_ne!(label(&pair, "Passes"), owned);
+    }
+    // The player's money was taken, so the true one is still taken when it comes.
+    relay.answer_receipts(None);
+    until(&mut pair, "it is owned", |pair| {
+        label(pair, "Passes") == owned
+    });
+}
+
+#[test]
+fn alone_a_payment_made_as_the_game_closed_is_given_the_next_time() {
+    let (pack, store, relay) = (pack(), Shared::new(), relay());
+    let mut pair = playing(&pack, &store, through(&relay));
+    prompt(&mut pair, "BuyCoins");
+    let order = go_to_pay(&mut pair);
+    drop(pair);
+    relay.approve(&order);
+
+    // First with no network.
+    relay.break_down(true);
+    let mut pair = playing(&pack, &store, through(&relay));
+    pair.fed_frames(A_WHILE);
+    assert_eq!(label(&pair, "Coins"), "Coins: 0");
+    drop(pair);
+    relay.break_down(false);
+    let mut pair = playing(&pack, &store, through(&relay));
+    until(&mut pair, "the coins are given", has_coins(100));
+    assert_eq!(relay.taken(), 1);
+}
+
+#[test]
+fn alone_what_does_not_go_through_gives_nothing() {
+    let (pack, store, relay) = (pack(), Shared::new(), relay());
+    let mut pair = playing(&pack, &store, through(&relay));
+    prompt(&mut pair, "BuyCoins");
+    let order = go_to_pay(&mut pair);
+    relay.decline(&order);
+    until(&mut pair, "the player is told", |pair| {
+        message(pair).contains("did not go through")
+    });
+    press(&mut pair, "Close");
+
+    // Nobody answers, or the price is not the one that was shown.
+    relay.break_down(true);
+    prompt(&mut pair, "BuyCoins");
+    press(&mut pair, "Buy");
+    until(&mut pair, "it is said", |pair| {
+        message(pair).contains("You have not been charged")
+    });
+    assert!(pair.client.take_shop_page().is_none());
+    press(&mut pair, "Close");
+    relay.break_down(false);
+    relay.reprice("product/3754210372", "4.00");
+    prompt(&mut pair, "BuyCoins");
+    press(&mut pair, "Buy");
+    until(&mut pair, "it is said", |pair| {
+        message(pair).contains("You have not been charged")
+    });
+    assert!(pair.client.take_shop_page().is_none());
+    pair.fed_frames(A_WHILE);
+    assert_eq!(label(&pair, "Coins"), "Coins: 0");
+    assert_eq!(relay.taken(), 0);
+}
+
+#[test]
+fn alone_a_payment_nobody_agrees_to_ends_the_prompt() {
+    let (pack, store, relay) = (pack(), Shared::new(), relay());
+    let mut pair = playing(&pack, &store, through(&relay));
+    prompt(&mut pair, "BuyCoins");
+    go_to_pay(&mut pair);
+    let before = relay.asked();
+    let mut minutes = 0;
+    while !message(&pair).contains("You have not paid yet") {
+        assert!(minutes < 25, "the prompt never ends");
+        for _ in 0..12 {
+            pair.server.pump_steps(300);
+            pair.fed_frames(2);
+        }
+        minutes += 1;
+    }
+    let asked = relay.asked() - before;
+    assert!((5..=150).contains(&asked), "asked {asked} times");
+    assert_eq!(relay.taken(), 0);
+}
+
+#[test]
+fn the_relay_is_the_one_the_games_pack_names() {
+    let builder = placewright_assets::content::engine_with(Effort::Quick).unwrap();
+    let mut index = builder.build("test", Sides::BOTH).unwrap().index;
+    let relay_of = crate::session::roles::relay_of;
+    assert_eq!(relay_of(&index), None);
+    let there = relay().relay();
+    index.relay = Some(placewright_pack::RelayAt {
+        address: there.address().to_owned(),
+        key: there.key().to_owned(),
+    });
+    let index = placewright_pack::Index::parse(index.write().as_bytes()).unwrap();
+    assert_eq!(relay_of(&index), Some(there));
+    let mut odd = index.clone();
+    odd.relay.as_mut().unwrap().address = "http://elsewhere".to_owned();
+    assert_eq!(relay_of(&odd), None);
 }

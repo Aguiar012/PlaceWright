@@ -125,7 +125,7 @@ tokio = { version = "1.54", features = ["rt"] }
 # BSD-3-Clause; its async half runs on `tokio` and needs no system library.
 redis = { version = "1.8.5", default-features = false, features = ["tokio-comp"] }
 futures-util = { version = "0.3", default-features = false }
-# Signs and checks join tickets, and a guest's proof at login. The client links it only
+# Signs and checks join tickets, and a guest's proof at login; checks a relay's receipts. The client links it only
 # through `placewright-login`, without `rand_core`; it carries a ticket as bytes.
 ed25519-dalek = "3.0.0"
 getrandom = "0.4.4"

@@ -108,6 +108,16 @@ skipped-passes = [123457]
 mode = "live"          # or "sandbox", to try things with no money; default live
 client-id = "AbCd1234" # of your app at developer.paypal.com; its secret is never in this file
 
+[purchases.relay]      # what the single-player game sells through; the wizard writes it
+host = "cloudflare"    # or "deno"
+name = "my-game-ab12cd"                           # what it is called there
+address = "https://my-game-ab12cd.me.workers.dev" # where the game finds it
+key = "..."            # the public half of the key its receipts are signed with
+version = "..."        # what was deployed last
+
+[purchases.relay.cloudflare] # what the host was told, but for its token
+account = "0123456789abcdef0123456789abcdef"
+
 [[purchases.products]] # one for each developer product
 id = 3754210372
 name = "100 coins"
@@ -140,7 +150,7 @@ The single-player output's key is `standalone` because names that say single pla
 
 `avatar` is for [a player's own look](design/appearance.md#a-players-own-look). What its lists name are assets like any other, so they are listed, downloaded and packed. `everyone` is one of [the game's outfits](#what-is-known-of-an-asset); a build whose outfit is not there fails and names the file. **Proposed:** the fields and their names, and that players choose unless `choose` is false.
 
-`purchases` is [what the game sells and how players pay](design/purchases.md). The fields of a provider's own table are those the provider declares. `check` lists what the places sell and what is missing for it; a build of a game that sells says the same in its report, and never fails for it. A provider's secret in this file is an error: [the wizard remembers it](wizard.md#where-keys-are-kept), and `check` and `build` take it from the environment, as `PLACEWRIGHT_PAYPAL_SECRET`. The folder that runs game servers, `server` or `server/host`, has a `payments.toml` with the provider's settings and the secret, which `server.toml`'s `payments` names, or a line to fill in where the secret was not given; no other output has either. **Proposed:** the names of the fields but for what they hold.
+`purchases` is [what the game sells and how players pay](design/purchases.md). The fields of a provider's own table are those the provider declares. `check` lists what the places sell and what is missing for it; a build of a game that sells says the same in its report, and never fails for it. A provider's secret in this file is an error: [the wizard remembers it](wizard.md#where-keys-are-kept), and `check` and `build` take it from the environment, as `PLACEWRIGHT_PAYPAL_SECRET`. The folder that runs game servers, `server` or `server/host`, has a `payments.toml` with the provider's settings and the secret, which `server.toml`'s `payments` names, or a line to fill in where the secret was not given; no other output has either. `purchases.relay` is the [relay](design/purchase-relay.md) of the single-player game, whose pack holds its address and public key: a host's token in this file is an error too, and nothing but the wizard deploys a relay. **Proposed:** the names of the fields but for what they hold.
 
 A field the packager does not know is not an error: it is noted with its line, kept as written, and the note asks for its spelling to be checked.
 

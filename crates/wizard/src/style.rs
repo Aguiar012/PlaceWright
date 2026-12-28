@@ -460,6 +460,37 @@ pub fn fold_with(
     state.show_body_indented(&line.response, ui, add);
 }
 
+/// One of several stages of setting something up: a line with its title and what `head`
+/// says of it, which opens onto what `add` draws. `open` opens or shuts it now.
+pub fn stage(
+    ui: &mut Ui,
+    name: &str,
+    title: &str,
+    title_width: f32,
+    open: Option<bool>,
+    head: impl FnOnce(&mut Ui),
+    add: impl FnOnce(&mut Ui),
+) {
+    use egui::collapsing_header::{paint_default_icon, CollapsingState};
+
+    let id = ui.make_persistent_id(("stage", name));
+    let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    if let Some(open) = open {
+        state.set_open(open);
+    }
+    let line = ui.horizontal(|ui| {
+        let left = ui.cursor().left();
+        state.show_toggle_button(ui, paint_default_icon);
+        let title = egui::Label::new(RichText::new(title).strong()).sense(egui::Sense::click());
+        if ui.add(title).clicked() {
+            state.toggle(ui);
+        }
+        ui.add_space((left + title_width - ui.cursor().left()).max(0.0));
+        head(ui);
+    });
+    state.show_body_indented(&line.response, ui, add);
+}
+
 /// A box that opens a list to pick one of `choices` from, showing the one `chosen`. Gives
 /// the one picked, if one was. `name` says what it chooses to a reader of the screen.
 pub fn select(

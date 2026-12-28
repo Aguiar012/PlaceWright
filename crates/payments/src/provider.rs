@@ -2,9 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use placewright_roles::{Begun, Bill, Looked, OrderId};
+use placewright_roles::{Begun, Bill, Looked, Order, OrderId};
 
 use crate::asks::Asks;
+use crate::guide::Step;
 use crate::paypal::PayPal;
 
 /// The provider of a game that names none.
@@ -18,7 +19,7 @@ pub type Settings = BTreeMap<String, String>;
 pub enum Use {
     /// On the developer's servers, which keep a secret and are believed.
     Hosted,
-    /// On the player's own machine alone.
+    /// On the player's own machine alone, where a relay keeps the secret.
     Alone,
 }
 
@@ -36,7 +37,8 @@ pub struct Field {
     /// What there is to choose from, each with what the wizard calls it, the first being
     /// what a game that says nothing has; empty for a text of the developer's own.
     pub choices: &'static [(&'static str, &'static str)],
-    /// The ways of playing it is needed for.
+    /// The ways of playing it is needed for. What a game played alone needs goes to its
+    /// relay, and never to the player.
     pub needed: &'static [Use],
     /// Whether nobody but the developer may see it. It is kept out of the project file and
     /// of everything a player is given.
@@ -69,8 +71,18 @@ pub trait Provider: Send + Sync {
 
     fn fields(&self) -> &'static [Field];
 
-    /// How a developer gets what the fields ask for, a step each.
-    fn guide(&self) -> &'static [&'static str];
+    /// How a developer gets what the fields ask for.
+    fn guide(&self) -> &'static [Step];
+
+    /// Asks the provider whether it knows the developer by these settings: what is so, or
+    /// what is wrong, in plain words.
+    fn check(&self, settings: &Settings, asks: &dyn Asks) -> Result<String, String>;
+
+    /// Its module of the relay, in JavaScript, which takes the payments of a game played
+    /// alone: `open`, as `relay.mjs` calls it.
+    fn relay(&self) -> Option<&'static str> {
+        None
+    }
 
     /// Whether players can pay through it in a game played so: why not, as a sentence, if
     /// they cannot.
@@ -88,9 +100,9 @@ pub trait Teller: Send {
     /// Begins the payment of an order. The same order begun twice is one payment.
     fn begin(&mut self, bill: &Bill) -> Result<Begun, String>;
 
-    /// Says how an order's payment stands, and takes the money if the player has agreed to
+    /// Says how the payment of an order that has begun stands, and takes the money if the player has agreed to
     /// pay. It is taken once, however often this is called.
-    fn look(&mut self, order: &OrderId, payment: &str) -> Looked;
+    fn look(&mut self, id: &OrderId, order: &Order) -> Looked;
 }
 
 /// The providers a game may choose.
@@ -122,13 +134,18 @@ mod tests {
             assert_eq!(provider(one.name()).map(Provider::name), Some(one.name()));
             assert!(one.name().bytes().all(|byte| byte.is_ascii_lowercase()));
             assert!(one.takes(placewright_roles::DEFAULT_CURRENCY));
+            for step in one.guide() {
+                assert!(step
+                    .page
+                    .is_none_or(|(_, page)| page.starts_with("https://")));
+            }
             for field in one.fields() {
                 assert!((field.check)(field.hint).is_ok(), "{}", field.hint);
                 for (value, _) in field.choices {
                     assert!((field.check)(value).is_ok(), "{value}");
                 }
-                // A player's machine keeps no secret.
-                assert!(!(field.secret && field.is_for(&[Use::Alone])));
+                // A player's machine keeps no secret: a relay does.
+                assert!(!(field.is_for(&[Use::Alone]) && one.relay().is_none()));
                 // Nothing is asked for that is of no use.
                 for how in field.needed {
                     assert!(one.serves(*how).is_ok());

@@ -193,6 +193,8 @@ pub struct Fake {
     sold: Mutex<BTreeMap<(Goods, u64), Details>>,
     /// While set, looking a product up waits.
     slow: AtomicBool,
+    /// PayPal and the hosts of relays.
+    pub servers: placewright_payments::hosts::stand_in::Servers,
 }
 
 impl Fake {
@@ -204,6 +206,7 @@ impl Fake {
             given: AtomicUsize::new(0),
             sold: Mutex::default(),
             slow: AtomicBool::new(false),
+            servers: Default::default(),
         })
     }
 
@@ -254,7 +257,10 @@ impl Fake {
             cache: Cache::at(cache.to_owned()),
             keys: Box::new(placewright_wizard::keys::Held::default()),
             secrets: Box::new(placewright_wizard::keys::Held::default()),
+            tokens: Box::new(placewright_wizard::keys::Held::default()),
             pace: Pace::default(),
+            asks: Arc::new(self.servers.clone()),
+            asks_again: std::time::Duration::from_millis(1),
         }
     }
 }

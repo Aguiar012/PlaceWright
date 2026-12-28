@@ -23,7 +23,7 @@ docker build --tag placewright-ci --build-arg "PACKAGES=$packages" --build-arg "
 # What ubuntu-latest is: a run's log names its image under "Set up job".
 FROM ubuntu:26.04
 # What the runner's image already has.
-RUN apt-get update && apt-get install -y build-essential cmake curl git pkg-config python3 rsync sudo
+RUN apt-get update && apt-get install -y build-essential cmake curl git nodejs pkg-config python3 rsync sudo
 ARG PACKAGES
 RUN apt-get install -y $PACKAGES
 ARG SDK
@@ -32,7 +32,7 @@ RUN curl -sSfL "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-s
 RUN useradd -m runner && mkdir /work && chown runner /work
 USER runner
 RUN curl -sSfL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-ENV PATH=/home/runner/.cargo/bin:$PATH WASI_SDK_PATH=/opt/wasi-sdk REQUIRE_WASI_SDK=1 PLACEWRIGHT_REQUIRE_GRAPHICS=1
+ENV PATH=/home/runner/.cargo/bin:$PATH WASI_SDK_PATH=/opt/wasi-sdk REQUIRE_WASI_SDK=1 REQUIRE_NODE=1 PLACEWRIGHT_REQUIRE_GRAPHICS=1
 RUN curl -sSfL https://get.nexte.st/latest/linux | tar -xz -C ~/.cargo/bin
 VOLUME /work
 DOCKERFILE

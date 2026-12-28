@@ -28,6 +28,7 @@ pub struct TestDialogs {
     runtimes: Option<PathBuf>,
     out: Option<PathBuf>,
     opened: Vec<PathBuf>,
+    pub pages: Vec<String>,
 }
 
 impl Dialogs for TestDialogs {
@@ -54,6 +55,9 @@ impl Dialogs for TestDialogs {
     }
     fn open_folder(&mut self, folder: &Path) {
         self.opened.push(folder.to_owned());
+    }
+    fn open_page(&mut self, address: &str) {
+        self.pages.push(address.to_owned());
     }
 }
 

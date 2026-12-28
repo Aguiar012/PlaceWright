@@ -4,12 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use placewright_download::{
     Cache, Catalog, Downloader, Event, Failure, Fetching, Job, NamedKey, OpenCloud, Owner, Pace,
 };
 use placewright_packager::assets::{self, Asset, Files, Seen, Status};
 use placewright_packager::{MadeId, PlaceReport, Project};
+use placewright_payments::{Asks, Internet};
 
 use crate::keys::{self, KeyStore};
 
@@ -23,7 +25,13 @@ pub struct Services {
     pub keys: Box<dyn KeyStore>,
     /// Where the secrets of the payment provider are remembered.
     pub secrets: Box<dyn KeyStore>,
+    /// Where the tokens of the relays' hosts are remembered.
+    pub tokens: Box<dyn KeyStore>,
     pub pace: Pace,
+    /// The way to the payment provider and to the relays' hosts.
+    pub asks: Arc<dyn Asks>,
+    /// How long a deployment waits before it asks again whether it is done.
+    pub asks_again: Duration,
 }
 
 impl Services {
@@ -37,7 +45,10 @@ impl Services {
                 .unwrap_or_else(|| Cache::at(std::env::temp_dir().join("PlaceWright/assets"))),
             keys: keys::of_user(keys::API_KEYS),
             secrets: keys::of_user(keys::PAYMENT_SECRETS),
+            tokens: keys::of_user(keys::HOST_TOKENS),
             pace: Pace::default(),
+            asks: Arc::new(Internet::default()),
+            asks_again: Duration::from_secs(2),
         }
     }
 }
@@ -109,6 +120,8 @@ pub struct Assets {
     keys: Vec<NamedKey>,
     /// The payment provider's secrets that are remembered, for every project.
     pub(crate) secrets: Vec<NamedKey>,
+    /// The tokens of the relays' hosts that are remembered, for every project.
+    pub(crate) tokens: Vec<NamedKey>,
     /// The names of the keys the service refused when they were last asked with.
     refused: BTreeSet<String>,
     /// The key being typed and its name, until it is kept.
@@ -124,15 +137,18 @@ impl Assets {
         self.services = old.services;
         self.keys = old.keys;
         self.secrets = old.secrets;
+        self.tokens = old.tokens;
         self.refused = old.refused;
     }
 
     /// Takes what the machine gives, and the keys it remembers.
     pub(crate) fn set_services(&mut self, services: Services) -> Result<(), String> {
         let (keys, secrets) = (services.keys.load(), services.secrets.load());
+        let tokens = services.tokens.load();
         self.services = Some(services);
         self.keys = keys?;
         self.secrets = secrets?;
+        self.tokens = tokens?;
         Ok(())
     }
 

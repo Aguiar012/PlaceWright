@@ -8,11 +8,11 @@
 use std::time::{Duration, Instant};
 
 use base64::prelude::{Engine, BASE64_STANDARD};
-use placewright_roles::{Begun, Bill, Looked, Money, OrderId};
+use placewright_roles::{Begun, Bill, Looked, Money, Order, OrderId};
 use serde_json::{json, Value};
 
-use crate::asks::{Asks, Method, Reply, Request};
-use crate::{Field, Provider, Settings, Teller, Use};
+use crate::asks::{is_plain, Asks, Method, Reply, Request};
+use crate::{Field, Provider, Settings, Step, Teller, Use};
 
 /// PayPal's own servers, and those that move no real money.
 const LIVE: &str = "https://api-m.paypal.com";
@@ -44,7 +44,7 @@ impl Provider for PayPal {
     }
 
     fn fields(&self) -> &'static [Field] {
-        const HOSTED: &[Use] = &[Use::Hosted];
+        const BOTH: &[Use] = &[Use::Hosted, Use::Alone];
         &[
             Field {
                 key: MODE,
@@ -53,7 +53,7 @@ impl Provider for PayPal {
                 help: "Live takes real money. Sandbox is PayPal's own place to try things in: \
                        no money moves, and it has a client id and a secret of its own.",
                 choices: &[("live", "Live"), ("sandbox", "Sandbox")],
-                needed: HOSTED,
+                needed: BOTH,
                 secret: false,
                 check: |text| match text {
                     "live" | "sandbox" => Ok(()),
@@ -65,9 +65,9 @@ impl Provider for PayPal {
                 label: "PayPal client id",
                 hint: "AbCd1234",
                 help: "The client id of your app: at developer.paypal.com, under Apps & \
-                       Credentials, make an app for the mode chosen and copy its client id.",
+                       Credentials, make an app for the mode chosen and copy its client ID.",
                 choices: &[],
-                needed: HOSTED,
+                needed: BOTH,
                 secret: false,
                 check: check_word,
             },
@@ -76,35 +76,69 @@ impl Provider for PayPal {
                 label: "PayPal secret",
                 hint: "EfGh5678",
                 help: "The secret PayPal shows beside the client id. Whoever has it can act as \
-                       you, so only the server is given it: no player's files hold it, and nor \
-                       does the project file.",
+                       you, so only your servers and your relay are given it: no player's \
+                       files hold it, and nor does the project file.",
                 choices: &[],
-                needed: HOSTED,
+                needed: BOTH,
                 secret: true,
                 check: check_word,
             },
         ]
     }
 
-    fn guide(&self) -> &'static [&'static str] {
-        &[
-            "Log in at developer.paypal.com with a PayPal business account.",
-            "Choose Sandbox to try things in, or Live to take real money, and open Apps & \
-             Credentials.",
-            "Create an app, and copy its client id and its secret here.",
-            "To buy in the sandbox, log in on PayPal's page as one of the personal accounts \
-             under Testing Tools, Sandbox Accounts.",
-        ]
+    fn guide(&self) -> &'static [Step] {
+        const STEPS: &[Step] = &[
+            Step::plain(
+                "Start with Sandbox above: it is PayPal's place to try things in, and no money \
+                 moves. Come back and choose Live when buying works.",
+            )
+            .when(MODE, "sandbox"),
+            Step::on(
+                "Choose Sandbox above first, to try buying with no real money. Then come back \
+                 for Live, which needs a PayPal business account that PayPal has verified.",
+                "Open PayPal's guide to going live",
+                "https://developer.paypal.com/api/rest/production",
+            )
+            .when(MODE, "live"),
+            Step::on(
+                "Log in to PayPal's developer dashboard, or sign up there, and open Apps & \
+                 Credentials for the sandbox.",
+                "Open your sandbox apps",
+                "https://developer.paypal.com/dashboard/applications/sandbox",
+            )
+            .when(MODE, "sandbox"),
+            Step::on(
+                "Log in to PayPal's developer dashboard with that account, open Apps & \
+                 Credentials and turn it to Live.",
+                "Open PayPal's dashboard",
+                "https://developer.paypal.com/dashboard/",
+            )
+            .when(MODE, "live"),
+            Step::plain(
+                "Choose Create App and name it after your game, or open the Default Application \
+                 that is there.",
+            ),
+            Step::plain("Copy its client ID and its client secret into the boxes below."),
+        ];
+        STEPS
     }
 
-    fn serves(&self, how: Use) -> Result<(), &'static str> {
-        match how {
-            Use::Hosted => Ok(()),
-            Use::Alone => Err(
-                "PayPal needs a server to take a payment, so nothing can be \
-                               bought in the single-player game.",
-            ),
+    fn check(&self, settings: &Settings, asks: &dyn Asks) -> Result<String, String> {
+        AtWork::new(settings, asks).token()?;
+        Ok(match settings.get(MODE).map(String::as_str) {
+            Some("sandbox") => "PayPal knows your sandbox app. No real money moves: to try buying, pay as the personal \
+                 account under Testing Tools, Sandbox Accounts, on its dashboard.",
+            _ => "PayPal knows your app. Players pay real money.",
         }
+        .to_owned())
+    }
+
+    fn relay(&self) -> Option<&'static str> {
+        Some(include_str!("../relay/paypal.mjs"))
+    }
+
+    fn serves(&self, _: Use) -> Result<(), &'static str> {
+        Ok(())
     }
 
     fn takes(&self, currency: &str) -> bool {
@@ -113,24 +147,14 @@ impl Provider for PayPal {
     }
 
     fn open(&self, settings: &Settings, asks: Box<dyn Asks>) -> Box<dyn Teller> {
-        let of = |key: &str| settings.get(key).cloned().unwrap_or_default();
-        let pair = format!("{}:{}", of(CLIENT_ID), of(SECRET));
-        Box::new(AtWork {
-            host: match of(MODE).as_str() {
-                "sandbox" => SANDBOX,
-                _ => LIVE,
-            },
-            basic: format!("Basic {}", BASE64_STANDARD.encode(pair)),
-            asks,
-            token: None,
-        })
+        Box::new(AtWork::new(settings, asks))
     }
 }
 
-struct AtWork {
+struct AtWork<A> {
     host: &'static str,
     basic: String,
-    asks: Box<dyn Asks>,
+    asks: A,
     /// What the calls are made with, and until when it is good.
     token: Option<(String, Instant)>,
 }
@@ -162,12 +186,21 @@ fn is_good(reply: &Reply) -> bool {
     matches!(reply.status, 200 | 201)
 }
 
-/// Whether a text can be a part of an address, as every id PayPal gives can.
-fn is_plain(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-}
+impl<A: Asks> AtWork<A> {
+    fn new(settings: &Settings, asks: A) -> AtWork<A> {
+        let of = |key: &str| settings.get(key).cloned().unwrap_or_default();
+        let pair = format!("{}:{}", of(CLIENT_ID), of(SECRET));
+        AtWork {
+            host: match of(MODE).as_str() {
+                "sandbox" => SANDBOX,
+                _ => LIVE,
+            },
+            basic: format!("Basic {}", BASE64_STANDARD.encode(pair)),
+            asks,
+            token: None,
+        }
+    }
 
-impl AtWork {
     fn token(&mut self) -> Result<String, String> {
         if let Some((token, until)) = &self.token {
             if *until > Instant::now() {
@@ -274,7 +307,7 @@ fn taken(order: &Value) -> Looked {
     }
 }
 
-impl Teller for AtWork {
+impl<A: Asks> Teller for AtWork<A> {
     fn begin(&mut self, bill: &Bill) -> Result<Begun, String> {
         let name: String = bill.name.chars().take(MOST_NAME).collect();
         let mut page = json!({
@@ -317,7 +350,8 @@ impl Teller for AtWork {
         Ok(Begun::Page { address, payment })
     }
 
-    fn look(&mut self, order: &OrderId, payment: &str) -> Looked {
+    fn look(&mut self, order: &OrderId, begun: &Order) -> Looked {
+        let payment = begun.begun.as_deref().unwrap_or_default();
         if !is_plain(payment) {
             return Looked::Over("PayPal names no order so".to_owned());
         }
@@ -348,7 +382,7 @@ impl Teller for AtWork {
 
 #[cfg(test)]
 mod tests {
-    use placewright_roles::GameId;
+    use placewright_roles::{GameId, Goods};
 
     use super::*;
     use crate::stand_in::{settings, StandIn};
@@ -360,6 +394,8 @@ mod tests {
                 user: 42,
                 unique: unique.to_owned(),
             },
+            goods: Goods::Product,
+            item: 71,
             name: "100 coins & a hat".to_owned(),
             amount: Money::new(300, "USD").unwrap(),
             back: Some("http://127.0.0.1:5/signed-in".to_owned()),
@@ -374,6 +410,21 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Asks after an order whose payment has this name.
+    fn look(teller: &mut dyn Teller, id: &OrderId, payment: &str) -> Looked {
+        let order = Order {
+            goods: Goods::Product,
+            item: 71,
+            robux: 300,
+            amount: Money::new(300, "USD").unwrap(),
+            place: 1,
+            made_ms: 5,
+            begun: Some(payment.to_owned()),
+            paid: None,
+        };
+        teller.look(id, &order)
     }
 
     fn paid() -> Looked {
@@ -428,16 +479,19 @@ mod tests {
             id,
             "made again, it is one order"
         );
-        assert_eq!(teller.look(&bill.order, &id), Looked::Waiting);
+        assert_eq!(look(&mut *teller, &bill.order, &id), Looked::Waiting);
         assert_eq!(paypal.captures(), 0);
         paypal.approve(&id);
         // The answer is lost on the way, after the money was taken.
         paypal.lose_next_capture();
-        assert!(matches!(teller.look(&bill.order, &id), Looked::Unknown(_)));
-        assert_eq!(teller.look(&bill.order, &id), paid());
+        assert!(matches!(
+            look(&mut *teller, &bill.order, &id),
+            Looked::Unknown(_)
+        ));
+        assert_eq!(look(&mut *teller, &bill.order, &id), paid());
         // And another server asks again.
         let mut other = PayPal.open(&settings(), Box::new(paypal.clone()));
-        assert_eq!(other.look(&bill.order, &id), paid());
+        assert_eq!(look(&mut *other, &bill.order, &id), paid());
         assert_eq!(paypal.captures(), 1);
         // One token did for each.
         let tokens = paypal.asked();
@@ -446,7 +500,7 @@ mod tests {
         // Someone else's order is not taken for this one.
         let mut theirs = bill.order.clone();
         theirs.user = 43;
-        assert!(matches!(teller.look(&theirs, &id), Looked::Over(_)));
+        assert!(matches!(look(&mut *teller, &theirs, &id), Looked::Over(_)));
     }
 
     #[test]
@@ -458,8 +512,8 @@ mod tests {
             let id = begun(&mut *teller, &bill);
             paypal.approve(&id);
             paypal.answer_captures(capture);
-            let first = teller.look(&bill.order, &id);
-            (first, teller.look(&bill.order, &id))
+            let first = look(&mut *teller, &bill.order, &id);
+            (first, look(&mut *teller, &bill.order, &id))
         };
         assert!(matches!(
             agreed("a", "INSTRUMENT_DECLINED").0,
@@ -473,7 +527,10 @@ mod tests {
         let lapsed = bill("d");
         let id = begun(&mut *teller, &lapsed);
         paypal.forget(&id);
-        assert!(matches!(teller.look(&lapsed.order, &id), Looked::Over(_)));
+        assert!(matches!(
+            look(&mut *teller, &lapsed.order, &id),
+            Looked::Over(_)
+        ));
     }
 
     #[test]
@@ -483,11 +540,14 @@ mod tests {
         let bill = bill("ab");
         let id = begun(&mut *teller, &bill);
         paypal.end_tokens();
-        assert_eq!(teller.look(&bill.order, &id), Looked::Waiting);
+        assert_eq!(look(&mut *teller, &bill.order, &id), Looked::Waiting);
         paypal.break_down(true);
-        assert!(matches!(teller.look(&bill.order, &id), Looked::Unknown(_)));
+        assert!(matches!(
+            look(&mut *teller, &bill.order, &id),
+            Looked::Unknown(_)
+        ));
         paypal.break_down(false);
-        assert_eq!(teller.look(&bill.order, &id), Looked::Waiting);
+        assert_eq!(look(&mut *teller, &bill.order, &id), Looked::Waiting);
         let mut wrong = settings();
         wrong.insert(SECRET.to_owned(), "not-it".to_owned());
         let mut teller = PayPal.open(&wrong, Box::new(paypal));

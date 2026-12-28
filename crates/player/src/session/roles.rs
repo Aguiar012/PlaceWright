@@ -42,6 +42,7 @@ use placewright_identity::{AccountIdentity, Https};
 use placewright_login::{Desk, DeskLink};
 use placewright_native::loose;
 use placewright_pack::{Index, Logins, Side};
+use placewright_payments::{Internet, Practice, Relay};
 use placewright_quic::{QuicConfig, QuicConnector, QuicListener, ServerIdentity};
 use placewright_roles::{
     Coordinator, CoordinatorLink, EnterAs, GameId, InProcessCoordinator, InProcessLauncher,
@@ -140,6 +141,16 @@ impl Places {
     }
 }
 
+/// The relay a game's pack names, if it names one that can be used.
+pub fn relay_of(index: &Index) -> Option<Relay> {
+    let at = index.relay.as_ref()?;
+    Relay::new(&at.address, &at.key)
+        .inspect_err(|why| {
+            eprintln!("placewright-player: warning: nothing can be bought: {why}");
+        })
+        .ok()
+}
+
 /// What a game server is started with.
 #[derive(Clone)]
 pub struct ServerSetup {
@@ -148,6 +159,8 @@ pub struct ServerSetup {
     /// Scripts to run on the server once the place's own have started: each a name
     /// and its source.
     pub scripts: Vec<(String, String)>,
+    /// What takes the payments for what the game sells, for one player alone.
+    pub relay: Option<Relay>,
     /// What the server's scripts may reach outside the game.
     pub outside: Settings,
     /// Set when a script of the server writes an error, or the server fails.
@@ -762,11 +775,15 @@ fn start_server(
         setup.failed.store(true, Ordering::Relaxed)
     })?;
     // A place played from its file is one being made: what it sells is bought at once and
-    // costs nothing. A game played alone from its pack sells nothing, as the player's own
-    // machine is all there is to say what they own.
+    // costs nothing. A game from its pack sells through its relay, or else nothing.
     if let PlaceFrom::File(_) = &setup.place {
-        let practice = Box::<placewright_payments::Practice>::default();
-        served.server.runtime().set_checkout(practice);
+        served
+            .server
+            .runtime()
+            .set_checkout(Box::<Practice>::default());
+    } else if let Some(relay) = &setup.relay {
+        let cashier = relay.open(Box::<Internet>::default())?;
+        served.server.runtime().set_checkout(Box::new(cashier));
     }
     if let Some(meshes) = loader()? {
         let cuts = placewright_native::work::runner("collision hulls");

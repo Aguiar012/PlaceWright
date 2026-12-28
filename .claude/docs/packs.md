@@ -61,6 +61,7 @@ login [guest] [steam] [google] [email]
 google-client <id>
 google-client-secret <secret>
 google-web-client <id>
+relay <address> <public key>
 piece <hash> <stored size> <encoding> <size> [at <offset>]
 asset <kind> <hash> <content id>
 alias <content id> <reference>
@@ -71,6 +72,7 @@ end <hash>
 - `saves`: where the game's player side, the single-player game and the client, keeps a player's saves, when its project chooses (`game.player-saves`): `data` and a folder in the player's application data, or `beside` and a folder beside the game's exe, its parts separated by `/`. A client pack carries it and a server pack does not. The browser client reads the index with the same parser and does not use it. **Proposed.**
 - `options`: what the game's project chose other than the defaults: `hide-core-menu` leaves the [core menu](design/core-menu.md) out, and `windowed` starts the game in a window and not fullscreen; `no-chat` and `no-player-list` leave the engine's [chat](design/chat.md#a-game-without-a-chat) and [list of players](design/client-scripts.md#the-list-of-players) out. A client pack carries all four and a server pack the last two. The native player and the browser client both follow it.
 - `login`: the [ways to log in](design/login-screen.md) the game has; left out for guests alone. The three `google-` lines are what Google knows the game by. Every side's pack carries them but `google-client-secret`, which only the single-player game's has, since it asks Google itself. **Proposed.**
+- `relay`: where the single-player game sells and what its [receipts](design/purchase-relay.md) are signed with. No other pack has one. **Proposed.**
 - `id`: the game's id, which `game.GameId` tells and its saved data is kept under; left out for 0.
 - `place`: each place of the game, with the most players a server of it takes; `start` marks the one players join in. Every side's pack names them all, since a [teleport](design/teleports.md) may go to any.
 - `piece`: a piece's hash, how many bytes are stored, `none` or `deflate`, and how many bytes it holds decoded. `at` is its offset in a bundle; a folder has none. Pieces are sorted by hash.

@@ -379,6 +379,8 @@ fn buy(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, number: u64, back: &s
         };
         let bill = Bill {
             order: id,
+            goods,
+            item: prompt.id,
             name,
             amount,
             back,
@@ -739,13 +741,13 @@ fn look(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, id: OrderId) {
                 return paid(shared, lua, &id);
             }
             with_order(shared, &id, |open| open.busy = true);
-            let Some(payment) = order.begun else {
+            if order.begun.is_none() {
                 // Its server stopped before the player was shown where to pay.
                 return remove(shared, lua, &id);
-            };
+            }
             let mut checkout = shared.market.server.checkout.borrow_mut();
             if let Some(checkout) = checkout.as_mut() {
-                checkout.look(&id, &payment);
+                checkout.look(&id, &order);
             }
         },
     );
