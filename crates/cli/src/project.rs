@@ -185,6 +185,9 @@ fn describe(project: &Project) -> String {
         outputs.push("browser".to_owned());
     }
     let _ = writeln!(text, "outputs: {}", outputs.join(", "));
+    if o.standalone && !project.purchases.sells_alone {
+        let _ = writeln!(text, "purchases: none in the single-player game");
+    }
     for (ids, what) in [
         (&project.extra_ids, "asset ids added by hand"),
         (&project.skipped_ids, "possible asset ids left out"),
@@ -307,5 +310,15 @@ pub(crate) fn build(args: &[String]) -> Result<(), CliError> {
     for line in outputs::report(&built, &written) {
         let _ = writeln!(text, "{line}");
     }
-    crate::print(&text)
+    crate::print(&text)?;
+    // After the report and beside it, as an error is, for it is read by few to its end.
+    let sold = placewright_packager::purchases::of_project(&built.places);
+    let missing = placewright_packager::purchases::missing(&project, &sold);
+    if !missing.is_empty() {
+        eprintln!("\nplacewright: warning: the game is built, but not all it sells can be bought:");
+        for why in missing {
+            eprintln!("  - {why}");
+        }
+    }
+    Ok(())
 }

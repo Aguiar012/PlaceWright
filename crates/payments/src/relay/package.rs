@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use super::item_name;
 use crate::asks::{Method, Request};
 use crate::hosts::{Host, Job};
-use crate::{Provider, Sales, Settings};
+use crate::{Fault, Provider, Sales, Settings};
 
 /// The version of the protocol, as `relay.mjs` has it.
 const PROTOCOL: u64 = 1;
@@ -128,7 +128,7 @@ pub fn relay_name(game: &str) -> String {
 
 /// Asks a relay just deployed what it is, until it answers as the version and with the key
 /// it should: its address may take a while to work.
-pub fn try_out(address: &str, version: &str, key: &str, job: &Job<'_>) -> Result<(), String> {
+pub fn try_out(address: &str, version: &str, key: &str, job: &Job<'_>) -> Result<(), Fault> {
     const TRIES: u32 = 40;
     let mut last = String::new();
     for tried in 0..TRIES {
@@ -161,21 +161,27 @@ pub fn try_out(address: &str, version: &str, key: &str, job: &Job<'_>) -> Result
             continue;
         }
         if said["key"].as_str() != Some(key) {
-            return Err(
-                "The relay is up, but signs with another key than this project's games \
-                        know. Make a new key for it."
-                    .to_owned(),
-            );
+            return Err(Fault::new(
+                "Relay has another key",
+                "The relay is up, but signs with another key than this project's games know. \
+                 Make a new key for it.",
+            ));
         }
         if said["ready"].as_bool() != Some(true) {
             let why = said["why"].as_str().unwrap_or("it does not say why");
-            return Err(format!("The relay is up, but cannot take payments: {why}."));
+            return Err(Fault::new(
+                "Relay cannot take payments",
+                format!("The relay is up, but cannot take payments: {why}."),
+            ));
         }
         return Ok(());
     }
-    Err(format!(
-        "The relay was sent to its host, but does not answer at {address}: {last}. Wait a \
-         minute and deploy again."
+    Err(Fault::new(
+        "Relay does not answer",
+        format!(
+            "The relay was sent to its host, but does not answer at `{address}`: {last}. Wait a \
+             minute and deploy again."
+        ),
     ))
 }
 

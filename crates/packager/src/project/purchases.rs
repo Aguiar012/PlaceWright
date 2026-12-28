@@ -5,8 +5,8 @@
 use std::fmt;
 
 use placewright_payments::{
-    env_var, provider, providers, Field, Item as Sale, Provider, Sales, Settings, Use,
-    DEFAULT_PROVIDER,
+    env_var, provider, providers, Field, Item as Sale, Provider, Relay as Reached, Sales, Settings,
+    Use, DEFAULT_PROVIDER,
 };
 use placewright_roles::{Goods, Money};
 use toml_edit::{ArrayOfTables, Item, Table, TableLike};
@@ -20,11 +20,12 @@ pub const MOST_ROBUX: u64 = 1_000_000_000;
 /// The longest name of what is sold, in characters.
 pub const MOST_SALE_NAME: usize = 100;
 
-const FIELDS: [(&str, bool); 9] = [
+const FIELDS: [(&str, bool); 10] = [
     ("provider", true),
     ("currency", true),
     ("robux", true),
     ("experience", true),
+    ("standalone", true),
     ("skipped-products", true),
     ("skipped-passes", true),
     ("products", true),
@@ -54,6 +55,9 @@ pub struct Purchases {
     /// The products and the passes the scripts name that the developer took off the list.
     pub skipped_products: Vec<u64>,
     pub skipped_passes: Vec<u64>,
+    /// Whether a game played on the player's own machine sells anything. One that does not
+    /// needs no relay.
+    pub sells_alone: bool,
     /// What a game played on the player's own machine sells through.
     pub relay: Relay,
 }
@@ -106,12 +110,24 @@ impl Default for Purchases {
             experience: None,
             skipped_products: Vec::new(),
             skipped_passes: Vec::new(),
+            sells_alone: true,
             relay: Relay::default(),
         }
     }
 }
 
 impl Purchases {
+    /// Those of a project's ways of playing that the game sells in.
+    pub fn sells_in(&self, mut uses: Vec<Use>) -> Vec<Use> {
+        uses.retain(|how| *how != Use::Alone || self.sells_alone);
+        uses
+    }
+
+    /// The relay that a game played alone is built with.
+    pub fn relay_used(&self) -> Option<&Reached> {
+        self.relay.at.as_ref().filter(|_| self.sells_alone)
+    }
+
     pub fn provider(&self) -> &'static dyn Provider {
         self.provider.0
     }
@@ -281,6 +297,7 @@ impl Checker<'_> {
         purchases.experience = self.integer(table, within, "experience", 1, LARGEST_ID)?;
         purchases.skipped_products = self.ids(table, within, "skipped-products")?;
         purchases.skipped_passes = self.ids(table, within, "skipped-passes")?;
+        purchases.sells_alone = self.boolean(table, within, "standalone")?.unwrap_or(true);
         purchases.relay = self.relay(table, notes)?;
         Ok(purchases)
     }
@@ -369,6 +386,10 @@ pub(super) fn write(root: &mut Table, purchases: &Purchases) {
     match purchases.experience {
         Some(id) => put(table, "experience", false, (id as i64).into()),
         None => drop(table.remove("experience")),
+    }
+    // Said only where it is not so, or was said before.
+    if !purchases.sells_alone || table.contains_key("standalone") {
+        put(table, "standalone", false, purchases.sells_alone.into());
     }
     put_ids(table, "skipped-products", &purchases.skipped_products);
     put_ids(table, "skipped-passes", &purchases.skipped_passes);

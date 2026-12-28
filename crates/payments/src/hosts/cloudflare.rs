@@ -9,14 +9,23 @@ use super::{api, check_word, Host, Job};
 use crate::asks::{is_plain, Asks, Method, Reply, Request};
 use crate::guide::Step;
 use crate::relay::{relay_name, Package};
-use crate::{Field, Settings, Use};
+use crate::{Fault, Field, Settings, Use};
 
 const API: &str = "https://api.cloudflare.com/client/v4";
+/// Its name in a sentence.
+const CALLED: &str = "Cloudflare";
 const TOKEN: &str = "token";
 const ACCOUNT: &str = "account";
 
 /// What the Workers runtime is asked to be: it behaves so from then on.
 const RUNTIME_OF: &str = "2026-11-01";
+
+/// The one permission a token needs, as Cloudflare's own pages name it.
+macro_rules! permission {
+    () => {
+        "`Workers Scripts: Edit`"
+    };
+}
 
 /// Stands between the parts of an upload.
 const BOUNDARY: &str = "placewright-relay-part-7d1f0a93c2";
@@ -28,18 +37,26 @@ fn text<'a>(value: &'a Value, at: &str) -> &'a str {
 }
 
 /// What is wrong, in Cloudflare's words.
-fn wrong(reply: &Reply, said: &Value) -> String {
+fn wrong(reply: &Reply, said: &Value) -> Fault {
     let what = text(said, "/errors/0/message");
-    let hint = match reply.status {
-        401 | 403 => " The token may lack the permission Workers Scripts: Edit for this account.",
-        _ => "",
+    let (short, hint) = match reply.status {
+        401 | 403 => (
+            concat!("Token lacks ", permission!()).to_owned(),
+            concat!(
+                " Make a token that has the permission ",
+                permission!(),
+                " for this account."
+            ),
+        ),
+        status => (format!("Cloudflare answered {status}"), ""),
     };
     let code = said["errors"][0]["code"].as_i64();
     let code = code
         .map(|code| format!(" (code {code})"))
         .unwrap_or_default();
     let what = what.trim_end_matches('.');
-    format!("Cloudflare answered {}: {what}{code}.{hint}", reply.status)
+    let why = format!("Cloudflare answered {}: {what}{code}.{hint}", reply.status);
+    Fault::new(short, why)
 }
 
 fn is_good(reply: &Reply, said: &Value) -> bool {
@@ -52,31 +69,32 @@ fn token(told: &Settings) -> &str {
 
 impl Cloudflare {
     /// Whether the token is good.
-    fn verify(&self, token: &str, asks: &dyn Asks) -> Result<(), String> {
+    fn verify(&self, token: &str, asks: &dyn Asks) -> Result<(), Fault> {
         let address = format!("{API}/user/tokens/verify");
-        let (reply, said) = api(asks, token, Method::Get, address, None)?;
+        let (reply, said) = api(CALLED, asks, token, Method::Get, address, None)?;
         if matches!(reply.status, 400 | 401 | 403) {
-            return Err(
-                "Cloudflare does not know this token. Copy it again, or make a new \
-                        one: it is shown once."
-                    .to_owned(),
-            );
+            return Err(Fault::new(
+                "Token refused",
+                "Cloudflare does not know this token. Copy it again, or make a new one: it is \
+                 shown once.",
+            ));
         }
         if !is_good(&reply, &said) {
             return Err(wrong(&reply, &said));
         }
         match text(&said, "/result/status") {
             "active" => Ok(()),
-            other => Err(format!(
-                "Cloudflare says the token is {other}. Make a new one."
+            other => Err(Fault::new(
+                format!("Token is {other}"),
+                format!("Cloudflare says the token is {other}. Make a new one."),
             )),
         }
     }
 
     /// The account the relay goes in: the one given, or the token's only one.
-    fn account(&self, told: &Settings, asks: &dyn Asks) -> Result<(String, String), String> {
+    fn account(&self, told: &Settings, asks: &dyn Asks) -> Result<(String, String), Fault> {
         let address = format!("{API}/accounts?per_page=50");
-        let (reply, said) = api(asks, token(told), Method::Get, address, None)?;
+        let (reply, said) = api(CALLED, asks, token(told), Method::Get, address, None)?;
         if !is_good(&reply, &said) {
             return Err(wrong(&reply, &said));
         }
@@ -87,36 +105,45 @@ impl Cloudflare {
             .filter(|(id, _)| is_plain(id))
             .collect();
         let list = || {
-            let one = |(id, name): &(String, String)| format!("{name} ({id})");
+            let one = |(id, name): &(String, String)| format!("{name} (`{id}`)");
             all.iter().map(one).collect::<Vec<_>>().join(", ")
         };
         match (told.get(ACCOUNT), &all[..]) {
-            (_, []) => Err(
-                "Cloudflare shows this token no account. Make one with the permission \
-                            Workers Scripts: Edit for your account."
-                    .to_owned(),
-            ),
+            (_, []) => Err(Fault::new(
+                "Token is for no account",
+                concat!(
+                    "Cloudflare shows this token no account. Make one with the permission ",
+                    permission!(),
+                    " for your account."
+                ),
+            )),
             (Some(given), _) => {
                 let found = all.iter().find(|(id, _)| id == given).cloned();
                 found.ok_or_else(|| {
-                    format!(
-                        "The token is not for the account {given}, but for {}.",
-                        list()
+                    Fault::new(
+                        "Token is for another account",
+                        format!(
+                            "The token is not for the account `{given}`, but for {}.",
+                            list()
+                        ),
                     )
                 })
             }
             (None, [only]) => Ok(only.clone()),
-            (None, _) => Err(format!(
-                "The token is for more than one account: {}. Give the id of the one to use.",
-                list()
+            (None, more) => Err(Fault::new(
+                format!("Token is for {} accounts", more.len()),
+                format!(
+                    "The token is for more than one account: {}. Give the id of the one to use.",
+                    list()
+                ),
             )),
         }
     }
 
     /// The account's own name on workers.dev, which a new account does not have yet.
-    fn subdomain(&self, token: &str, account: &str, asks: &dyn Asks) -> Result<String, String> {
+    fn subdomain(&self, token: &str, account: &str, asks: &dyn Asks) -> Result<String, Fault> {
         let address = format!("{API}/accounts/{account}/workers/subdomain");
-        let (reply, said) = api(asks, token, Method::Get, address.clone(), None)?;
+        let (reply, said) = api(CALLED, asks, token, Method::Get, address.clone(), None)?;
         let found = text(&said, "/result/subdomain");
         if is_good(&reply, &said) && is_plain(found) {
             return Ok(found.to_owned());
@@ -125,7 +152,7 @@ impl Cloudflare {
             return Err(wrong(&reply, &said));
         }
         let wants = json!({ "subdomain": relay_name("games") });
-        let (reply, said) = api(asks, token, Method::Put, address, Some(&wants))?;
+        let (reply, said) = api(CALLED, asks, token, Method::Put, address, Some(&wants))?;
         let made = text(&said, "/result/subdomain");
         match is_good(&reply, &said) && is_plain(made) {
             true => Ok(made.to_owned()),
@@ -170,8 +197,8 @@ impl Host for Cloudflare {
     }
 
     fn terms(&self) -> &'static str {
-        "Free for up to 100,000 requests a day, which is about a thousand \
-         purchases. Past that nothing can be bought until midnight UTC."
+        "It needs no domain of your own, and is free for up to 100,000 requests a day, which is \
+         about a thousand purchases. Past that nothing can be bought until midnight UTC."
     }
 
     fn fields(&self) -> &'static [Field] {
@@ -180,8 +207,9 @@ impl Host for Cloudflare {
                 key: TOKEN,
                 label: "Cloudflare token",
                 hint: "cfut_AbCd1234",
-                help: "An API token of your Cloudflare account that may edit Workers Scripts \
-                       and nothing else. It is used to put the relay there, and no build has it.",
+                help: "An API token of your Cloudflare account with the permission `Workers \
+                       Scripts: Edit` and no other. It is used to put the relay there, and no \
+                       build has it.",
                 choices: &[],
                 needed: &[Use::Alone],
                 secret: true,
@@ -207,21 +235,20 @@ impl Host for Cloudflare {
     fn guide(&self) -> &'static [Step] {
         const STEPS: &[Step] = &[
             Step::on(
-                "Sign up with Cloudflare, or log in. The free plan is enough, and you need no \
-                 domain of your own.",
+                "Sign up with Cloudflare, or log in.",
                 "Open Cloudflare",
                 "https://dash.cloudflare.com/sign-up",
             ),
             // Cloudflare's own way to fill the page in: the permission is chosen already.
             Step::on(
-                "Make an API token. This page has its one permission filled in: Workers \
-                 Scripts, Edit. Go on to the summary and choose Create token.",
+                "Make an API token with the permission `Workers Scripts: Edit`, which this page has \
+                 filled in: go on to the summary and choose Create token.",
                 "Make the token",
                 "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key\
                  %22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=*&zoneId=\
                  all&name=PlaceWright%20relay",
             ),
-            Step::plain("Copy the token into the box below. Cloudflare shows it once."),
+            Step::plain("Copy the token into the box below: it is shown once."),
         ];
         STEPS
     }
@@ -230,13 +257,13 @@ impl Host for Cloudflare {
         ("cloudflare.mjs", include_str!("../../relay/cloudflare.mjs"))
     }
 
-    fn check(&self, told: &mut Settings, asks: &dyn Asks) -> Result<String, String> {
+    fn check(&self, told: &mut Settings, asks: &dyn Asks) -> Result<String, Fault> {
         self.verify(token(told), asks)?;
         let (account, name) = self.account(told, asks)?;
         // Only one that may see Workers can read this. An account that never had a Worker
         // has none yet.
         let address = format!("{API}/accounts/{account}/workers/subdomain");
-        let (reply, said) = api(asks, token(told), Method::Get, address, None)?;
+        let (reply, said) = api(CALLED, asks, token(told), Method::Get, address, None)?;
         if !is_good(&reply, &said) && reply.status != 404 {
             return Err(wrong(&reply, &said));
         }
@@ -246,7 +273,7 @@ impl Host for Cloudflare {
         ))
     }
 
-    fn put(&self, told: &Settings, package: &Package, job: &Job<'_>) -> Result<String, String> {
+    fn put(&self, told: &Settings, package: &Package, job: &Job<'_>) -> Result<String, Fault> {
         let token = token(told);
         job.say("Checking the Cloudflare token", 0.0)?;
         self.verify(token, job.asks)?;
@@ -255,7 +282,7 @@ impl Host for Cloudflare {
         let subdomain = self.subdomain(token, &account, job.asks)?;
         job.say("Sending the relay with its secrets and prices", 0.4)?;
         let script = format!("{API}/accounts/{account}/workers/scripts/{}", package.name);
-        let reply = job.asks.ask(&Request {
+        let asked = job.asks.ask(&Request {
             method: Method::Put,
             address: script.clone(),
             headers: vec![
@@ -266,7 +293,8 @@ impl Host for Cloudflare {
                 ),
             ],
             body: upload(package),
-        })?;
+        });
+        let reply = asked.map_err(|why| Fault::not_reached(CALLED, &why))?;
         let said: Value = serde_json::from_str(&reply.body).unwrap_or_default();
         if !is_good(&reply, &said) {
             let mut why = wrong(&reply, &said);
@@ -274,7 +302,8 @@ impl Host for Cloudflare {
             if package.secrets.iter().any(|(_, value)| value.is_none())
                 && !matches!(reply.status, 401 | 403 | 500..)
             {
-                why.push_str(
+                "Relay not found there".clone_into(&mut why.short);
+                why.why.push_str(
                     " If the relay was taken down at Cloudflare, make a new key for it here.",
                 );
             }
@@ -283,6 +312,7 @@ impl Host for Cloudflare {
         job.say("Opening its address", 0.6)?;
         let open = json!({ "enabled": true, "previews_enabled": false });
         let (reply, said) = api(
+            CALLED,
             job.asks,
             token,
             Method::Post,

@@ -191,6 +191,8 @@ pub struct Fake {
     files: Mutex<BTreeMap<u64, Vec<u8>>>,
     given: AtomicUsize,
     sold: Mutex<BTreeMap<(Goods, u64), Details>>,
+    /// The ids looking up fails for, and how.
+    refused: Mutex<BTreeMap<u64, Failure>>,
     /// While set, looking a product up waits.
     slow: AtomicBool,
     /// PayPal and the hosts of relays.
@@ -205,6 +207,7 @@ impl Fake {
             files: Mutex::default(),
             given: AtomicUsize::new(0),
             sold: Mutex::default(),
+            refused: Mutex::default(),
             slow: AtomicBool::new(false),
             servers: Default::default(),
         })
@@ -230,6 +233,21 @@ impl Fake {
             icon: None,
         };
         self.sold.lock().unwrap().insert((goods, id), details);
+    }
+
+    /// Has what it knows of one name this icon.
+    pub fn icon(&self, goods: Goods, id: u64, icon: u64) {
+        let mut sold = self.sold.lock().unwrap();
+        sold.get_mut(&(goods, id)).unwrap().icon = Some(icon);
+    }
+
+    /// Has looking up fail so for this id, whatever is known of it; none as it was.
+    pub fn refuse(&self, id: u64, why: Option<Failure>) {
+        let mut refused = self.refused.lock().unwrap();
+        match why {
+            Some(why) => drop(refused.insert(id, why)),
+            None => drop(refused.remove(&id)),
+        }
     }
 
     /// Has looking up wait from now on, or no more.
@@ -277,6 +295,9 @@ impl Catalog for Fake {
         self.asked.lock().unwrap().push(id);
         while self.slow.load(Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        if let Some(why) = self.refused.lock().unwrap().get(&id) {
+            return Err(why.clone());
         }
         let sold = self.sold.lock().unwrap();
         sold.get(&(goods, id)).cloned().ok_or(Failure::NotFound)

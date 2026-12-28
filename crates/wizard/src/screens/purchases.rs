@@ -2,13 +2,14 @@
 //! money, what a Robux is worth, and the list of what is sold.
 
 use eframe::egui::{self, Ui};
+use placewright_download::why_not;
 use placewright_packager::project::{MOST_ROBUX, MOST_SALE_NAME};
 use placewright_payments::Use;
 use placewright_roles::{Goods, Money};
 
 use super::setup::NAMES;
 use super::Dialogs;
-use crate::state::{plural, LookUp, Wizard};
+use crate::state::{icon_words, plural, LookUp, Wizard};
 use crate::style;
 
 /// How many rows are shown before the rest are asked for.
@@ -16,10 +17,6 @@ const SHOWN: usize = 100;
 
 pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     style::page_title(ui, "Purchases");
-    style::muted(
-        ui,
-        "What your game sells for Robux. Its players see every price in real money, and pay in it.",
-    );
     style::space_group(ui);
     let sales = &wizard.project().purchases.sales;
     let (products, passes) = (sales.products.len(), sales.passes.len());
@@ -40,25 +37,23 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
         }
     }
     if wizard.project().logins.guest && uses.contains(&Use::Hosted) {
-        style::warning_text(
+        let warning = style::warning_text(
             ui,
-            "Guest Key is on, so purchases can be lost: a guest who loses the key on their \
-             computer, or plays on another, loses what they paid for. Turn it off under Login in \
-             the Game step to prevent this.",
+            "Guest Key is on, so purchases can be lost. Turn it off under Login in the Game step.",
         );
-    }
-    if uses.contains(&Use::Alone) {
-        style::muted(
-            ui,
-            "In the single-player game, what a player bought is kept in their save, on their \
-             computer alone. Nobody signs in to a server there, so a lost save or another \
-             computer does not bring it back.",
+        style::hover(
+            warning,
+            "A guest who loses the key on their computer, or plays on another, loses what they \
+             paid for.",
         );
     }
     style::space_group(ui);
     style::card(ui, |ui| {
         style::card_title(ui, "Payment");
         worth(ui, wizard);
+        if uses.contains(&Use::Alone) {
+            super::setup::alone(ui, wizard);
+        }
         ui.separator();
         super::setup::show(ui, wizard, dialogs);
     });
@@ -190,8 +185,18 @@ fn row(ui: &mut Ui, wizard: &mut Wizard, goods: Goods, mut item: placewright_pay
     });
     match looked {
         Some(LookUp::Asking) => drop(style::muted(ui, "Fetching...")),
-        Some(LookUp::Failed(why)) => drop(style::error_text(ui, &format!("Not fetched: {why}"))),
+        Some(LookUp::Failed(why)) => {
+            let why = why_not(goods, &why);
+            style::error_text(ui, &format!("Not fetched: {why}"));
+        }
         _ => {}
+    }
+    if let Some(why) = item.icon.and_then(|icon| wizard.icon_failure(icon)) {
+        let why = icon_words(why);
+        style::muted(
+            ui,
+            &format!("Icon not downloaded: {why}. The item still sells, and shows no icon."),
+        );
     }
     if gone {
         wizard.remove_sold(goods, id);
@@ -210,7 +215,6 @@ fn add(ui: &mut Ui, wizard: &mut Wizard) {
             plural(count, "line sells by", "lines sell by")
         );
         style::fold(ui, &title, |ui| {
-            style::muted(ui, "If a product or a pass is missing above, add its id.");
             for line in &untold {
                 ui.monospace(line);
             }

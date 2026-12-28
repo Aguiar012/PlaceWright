@@ -48,7 +48,50 @@ pub fn card_title(ui: &mut Ui, text: &str) -> Response {
 
 /// Text that explains, quieter than the rest.
 pub fn muted(ui: &mut Ui, text: &str) -> Response {
-    ui.muted_label(text)
+    if !text.contains('`') {
+        return ui.muted_label(text);
+    }
+    let colour = Palette::of(ui.ctx()).text_muted;
+    let text = with_code(ui, text, colour);
+    ui.label(text)
+}
+
+/// Plain text.
+pub fn text(ui: &mut Ui, text: &str) -> Response {
+    let text = with_code(ui, text, Palette::of(ui.ctx()).text);
+    ui.label(text)
+}
+
+/// Text in which what is between backticks is code: something to be found or copied
+/// exactly, in the letters of a typewriter on a tinted ground.
+fn with_code(ui: &Ui, text: &str, colour: Color32) -> egui::WidgetText {
+    if !text.contains('`') {
+        return RichText::new(text).color(colour).into();
+    }
+    let palette = Palette::of(ui.ctx());
+    let mut job = egui::text::LayoutJob::default();
+    for (at, part) in text.split('`').enumerate() {
+        let is_code = at % 2 == 1;
+        let style = match is_code {
+            true => egui::TextStyle::Monospace,
+            false => egui::TextStyle::Body,
+        };
+        let mut format = egui::TextFormat::simple(style.resolve(ui.style()), colour);
+        if is_code {
+            format.background = palette.border;
+            format.expand_bg = 1.0;
+        }
+        job.append(part, 0.0, format);
+    }
+    job.into()
+}
+
+/// Shows text while the pointer is over something.
+pub fn hover(response: Response, help: &str) -> Response {
+    response.on_hover_ui(|ui| {
+        ui.set_max_width(ui.spacing().tooltip_width);
+        text(ui, help);
+    })
 }
 
 /// A bar that fills as work is done, with what it says beside it: text drawn on the bar
@@ -251,19 +294,22 @@ pub fn report_line(ui: &mut Ui, tone: Tone, subject: &str, about: &str) {
 /// Text that says something went wrong.
 pub fn error_text(ui: &mut Ui, text: &str) -> Response {
     let colour = Palette::of(ui.ctx()).danger;
-    ui.label(RichText::new(text).color(colour))
+    let text = with_code(ui, text, colour);
+    ui.label(text)
 }
 
 /// Text that says something was done.
 pub fn done_text(ui: &mut Ui, text: &str) -> Response {
     let colour = Palette::of(ui.ctx()).success;
-    ui.label(RichText::new(text).color(colour))
+    let text = with_code(ui, text, colour);
+    ui.label(text)
 }
 
 /// Text that says something may need looking at.
 pub fn warning_text(ui: &mut Ui, text: &str) -> Response {
     let colour = Palette::of(ui.ctx()).warning;
-    ui.label(RichText::new(text).color(colour))
+    let text = with_code(ui, text, colour);
+    ui.label(text)
 }
 
 /// A number and what it counts, side by side with others; `good` colours the number
@@ -317,7 +363,7 @@ pub fn setting(
 ) {
     ui.horizontal(|ui| {
         let left = ui.cursor().left();
-        let label = ui.label(name).on_hover_text(help);
+        let label = hover(ui.label(name), help);
         ui.add_space((left + name_width - ui.cursor().left()).max(0.0));
         // What is as wide as it can be leaves room for the mark.
         let room = egui::vec2(ui.available_width() - 30.0, ui.available_height());
@@ -353,13 +399,13 @@ pub fn help_mark(ui: &mut Ui, help: &str) -> Response {
         ui.data_mut(|data| data.insert_temp(clicked, response.id));
     }
     if ui.data(|data| data.get_temp::<egui::Id>(clicked)) != Some(response.id) {
-        return response.on_hover_text(help);
+        return hover(response, help);
     }
     if response.hovered() {
         // The same tooltip as the pointer brings, so it is as wide and in the same place.
         egui::Tooltip::for_widget(&response).show(|ui| {
             ui.set_max_width(ui.spacing().tooltip_width);
-            ui.label(help);
+            text(ui, help);
         });
     } else {
         ui.data_mut(|data| data.remove::<egui::Id>(clicked));
@@ -460,19 +506,34 @@ pub fn fold_with(
     state.show_body_indented(&line.response, ui, add);
 }
 
+/// The line of one of several stages of setting something up.
+pub struct StageLine<'a> {
+    pub name: &'a str,
+    pub title: &'a str,
+    pub title_width: f32,
+    /// Opens or shuts it now.
+    pub open: Option<bool>,
+}
+
 /// One of several stages of setting something up: a line with its title and what `head`
-/// says of it, which opens onto what `add` draws. `open` opens or shuts it now.
-pub fn stage(
+/// says of it, what `under` draws under that, and what `add` draws where it is open.
+/// `with` is lent to those two. Gives its line, to bring it into view by.
+pub fn stage<T>(
     ui: &mut Ui,
-    name: &str,
-    title: &str,
-    title_width: f32,
-    open: Option<bool>,
+    with: &mut T,
+    line: &StageLine<'_>,
     head: impl FnOnce(&mut Ui),
-    add: impl FnOnce(&mut Ui),
-) {
+    under: impl FnOnce(&mut Ui, &mut T),
+    add: impl FnOnce(&mut Ui, &mut T),
+) -> Response {
     use egui::collapsing_header::{paint_default_icon, CollapsingState};
 
+    let StageLine {
+        name,
+        title,
+        title_width,
+        open,
+    } = *line;
     let id = ui.make_persistent_id(("stage", name));
     let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, false);
     if let Some(open) = open {
@@ -488,7 +549,18 @@ pub fn stage(
         ui.add_space((left + title_width - ui.cursor().left()).max(0.0));
         head(ui);
     });
-    state.show_body_indented(&line.response, ui, add);
+    under(ui, with);
+    state.show_body_indented(&line.response, ui, |ui| add(ui, with));
+    line.response
+}
+
+/// What is said under a stage's line, in from it as what the stage holds is.
+pub fn under_stage(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let left = egui::Margin {
+        left: 18,
+        ..egui::Margin::ZERO
+    };
+    egui::Frame::new().inner_margin(left).show(ui, add);
 }
 
 /// A box that opens a list to pick one of `choices` from, showing the one `chosen`. Gives

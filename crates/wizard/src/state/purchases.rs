@@ -4,16 +4,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use placewright_download::{look_up, why_not, Answer, Details, Fetching, Lookup, NamedKey};
+use placewright_download::{look_up, Answer, Details, Failure, Fetching, Lookup, NamedKey};
 use placewright_pack::Hash;
+use placewright_packager::assets::Status;
 use placewright_packager::place_ids::check_id;
-use placewright_packager::project::{check_currency, check_worth, Purchases, MOST_SALE_NAME};
+use placewright_packager::project::{
+    check_currency, check_worth, Purchases, Standing, MOST_SALE_NAME,
+};
 use placewright_packager::purchases::{self, Evidence};
-use placewright_payments::{Field, Item, Provider, Settings, Use};
+use placewright_payments::{Fault, Field, Item, Provider, Settings, Use};
 use placewright_roles::Goods;
 
-use super::setup::Setup;
-use super::{capitalise, Notice, Wizard};
+use super::looked;
+use super::setup::{Setup, Stage, Stands};
+use super::{capitalise, plural, Notice, Wizard};
+use crate::assets::Fetch;
 
 /// One of what the game sells: its kind and its id.
 pub type Sold = (Goods, u64);
@@ -23,8 +28,7 @@ pub type Sold = (Goods, u64);
 pub enum LookUp {
     Asking,
     Came,
-    /// Why it could not be, in words.
-    Failed(String),
+    Failed(Failure),
 }
 
 /// The step's state, beside the project.
@@ -37,10 +41,23 @@ pub(super) struct Shop {
     may: BTreeSet<Sold>,
     /// How many the run asked for, and how many of them have come or failed.
     run: (usize, usize),
+    icons: Icons,
     /// The id being typed, and what it is of.
     typed: Option<(Goods, String)>,
     /// The keys of the secrets typed since the project was opened or saved.
     typed_secrets: BTreeSet<String>,
+}
+
+/// How the icons of what was looked up stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Icons {
+    /// Nothing is to be done for them.
+    #[default]
+    Idle,
+    /// They are to be downloaded as soon as that can be begun.
+    Wanted,
+    /// The download that runs now is theirs.
+    Coming,
 }
 
 /// Whether nothing at all is known of an item.
@@ -205,6 +222,23 @@ impl Wizard {
         });
     }
 
+    /// Whether the single-player game sells what the game sells, through its relay, or
+    /// nothing.
+    pub fn set_sells_alone(&mut self, sells: bool) {
+        if self.project.purchases.sells_alone == sells {
+            return;
+        }
+        self.set_purchases(|purchases| purchases.sells_alone = sells);
+        // What stopped the step may do so no more.
+        self.notice = None;
+    }
+
+    /// The ways of playing the outputs chosen have that the game sells in.
+    pub fn sells_in(&self) -> Vec<Use> {
+        let uses = self.project.outputs.uses();
+        self.project.purchases.sells_in(uses)
+    }
+
     /// The game's own id on Roblox; none when it is not known.
     pub fn set_experience(&mut self, id: Option<u64>) {
         self.set_purchases(|purchases| purchases.experience = id);
@@ -352,6 +386,7 @@ impl Wizard {
     /// Takes what looking up has found; called each frame. Whether it is still running.
     pub fn poll_sold(&mut self) -> bool {
         let Some(running) = &mut self.shop.running else {
+            self.start_icons();
             return false;
         };
         let (answers, over) = running.poll();
@@ -362,9 +397,7 @@ impl Wizard {
                     self.take_details((goods, id), details);
                     ((goods, id), LookUp::Came)
                 }
-                Answer::Failed(goods, id, why) => {
-                    ((goods, id), LookUp::Failed(why_not(goods, &why)))
-                }
+                Answer::Failed(goods, id, why) => ((goods, id), LookUp::Failed(why)),
             };
             if stands != LookUp::Asking {
                 self.shop.run.0 = (self.shop.run.0 + 1).min(self.shop.run.1);
@@ -376,21 +409,105 @@ impl Wizard {
             let stands = &mut self.shop.stands;
             // A run that was stopped leaves nothing being asked for.
             stands.retain(|_, stands| *stands != LookUp::Asking);
-            let failed = |stands: &&LookUp| matches!(stands, LookUp::Failed(_));
-            match stands.values().filter(failed).count() {
-                0 if self.shop.run.0 < self.shop.run.1 => {}
-                0 => self.done("Product details fetched.".to_owned()),
-                failed => {
-                    self.notice = Some(Notice::Refused(format!(
-                        "{failed} of the products and passes could not be looked up: each says \
-                         why. Fetch again, or type the details yourself."
-                    )));
-                }
+            match self.look_up_fault() {
+                Some(fault) => self.notice = Some(Notice::Refused(fault.why)),
+                None if self.shop.run.0 < self.shop.run.1 => {}
+                None => self.done("Product details fetched.".to_owned()),
             }
-            // An icon is an asset like any other.
+            // An icon is an asset like any other, and is downloaded as one.
             let _ = self.look_at_assets();
+            self.shop.icons = Icons::Wanted;
+            self.start_icons();
         }
         self.shop.running.is_some()
+    }
+
+    /// What went wrong as what is on the list was looked up, if anything did.
+    pub(super) fn look_up_fault(&self) -> Option<Fault> {
+        let list = self.sold_to_look_up(true);
+        let failed = list.iter().filter_map(|sold| match self.look_up_of(*sold) {
+            Some(LookUp::Failed(why)) => Some((*sold, why)),
+            _ => None,
+        });
+        let failed: Vec<_> = failed.collect();
+        looked::fault(&failed, list.len(), self.project.purchases.experience)
+    }
+
+    /// The icons of what is sold that have no file and would be downloaded; `retry` for
+    /// those too that could not be.
+    pub fn icons_to_download(&self, retry: bool) -> Vec<u64> {
+        let sales = &self.project.purchases.sales;
+        let items = sales.products.iter().chain(&sales.passes);
+        let icons: BTreeSet<u64> = items.filter_map(|item| item.icon).collect();
+        let mut wanted = self.assets.wanted(retry);
+        wanted.retain(|id| icons.contains(id));
+        wanted
+    }
+
+    /// Why an icon has no file, if it was asked for and did not come.
+    pub fn icon_failure(&self, icon: u64) -> Option<&Failure> {
+        let mut assets = self.assets.list().iter();
+        let asset = assets.find(|asset| asset.id() == Some(icon))?;
+        match self.assets.fetch_of(asset) {
+            Some(Fetch::Failed(why)) if asset.status == Status::Missing => Some(why),
+            _ => None,
+        }
+    }
+
+    /// Downloads the icons that have no file, those too that could not be before.
+    pub fn download_icons(&mut self) -> Result<(), String> {
+        let ids = self.icons_to_download(true);
+        self.fetch_assets(ids, false)?;
+        self.shop.icons = Icons::Coming;
+        Ok(())
+    }
+
+    /// How many of the icons being downloaded are done, and how many there are, while any
+    /// are.
+    pub fn downloading_icons(&self) -> Option<(usize, usize)> {
+        let on = self.shop.icons == Icons::Coming && self.assets.is_fetching();
+        on.then(|| self.assets.progress())
+    }
+
+    /// Begins to download the icons that looking up brought, once there is a folder for
+    /// them and nothing else is being downloaded.
+    fn start_icons(&mut self) {
+        let waits = self.saved.is_none() || self.assets.is_fetching() || self.looking.is_some();
+        if self.shop.icons != Icons::Wanted || waits {
+            return;
+        }
+        self.shop.icons = Icons::Idle;
+        let ids = self.icons_to_download(false);
+        let folder = self.project.assets_folder();
+        if !ids.is_empty() && self.assets.start(ids, folder, false, false).is_ok() {
+            self.shop.icons = Icons::Coming;
+        }
+    }
+
+    /// Says how a download of icons ended, if the one that ended was one. An icon that did
+    /// not come is no fault of the project's.
+    pub(super) fn icons_over(&mut self) -> bool {
+        if self.shop.icons != Icons::Coming {
+            return false;
+        }
+        self.shop.icons = Icons::Idle;
+        // What the look-up found wrong matters more.
+        if matches!(self.notice, Some(Notice::Refused(_))) {
+            return true;
+        }
+        let left = self.icons_to_download(true);
+        let failed = left.iter().filter(|id| self.icon_failure(**id).is_some());
+        match (failed.count(), left.len()) {
+            (0, 0) => self.done("Product details and icons fetched.".to_owned()),
+            // It was stopped.
+            (0, _) => {}
+            (failed, _) => self.done(format!(
+                "Product details fetched. {failed} {} could not be downloaded: what they are for \
+                 still sells, and shows no icon.",
+                plural(failed, "icon", "icons")
+            )),
+        }
+        true
     }
 
     fn take_details(&mut self, (goods, id): Sold, details: Details) {
@@ -412,48 +529,85 @@ impl Wizard {
         });
     }
 
-    /// What stops the step: what the hosted game needs of the provider that is not given, and
-    /// what is wrong in what was given. A price not given stops nothing, and nor does a
-    /// relay not deployed: the single-player game is then one that sells nothing.
-    pub(super) fn purchases_problem(&self) -> Option<String> {
+    /// What stops the step, and the stage it is of: what was given that will not do, what a
+    /// hosted game needs of the provider and has not or the provider refuses, and a relay
+    /// that the single-player game sells through and that is not there as the project has
+    /// it. A price not given stops nothing: that item is not for sale.
+    pub(super) fn purchases_fault(&self) -> Option<(Option<Stage>, String)> {
         let purchases = &self.project.purchases;
         let provider = purchases.provider();
-        let uses = self.project.outputs.uses();
-        let hosted: Vec<_> = uses
-            .iter()
-            .copied()
-            .filter(|how| *how == Use::Hosted)
-            .collect();
-        let missing = purchases.missing_fields(&hosted);
+        let uses = self.sells_in();
+        let alone = uses.contains(&Use::Alone) && provider.serves(Use::Alone).is_ok();
+        let hosted = uses.contains(&Use::Hosted);
         let wrong = |fields: Vec<&'static Field>, told: &Settings| {
             fields.into_iter().find_map(|field| {
                 let why = (field.check)(field.given(told)?).err()?;
                 Some(format!("The {} {why}.", field.label))
             })
         };
-        wrong(purchases.fields(&uses).collect(), &purchases.settings)
-            .or_else(|| {
-                let relay = &purchases.relay;
-                let alone = uses.contains(&Use::Alone);
-                let fields = relay.host().fields().iter().filter(|_| alone);
-                wrong(fields.collect(), &relay.told)
-            })
-            .or_else(|| {
-                let field = missing.first()?;
-                Some(format!(
-                    "Give the {}: no one can pay without it.",
-                    field.label
-                ))
-            })
-            .or_else(|| {
-                check_currency(provider, &purchases.sales.currency)
-                    .err()
-                    .map(|why| capitalise(&why))
-            })
-            .or_else(|| {
-                let why = check_worth(purchases.sales.robux).err()?;
-                Some(capitalise(why))
-            })
+        let of = |stage, why: String| (Some(stage), why);
+        if let Some(why) = wrong(purchases.fields(&uses).collect(), &purchases.settings) {
+            return Some(of(Stage::Provider, why));
+        }
+        let relay = &purchases.relay;
+        let fields = relay.host().fields().iter().filter(|_| alone);
+        if let Some(why) = wrong(fields.collect(), &relay.told) {
+            return Some(of(Stage::Host, why));
+        }
+        let missing = match hosted {
+            true => purchases.missing_fields(&[Use::Hosted]),
+            false => Vec::new(),
+        };
+        if let Some(field) = missing.first() {
+            let why = format!("Give the {}: no one can pay without it.", field.label);
+            return Some(of(Stage::Provider, why));
+        }
+        if let Err(why) = check_currency(provider, &purchases.sales.currency) {
+            return Some((None, capitalise(&why)));
+        }
+        if let Err(why) = check_worth(purchases.sales.robux) {
+            return Some((None, capitalise(why)));
+        }
+        if alone {
+            // A relay as it should be was tried, and the provider knew the developer by it.
+            return self.relay_fault().map(|why| of(Stage::Relay, why));
+        }
+        if !hosted {
+            return None;
+        }
+        let title = provider.title();
+        let why = match self.stands(Stage::Provider) {
+            // One that is the service's own does not hold the developer up.
+            Stands::Wrong(fault) if !fault.passes => fault.why,
+            Stands::Given if !self.is_trusted() => format!(
+                "Check the {title} account first: choose \"Check with {title}\", as no one can pay \
+                 if {title} does not know it."
+            ),
+            _ => return None,
+        };
+        Some(of(Stage::Provider, why))
+    }
+
+    /// What is to be done about the relay before the single-player game can sell.
+    fn relay_fault(&self) -> Option<String> {
+        let stands = self.project.purchases.relay_stands(self.project.game_id);
+        if stands == Standing::Current {
+            return None;
+        }
+        if matches!(self.setting_up(), Some((Stage::Relay, ..))) {
+            return Some("The relay is being deployed: go on when it is done.".to_owned());
+        }
+        const OR: &str = "or choose to sell nothing in the single-player game.";
+        Some(match (self.stands(Stage::Relay), stands) {
+            (Stands::Wrong(fault), _) => {
+                format!("{} Deploy the relay again, {OR}", fault.why)
+            }
+            (_, Standing::OutOfDate) => format!(
+                "The relay is out of date: what you sell or a setting has changed since. Deploy it \
+                 again, {OR}"
+            ),
+            _ => format!("Deploy the relay, {OR}"),
+        })
     }
 }
 

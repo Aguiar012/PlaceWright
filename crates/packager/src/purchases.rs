@@ -148,7 +148,7 @@ pub fn missing(project: &Project, found: &Evidence) -> Vec<String> {
     let purchases = &project.purchases;
     let mut missing = Vec::new();
     let provider = purchases.provider();
-    let uses = project.outputs.uses();
+    let uses = purchases.sells_in(project.outputs.uses());
     // What the game played alone needs is its relay, which had the rest when it was made.
     let hosted: Vec<_> = uses
         .iter()
@@ -176,8 +176,9 @@ pub fn missing(project: &Project, found: &Evidence) -> Vec<String> {
     if uses.contains(&Use::Alone) && provider.serves(Use::Alone).is_ok() {
         missing.extend(match purchases.relay_stands(project.game_id) {
             Standing::None => Some(
-                "nothing can be bought in the single-player game until its relay is deployed, \
-                 in the wizard's Purchases step"
+                "nothing can be bought in the single-player game: its relay is not deployed. \
+                 Deploy it in the wizard's Purchases step, or say standalone = false in \
+                 [purchases] to sell nothing there"
                     .to_owned(),
             ),
             Standing::OutOfDate => Some(

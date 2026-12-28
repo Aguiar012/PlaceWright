@@ -9,9 +9,11 @@ use super::{api, check_word, Host, Job};
 use crate::asks::{is_plain, Asks, Method, Reply};
 use crate::guide::Step;
 use crate::relay::Package;
-use crate::{Field, Settings, Use};
+use crate::{Fault, Field, Settings, Use};
 
 const API: &str = "https://api.deno.com/v2";
+/// Its name in a sentence.
+const CALLED: &str = "Deno Deploy";
 const TOKEN: &str = "token";
 
 /// How often a build is asked after at most.
@@ -24,14 +26,17 @@ fn text<'a>(value: &'a Value, at: &str) -> &'a str {
 }
 
 /// What is wrong, in Deno's words.
-fn wrong(reply: &Reply, said: &Value) -> String {
+fn wrong(reply: &Reply, said: &Value) -> Fault {
     if matches!(reply.status, 401 | 403) {
-        return "Deno Deploy does not take this token. Copy it again, or make a new one: it \
-                must be a token of the organization, which starts with ddo_."
-            .to_owned();
+        return Fault::new(
+            "Token refused",
+            "Deno Deploy does not take this token. Copy it again, or make a new one: it must be \
+             a token of the organization, which starts with `ddo_`.",
+        );
     }
     let what = text(said, "/error/message").trim_end_matches('.');
-    format!("Deno Deploy answered {}: {what}.", reply.status)
+    let answered = format!("Deno answered {}", reply.status);
+    Fault::new(&answered, format!("{answered}: {what}. Try again later."))
 }
 
 fn is_good(reply: &Reply) -> bool {
@@ -52,7 +57,7 @@ impl Host for Deno {
     }
 
     fn terms(&self) -> &'static str {
-        "Free for up to 1,000,000 requests a month, which is about ten thousand purchases."
+        "It is free for up to 1,000,000 requests a month, which is about ten thousand purchases."
     }
 
     fn fields(&self) -> &'static [Field] {
@@ -79,10 +84,10 @@ impl Host for Deno {
                 "https://console.deno.com",
             ),
             Step::plain(
-                "In the organization's Settings, find its access tokens and make a new one. It \
-                 is a token of the organization, not of your own account.",
+                "In the organization's own Settings, and not your account's, find its access tokens \
+                 and make a new one.",
             ),
-            Step::plain("Copy the token, which starts with ddo_, into the box below."),
+            Step::plain("Copy the token, which starts with `ddo_`, into the box below."),
         ];
         STEPS
     }
@@ -91,18 +96,25 @@ impl Host for Deno {
         ("deno.mjs", include_str!("../../relay/deno.mjs"))
     }
 
-    fn check(&self, told: &mut Settings, asks: &dyn Asks) -> Result<String, String> {
+    fn check(&self, told: &mut Settings, asks: &dyn Asks) -> Result<String, Fault> {
         let address = format!("{API}/apps?limit=1");
-        let (reply, said) = api(asks, token(told), Method::Get, address, None)?;
+        let (reply, said) = api(CALLED, asks, token(told), Method::Get, address, None)?;
         match is_good(&reply) {
             true => Ok("Deno Deploy takes the token.".to_owned()),
             false => Err(wrong(&reply, &said)),
         }
     }
 
-    fn put(&self, told: &Settings, package: &Package, job: &Job<'_>) -> Result<String, String> {
+    fn put(&self, told: &Settings, package: &Package, job: &Job<'_>) -> Result<String, Fault> {
         let ask = |method, path: &str, body: Option<&Value>| {
-            api(job.asks, token(told), method, format!("{API}{path}"), body)
+            api(
+                CALLED,
+                job.asks,
+                token(told),
+                method,
+                format!("{API}{path}"),
+                body,
+            )
         };
         job.say("Looking for the relay at Deno Deploy", 0.0)?;
         let app = format!("/apps/{}", package.name);
@@ -113,11 +125,11 @@ impl Host for Deno {
             _ => return Err(wrong(&reply, &said)),
         };
         if !is_there && package.secrets.iter().any(|(_, value)| value.is_none()) {
-            return Err(
+            return Err(Fault::new(
+                "Relay not found there",
                 "The relay is not at Deno Deploy any more, or the token is another \
-                        organization's. If it was taken down, make a new key for it here."
-                    .to_owned(),
-            );
+                 organization's. If it was taken down, make a new key for it here.",
+            ));
         }
         job.say("Giving it its secrets", 0.15)?;
         let secrets = package.secrets.iter().filter_map(|(name, value)| {
@@ -162,12 +174,16 @@ impl Host for Deno {
                         "" => text(&said, "/failure_reason"),
                         detail => detail,
                     };
-                    return Err(format!("Deno Deploy could not build the relay: {why}."));
+                    return Err(Fault::new(
+                        "Deno could not build it",
+                        format!("Deno Deploy could not build the relay: {why}."),
+                    ));
                 }
                 _ if turn >= TURNS => {
-                    return Err(
-                        "Deno Deploy is still building the relay. Deploy again later.".to_owned(),
-                    )
+                    return Err(Fault::new(
+                        "Deno is still building it",
+                        "Deno Deploy is still building the relay. Deploy again later.",
+                    ))
                 }
                 _ => turn += 1,
             }
@@ -204,6 +220,9 @@ impl Host for Deno {
                 return Ok(format!("https://{name}"));
             }
         }
-        Err("Deno Deploy built the relay and gives it no address.".to_owned())
+        Err(Fault::new(
+            "Relay has no address",
+            "Deno Deploy built the relay and gives it no address. Deploy again.",
+        ))
     }
 }

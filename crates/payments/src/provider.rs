@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use placewright_roles::{Begun, Bill, Looked, Order, OrderId};
 
 use crate::asks::Asks;
+use crate::fault::Fault;
 use crate::guide::Step;
 use crate::paypal::PayPal;
 
@@ -75,8 +76,8 @@ pub trait Provider: Send + Sync {
     fn guide(&self) -> &'static [Step];
 
     /// Asks the provider whether it knows the developer by these settings: what is so, or
-    /// what is wrong, in plain words.
-    fn check(&self, settings: &Settings, asks: &dyn Asks) -> Result<String, String>;
+    /// what is wrong.
+    fn check(&self, settings: &Settings, asks: &dyn Asks) -> Result<String, Fault>;
 
     /// Its module of the relay, in JavaScript, which takes the payments of a game played
     /// alone: `open`, as `relay.mjs` calls it.

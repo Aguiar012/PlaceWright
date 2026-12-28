@@ -477,8 +477,8 @@ fn report(ui: &mut Ui, report: &Report) {
     }
     let notes = report.notes();
     for line in &notes[..notes.len().min(NOTES)] {
-        // The lines that count what went in; every other is of something that did not.
-        let counts = ["assets: ", "ready to load: "];
+        // The lines that are of no fault; every other is of something that is not in.
+        let counts = ["assets: ", "ready to load: ", "no icon: "];
         let good = counts.iter().any(|start| line.starts_with(start));
         let tone = if good { Tone::Plain } else { Tone::Partly };
         style::report_line(ui, tone, "", line);

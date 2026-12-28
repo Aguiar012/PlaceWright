@@ -562,3 +562,50 @@ fn a_mesh_beside_the_place_is_what_its_part_collides_as() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output), "Floor 0.5\n");
 }
+
+/// A build that leaves something that cannot be bought says so last, as an error is said,
+/// and not in its report alone.
+#[test]
+fn build_warns_at_its_end_of_what_cannot_be_bought() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("build-purchases");
+    let runtimes = dir.join("runtimes");
+    std::fs::create_dir_all(&runtimes).unwrap();
+    let script = "game:GetService('MarketplaceService'):PromptProductPurchase(who, 71)";
+    let item = format!(
+        "  <Item class=\"Script\" referent=\"RBX9\"><Properties><string name=\"Name\">Main\
+         </string><ProtectedString name=\"Source\"><![CDATA[{script}]]></ProtectedString>\
+         </Properties></Item>\n    <Item class=\"Part\""
+    );
+    let place = SMALL_PLACE.replacen("    <Item class=\"Part\"", &item, 1);
+    std::fs::write(dir.join("shop.rbxlx"), place).unwrap();
+    let project = dir.join("placewright.toml");
+    let build = |more: &str| {
+        let text = format!(
+            "[game]\nname = \"Shop\"\n\n[[places]]\nid = 1\nfile = \"shop.rbxlx\"\n\n\
+             [purchases]\n{more}\n[[purchases.products]]\nid = 71\nrobux = 300\n"
+        );
+        std::fs::write(&project, text).unwrap();
+        run(&[
+            "build",
+            project.to_str().unwrap(),
+            "--runtimes",
+            runtimes.to_str().unwrap(),
+        ])
+    };
+    let output = build("");
+    let said = stderr(&output);
+    assert_eq!(output.status.code(), Some(0), "{said}");
+    let warning = "placewright: warning: the game is built, but not all it sells can be bought:";
+    let (_, end) = said.split_once(warning).expect(&said);
+    assert!(end.contains("its relay is not deployed"), "{end}");
+    assert_eq!(
+        end.trim().lines().count(),
+        1,
+        "it is the last thing said: {end}"
+    );
+
+    let output = build("standalone = false\n");
+    let said = stderr(&output);
+    assert_eq!(output.status.code(), Some(0), "{said}");
+    assert!(!said.contains("warning"), "{said}");
+}

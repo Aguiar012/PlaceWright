@@ -708,6 +708,13 @@ impl Asset {
         self.uses.iter().find_map(of)
     }
 
+    /// Whether it is only the icon of something the game sells: what lacks it is no worse a
+    /// game for it.
+    pub fn is_sale_icon(&self) -> bool {
+        let of_sale = |used: &Use| used.at.starts_with(SALE);
+        !self.added && !self.uses.is_empty() && self.uses.iter().all(of_sale)
+    }
+
     /// What it is, in words: `image`, or `image or mesh` where its uses differ.
     pub fn kinds_text(&self) -> String {
         if self.kinds.is_empty() {
@@ -770,6 +777,7 @@ impl fmt::Display for Asset {
         match &self.status {
             Status::Ours(id) => write!(f, "our own {id} stands for it"),
             Status::SetAside(why) => write!(f, "not packed: {why}"),
+            Status::Missing if self.is_sale_icon() => f.write_str(NO_ICON),
             Status::Missing => write!(f, "MISSING: the project has no file for it"),
             Status::Skipped => write!(f, "left out: the project says it is not an asset"),
             Status::NoFile(why) => write!(f, "MISSING: {why}"),
@@ -910,6 +918,12 @@ pub fn of_project(
     Ok((list(project, &uses(project, places), &files), files))
 }
 
+/// How the use of an icon by something the game sells begins.
+const SALE: &str = "[[purchases.";
+
+/// What lacking the icon of something the game sells means.
+const NO_ICON: &str = "it was not downloaded. What it is for still sells, and shows no icon";
+
 /// Every use of an asset in a project's places, by their reports in the project's
 /// order, and in what it offers its players to wear.
 pub fn uses(project: &Project, places: &[PlaceReport]) -> Vec<Use> {
@@ -929,7 +943,7 @@ pub fn uses(project: &Project, places: &[PlaceReport]) -> Vec<Use> {
     let sold = [("products", &sales.products), ("passes", &sales.passes)];
     let icons = sold.into_iter().flat_map(|(list, items)| {
         items.iter().filter_map(move |item| {
-            let at = format!("[[purchases.{list}]] {} in {FILE_NAME}", item.id);
+            let at = format!("{SALE}{list}]] {} in {FILE_NAME}", item.id);
             let icon = references::reference_to(item.icon?);
             Some(Use::at(icon, at, Some(AssetKind::Image)))
         })
@@ -1128,6 +1142,9 @@ pub fn report(assets: &[Asset]) -> Vec<String> {
         match (&asset.status, used) {
             (_, Some(Ok(_))) => packed += 1,
             (_, Some(Err(_))) => lines.push(format!("not used: {asset}")),
+            (Status::Missing, _) if asset.is_sale_icon() => {
+                lines.push(format!("no icon: {asset}"));
+            }
             (Status::Missing | Status::NoFile(_), _) => {
                 lines.push(format!("unresolved: {asset}"));
             }

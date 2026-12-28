@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 use eframe::egui::accesskit::Role;
 use eframe::egui::Theme;
 use egui_kittest::kittest::Queryable;
+use placewright_download::Failure;
 use placewright_packager::project;
 use placewright_payments::fake::Fake;
-use placewright_payments::hosts;
+use placewright_payments::{hosts, Fault};
 use placewright_roles::Goods;
 use placewright_testkit::places;
 use placewright_wizard::{LookUp, Notice, Stage, Standalone, Stands, Step, Wizard};
@@ -87,9 +88,9 @@ fn what_the_scan_finds_is_listed_and_a_hand_edit_outlasts_every_fetch() {
     // One that is not known stays, to be filled in by hand, and stops nothing.
     assert_eq!(said(&wizard, Goods::Product, 72), " -");
     let looked = wizard.look_up_of((Goods::Product, 72));
-    assert!(matches!(looked, Some(LookUp::Failed(why)) if why.contains("no product")));
-    assert!(matches!(&wizard.notice, Some(Notice::Refused(why)) if why.starts_with("1 of")));
-    assert_eq!(wizard.problem(Step::Purchases), None);
+    assert!(matches!(looked, Some(LookUp::Failed(Failure::NotFound))));
+    let said_so = |why: &str| why.contains("developer product `72`");
+    assert!(matches!(&wizard.notice, Some(Notice::Refused(why)) if said_so(why)));
 
     let edit = |wizard: &mut Wizard, id, name: &str, robux| {
         let items = wizard.project().purchases.items(Goods::Product);
@@ -187,6 +188,7 @@ fn the_step_is_there_for_a_game_that_sells_alone() {
     wizard.go(Step::Game);
     wizard.next();
     assert_eq!(wizard.step(), Step::Purchases);
+    wizard.set_sells_alone(false);
     wizard.next();
     assert_eq!(wizard.step(), Step::Build);
     wizard.back();
@@ -243,11 +245,10 @@ fn choose(wizard: &mut Wizard, alone: bool, hosted: bool) {
 fn what_is_asked_goes_by_the_outputs_and_what_was_typed_is_kept() {
     let mut harness = at_purchases(fixture());
     let secret = "a-made-up-secret";
-    let alone_keeps = "a lost save or another computer";
     let relay = "Deploy the relay";
     let guests = "purchases can be lost";
 
-    // The game played alone sells through a relay, and may be built before it has one.
+    // The game played alone sells through a relay.
     choose(&mut harness.state_mut().0, true, false);
     harness.run();
     let asked = |harness: &egui_kittest::Harness<'_, State>| {
@@ -259,8 +260,7 @@ fn what_is_asked_goes_by_the_outputs_and_what_was_typed_is_kept() {
         fields.map(|(role, label)| harness.query_by_role_and_label(role, label).is_some())
     };
     assert_eq!(asked(&harness), [true; 3]);
-    assert!(has(&harness, alone_keeps) && has(&harness, relay) && !has(&harness, guests));
-    assert_eq!(harness.state().0.problem(Step::Purchases), None);
+    assert!(has(&harness, relay) && !has(&harness, guests));
     picture(&mut harness, "6-purchases-single-player");
 
     // Hosted alone, and both.
@@ -268,7 +268,6 @@ fn what_is_asked_goes_by_the_outputs_and_what_was_typed_is_kept() {
         choose(&mut harness.state_mut().0, alone, true);
         harness.run();
         assert_eq!(asked(&harness), [true; 3], "single-player: {alone}");
-        assert_eq!(has(&harness, alone_keeps), alone);
         assert_eq!(has(&harness, relay), alone);
         assert!(has(&harness, guests));
         let problem = harness.state().0.problem(Step::Purchases).unwrap();
@@ -280,15 +279,12 @@ fn what_is_asked_goes_by_the_outputs_and_what_was_typed_is_kept() {
     field.type_text(secret);
     harness.run();
     let (wizard, _) = harness.state_mut();
-    assert_eq!(wizard.problem(Step::Purchases), None);
-    assert!(wizard.can_reach(Step::Build));
 
     // Nothing typed is lost as the outputs change.
     let before = wizard.project().purchases.clone();
     for (alone, hosted) in [(true, false), (false, true), (true, true)] {
         choose(wizard, alone, hosted);
         assert_eq!(wizard.project().purchases, before);
-        assert_eq!(wizard.problem(Step::Purchases), None);
     }
 
     // The provider's own word on what will not do.
@@ -298,7 +294,6 @@ fn what_is_asked_goes_by_the_outputs_and_what_was_typed_is_kept() {
     choose(wizard, true, false);
     assert_eq!(wizard.problem(Step::Purchases), Some(problem));
     wizard.set_provider_field("client-id", "");
-    assert_eq!(wizard.problem(Step::Purchases), None);
     choose(wizard, true, true);
     let problem = wizard.problem(Step::Purchases).unwrap();
     assert!(
@@ -315,9 +310,9 @@ fn another_providers_fields_are_asked_for_with_no_word_of_the_first() {
     wizard.set_provider(&Fake);
     let mut harness = at_purchases(wizard);
     for (alone, hosted, needs) in [
-        (true, false, None),
-        (false, true, Some("Give the Fake account")),
-        (true, true, Some("Give the Fake account")),
+        (true, false, "Deploy the relay"),
+        (false, true, "Give the Fake account"),
+        (true, true, "Give the Fake account"),
     ] {
         choose(&mut harness.state_mut().0, alone, hosted);
         harness.run();
@@ -330,19 +325,13 @@ fn another_providers_fields_are_asked_for_with_no_word_of_the_first() {
         });
         assert_eq!(asked, [true; 2]);
         assert!(!has(&harness, "PayPal"));
-        let problem = harness.state().0.problem(Step::Purchases);
-        let as_expected = match (&problem, needs) {
-            (Some(problem), Some(needs)) => problem.starts_with(needs),
-            (problem, needs) => problem.is_none() && needs.is_none(),
-        };
-        assert!(as_expected, "{problem:?}");
+        let problem = harness.state().0.problem(Step::Purchases).unwrap();
+        assert!(problem.starts_with(needs), "{problem}");
     }
     let (wizard, _) = harness.state_mut();
     wizard.set_provider_field("account", "us");
     let problem = wizard.problem(Step::Purchases).unwrap();
     assert!(problem.starts_with("Give the Fake secret"), "{problem}");
-    choose(wizard, true, false);
-    assert_eq!(wizard.problem(Step::Purchases), None);
 }
 
 #[test]
@@ -474,7 +463,15 @@ fn give_paypal(wizard: &mut Wizard) {
 
 fn said_of(wizard: &Wizard, stage: Stage) -> String {
     match wizard.stands(stage) {
-        Stands::Done(said) | Stands::Wrong(said) => said,
+        Stands::Done(said) => said,
+        Stands::Wrong(fault) => fault.why,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn fault_of(wizard: &Wizard, stage: Stage) -> Fault {
+    match wizard.stands(stage) {
+        Stands::Wrong(fault) => fault,
         other => panic!("{other:?}"),
     }
 }
@@ -501,6 +498,8 @@ fn each_service_says_whether_what_was_given_is_right() {
         why.contains("PayPal does not know") && !why.contains("not-it"),
         "{why}"
     );
+    let short = fault_of(&wizard, Stage::Provider).short;
+    assert_eq!(short, "Client id or secret refused");
     wizard.set_provider_field("secret", "our-secret");
     assert_eq!(wizard.stands(Stage::Provider), Stands::Given);
     wizard.check_stage(Stage::Provider).unwrap();
@@ -516,7 +515,10 @@ fn each_service_says_whether_what_was_given_is_right() {
     fake.servers.break_down(true);
     wizard.check_stage(Stage::Host).unwrap();
     wait_setup(&mut wizard);
-    assert!(said_of(&wizard, Stage::Host).contains("503"));
+    assert_eq!(
+        fault_of(&wizard, Stage::Host).short,
+        "Cloudflare answered 503"
+    );
     fake.servers.break_down(false);
     wizard.check_stage(Stage::Host).unwrap();
     wait_setup(&mut wizard);
@@ -728,4 +730,273 @@ fn frames_until_words(harness: &mut egui_kittest::Harness<'_, State>, words: &st
         std::thread::sleep(Duration::from_millis(5));
         harness.step();
     }
+}
+
+/// What Roblox answers names the stage's fault, with how many have it.
+#[test]
+fn the_fetch_names_its_fault() {
+    let folder = common::folder("purchases-faults");
+    let (mut wizard, fake) = wizard_on(&folder, SHOP);
+    give_key(&mut wizard);
+    fake.sell(Goods::Product, 71, "100 coins", 300);
+    fake.sell(Goods::Product, 72, "50 gems", 90);
+    fake.sell(Goods::Pass, 81, "Gold", 499);
+    let mut fault = |wrong: &[(u64, Failure)]| {
+        for (id, why) in wrong {
+            fake.refuse(*id, Some(why.clone()));
+        }
+        let all = wizard.sold_to_look_up(true);
+        wizard.look_up_sold(all).unwrap();
+        wait(&mut wizard);
+        for (id, _) in wrong {
+            fake.refuse(*id, None);
+        }
+        let fault = fault_of(&wizard, Stage::Catalog);
+        assert_eq!(
+            wizard.notice,
+            Some(Notice::Refused(fault.why.clone())),
+            "the line at the bottom names it too"
+        );
+        (fault.short, fault.why)
+    };
+    let every = |why: Failure| [71, 72, 81].map(|id| (id, why.clone()));
+    let (short, why) = fault(&[(81, Failure::MissingScope)]);
+    assert_eq!(short, "Key lacks `game-pass:read`");
+    assert!(why.contains("the experience `4321`"), "{why}");
+    let (short, _) = fault(&every(Failure::MissingScope));
+    assert_eq!(
+        short,
+        "Key lacks `developer-product:read` and `game-pass:read`"
+    );
+    let (short, _) = fault(&every(Failure::KeyRefused));
+    assert_eq!(short, "API key refused");
+    let (short, why) = fault(&every(Failure::NotPermitted(None)));
+    assert_eq!(short, "Key is not for this experience");
+    assert!(why.contains("Check the Experience id"), "{why}");
+    let (short, why) = fault(&[(71, Failure::NotFound), (81, Failure::NotFound)]);
+    assert_eq!(short, "2 of 3 not found in this experience");
+    assert!(
+        why.contains("developer product `71`, game pass `81`"),
+        "{why}"
+    );
+    let (short, why) = fault(&every(Failure::NotFound));
+    assert_eq!(short, "None of 3 found in this experience");
+    assert!(why.contains("Check the Experience id"), "{why}");
+    // The one that matters more goes first, and the other is told too.
+    let (short, why) = fault(&[(71, Failure::NotFound), (81, Failure::MissingScope)]);
+    assert_eq!(short, "Key lacks `game-pass:read`");
+    assert!(why.contains("developer product `71`"), "{why}");
+    let (short, _) = fault(&every(Failure::Network("no route".to_owned())));
+    assert_eq!(short, "Roblox not reached");
+
+    // The name is on the stage's line and the rest right under it, the permission as code.
+    fault(&[(81, Failure::MissingScope), (72, Failure::NotFound)]);
+    let harness = &mut at_purchases(wizard);
+    harness.set_size([900.0, 1200.0].into());
+    harness.run();
+    let name = harness.get_by_label("Key lacks game-pass:read").rect();
+    let whys: Vec<_> = harness
+        .query_all_by_label_contains("The API key lacks the permission")
+        .map(|why| why.rect().top() - name.bottom())
+        .collect();
+    assert!(
+        whys.iter().any(|below| (0.0..40.0).contains(below)),
+        "{whys:?}"
+    );
+    picture(harness, "6-purchases-fault");
+}
+
+/// The icons looking up finds are downloaded with it, and one that cannot be had is no
+/// fault of the project's.
+#[test]
+fn icons_come_with_the_details() {
+    let (mut wizard, fake, file) = alone("purchases-icons");
+    give_key(&mut wizard);
+    fake.sell(Goods::Product, 72, "50 gems", 90);
+    fake.sell(Goods::Pass, 81, "Gold", 499);
+    fake.icon(Goods::Product, 72, 901);
+    fake.icon(Goods::Pass, 81, 902);
+    fake.give(901);
+    let all = wizard.sold_to_look_up(false);
+    wizard.look_up_sold(all).unwrap();
+    wait(&mut wizard);
+    assert_eq!(wizard.downloading_icons(), Some((0, 2)));
+    common::wait_for_assets(&mut wizard);
+    assert!(file.with_file_name("assets").join("901.png").is_file());
+    assert_eq!(wizard.icon_failure(901), None);
+    assert_eq!(wizard.icon_failure(902), Some(&Failure::NotFound));
+    assert_eq!(wizard.stands(Stage::Catalog), Stands::Done(String::new()));
+    let said = "Product details fetched. 1 icon could not be downloaded";
+    assert!(matches!(&wizard.notice, Some(Notice::Done(text)) if text.starts_with(said)));
+    let mut harness = at_purchases(wizard);
+    harness.set_size([900.0, 1500.0].into());
+    harness.run();
+    assert!(has(&harness, "Icon not downloaded"));
+    picture(&mut harness, "6-purchases-icon");
+
+    // Asked for again once it can be had.
+    fake.give(902);
+    let (wizard, _) = harness.state_mut();
+    wizard.download_icons().unwrap();
+    common::wait_for_assets(wizard);
+    assert_eq!(wizard.icon_failure(902), None);
+    harness.run();
+    assert!(!has(&harness, "Icon not downloaded"));
+    harness.get_by_label("Product details and icons fetched.");
+}
+
+/// Icons found before the project has a folder come once it is saved.
+#[test]
+fn icons_wait_for_the_project_to_be_saved() {
+    let folder = common::folder("purchases-icons-later");
+    let (mut wizard, fake) = wizard_on(&folder, SHOP);
+    give_key(&mut wizard);
+    fake.sell(Goods::Product, 71, "100 coins", 300);
+    fake.icon(Goods::Product, 71, 901);
+    fake.give(901);
+    wizard.look_up_sold(vec![(Goods::Product, 71)]).unwrap();
+    wait(&mut wizard);
+    assert_eq!(wizard.downloading_icons(), None);
+    wizard.save_as(&folder.join(project::FILE_NAME)).unwrap();
+    assert!(!wizard.poll_sold());
+    common::wait_for_assets(&mut wizard);
+    assert!(folder.join("assets").join("901.png").is_file());
+}
+
+/// Nobody builds a single-player game that sells before its relay is there, unless they
+/// chose that it sells nothing.
+#[test]
+fn next_waits_for_the_relay_or_the_choice_to_sell_nothing() {
+    let (mut wizard, _, file) = alone("purchases-held");
+    give_paypal(&mut wizard);
+    let mut harness = at_purchases(wizard);
+    let step = |harness: &egui_kittest::Harness<'_, State>| harness.state().0.step();
+    let deploy = "Deploy the relay, or choose to sell nothing in the single-player game.";
+    assert!(!harness.state().0.can_reach(Step::Build));
+    button(&harness, "Next").click();
+    harness.run();
+    assert_eq!(step(&harness), Step::Purchases);
+    harness.get_by_label(deploy);
+    let shown = button(&harness, "Deploy").rect();
+    assert!(shown.top() > 0.0 && shown.bottom() < 560.0, "{shown:?}");
+    picture(&mut harness, "6-purchases-held");
+    assert!(harness.state_mut().0.start_build().is_err());
+
+    // Deployed it goes on, and out of date it does not.
+    let (wizard, _) = harness.state_mut();
+    wizard.set_host_field("token", hosts::stand_in::token("cloudflare"));
+    wizard.deploy().unwrap();
+    let doing = wizard.problem(Step::Purchases).unwrap();
+    assert!(doing.contains("is being deployed"), "{doing}");
+    wait_setup(wizard);
+    assert_eq!(wizard.problem(Step::Purchases), None);
+    assert!(wizard.can_reach(Step::Build));
+    price(wizard, 450);
+    harness.run();
+    button(&harness, "Next").click();
+    harness.run();
+    assert_eq!(step(&harness), Step::Purchases);
+    assert!(has(&harness, "The relay is out of date"));
+
+    // Selling nothing there is asked for nothing, and is kept in the file.
+    button(&harness, "Sell nothing in the single-player game").click();
+    harness.run();
+    assert!(!has(&harness, "The relay is out of date"));
+    let (wizard, _) = harness.state_mut();
+    assert_eq!(wizard.stages(), [Stage::Catalog]);
+    wizard.save().unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("standalone = false"), "{text}");
+    wizard.open(&file).unwrap();
+    assert!(!wizard.project().purchases.sells_alone && !wizard.changed());
+    wizard.go(Step::Purchases);
+    harness.run();
+    picture(&mut harness, "6-purchases-none-alone");
+    button(&harness, "Next").click();
+    harness.run();
+    assert_eq!(step(&harness), Step::Build);
+    let (wizard, _) = harness.state_mut();
+    wizard.set_sells_alone(true);
+    assert!(!wizard.can_reach(Step::Build));
+}
+
+/// A server sells by what PayPal was asked about: what it refuses stops the step, and a
+/// PayPal that does not answer does not.
+#[test]
+fn a_hosted_game_waits_for_paypal_to_know_the_developer() {
+    let (mut wizard, fake, file) = alone("purchases-hosted");
+    choose(&mut wizard, false, true);
+    give_paypal(&mut wizard);
+    wizard.set_provider_field("secret", "not-it");
+    let problem = |wizard: &Wizard| wizard.problem(Step::Purchases).unwrap_or_default();
+    assert!(problem(&wizard).starts_with("Check the PayPal account"));
+    let check = |wizard: &mut Wizard| {
+        wizard.check_stage(Stage::Provider).unwrap();
+        wait_setup(wizard);
+    };
+    check(&mut wizard);
+    assert!(problem(&wizard).starts_with("PayPal does not know"));
+    fake.servers.break_down(true);
+    check(&mut wizard);
+    assert_eq!(problem(&wizard), "");
+    fake.servers.break_down(false);
+    wizard.set_provider_field("secret", "our-secret");
+    assert_ne!(problem(&wizard), "");
+    check(&mut wizard);
+    assert_eq!(problem(&wizard), "");
+    // Opened again it is not asked about again.
+    wizard.save().unwrap();
+    wizard.open(&file).unwrap();
+    assert_eq!(wizard.stands(Stage::Provider), Stands::Given);
+    assert_eq!(problem(&wizard), "");
+}
+
+/// The step holds what is acted on: what is only to be read is in hover text.
+#[test]
+fn the_steps_are_numbered_from_one_and_hold_no_advice() {
+    let (wizard, _, _) = alone("purchases-text");
+    let mut harness = at_purchases(wizard);
+    harness.set_size([900.0, 2000.0].into());
+    for mode in ["live", "sandbox"] {
+        let (wizard, _) = harness.state_mut();
+        wizard.set_provider_field("mode", mode);
+        harness.run();
+        assert!(has(&harness, "1. Log in to PayPal's developer dashboard"));
+        assert!(has(&harness, "2. Choose Create App"));
+        assert!(has(&harness, "3. Copy its client ID"));
+    }
+    for title in ["3. Relay host: Cloudflare Workers", "4. Deploy the relay"] {
+        harness.get_by_label(title).click();
+        harness.run();
+    }
+    harness
+        .get_by_label("2. Names and prices from Roblox")
+        .click();
+    harness.run();
+    for gone in [
+        "business account that PayPal has",
+        "going live",
+        "a lost save",
+        "never in the project file",
+        "Free for up to",
+        "This saves the project",
+        "small program of yours",
+        "real money, and pay in it",
+        "`",
+    ] {
+        assert!(!has(&harness, gone), "{gone}");
+    }
+    for code in ["developer-product:read", "Workers Scripts: Edit"] {
+        assert!(has(&harness, code), "{code}");
+    }
+    picture(&mut harness, "6-purchases-stages-dark");
+    let state = std::mem::take(&mut harness.state_mut().0);
+    let mut light = crate::screens::harness((state, TestDialogs::default()), Theme::Light);
+    light.set_size([900.0, 2000.0].into());
+    light.run();
+    light
+        .get_by_label("2. Names and prices from Roblox")
+        .click();
+    light.run();
+    picture(&mut light, "6-purchases-stages-light");
 }

@@ -6,6 +6,7 @@
 //! the file is written by [`Project::to_toml`], so a field the wizard does not know
 //! is kept when it saves.
 
+mod looked;
 mod place_ids;
 mod purchases;
 mod setup;
@@ -25,6 +26,7 @@ use crate::assets::{Assets, Services, Typed};
 use crate::build::{self, Ended, Report, Running, Said, Track};
 use crate::scan::{Looking, Progress, Read, Scanning};
 
+pub use looked::icon_words;
 pub use place_ids::PlaceId;
 use place_ids::PlaceIds;
 use purchases::Shop;
@@ -458,6 +460,7 @@ impl Wizard {
         self.close_shop();
         self.changed |= self.take_sold();
         self.recall_secrets();
+        self.trust_provider();
         self.recall_token();
         self.assets.start_again();
         self.step = Step::Places;
@@ -990,6 +993,9 @@ impl Wizard {
                     return true;
                 }
             }
+            if self.icons_over() {
+                return false;
+            }
             match self.assets.failed() {
                 0 => self.done("Every asset asked for has its file.".to_owned()),
                 failed => {
@@ -1115,7 +1121,7 @@ impl Wizard {
                     project::check_version(version).err().map(capitalise)
                 })
                 .or_else(|| self.login_problem()),
-            Step::Purchases => self.purchases_problem(),
+            Step::Purchases => self.purchases_fault().map(|(_, problem)| problem),
             _ => None,
         }
     }
@@ -1174,8 +1180,10 @@ impl Wizard {
         if self.assets.is_fetching() {
             return self.refuse("wait for the assets being downloaded, or stop them".to_owned());
         }
-        if !self.can_reach(Step::Build) {
-            return self.refuse("finish the steps before Build first".to_owned());
+        let steps = self.steps().into_iter();
+        let problem = steps.filter_map(|step| Some((step, self.problem(step)?)));
+        if let Some((step, problem)) = problem.into_iter().next() {
+            return self.refuse(format!("{}: {problem}", step.title()));
         }
         if self.saved.is_none() || self.changed {
             return self.refuse("save the project before building it".to_owned());
@@ -1269,7 +1277,16 @@ impl Wizard {
         self.step != Step::Start
     }
 
+    /// Shows the next step. Where the Purchases step is stopped, it says by what, and
+    /// what it is of is shown.
     pub fn next(&mut self) {
+        if self.step == Step::Purchases {
+            if let Some((stage, problem)) = self.purchases_fault() {
+                self.show_stage(stage);
+                self.notice = Some(Notice::Refused(problem));
+                return;
+            }
+        }
         if let Some(step) = self.beside(1).filter(|_| self.can_next()) {
             self.show(step);
         }

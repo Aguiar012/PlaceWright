@@ -61,7 +61,7 @@ Servers on many machines must share the data store, so each host needs the same 
 | `name`, `title` | Its name in the project file, and as people know it |
 | `fields` | What it needs of the developer: each a key, a label, an example, a help text, a check, what there is to choose from if it is a choice, which `Use` it is needed for, and whether it is secret |
 | `guide` | How the developer gets those, a step each, with the page it is done on |
-| `check(settings, asks)` | Whether it knows the developer by those, asked of the provider itself |
+| `check(settings, asks)` | Whether it knows the developer by those, asked of the provider itself; a `Fault` if not, with a short name, the whole of it, and whether it is the service's own and may pass |
 | `relay` | Its module of the [relay](purchase-relay.md#the-code), for the single-player game |
 | `serves(use)` | Whether players can pay in a game played so, and if not why, as a sentence for the developer |
 | `takes(currency)` | Whether it takes a currency |
@@ -113,11 +113,11 @@ Both need the experience's id, which no place file holds and the developer types
 
 The prompt is the panel `CoreGui.Purchase.Panel`, drawn by us: the item, its price in real money, Buy and Cancel. The client opens only an `https://` page, and only after its player pressed Buy; in a browser a page that is blocked opens from the panel's button.
 
-A place played from its file charges nobody, as in Studio: the prompt says it is a test purchase, and gives it at once. Its names and prices are those of the project file beside it, if there is one. A game that was built and has no provider set, or no relay for the single-player game, says that nothing can be bought.
+A place played from its file charges nobody, as in Studio: the prompt says it is a test purchase, and gives it at once. Its names and prices are those of the project file beside it, if there is one. A game that was built and has no provider set, or a single-player game with no relay or told to sell nothing, says that nothing can be bought.
 
 ## Guests
 
-A guest is a key on one computer, so what a guest bought is gone when the key is. The wizard warns when a hosted game that sells lets guests in. In the single-player game everything bought is in the save, however the player logs in, and the wizard says that too.
+A guest is a key on one computer, so what a guest bought is gone when the key is. The wizard warns when a hosted game that sells lets guests in. In the single-player game everything bought is in the save, however the player logs in, which the wizard's hover text for that game says.
 
 ## Not built
 

@@ -4,7 +4,7 @@
 
 use placewright_roles::{Begun, Bill, Looked, Order, OrderId};
 
-use crate::{Asks, Field, Provider, Settings, Step, Teller, Use};
+use crate::{Asks, Fault, Field, Provider, Settings, Step, Teller, Use};
 
 pub struct Fake;
 
@@ -50,10 +50,10 @@ impl Provider for Fake {
         Some("export const open = () => ({ check() {}, begin() {}, look() {} });\n")
     }
 
-    fn check(&self, settings: &Settings, _: &dyn Asks) -> Result<String, String> {
+    fn check(&self, settings: &Settings, _: &dyn Asks) -> Result<String, Fault> {
         match settings.get("word").map(String::as_str) {
             Some("hush") => Ok("Fake knows you.".to_owned()),
-            _ => Err("Fake does not know that word".to_owned()),
+            _ => Err(Fault::new("Word refused", "Fake does not know that word.")),
         }
     }
 

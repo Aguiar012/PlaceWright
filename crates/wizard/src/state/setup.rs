@@ -8,9 +8,9 @@ use std::sync::Arc;
 use placewright_download::{Fetching, NamedKey};
 use placewright_packager::project::{Deployed, Standing};
 use placewright_payments::hosts::Job;
-use placewright_payments::{Asks, Field, Host, Item, Settings, Use};
+use placewright_payments::{Asks, Fault, Field, Host, Item, Settings, Use};
 
-use super::{LookUp, Notice, Wizard};
+use super::{Notice, Wizard};
 
 /// A service to set up, in the order they are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -35,20 +35,20 @@ pub enum Stands {
     Behind,
     /// What the service said, if it was asked.
     Done(String),
-    Wrong(String),
+    Wrong(Fault),
 }
 
 /// What a service said of what it was asked with.
 struct Checked {
     of: &'static str,
     told: Settings,
-    said: Result<String, String>,
+    said: Result<String, Fault>,
 }
 
 enum Said {
     Doing(String, f32),
     Checked(Checked, Settings),
-    Deployed(Result<Deployed, String>),
+    Deployed(Result<Deployed, Fault>),
 }
 
 /// What is being asked now.
@@ -68,7 +68,12 @@ pub(super) struct Setup {
     work: Option<Work>,
     checked: BTreeMap<Stage, Checked>,
     /// Why the last deployment failed.
-    failed: Option<String>,
+    failed: Option<Fault>,
+    /// What the provider was told as the project was opened: it was asked about when it
+    /// was given, so nobody is held up for it again.
+    trusted: Option<Settings>,
+    /// The stage to open and bring into view.
+    show: Option<Stage>,
     /// Whether the host's token was typed since the project was opened or saved.
     typed_token: bool,
 }
@@ -84,12 +89,15 @@ fn token_of(host: &dyn Host) -> Option<&'static Field> {
 
 /// Why what was given for the fields a game needs will not do; `Ok(false)` while something
 /// is still to be given.
-fn given(fields: impl Iterator<Item = &'static Field>, told: &Settings) -> Result<bool, String> {
+fn given(fields: impl Iterator<Item = &'static Field>, told: &Settings) -> Result<bool, Fault> {
     let mut all = true;
     for field in fields {
         match field.given(told) {
             Some(given) => {
-                (field.check)(given).map_err(|why| format!("The {} {why}.", field.label))?;
+                (field.check)(given).map_err(|why| {
+                    let label = field.label;
+                    Fault::new(format!("{label} not valid"), format!("The {label} {why}."))
+                })?;
             }
             None => all &= field.needed.is_empty(),
         }
@@ -100,9 +108,13 @@ fn given(fields: impl Iterator<Item = &'static Field>, told: &Settings) -> Resul
 impl Wizard {
     /// The stages the outputs chosen need.
     pub fn stages(&self) -> Vec<Stage> {
-        let alone = self.project.outputs.uses().contains(&Use::Alone)
+        let uses = self.sells_in();
+        let alone = uses.contains(&Use::Alone)
             && self.project.purchases.provider().serves(Use::Alone).is_ok();
-        let mut stages = vec![Stage::Provider];
+        let mut stages = Vec::new();
+        if !uses.is_empty() {
+            stages.push(Stage::Provider);
+        }
         if self.looking_up().is_some() || !self.sold_to_look_up(true).is_empty() {
             stages.push(Stage::Catalog);
         }
@@ -117,8 +129,7 @@ impl Wizard {
         let relay = &purchases.relay;
         match stage {
             Stage::Provider => {
-                let uses = self.project.outputs.uses();
-                let given = given(purchases.fields(&uses), &purchases.settings);
+                let given = given(purchases.fields(&self.sells_in()), &purchases.settings);
                 self.checked(stage, purchases.provider().name(), given)
             }
             Stage::Host => {
@@ -126,15 +137,12 @@ impl Wizard {
                 self.checked(stage, relay.host().name(), given)
             }
             Stage::Catalog => {
-                let list = self.sold_to_look_up(true).into_iter();
-                let mut failed = list.filter_map(|sold| match self.look_up_of(sold) {
-                    Some(LookUp::Failed(why)) => Some(why.clone()),
-                    _ => None,
-                });
-                match failed.next() {
-                    Some(why) => Stands::Wrong(format!("Not all were fetched: {why}")),
-                    None if self.sold_to_look_up(false).is_empty() => Stands::Done(String::new()),
-                    None => Stands::ToDo,
+                let is_left = !self.sold_to_look_up(false).is_empty()
+                    || !self.icons_to_download(false).is_empty();
+                match self.look_up_fault() {
+                    Some(fault) => Stands::Wrong(fault),
+                    None if is_left => Stands::ToDo,
+                    None => Stands::Done(String::new()),
                 }
             }
             Stage::Relay => match (
@@ -146,13 +154,13 @@ impl Wizard {
                 (None, Standing::OutOfDate) => Stands::Behind,
                 (None, Standing::Current) => {
                     let address = relay.at.as_ref().map_or("", |at| at.address());
-                    Stands::Done(format!("The relay takes payments at {address}."))
+                    Stands::Done(format!("The relay takes payments at `{address}`."))
                 }
             },
         }
     }
 
-    fn checked(&self, stage: Stage, of: &str, given: Result<bool, String>) -> Stands {
+    fn checked(&self, stage: Stage, of: &str, given: Result<bool, Fault>) -> Stands {
         match given {
             Err(why) => return Stands::Wrong(why),
             Ok(false) => return Stands::ToDo,
@@ -163,10 +171,29 @@ impl Wizard {
         match checked.filter(|checked| checked.of == of && checked.told == *told) {
             Some(checked) => match &checked.said {
                 Ok(said) => Stands::Done(said.clone()),
-                Err(why) => Stands::Wrong(format!("{}.", why.trim_end_matches('.'))),
+                Err(fault) => Stands::Wrong(fault.clone()),
             },
             None => Stands::Given,
         }
+    }
+
+    /// Takes what the provider is told now as right.
+    pub(super) fn trust_provider(&mut self) {
+        self.setup.trusted = Some(self.project.purchases.settings.0.clone());
+    }
+
+    /// Whether the provider is told what it was as the project was opened.
+    pub(super) fn is_trusted(&self) -> bool {
+        self.setup.trusted.as_ref() == Some(&self.project.purchases.settings.0)
+    }
+
+    pub(super) fn show_stage(&mut self, stage: Option<Stage>) {
+        self.setup.show = stage;
+    }
+
+    /// The stage to open and bring into view, told once.
+    pub fn take_shown(&mut self) -> Option<Stage> {
+        self.setup.show.take()
     }
 
     /// What was given for the stages that have fields of a service's own.
@@ -322,7 +349,7 @@ impl Wizard {
         let host = purchases.relay.host();
         let ready = |stage, title: &str| match self.stands(stage) {
             Stands::ToDo => Some(format!("Set up {title} first.")),
-            Stands::Wrong(_) => Some(format!("Put {title} right first.")),
+            Stands::Wrong(fault) if !fault.passes => Some(format!("Put {title} right first.")),
             _ => None,
         };
         let sales = &purchases.sales;
@@ -425,7 +452,7 @@ impl Wizard {
         self.setup.checked.insert(stage, checked);
     }
 
-    fn take_deployed(&mut self, result: Result<Deployed, String>, told: &Settings) {
+    fn take_deployed(&mut self, result: Result<Deployed, Fault>, told: &Settings) {
         let deployed = match result {
             Ok(deployed) => deployed,
             Err(why) => {

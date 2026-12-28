@@ -5,7 +5,7 @@ use std::fmt;
 
 use placewright_payments::hosts::{deploy, Job};
 use placewright_payments::relay::{make_key, relay_name, Package};
-use placewright_payments::{host, hosts, Host, Relay as Reached};
+use placewright_payments::{host, hosts, Fault, Host, Relay as Reached};
 use toml_edit::TableLike;
 
 use super::purchases::{Purchases, Told};
@@ -114,10 +114,11 @@ pub struct Deployed {
 impl Deployment {
     /// Puts the relay there and tries it. A new relay's private key goes to its host here
     /// and is then forgotten.
-    pub fn run(&self, job: &Job<'_>) -> Result<Deployed, String> {
+    pub fn run(&self, job: &Job<'_>) -> Result<Deployed, Fault> {
         let address = deploy(self.host, &self.told, &self.package, &self.key, job)?;
         Ok(Deployed {
-            at: Reached::new(&address, &self.key)?,
+            at: Reached::new(&address, &self.key)
+                .map_err(|why| Fault::new("Relay has a wrong address", format!("{why}.")))?,
             version: self.package.version.clone(),
         })
     }

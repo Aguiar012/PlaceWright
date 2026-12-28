@@ -19,6 +19,7 @@
 
 mod asks;
 pub mod fake;
+mod fault;
 mod guide;
 pub mod hosts;
 mod paypal;
@@ -29,6 +30,7 @@ pub mod stand_in;
 mod till;
 
 pub use asks::{Asks, Internet, Method, Reply, Request};
+pub use fault::Fault;
 pub use guide::Step;
 pub use hosts::{host, hosts, Host};
 pub use provider::{

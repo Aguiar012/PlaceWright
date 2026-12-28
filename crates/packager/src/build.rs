@@ -259,7 +259,7 @@ pub fn build_for(
         .build(build_id, Sides::BOTH)
         .map_err(|error| error.to_string())?;
     // Where the game sells when it is played alone. The packs of one side do without.
-    game.index.relay = project.purchases.relay.at.as_ref().map(|at| RelayAt {
+    game.index.relay = project.purchases.relay_used().map(|at| RelayAt {
         address: at.address().to_owned(),
         key: at.key().to_owned(),
     });

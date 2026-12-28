@@ -12,7 +12,7 @@ use placewright_roles::{Begun, Bill, Looked, Money, Order, OrderId};
 use serde_json::{json, Value};
 
 use crate::asks::{is_plain, Asks, Method, Reply, Request};
-use crate::{Field, Provider, Settings, Step, Teller, Use};
+use crate::{Fault, Field, Provider, Settings, Step, Teller, Use};
 
 /// PayPal's own servers, and those that move no real money.
 const LIVE: &str = "https://api-m.paypal.com";
@@ -50,8 +50,10 @@ impl Provider for PayPal {
                 key: MODE,
                 label: "PayPal mode",
                 hint: "live",
-                help: "Live takes real money. Sandbox is PayPal's own place to try things in: \
-                       no money moves, and it has a client id and a secret of its own.",
+                help: "Live takes real money, and needs a PayPal business account that PayPal has \
+                       verified. Sandbox is PayPal's own place to try things in: no money moves, \
+                       and it has a client id and a secret of its own. To try buying, choose \
+                       Sandbox first and come back for Live.",
                 choices: &[("live", "Live"), ("sandbox", "Sandbox")],
                 needed: BOTH,
                 secret: false,
@@ -88,18 +90,6 @@ impl Provider for PayPal {
 
     fn guide(&self) -> &'static [Step] {
         const STEPS: &[Step] = &[
-            Step::plain(
-                "Start with Sandbox above: it is PayPal's place to try things in, and no money \
-                 moves. Come back and choose Live when buying works.",
-            )
-            .when(MODE, "sandbox"),
-            Step::on(
-                "Choose Sandbox above first, to try buying with no real money. Then come back \
-                 for Live, which needs a PayPal business account that PayPal has verified.",
-                "Open PayPal's guide to going live",
-                "https://developer.paypal.com/api/rest/production",
-            )
-            .when(MODE, "live"),
             Step::on(
                 "Log in to PayPal's developer dashboard, or sign up there, and open Apps & \
                  Credentials for the sandbox.",
@@ -108,8 +98,8 @@ impl Provider for PayPal {
             )
             .when(MODE, "sandbox"),
             Step::on(
-                "Log in to PayPal's developer dashboard with that account, open Apps & \
-                 Credentials and turn it to Live.",
+                "Log in to PayPal's developer dashboard with your business account, open \
+                 Apps & Credentials and turn it to Live.",
                 "Open PayPal's dashboard",
                 "https://developer.paypal.com/dashboard/",
             )
@@ -123,11 +113,11 @@ impl Provider for PayPal {
         STEPS
     }
 
-    fn check(&self, settings: &Settings, asks: &dyn Asks) -> Result<String, String> {
+    fn check(&self, settings: &Settings, asks: &dyn Asks) -> Result<String, Fault> {
         AtWork::new(settings, asks).token()?;
         Ok(match settings.get(MODE).map(String::as_str) {
-            Some("sandbox") => "PayPal knows your sandbox app. No real money moves: to try buying, pay as the personal \
-                 account under Testing Tools, Sandbox Accounts, on its dashboard.",
+            Some("sandbox") => "PayPal knows your sandbox app. Pay as the personal account under Testing Tools, Sandbox \
+                 Accounts, on its dashboard.",
             _ => "PayPal knows your app. Players pay real money.",
         }
         .to_owned())
@@ -201,13 +191,13 @@ impl<A: Asks> AtWork<A> {
         }
     }
 
-    fn token(&mut self) -> Result<String, String> {
+    fn token(&mut self) -> Result<String, Fault> {
         if let Some((token, until)) = &self.token {
             if *until > Instant::now() {
                 return Ok(token.clone());
             }
         }
-        let reply = self.asks.ask(&Request {
+        let asked = self.asks.ask(&Request {
             method: Method::Post,
             address: format!("{}/v1/oauth2/token", self.host),
             headers: vec![
@@ -218,17 +208,36 @@ impl<A: Asks> AtWork<A> {
                 ),
             ],
             body: "grant_type=client_credentials".to_owned(),
-        })?;
+        });
+        let reply = asked.map_err(|why| Fault::not_reached("PayPal", &why))?;
         if reply.status == 401 {
-            return Err("PayPal does not know the client id with this secret, in this mode".into());
+            let mode = if self.host == SANDBOX {
+                "Sandbox"
+            } else {
+                "Live"
+            };
+            return Err(Fault::new(
+                "Client id or secret refused",
+                format!(
+                    "PayPal does not know this client id with this secret in {mode}. Copy both \
+                     again from one app, under {mode} on PayPal's dashboard."
+                ),
+            ));
         }
+        let answered = format!("PayPal answered {}", reply.status);
         if !is_good(&reply) {
-            return Err(wrong(&reply));
+            return Err(Fault::passing(
+                answered,
+                format!("{}. Try again later.", wrong(&reply)),
+            ));
         }
         let said: Value = serde_json::from_str(&reply.body).unwrap_or_default();
         let token = text(&said, "/access_token").to_owned();
         if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
-            return Err("PayPal gave no access token".to_owned());
+            return Err(Fault::passing(
+                answered,
+                "PayPal gave no access token. Try again later.",
+            ));
         }
         let seconds = said["expires_in"].as_u64().unwrap_or(0);
         let until = Instant::now() + Duration::from_secs(seconds.saturating_sub(60).min(86_400));
@@ -240,7 +249,7 @@ impl<A: Asks> AtWork<A> {
     fn call(&mut self, path: &str, post: Option<(&Value, String)>) -> Result<Reply, String> {
         let mut retried = false;
         loop {
-            let token = self.token()?;
+            let token = self.token().map_err(|fault| fault.why)?;
             let mut headers = vec![
                 ("Authorization", format!("Bearer {token}")),
                 ("Content-Type", "application/json".to_owned()),
@@ -552,7 +561,7 @@ mod tests {
         wrong.insert(SECRET.to_owned(), "not-it".to_owned());
         let mut teller = PayPal.open(&wrong, Box::new(paypal));
         let why = teller.begin(&bill).unwrap_err();
-        assert!(why.contains("does not know the client id"), "{why}");
+        assert!(why.contains("does not know this client id"), "{why}");
         assert!(!why.contains("not-it"));
     }
 }

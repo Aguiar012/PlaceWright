@@ -295,7 +295,7 @@ fn what_is_still_needed_goes_by_the_outputs() {
     let id = "until [purchases.paypal] has client-id";
     let word = "until the PayPal secret is given, in the wizard or as PLACEWRIGHT_PAYPAL_SECRET";
     let price = "product 71 has no price";
-    let server = "until its relay is deployed";
+    let server = "its relay is not deployed";
     for (outputs, more, expected) in [
         (hosted, unpriced, vec![id, word, price]),
         (hosted, priced, vec![word]),
@@ -331,7 +331,52 @@ fn what_is_still_needed_goes_by_the_outputs() {
             .any(|one| one.contains("older items or prices"));
         let expected = outputs.contains("standalone = true") && more == priced;
         assert_eq!(old, expected, "{missing:?}");
+
+        // One that is to sell nothing needs no relay, and is built with none.
+        project.purchases.sells_alone = false;
+        let missing = purchases::missing(&project, &found);
+        assert!(
+            !missing.iter().any(|one| one.contains("relay")),
+            "{missing:?}"
+        );
+        assert_eq!(common::bake(&project).game.index.relay, None);
     }
+}
+
+#[test]
+fn a_game_played_alone_can_be_told_to_sell_nothing() {
+    let mut project = parse(FULL).unwrap();
+    assert!(project.purchases.sells_alone);
+    assert!(!project.to_toml().contains("standalone"));
+    project.purchases.sells_alone = false;
+    let text = project.to_toml();
+    assert!(text.contains("standalone = false"), "{text}");
+    let mut again = project::parse(&project.path, &text).unwrap();
+    assert!(!again.purchases.sells_alone && again.notes.is_empty());
+    assert_eq!(
+        again.purchases.sells_in(vec![Use::Hosted, Use::Alone]),
+        [Use::Hosted]
+    );
+    again.purchases.sells_alone = true;
+    assert!(again.to_toml().contains("standalone = true"));
+    let odd = parse("\n[purchases]\nstandalone = 1\n").unwrap_err();
+    assert!(odd.contains("standalone"), "{odd}");
+}
+
+/// An icon the game's items have and the project has not is told of as what it is.
+#[test]
+fn an_icon_that_did_not_come_is_no_missing_asset() {
+    let folder = common::folder("purchases", "icon");
+    let icon = "\n[[purchases.products]]\nid = 71\nrobux = 5\nicon = 903\n";
+    let project = selling(&folder, "standalone = true", icon);
+    let built = common::bake(&project);
+    let asset = built.assets.iter().find(|one| one.id() == Some(903));
+    assert!(asset.unwrap().is_sale_icon());
+    let lines = outputs::report(&built, &outputs::Written::default());
+    let line = lines.iter().find(|line| line.contains("903")).unwrap();
+    assert!(line.starts_with("no icon: "), "{line}");
+    assert!(line.contains("still sells"), "{line}");
+    assert!(!line.contains("MISSING"), "{line}");
 }
 
 /// Deploys the project's relay as the wizard does, to hosts played by a stand-in.

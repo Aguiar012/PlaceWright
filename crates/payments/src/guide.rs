@@ -5,7 +5,8 @@ use crate::Settings;
 /// One thing to do.
 pub struct Step {
     /// What to do, in a few plain words. A page's own buttons are named as its public
-    /// documentation names them.
+    /// documentation names them, and what must be found or given exactly is between
+    /// backticks.
     pub say: &'static str,
     /// The page it is done on: what the button that opens it says, and its address.
     pub page: Option<(&'static str, &'static str)>,

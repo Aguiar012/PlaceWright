@@ -4,7 +4,7 @@
 //! next that is not opens.
 
 use eframe::egui::{self, Ui};
-use placewright_payments::{hosts, providers, Field, Settings, Step, Use};
+use placewright_payments::{hosts, providers, Field, Settings, Step};
 
 use super::Dialogs;
 use crate::state::{plural, Stage, Stands, Wizard};
@@ -15,12 +15,15 @@ pub(super) const NAMES: f32 = 160.0;
 const FIELD: f32 = 320.0;
 const TITLES: f32 = 330.0;
 
+/// For how long a stage is brought into view, in seconds: as it opens.
+const BRINGS: f64 = 0.4;
+
 /// How a developer lets the wizard look up what they sell.
 const CATALOG: &[Step] = &[
     Step::on(
         "Create an API key on your own account, not on a group, or edit the one you have. Add \
-         your experience to it with these two permissions: developer-product:read and \
-         game-pass:read.",
+         your experience to it with the permissions `developer-product:read` and \
+         `game-pass:read`, and give it `legacy-asset:manage` for the icons.",
         "Open your API keys",
         "https://create.roblox.com/dashboard/credentials",
     ),
@@ -32,11 +35,39 @@ const CATALOG: &[Step] = &[
     ),
 ];
 
+/// What says that the single-player game sells nothing.
+const SELL_NOTHING: &str = "Sell nothing in the single-player game";
+const ALONE_HELP: &str = "In the single-player game players pay through a relay, which you put on \
+    a host below. What a player bought there is kept in their save, on their computer alone: a \
+    lost save or another computer does not bring it back. A game that sells nothing needs no \
+    relay, and tells a player who wants to buy that it is not for sale.";
+
+/// Whether the single-player game sells anything.
+pub(super) fn alone(ui: &mut Ui, wizard: &mut Wizard) {
+    let mut sells = wizard.project().purchases.sells_alone;
+    style::setting(ui, "Single-player game", NAMES, ALONE_HELP, |ui, _| {
+        ui.radio_value(&mut sells, true, "Sells what is listed");
+        ui.radio_value(&mut sells, false, "Sells nothing");
+    });
+    wizard.set_sells_alone(sells);
+}
+
 pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     let stages = wizard.stages();
     let stands: Vec<_> = stages.iter().map(|stage| wizard.stands(*stage)).collect();
     // The one to do now, which opens as the one before it is done.
+    let fetches = wizard.looking_up().is_some() || wizard.downloading_icons().is_some();
     let busy = wizard.setting_up().map(|(stage, ..)| stage);
+    let busy = busy.or(fetches.then_some(Stage::Catalog));
+    // The one Next was held up by.
+    let shown = wizard.take_shown();
+    let bring = ui.scope_id().with("bring into view");
+    let now = ui.input(|input| input.time);
+    if let Some(stage) = shown {
+        ui.data_mut(|data| data.insert_temp(bring, (stage, now + BRINGS)));
+    }
+    let brought = ui.data(|data| data.get_temp::<(Stage, f64)>(bring));
+    let brought = brought.filter(|(_, until)| now <= *until);
     let undone = |stands: &&Stands| !matches!(stands, Stands::Done(_) | Stands::Given);
     let next = stands.iter().position(|stands| undone(&stands));
     let next = next.map(|at| stages[at]);
@@ -54,30 +85,44 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
         let known = ui.scope_id().with(("stage is done", stage));
         let was_done = ui.data(|data| data.get_temp::<bool>(known));
         ui.data_mut(|data| data.insert_temp(known, done));
-        let open = if moved && next == Some(stage) || busy == Some(stage) {
+        let is_next = moved && next == Some(stage);
+        let open = if is_next || busy == Some(stage) || shown == Some(stage) {
             Some(true)
         } else if done && was_done != Some(true) {
             Some(false)
         } else {
             None
         };
-        style::stage(
+        let line = style::stage(
             ui,
-            stage_name(stage),
-            &title,
-            TITLES,
-            open,
+            wizard,
+            &style::StageLine {
+                name: stage_name(stage),
+                title: &title,
+                title_width: TITLES,
+                open,
+            },
             |ui| head(ui, &stands),
-            |ui| {
+            |ui, wizard| says(ui, wizard, stage, &stands),
+            |ui, wizard| {
+                if let Stands::Done(said) = &stands {
+                    if !said.is_empty() {
+                        style::done_text(ui, said);
+                    }
+                }
                 match stage {
                     Stage::Provider => provider(ui, wizard, dialogs),
                     Stage::Catalog => catalog(ui, wizard, dialogs),
                     Stage::Host => host(ui, wizard, dialogs),
                     Stage::Relay => relay(ui, wizard, dialogs),
                 }
-                says(ui, wizard, stage, &stands);
             },
         );
+        if brought.is_some_and(|(of, _)| of == stage) {
+            // Until it has opened, as there is no room to scroll it up before that.
+            line.scroll_to_me(Some(egui::Align::Min));
+            ui.ctx().request_repaint();
+        }
     }
 }
 
@@ -100,50 +145,78 @@ fn title(wizard: &Wizard, stage: Stage) -> String {
     }
 }
 
-/// How a stage stands, in a word or two on its own line.
+/// How a stage stands, on its own line: a word or two, or the name of what is wrong.
 fn head(ui: &mut Ui, stands: &Stands) {
     match stands {
         Stands::ToDo => style::muted(ui, "To do"),
-        Stands::Given => style::muted(ui, "Filled in, not checked"),
+        Stands::Given => style::muted(ui, "Not checked"),
         Stands::Behind => style::warning_text(ui, "Out of date"),
         Stands::Done(_) => style::done_text(ui, "Done"),
-        Stands::Wrong(_) => style::error_text(ui, "Needs a look"),
+        Stands::Wrong(fault) => style::error_text(ui, &fault.short),
     };
 }
 
-/// What the service said, or what it is being asked.
+/// Under a stage's line: what the service is being asked, or what is wrong and what to do
+/// about it.
 fn says(ui: &mut Ui, wizard: &mut Wizard, stage: Stage, stands: &Stands) {
+    if stage == Stage::Catalog && fetching(ui, wizard) {
+        return;
+    }
     let asked = wizard.setting_up().filter(|(of, ..)| *of == stage);
     let asked = asked.map(|(_, what, done, stopping)| (what.to_owned(), done, stopping));
     if let Some((what, done, stopping)) = asked {
-        ui.horizontal(|ui| {
-            if style::secondary_button(ui, "Stop", !stopping).clicked() {
-                wizard.stop_setting_up();
-            }
-            match stopping {
-                true => ui.label("Stopping after this request"),
-                false => ui.label(format!("{what}...")),
-            };
+        style::under_stage(ui, |ui| {
+            ui.horizontal(|ui| {
+                if style::secondary_button(ui, "Stop", !stopping).clicked() {
+                    wizard.stop_setting_up();
+                }
+                match stopping {
+                    true => ui.label("Stopping after this request"),
+                    false => ui.label(format!("{what}...")),
+                };
+            });
+            style::wide_progress(ui, done);
         });
-        style::wide_progress(ui, done);
         return;
     }
     match stands {
-        Stands::Done(said) if !said.is_empty() => drop(style::done_text(ui, said)),
-        Stands::Wrong(why) => drop(style::error_text(ui, why)),
-        Stands::Behind => drop(style::warning_text(
-            ui,
-            "The relay has other items, prices or settings than this project. Until it is \
-             deployed again, players of new builds cannot buy what changed.",
-        )),
+        Stands::Wrong(fault) => {
+            style::under_stage(ui, |ui| drop(style::error_text(ui, &fault.why)));
+        }
+        Stands::Behind => style::under_stage(ui, |ui| {
+            let why = "What you sell or a setting has changed since the relay was deployed. \
+                       Deploy it again.";
+            style::warning_text(ui, why);
+        }),
         _ => {}
     }
+}
+
+/// How far fetching what is sold is, or its icons, while either goes on.
+fn fetching(ui: &mut Ui, wizard: &mut Wizard) -> bool {
+    let (what, (done, of), icons) = match (wizard.looking_up(), wizard.downloading_icons()) {
+        (Some(run), _) => ("Fetching product details", run, false),
+        (None, Some(run)) => ("Downloading the icons", run, true),
+        (None, None) => return false,
+    };
+    style::under_stage(ui, |ui| {
+        ui.horizontal(|ui| {
+            if style::secondary_button(ui, "Stop", true).clicked() {
+                match icons {
+                    true => wizard.stop_downloading(),
+                    false => wizard.stop_looking_up(),
+                }
+            }
+            style::progress(ui, done, of, &format!("{what}: {done} of {of}"));
+        });
+    });
+    true
 }
 
 /// The steps that lead to what is to be pasted, with a button for each page.
 fn steps(ui: &mut Ui, all: &[Step], told: &Settings, dialogs: &mut dyn Dialogs) {
     for (at, step) in all.iter().filter(|step| step.is_for(told)).enumerate() {
-        ui.label(format!("{}. {}", at + 1, step.say));
+        style::text(ui, &format!("{}. {}", at + 1, step.say));
         if let Some((page, address)) = step.page {
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
@@ -157,10 +230,15 @@ fn steps(ui: &mut Ui, all: &[Step], told: &Settings, dialogs: &mut dyn Dialogs) 
     style::space_group(ui);
 }
 
-/// One thing a service needs, as it declares it. Gives what was typed or chosen.
-fn field(ui: &mut Ui, field: &Field, told: &Settings) -> Option<String> {
+/// One thing a service needs, as it declares it. `kept` says where a secret is kept. Gives
+/// what was typed or chosen.
+fn field(ui: &mut Ui, field: &Field, kept: &str, told: &Settings) -> Option<String> {
     let mut changed = None;
-    style::setting(ui, field.label, NAMES, field.help, |ui, label| {
+    let help = match field.secret {
+        true => format!("{} {kept}", field.help),
+        false => field.help.to_owned(),
+    };
+    style::setting(ui, field.label, NAMES, &help, |ui, label| {
         if !field.choices.is_empty() {
             let mut picked = field.given(told).unwrap_or_default();
             let before = picked;
@@ -183,7 +261,7 @@ fn field(ui: &mut Ui, field: &Field, told: &Settings) -> Option<String> {
             .hint_text(field.hint)
             .desired_width(FIELD);
         let edit = ui.add(edit).labelled_by(label.id);
-        if edit.on_hover_text(field.help).changed() {
+        if style::hover(edit, &help).changed() {
             changed = Some(given);
         }
     });
@@ -218,7 +296,11 @@ fn provider(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
             }
         });
     }
-    let uses = wizard.project().outputs.uses();
+    let uses = wizard.sells_in();
+    let kept = format!(
+        "It is kept {}, never in the project file.",
+        wizard.secret_place()
+    );
     let fields: Vec<_> = wizard.project().purchases.fields(&uses).collect();
     // A choice comes first, as the steps go by it.
     let (choices, texts): (Vec<_>, Vec<_>) =
@@ -230,23 +312,10 @@ fn provider(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
             steps(ui, chosen.guide(), &told, dialogs);
         }
         let told = &wizard.project().purchases.settings;
-        if let Some(given) = field(ui, one, told) {
+        if let Some(given) = field(ui, one, &kept, told) {
             wizard.set_provider_field(one.key, &given);
         }
     }
-    let place = wizard.secret_place();
-    let holders = match (uses.contains(&Use::Hosted), uses.contains(&Use::Alone)) {
-        (true, true) => "your game servers' folder and your relay alone",
-        (true, false) => "your game servers' folder alone",
-        _ => "your relay alone",
-    };
-    style::muted(
-        ui,
-        &format!(
-            "The secret is kept {place}, never in the project file. It goes to {holders}, and \
-             to no player."
-        ),
-    );
     check(ui, wizard, Stage::Provider, chosen.title());
 }
 
@@ -262,15 +331,15 @@ fn with_choices(choices: &[&'static Field], mut told: Settings) -> Settings {
 
 /// Where the relay runs, and what that needs.
 fn host(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
-    style::muted(
-        ui,
-        "The single-player game has no server, so a small program of yours, the relay, holds the \
-         secret and takes its payments. A host runs it for you.",
-    );
     let chosen = wizard.project().purchases.relay.host();
     let idle = wizard.setting_up().is_none();
-    let help = "The service that runs the relay, on an account of yours.";
-    style::setting(ui, "Host", NAMES, help, |ui, _| {
+    let help = format!(
+        "The single-player game has no server, so a small program of yours, the relay, holds the \
+         secret and takes its payments. {} runs it on an account of yours. {}",
+        chosen.title(),
+        chosen.terms()
+    );
+    style::setting(ui, "Host", NAMES, &help, |ui, _| {
         let titles: Vec<_> = hosts().iter().map(|one| one.title()).collect();
         let at = hosts().iter().position(|one| one.name() == chosen.name());
         if let Some(at) = style::select(ui, "Host", idle, at.unwrap_or(0), &titles) {
@@ -278,20 +347,18 @@ fn host(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         }
     });
     let chosen = wizard.project().purchases.relay.host();
-    style::muted(ui, chosen.terms());
     let told = wizard.project().purchases.relay.told.0.clone();
     steps(ui, chosen.guide(), &told, dialogs);
+    let kept = format!(
+        "It is kept {}, never in the project file.",
+        wizard.token_place()
+    );
     for one in chosen.fields() {
         let told = &wizard.project().purchases.relay.told;
-        if let Some(given) = field(ui, one, told) {
+        if let Some(given) = field(ui, one, &kept, told) {
             wizard.set_host_field(one.key, &given);
         }
     }
-    let place = wizard.token_place();
-    style::muted(
-        ui,
-        &format!("The token is kept {place}, never in the project file or in a build."),
-    );
     check(ui, wizard, Stage::Host, chosen.title());
 }
 
@@ -299,22 +366,31 @@ fn host(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
 fn relay(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     let title = wizard.project().purchases.relay.host().title();
     let there = wizard.project().purchases.relay.at.is_some();
-    style::muted(
-        ui,
-        &format!(
-            "This saves the project, then sends the relay to {title} with its secrets and your \
-             prices, and tries it. Do it again whenever what you sell changes."
-        ),
+    let help = format!(
+        "Saves the project, sends the relay to {title} with its secrets and your prices, and tries \
+         it."
     );
+    let is_done = matches!(wizard.stands(Stage::Relay), Stands::Done(_));
     let cannot = wizard.cannot_deploy();
     let able = cannot.is_none() && wizard.setting_up().is_none();
     ui.horizontal(|ui| {
         let text = if there { "Deploy again" } else { "Deploy" };
-        if style::primary_button(ui, text, able).clicked() {
+        // Nothing is left to do with one that is as it should be.
+        let button = match is_done {
+            true => style::secondary_button(ui, text, able),
+            false => style::primary_button(ui, text, able),
+        };
+        if style::hover(button, &help).clicked() {
             super::save_project(wizard, dialogs);
             if wizard.saved_path().is_some() && !wizard.changed() {
                 // A refusal is shown by the notice it sets.
                 let _ = wizard.deploy();
+            }
+        }
+        if !is_done && wizard.setting_up().is_none() {
+            let nothing = style::secondary_button(ui, SELL_NOTHING, true);
+            if style::hover(nothing, ALONE_HELP).clicked() {
+                wizard.set_sells_alone(false);
             }
         }
         if let Some(why) = &cannot {
@@ -325,8 +401,8 @@ fn relay(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         style::fold(ui, "If the relay was taken down or lost", |ui| {
             style::muted(
                 ui,
-                "The key it signs receipts with is on its host alone. With a new one, copies of \
-                 the game that players have already can sell nothing until they are updated.",
+                "With a new key, copies of the game that players already have sell nothing until \
+                 they are updated.",
             );
             if style::secondary_button(ui, "Make a new key", able).clicked() {
                 wizard.renew_relay_key();
@@ -354,29 +430,39 @@ fn catalog(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
             wizard.set_experience(id);
         }
     });
-    if let Some((done, of)) = running {
-        ui.horizontal(|ui| {
-            if style::secondary_button(ui, "Stop", true).clicked() {
-                wizard.stop_looking_up();
-            }
-            let text = format!("Fetching product details: {done} of {of}");
-            style::progress(ui, done, of, &text);
-        });
+    if running.is_some() || wizard.downloading_icons().is_some() {
         return;
     }
     let able = wizard.project().purchases.experience.is_some();
+    let icons = wizard.icons_to_download(true).len();
+    // The icons go beside the project's file.
+    let mut save = |wizard: &mut Wizard| {
+        if wizard.saved_path().is_none() {
+            super::save_project(wizard, dialogs);
+        }
+        wizard.saved_path().is_some()
+    };
     ui.horizontal(|ui| {
         if !new.is_empty() {
             let text = format!("Fetch {} {}", new.len(), plural(new.len(), "item", "items"));
             if style::primary_button(ui, &text, able).clicked() {
+                save(wizard);
                 // A refusal is shown by the notice it sets.
                 let _ = wizard.look_up_sold(new.clone());
+            }
+        }
+        if icons > 0 {
+            let text = format!("Download {icons} {}", plural(icons, "icon", "icons"));
+            if style::secondary_button(ui, &text, true).clicked() && save(wizard) {
+                // A refusal is shown by the notice it sets.
+                let _ = wizard.download_icons();
             }
         }
         if all.len() > new.len() {
             let again = style::secondary_button(ui, "Fetch all again", able);
             let help = "Those you changed by hand stay as they are.";
             if again.on_hover_text(help).clicked() {
+                save(wizard);
                 // A refusal is shown by the notice it sets.
                 let _ = wizard.look_up_sold(all.clone());
             }

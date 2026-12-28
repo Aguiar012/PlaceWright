@@ -135,9 +135,9 @@ pub fn why_not(goods: Goods, failure: &Failure) -> String {
         Failure::KeyRefused => "every API key was refused: check that each has not expired and \
                                 may be used from this address"
             .to_owned(),
-        Failure::MissingScope => format!("no API key has the permission {scope}"),
+        Failure::MissingScope => format!("no API key has the permission `{scope}`"),
         Failure::NotPermitted(_) => format!(
-            "not permitted: give the API key the permission {scope} for this experience, and \
+            "not permitted: give the API key the permission `{scope}` for this experience, and \
              check the experience's id"
         ),
         Failure::NotFound => format!("the experience has no {what} of this id"),

@@ -133,8 +133,9 @@ pub fn run(
         ));
     };
     let written = outputs::write_with(project, &built, runtimes, out, &mut told)?;
-    let missing = |status: &Status| matches!(status, Status::Missing | Status::NoFile(_));
-    let missing = built.assets.iter().filter(|asset| missing(&asset.status));
+    let missing_status = |status: &Status| matches!(status, Status::Missing | Status::NoFile(_));
+    let missing = built.assets.iter();
+    let missing = missing.filter(|asset| missing_status(&asset.status) && !asset.is_sale_icon());
     Ok(Report {
         out: out.to_owned(),
         build: built.game.index.build.clone(),

@@ -131,10 +131,19 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
                             }
                         }
                     } else {
-                        if style::primary_button(ui, "Next", wizard.can_next()).clicked() {
+                        let problem = wizard.problem(wizard.step());
+                        // The Purchases step says above what holds it up once Next is pressed,
+                        // and shows it. What is to be done there first is the button that
+                        // stands out until then.
+                        let says_why = problem.is_some() && wizard.step() == Step::Purchases;
+                        let next = match says_why {
+                            true => style::secondary_button(ui, "Next", true),
+                            false => style::primary_button(ui, "Next", wizard.can_next()),
+                        };
+                        if next.clicked() {
                             wizard.next();
                         }
-                        if let Some(problem) = wizard.problem(wizard.step()) {
+                        if let Some(problem) = problem.filter(|_| !says_why) {
                             style::muted(ui, &problem);
                         }
                     }
@@ -427,7 +436,11 @@ fn keys(ui: &mut Ui, wizard: &mut Wizard, fetching: bool, guides: bool) {
             kept.iter().any(|key| key.name == typed.name.trim())
         };
         ui.horizontal(|ui| {
-            let label = ui.label("API key");
+            let mut label = ui.label("API key");
+            if !guides {
+                let place = wizard.assets().key_place().unwrap_or_default();
+                label = style::hover(label, &format!("It is kept {place}, never in a project."));
+            }
             ui.add(
                 egui::TextEdit::singleline(&mut wizard.typed_key().key)
                     .password(true)
@@ -477,8 +490,10 @@ fn keys(ui: &mut Ui, wizard: &mut Wizard, fetching: bool, guides: bool) {
                 }
             });
         }
-        let place = wizard.assets().key_place().unwrap_or_default();
-        style::muted(ui, &format!("The key is kept {place}, never in a project."));
+        if guides {
+            let place = wizard.assets().key_place().unwrap_or_default();
+            style::muted(ui, &format!("The key is kept {place}, never in a project."));
+        }
     };
     if kept.is_empty() || wizard.typed_key().open {
         add(ui, wizard);

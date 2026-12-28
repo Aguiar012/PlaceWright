@@ -18,7 +18,7 @@ use serde_json::Value;
 use crate::asks::{Asks, Method, Reply, Request};
 use crate::guide::Step;
 use crate::relay::{try_out, Package};
-use crate::{Field, Settings};
+use crate::{Fault, Field, Settings};
 
 /// A service a relay can run on.
 pub trait Host: Send + Sync {
@@ -42,10 +42,10 @@ pub trait Host: Send + Sync {
 
     /// Asks it whether it takes the token: what is so, or what is wrong, in plain words.
     /// What it finds out that a field asks for goes in `told`.
-    fn check(&self, told: &mut Settings, asks: &dyn Asks) -> Result<String, String>;
+    fn check(&self, told: &mut Settings, asks: &dyn Asks) -> Result<String, Fault>;
 
     /// Puts a relay there, or a newer one in its place, and gives its address.
-    fn put(&self, told: &Settings, package: &Package, job: &Job<'_>) -> Result<String, String>;
+    fn put(&self, told: &Settings, package: &Package, job: &Job<'_>) -> Result<String, Fault>;
 }
 
 /// What a deployment works with. It waits, so it is on a thread that may.
@@ -60,23 +60,28 @@ pub struct Job<'a> {
 }
 
 /// What a deployment that was stopped ends with.
-pub const STOPPED: &str = "Stopped. The relay may be half set up: deploy again to finish it.";
+fn stopped() -> Fault {
+    Fault::new(
+        "Stopped",
+        "Stopped. The relay may be half set up: deploy again to finish it.",
+    )
+}
 
 impl Job<'_> {
-    fn say(&self, what: &str, done: f32) -> Result<(), String> {
+    fn say(&self, what: &str, done: f32) -> Result<(), Fault> {
         if self.stop.load(Ordering::Relaxed) {
-            return Err(STOPPED.to_owned());
+            return Err(stopped());
         }
         (self.say)(what, done);
         Ok(())
     }
 
     /// Waits before something is asked again.
-    pub(crate) fn pause(&self) -> Result<(), String> {
+    pub(crate) fn pause(&self) -> Result<(), Fault> {
         let until = Instant::now() + self.wait;
         loop {
             if self.stop.load(Ordering::Relaxed) {
-                return Err(STOPPED.to_owned());
+                return Err(stopped());
             }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -95,7 +100,7 @@ pub fn deploy(
     package: &Package,
     key: &str,
     job: &Job<'_>,
-) -> Result<String, String> {
+) -> Result<String, Fault> {
     let address = host.put(told, package, job)?;
     job.say("Trying the relay", 0.8)?;
     try_out(&address, &package.version, key, job)?;
@@ -120,24 +125,26 @@ fn check_word(text: &str) -> Result<(), String> {
     }
 }
 
-/// Asks a host's API, with the developer's token, sending JSON if there is any.
+/// Asks the API of the host called `title`, with the developer's token, sending JSON if there is any.
 fn api(
+    title: &str,
     asks: &dyn Asks,
     token: &str,
     method: Method,
     address: String,
     body: Option<&Value>,
-) -> Result<(Reply, Value), String> {
+) -> Result<(Reply, Value), Fault> {
     let mut headers = vec![("Authorization", format!("Bearer {token}"))];
     if body.is_some() {
         headers.push(("Content-Type", "application/json".to_owned()));
     }
-    let reply = asks.ask(&Request {
+    let asked = asks.ask(&Request {
         method,
         address,
         headers,
         body: body.map(Value::to_string).unwrap_or_default(),
-    })?;
+    });
+    let reply = asked.map_err(|why| Fault::not_reached(title, &why))?;
     let said = serde_json::from_str(&reply.body).unwrap_or_default();
     Ok((reply, said))
 }
@@ -189,7 +196,7 @@ mod tests {
         servers: &Servers,
         package: &Package,
         key: &str,
-    ) -> (Result<String, String>, Vec<String>) {
+    ) -> (Result<String, Fault>, Vec<String>) {
         let said = Mutex::new(Vec::new());
         let done = Mutex::new(0.0);
         let job = Job {
@@ -256,7 +263,8 @@ mod tests {
             // Taken down by hand, there is no key to keep.
             servers.forget_relays();
             let why = run(*host, &servers, &second, &public).0.unwrap_err();
-            assert!(why.contains("new key"), "{}: {why}", host.name());
+            assert!(why.why.contains("new key"), "{}: {why:?}", host.name());
+            assert_eq!(why.short, "Relay not found there");
         }
     }
 
@@ -269,19 +277,20 @@ mod tests {
             let servers = Servers::default();
             let mut wrong = Settings::from([("token".to_owned(), "not-it".to_owned())]);
             let why = host.check(&mut wrong, &servers).unwrap_err();
-            assert!(why.contains(title) && why.contains("token"), "{why}");
-            assert!(!why.contains("not-it"));
+            assert_eq!(why.short, "Token refused");
+            assert!(why.why.contains(title), "{why:?}");
+            assert!(!why.why.contains("not-it"));
 
             servers.break_down(true);
             let why = host.check(&mut token(*host), &servers).unwrap_err();
-            assert!(why.contains("503"), "{why}");
+            assert_eq!(why.short, format!("{title} answered 503"));
             assert!(run(*host, &servers, &relay, &public).0.is_err());
             servers.break_down(false);
 
             // Up, but PayPal does not know the developer.
             servers.know_paypal(false);
             let why = run(*host, &servers, &relay, &public).0.unwrap_err();
-            assert!(why.contains("cannot take payments"), "{why}");
+            assert_eq!(why.short, "Relay cannot take payments");
             servers.know_paypal(true);
 
             // Its address takes a while, or never works.
@@ -289,16 +298,16 @@ mod tests {
             assert!(run(*host, &servers, &relay, &public).0.is_ok());
             servers.sleep_for(1000);
             let why = run(*host, &servers, &relay, &public).0.unwrap_err();
-            assert!(why.contains("does not answer"), "{why}");
+            assert_eq!(why.short, "Relay does not answer");
 
-            let stopped = Job {
+            let told_to_stop = Job {
                 asks: &servers,
                 stop: &AtomicBool::new(true),
                 say: &|_, _| {},
                 wait: Duration::ZERO,
             };
-            let why = deploy(*host, &token(*host), &relay, &public, &stopped).unwrap_err();
-            assert_eq!(why, STOPPED);
+            let why = deploy(*host, &token(*host), &relay, &public, &told_to_stop).unwrap_err();
+            assert_eq!(why, stopped());
         }
     }
 
@@ -309,7 +318,11 @@ mod tests {
         servers.add_account("acc2", "Another");
         let mut told = token(cloudflare);
         let why = cloudflare.check(&mut told, &servers).unwrap_err();
-        assert!(why.contains("acc1") && why.contains("Another"), "{why}");
+        assert_eq!(why.short, "Token is for 2 accounts");
+        assert!(
+            why.why.contains("`acc1`") && why.why.contains("Another"),
+            "{why:?}"
+        );
         told.insert("account".to_owned(), "acc2".to_owned());
         cloudflare.check(&mut told, &servers).unwrap();
         told.insert("account".to_owned(), "acc3".to_owned());
