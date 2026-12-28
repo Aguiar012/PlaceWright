@@ -47,7 +47,8 @@ struct Terrain {
     // studs. y: how many of its crests there are to a stud. z: how far it has run, in
     // crests. w: how far the ripples are through their loop, 0 to 1.
     waves: vec4<f32>,
-    // x: the time in seconds. y: how much the water mirrors. zw: 0.
+    // x: the time in seconds. y: how much the water mirrors. zw: how far
+    // the noise the grass sways by has drifted along X and Z, in studs.
     moment: vec4<f32>,
     // xyz: the wind, in studs a second. w: how long the grass is, 0.1 to 1, or 0 for
     // no grass.

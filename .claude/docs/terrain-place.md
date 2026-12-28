@@ -41,6 +41,21 @@ Measured in a playtest on ramps of every degree from 50 to 72 and from 114 to 13
 - Only the slope counts. The ramps in water are banded exactly as those out of it, and a gentle grass shore stays grass down to the bed. A pond's edge shows soil because its banks are steep.
 - Grass blades stand on slopes up to 45 degrees: full on a ramp of 44, none on one of 46. Between that and 66 degrees the grass image is bare.
 
+## The grass in the wind
+
+Measured in a playtest of another place, from recordings of a level slab of grass at a `GrassLength` of 0.3, with `GlobalWind` held at (0, 0, 0), (2, 0, 1), (6, 0, 2) and (8, 0, 3): how the picture's edges lean, and by optical flow how fast the blades move and how alike neighbours do. The same measures of our own picture stand beside them.
+
+| Wind, studs a second | Middle blade's lean downwind | Blades' mean speed, studs a second | The sway's pattern runs, studs a second |
+|---|---|---|---|
+| 0 | none; ours none | 0.048; ours 0.041 | 1.8 towards -X and -Z; ours 1.7 |
+| 2.2 | 3 degrees; ours 3 | 0.127; ours 0.125 | 2.6 against the wind; ours 2.7 |
+| 6.3 | 15; ours 15 | 0.31; ours 0.32 | 4.8; ours 4.7 |
+| 8.5 | 23; ours 23 | 0.34; ours 0.38 | 5.6; ours 5.7 |
+
+- No blade swings evenly. Each wanders about where it leans, changing its way about 0.4 times a second in still air and 1.2 to 1.5 times in 6 studs a second and more.
+- Blades within half a stud of each other move alike, and by one stud hardly at all. What one does, the next one upwind does a moment later.
+- Blades keep the ways they lean of their own in the wind: they are spread as widely about the middle at 8.5 as in still air.
+
 ## The water
 
 Measured in a playtest from recordings of the pond, and of water against a white wall and in a white pool, at Studio's higher quality levels unless said. The Edit view differs.
