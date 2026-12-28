@@ -60,7 +60,7 @@ fn the_client_starts_empty_and_is_filled_through_the_connection() {
     // is but the root and the client's camera. The server keeps to itself its two
     // services and what is in them, and its copy of the default scripts: twelve in
     // the starter containers, eleven in the player's `PlayerScripts` and one in the
-    // character.
+    // character. The one of these that animates holds 27 instances, in both places.
     let count = |model: &DataModel, skip: &[&str]| {
         let services = model.children(model.root()).unwrap();
         let kept = services.into_iter().filter(|service| {
@@ -70,7 +70,7 @@ fn the_client_starts_empty_and_is_filled_through_the_connection() {
         kept.map(|service| 1 + model.descendants(service).unwrap().len())
             .sum::<usize>()
     };
-    let told = count(&server, &["ServerScriptService", "ServerStorage"]) - 24;
+    let told = count(&server, &["ServerScriptService", "ServerStorage"]) - 24 - 2 * 27;
     assert_eq!(pair.client.replicated(), told);
     assert_eq!(count(&client, &[]), told + 1);
 }
@@ -209,7 +209,7 @@ fn the_default_scripts_are_on_both_sides_and_never_cross() {
         "StarterPlayer.StarterPlayerScripts.DefaultSpeed",
         "StarterPlayer.StarterPlayerScripts.DefaultNames",
         "StarterPlayer.StarterPlayerScripts.DefaultPlayerList",
-        "StarterPlayer.StarterCharacterScripts.DefaultAnimate",
+        "StarterPlayer.StarterCharacterScripts.Animate",
         "Players.Ada.PlayerScripts.PlayerModule",
         "Players.Ada.PlayerScripts.DefaultSelection",
         "Players.Ada.PlayerScripts.DefaultNotifications",
@@ -221,7 +221,7 @@ fn the_default_scripts_are_on_both_sides_and_never_cross() {
         "Players.Ada.PlayerScripts.DefaultSpeed",
         "Players.Ada.PlayerScripts.DefaultNames",
         "Players.Ada.PlayerScripts.DefaultPlayerList",
-        "Workspace.Ada.DefaultAnimate",
+        "Workspace.Ada.Animate",
         "StarterPlayer.StarterPlayerScripts.Own",
         "Players.Ada.PlayerScripts.Own",
         "Workspace.Ada.OwnInCharacter",
@@ -235,6 +235,10 @@ fn the_default_scripts_are_on_both_sides_and_never_cross() {
             assert!(find(&theirs, path).is_some(), "{path}");
             assert_eq!(find(&ours, path).is_some(), index >= 24, "{path}");
         }
+        // Nor is anything told of what one of them holds.
+        let pose = "Workspace.Ada.Animate.toolnone.ToolNoneAnim";
+        assert!(find(&theirs, pose).is_some());
+        assert!(find(&ours, pose).is_none());
         // The player's settings came from the server.
         let zoom = ours.get(player, "CameraMaxZoomDistance").unwrap();
         assert_eq!(zoom, Value::Number(40.0));
@@ -249,6 +253,7 @@ fn the_default_scripts_are_on_both_sides_and_never_cross() {
         }
         let scripts = find(&ours, "Players.Ada.PlayerScripts").unwrap();
         assert_eq!(ours.children(scripts).unwrap().len(), 12);
+        assert!(find(&ours, "Workspace.Ada.Animate.toolnone.ToolNoneAnim").is_some());
     }
     let mut printed: Vec<String> = output.borrow().iter().map(|(_, t)| t.clone()).collect();
     printed.sort();
@@ -290,14 +295,15 @@ fn a_place_that_brings_its_own_scripts_gets_no_default_on_either_side() {
             ("StarterPlayer.StarterPlayerScripts.PlayerModule", true),
             ("StarterPlayer.StarterPlayerScripts.DefaultControl", false),
             ("StarterPlayer.StarterPlayerScripts.DefaultCamera", false),
+            ("StarterPlayer.StarterCharacterScripts.Animate", true),
             (
-                "StarterPlayer.StarterCharacterScripts.DefaultAnimate",
+                "StarterPlayer.StarterCharacterScripts.Animate.toolnone",
                 false,
             ),
             ("Players.Ada.PlayerScripts.PlayerModule", true),
             ("Players.Ada.PlayerScripts.DefaultControl", false),
             ("Workspace.Ada.Animate", true),
-            ("Workspace.Ada.DefaultAnimate", false),
+            ("Workspace.Ada.Animate.toolnone", false),
         ] {
             assert_eq!(find(model, path).is_some(), there, "{path}");
         }

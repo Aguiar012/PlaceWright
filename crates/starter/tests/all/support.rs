@@ -180,7 +180,8 @@ impl World {
             r#"
             local character = game:GetService("Players").LocalPlayer.Character
             for _, track in character.Humanoid.Animator:GetPlayingAnimationTracks() do
-                if track.IsPlaying then print(track.Animation.Name) end
+                local state = track.Animation.Parent or track.Animation
+                if track.IsPlaying then print(state.Name) end
             end
             "#,
         );

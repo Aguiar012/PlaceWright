@@ -68,6 +68,85 @@ fn the_number_keys_the_mouse_and_backspace_work_the_tools() {
     );
 }
 
+/// A game may want the arm that holds a thing to swing as it walks. It knows the pose of a
+/// held tool by where its `Animation` is, and stops it as it starts.
+#[test]
+fn a_game_finds_the_pose_of_a_held_tool_in_the_animate_script_and_stops_it() {
+    let world = World::new();
+    world.frames(30);
+    world.eval(
+        r#"
+        local character = game.Players.LocalPlayer.Character
+        character.Humanoid.Animator.AnimationPlayed:Connect(function(track)
+            local pose = character.Animate:FindFirstChild("toolnone")
+            if pose and track.Animation:IsDescendantOf(pose) then track:Stop(0) end
+        end)
+        -- A thing with no handle of its own, held by a clear one.
+        local tool = Instance.new("Tool")
+        local handle = Instance.new("Part")
+        handle.Name, handle.Transparency, handle.Massless = "Handle", 1, true
+        handle.CanCollide, handle.Parent = false, tool
+        local fruit = Instance.new("Part")
+        fruit.Name, fruit.Shape, fruit.Size = "Fruit", Enum.PartType.Ball, Vector3.new(0.5, 0.5, 0.5)
+        fruit.CanCollide, fruit.Massless, fruit.Parent = false, true, tool
+        local weld = Instance.new("WeldConstraint")
+        weld.Part0, weld.Part1, weld.Parent = handle, fruit, fruit
+        tool.Parent = character
+        "#,
+    );
+    world.frames(30);
+    assert_eq!(world.playing(), ["idle"]);
+    let hangs = world.eval(
+        r#"
+        local character = game.Players.LocalPlayer.Character
+        local arm, hand = character.RightUpperArm.Position, character.RightHand.Position
+        print(character.RightHand.RightGrip.Part1, hand.Y < arm.Y - 1)
+        "#,
+    );
+    assert_eq!(hangs, ["Handle true"]);
+}
+
+#[test]
+fn a_game_puts_other_animations_in_the_animate_script() {
+    let world = World::new();
+    world.frames(30);
+    let playing = || {
+        let mut ids = world.eval(
+            r#"
+            for _, track in game.Players.LocalPlayer.Character.Humanoid:GetPlayingAnimationTracks() do
+                if track.IsPlaying then print((string.gsub(track.Animation.AnimationId, ".*/", ""))) end
+            end
+            "#,
+        );
+        ids.sort();
+        ids
+    };
+    world.key(Key::W, true);
+    world.frames(30);
+    assert_eq!(playing(), ["idle", "walk"]);
+    // What plays gives way at once.
+    let put = |path: &str, clip: &str| {
+        world.eval(&format!(
+            "game.Players.LocalPlayer.Character.Animate.{path}.AnimationId =
+                'placewright://animations/{clip}'"
+        ));
+        world.frames(10);
+    };
+    put("run.RunAnim", "climb");
+    assert_eq!(playing(), ["climb", "idle"]);
+    assert_eq!(world.playing(), ["idle", "run"]);
+    world.eval("game.Players.LocalPlayer.Character.Humanoid.WalkSpeed = 6");
+    world.frames(30);
+    assert_eq!(world.playing(), ["idle", "walk"]);
+    put("walk.WalkAnim", "swim");
+    assert_eq!(playing(), ["idle", "swim"]);
+    world.key(Key::W, false);
+    world.frames(30);
+    put("idle.Animation1", "sit");
+    put("idle.Animation2", "sit");
+    assert_eq!(playing(), ["sit"]);
+}
+
 #[test]
 fn a_place_in_the_row_keeps_its_number_and_the_panel_holds_the_rest() {
     let world = World::new();

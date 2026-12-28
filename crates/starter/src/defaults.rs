@@ -87,9 +87,10 @@ pub const CAMERA: DefaultScript = DefaultScript {
     source: include_str!("../../../assets/scripts/camera.luau"),
 };
 
-/// Plays idle, walk, jump or fall on a character.
+/// Plays idle, walk, jump or fall on a character. It has the name that a place's scripts
+/// look for, and holds what it plays in [`ANIMATIONS`].
 pub const ANIMATE: DefaultScript = DefaultScript {
-    name: "DefaultAnimate",
+    name: PLACE_ANIMATE,
     source: include_str!("../../../assets/scripts/animate.luau"),
 };
 
@@ -145,6 +146,24 @@ pub const HEALTH: DefaultScript = DefaultScript {
 pub const PLACE_PLAYER_MODULE: &str = "PlayerModule";
 /// The name of a place's own script that replaces the default animation script.
 pub const PLACE_ANIMATE: &str = "Animate";
+
+/// What the animation script plays: the `StringValue` in it for each state, the
+/// `Animation`s in that, and the bundled clip each names. The names are those that scripts
+/// written for Roblox find them by.
+pub const ANIMATIONS: [(&str, &[&str], &str); 12] = [
+    ("idle", &["Animation1", "Animation2"], "idle"),
+    ("walk", &["WalkAnim"], "walk"),
+    ("run", &["RunAnim"], "walk"),
+    ("jump", &["JumpAnim"], "jump"),
+    ("fall", &["FallAnim"], "fall"),
+    ("climb", &["ClimbAnim"], "climb"),
+    ("swim", &["Swim"], "swim"),
+    ("swimidle", &["SwimIdle"], "swimidle"),
+    ("sit", &["SitAnim"], "sit"),
+    ("toolnone", &["ToolNoneAnim"], "toolnone"),
+    ("toolslash", &["ToolSlashAnim"], "toolslash"),
+    ("toollunge", &["ToolLungeAnim"], "toollunge"),
+];
 
 /// The name of a place's own script that replaces the default sounds script.
 pub const PLACE_CHARACTER_SOUNDS: &str = "RbxCharacterSounds";
@@ -269,6 +288,31 @@ fn has_child(model: &DataModel, parent: InstanceId, names: &[&str]) -> bool {
         .any(|name| matches!(model.find_first_child(parent, name), Ok(Some(_))))
 }
 
+/// Puts what it plays into the animation script; see [`ANIMATIONS`].
+fn add_animations(model: &mut DataModel, script: InstanceId) -> Result<(), Error> {
+    for (state, animations, clip) in ANIMATIONS {
+        let holder = model.create("StringValue")?;
+        model.set(holder, "Name", Value::string(state))?;
+        for name in animations {
+            let animation = model.create("Animation")?;
+            model.set(animation, "Name", Value::string(*name))?;
+            let id = format!("placewright://animations/{clip}");
+            model.set(animation, "AnimationId", Value::string(id))?;
+            model.set_parent(animation, Some(holder))?;
+            if animations.len() > 1 {
+                // How likely it is among the others.
+                let weight = model.create("NumberValue")?;
+                model.set(weight, "Name", Value::string("Weight"))?;
+                let likely = if *name == animations[0] { 9.0 } else { 1.0 };
+                model.set(weight, "Value", Value::Number(likely))?;
+                model.set_parent(weight, Some(animation))?;
+            }
+        }
+        model.set_parent(holder, Some(script))?;
+    }
+    Ok(())
+}
+
 fn add(
     model: &mut DataModel,
     parent: InstanceId,
@@ -278,6 +322,9 @@ fn add(
     let instance = model.create_unchecked(class_of(&script))?;
     model.set(instance, "Name", Value::string(script.name))?;
     model.set_unchecked(instance, "Source", Value::string(script.source))?;
+    if script.name == ANIMATE.name {
+        add_animations(model, instance)?;
+    }
     model.set_parent(instance, Some(parent))?;
     installed.scripts.push(script.name);
     Ok(())
@@ -290,7 +337,7 @@ fn add(
 ///   Either is left out on its own if a child already has its name. The player module
 ///   comes with the control script;
 /// - the animation script goes into `StarterCharacterScripts`, unless it holds a
-///   child named `Animate` or one of the script's own name;
+///   child named `Animate`, which is the script's own name too;
 /// - the sounds script goes into `StarterPlayerScripts`, unless it holds a child
 ///   named `RbxCharacterSounds` or one of the script's own name;
 /// - the tools, the speed, the names, the player list, the selection, the
@@ -321,7 +368,7 @@ pub fn install(model: &mut DataModel, wanted: Wanted) -> Result<Installed, Error
             }
         }
     }
-    if wanted.animate && !has_child(model, character_scripts, &[PLACE_ANIMATE, ANIMATE.name]) {
+    if wanted.animate && !has_child(model, character_scripts, &[PLACE_ANIMATE]) {
         add(model, character_scripts, ANIMATE, &mut installed)?;
     }
     let own_sounds = [PLACE_CHARACTER_SOUNDS, SOUNDS.name];

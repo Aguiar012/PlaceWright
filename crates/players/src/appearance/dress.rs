@@ -481,8 +481,8 @@ pub(crate) fn as_new(model: &mut DataModel, rig: &Rig, character: InstanceId) ->
     model.destroy(plain)
 }
 
-/// Gives a game's own `Animate` script the animations the description names. Our own
-/// reads the description itself.
+/// Gives the `Animate` script the animations the description names. Our own reads the
+/// description too, as a client has it from the server.
 fn animations(
     model: &mut DataModel,
     character: InstanceId,

@@ -309,7 +309,7 @@ fn the_animation_follows_what_the_character_does() {
         r#"
         local animator = game:GetService("Players").LocalPlayer.Character.Humanoid.Animator
         for _, track in animator:GetPlayingAnimationTracks() do
-            if track.Animation.Name == "walk" then
+            if track.Animation.Name == "WalkAnim" then
                 print(math.round(track.Speed * 100))
             end
         end
@@ -339,7 +339,7 @@ fn the_animation_follows_what_the_character_does() {
         r#"
         local animator = game:GetService("Players").LocalPlayer.Character.Humanoid.Animator
         for _, track in animator:GetPlayingAnimationTracks() do
-            if track.Animation.Name == "walk" then
+            if track.Animation.Name == "WalkAnim" then
                 print(math.round(track.Speed * 100), track.WeightCurrent)
             end
         end
@@ -367,7 +367,7 @@ fn a_swimmer_strokes_as_fast_as_it_swims_and_treads_water_when_still() {
             r#"
             local animator = game:GetService("Players").LocalPlayer.Character.Humanoid.Animator
             for _, track in animator:GetPlayingAnimationTracks() do
-                if track.Animation.Name == "swim" then
+                if track.Animation.Name == "Swim" then
                     print(math.round(track.Speed * 10))
                 end
             end
@@ -434,7 +434,7 @@ fn the_defaults_work_the_same_when_signals_are_immediate() {
 
     world.eval(r#"game:GetService("Players").LocalPlayer:LoadCharacter()"#);
     world.frames(60);
-    assert!(world.child(world.character(), "DefaultAnimate").is_some());
+    assert!(world.child(world.character(), "Animate").is_some());
     let (speed, _) = travel(&world, 30);
     assert!((speed - 16.0).abs() < 0.2, "{speed}");
     assert_eq!(world.playing(), ["idle", "walk"]);

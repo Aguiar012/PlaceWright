@@ -82,7 +82,7 @@ Each line is Built, Partial or Not built, as in the feature list. A game of its 
 | Dropping and picking up | Built | |
 | The bar of tools on the screen, its keys, `TextureId` | Built | [A default script](../design/client-scripts.md#the-tool-bar) of our own: ten places, and a panel for the rest that tools are dragged to and from, by mouse or finger |
 | `ToolTip` | Built | Over the tool in the bar while the mouse is on it |
-| The arm that holds a tool, and `toolanim` | Built | Slash and lunge |
+| The arm that holds a tool, and `toolanim` | Built | Slash and lunge. A game finds the pose in [`Animate.toolnone`](../design/client-scripts.md#what-a-game-finds-in-it), to stop it or put another |
 | Scripts in a tool | Built | A `LocalScript` and a server `Script` run in the backpack and in the hand |
 
 ## Teams

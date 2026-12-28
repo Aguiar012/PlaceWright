@@ -15,6 +15,8 @@ local CLIPS = "placewright://animations/" .. if classic then "classic/" else ""
 local WALK_AUTHORED_SPEED = 16
 -- Below this speed the character stands.
 local MOVING_ABOVE = 0.5
+-- From this speed it runs, where a game gave the run an animation of its own.
+local RUNNING_FROM = 12
 -- The speed, in studs a second, at which the swim plays as it was made: one stroke
 -- every second.
 local SWIM_AUTHORED_SPEED = 11.5
@@ -34,10 +36,14 @@ local FALL_FADE = 0.3
 local LAND_FADE = 0.1
 local DEATH_FADE = 0.2
 
+-- Seconds an animation takes to give way to the one a game puts in its place.
+local CHANGE_FADE = 0.1
+
 -- The property of a HumanoidDescription that gives another animation for each.
 local DESCRIBED = {
 	idle = "IdleAnimation",
 	walk = "WalkAnimation",
+	run = "RunAnimation",
 	jump = "JumpAnimation",
 	fall = "FallAnimation",
 	swim = "SwimAnimation",
@@ -45,72 +51,156 @@ local DESCRIBED = {
 }
 
 -- The priority is set here, not left to the clip, so that a developer's own clip
--- put in place of one of these layers as the original does.
-local function load(name, priority)
-	local animation = Instance.new("Animation")
-	animation.Name = name
-	-- A character that is dressed may move in a way of its own. What it wears is made
-	-- for a body of fifteen parts.
-	local description = humanoid:FindFirstChildOfClass("HumanoidDescription")
-	local own = if description and not classic and DESCRIBED[name] then description[DESCRIBED[name]] else 0
-	animation.AnimationId = if own ~= 0
-		then "rbxassetid://" .. string.format("%d", own)
-		else CLIPS .. name
-	local track = animator:LoadAnimation(animation)
-	track.Priority = priority
-	return track
-end
-
--- Idle is the lowest priority and plays all the time; the others play over it.
-local idle, walk, jump, fall, swim, tread, climb
-local function loadMoves()
-	idle = load("idle", Enum.AnimationPriority.Idle)
-	walk = load("walk", Enum.AnimationPriority.Movement)
-	jump = load("jump", Enum.AnimationPriority.Action)
-	fall = load("fall", Enum.AnimationPriority.Action)
-	swim = load("swim", Enum.AnimationPriority.Movement)
-	tread = load("swimidle", Enum.AnimationPriority.Movement)
-	climb = load("climb", Enum.AnimationPriority.Movement)
-end
-loadMoves()
-local sit = load("sit", Enum.AnimationPriority.Movement)
--- What the arm with a tool does goes over what the body does.
-local holdTool = load("toolnone", Enum.AnimationPriority.Action)
--- A tool asks for one of these by a StringValue named toolanim that holds its name.
-local toolMoves = {
-	Slash = load("toolslash", Enum.AnimationPriority.Action2),
-	Lunge = load("toollunge", Enum.AnimationPriority.Action2),
+-- put in place of one of these layers as the original does. Idle is the lowest and plays
+-- all the time; the others play over it. What the arm with a tool does goes over what the
+-- body does.
+local PRIORITY = {
+	idle = Enum.AnimationPriority.Idle,
+	walk = Enum.AnimationPriority.Movement,
+	run = Enum.AnimationPriority.Movement,
+	jump = Enum.AnimationPriority.Action,
+	fall = Enum.AnimationPriority.Action,
+	swim = Enum.AnimationPriority.Movement,
+	swimidle = Enum.AnimationPriority.Movement,
+	climb = Enum.AnimationPriority.Movement,
+	sit = Enum.AnimationPriority.Movement,
+	toolnone = Enum.AnimationPriority.Action,
+	toolslash = Enum.AnimationPriority.Action2,
+	toollunge = Enum.AnimationPriority.Action2,
 }
 
+-- What a tool asks for by a StringValue named toolanim.
+local TOOL_MOVES = { Slash = "toolslash", Lunge = "toollunge" }
+
+-- What plays in each state is an Animation in the value of its name in this script, where a
+-- game finds it and may put another. These are all of them that play something.
+local function animationsOf(name)
+	local found = {}
+	local holder = script:FindFirstChild(name)
+	for _, child in if holder then holder:GetChildren() else {} do
+		if child:IsA("Animation") and child.AnimationId ~= "" then
+			table.insert(found, child)
+		end
+	end
+	return found
+end
+
+-- One of them by chance, the likelier the greater the number in its Weight.
+local function choose(name)
+	local found = animationsOf(name)
+	local weights, total = {}, 0
+	for at, animation in found do
+		local weight = animation:FindFirstChild("Weight")
+		weights[at] = if weight and weight:IsA("NumberValue") then math.max(weight.Value, 0) else 1
+		total += weights[at]
+	end
+	local left = math.random() * total
+	for at, animation in found do
+		left -= weights[at]
+		if left <= 0 then
+			return animation
+		end
+	end
+	return found[#found]
+end
+
+-- The track of each animation of a state, by its id, and the one that plays now or did last.
+local tracks = {}
+local playing = {}
+local dead = false
+
+local start
+
+local function trackOf(name, animation)
+	local id = animation.AnimationId
+	local known = tracks[name]
+	if not known then
+		known = {}
+		tracks[name] = known
+	end
+	if not known[id] then
+		local track = animator:LoadAnimation(animation)
+		track.Priority = PRIORITY[name]
+		known[id] = track
+		if name == "idle" then
+			-- Each time round it may be another's turn.
+			track.DidLoop:Connect(function()
+				if playing.idle == track and #animationsOf(name) > 1 then
+					start(name, CHANGE_FADE)
+				end
+			end)
+		end
+	end
+	return known[id]
+end
+
+local function stop(name, fade)
+	if playing[name] then
+		playing[name]:Stop(fade)
+		playing[name] = nil
+	end
+end
+
+function start(name, fade)
+	local animation = choose(name)
+	local track = animation and trackOf(name, animation)
+	if track and track == playing[name] and track.IsPlaying and track.Looped then
+		return
+	end
+	stop(name, fade)
+	if track then
+		playing[name] = track
+		track:Play(fade)
+	end
+end
+
+local function atSpeed(name, rate)
+	if playing[name] then
+		playing[name]:AdjustSpeed(rate)
+	end
+end
+
 local speed = 0
-local walking = false
+-- Whether it walks or runs, and which.
+local moving = nil
 local airborne = false
 -- Which of the two swims plays, while the character swims.
 local swimming = nil
--- Whether it climbs or sits, and the track that shows it.
+-- Whether it climbs or sits.
 local posture = nil
-local dead = false
+
+-- A run that is the walk goes on from it, without a break.
+local function gait()
+	if speed >= RUNNING_FROM then
+		local walk, run = animationsOf("walk")[1], animationsOf("run")[1]
+		if run and not (walk and walk.AnimationId == run.AnimationId) then
+			return "run"
+		end
+	end
+	return "walk"
+end
+
+local function stopWalk()
+	if moving then
+		stop(moving, WALK_FADE)
+		moving = nil
+	end
+end
 
 local function onGround()
 	if dead or airborne or swimming or posture then
 		return
 	end
 	if speed > MOVING_ABOVE then
-		if not walking then
-			walking = true
-			walk:Play(WALK_FADE)
+		local now = gait()
+		if moving ~= now then
+			stopWalk()
+			moving = now
+			start(now, WALK_FADE)
 		end
-		walk:AdjustSpeed(speed / WALK_AUTHORED_SPEED)
-	elseif walking then
-		walking = false
-		walk:Stop(WALK_FADE)
-	end
-end
-
-local function stopWalk()
-	if walking then
-		walking = false
-		walk:Stop(WALK_FADE)
+		atSpeed(now, speed / WALK_AUTHORED_SPEED)
+	else
+		stopWalk()
 	end
 end
 
@@ -122,8 +212,8 @@ end
 local function land()
 	if airborne then
 		airborne = false
-		jump:Stop(LAND_FADE)
-		fall:Stop(LAND_FADE)
+		stop("jump", LAND_FADE)
+		stop("fall", LAND_FADE)
 	end
 end
 
@@ -131,37 +221,37 @@ local function inWater(swimSpeed)
 	if dead then
 		return
 	end
-	local track = if swimSpeed > SWIMMING_ABOVE then swim else tread
-	if swimming ~= track then
+	local now = if swimSpeed > SWIMMING_ABOVE then "swim" else "swimidle"
+	if swimming ~= now then
 		if swimming then
-			swimming:Stop(SWIM_FADE)
+			stop(swimming, SWIM_FADE)
 		end
-		swimming = track
-		track:Play(SWIM_FADE)
+		swimming = now
+		start(now, SWIM_FADE)
 	end
-	if track == swim then
-		swim:AdjustSpeed(swimSpeed / SWIM_AUTHORED_SPEED)
+	if now == "swim" then
+		atSpeed(now, swimSpeed / SWIM_AUTHORED_SPEED)
 	end
 end
 
 local function leaveWater()
 	if swimming then
-		swimming:Stop(SWIM_FADE)
+		stop(swimming, SWIM_FADE)
 		swimming = nil
 	end
 end
 
-local function setPosture(track, fade)
-	if posture == track then
+local function setPosture(name, fade)
+	if posture == name then
 		return
 	end
 	if posture then
-		posture:Stop(fade)
+		stop(posture, fade)
 	end
-	posture = track
-	if track then
+	posture = name
+	if name then
 		stopWalk()
-		track:Play(fade)
+		start(name, fade)
 	end
 end
 
@@ -173,7 +263,7 @@ local function onState(_, new)
 		leaveWater()
 		land()
 		local climbs = new == Enum.HumanoidStateType.Climbing
-		setPosture(if climbs then climb else sit, if climbs then CLIMB_FADE else SIT_FADE)
+		setPosture(if climbs then "climb" else "sit", if climbs then CLIMB_FADE else SIT_FADE)
 		return
 	end
 	setPosture(nil, CLIMB_FADE)
@@ -182,18 +272,18 @@ local function onState(_, new)
 		-- A jump out of the water is still in it for a moment, and goes on; it ends by
 		-- itself.
 		airborne = false
-		fall:Stop(LAND_FADE)
+		stop("fall", LAND_FADE)
 		inWater(0)
 		return
 	end
 	leaveWater()
 	if new == Enum.HumanoidStateType.Jumping then
 		leaveGround()
-		jump:Play(JUMP_FADE)
+		start("jump", JUMP_FADE)
 	elseif new == Enum.HumanoidStateType.Freefall then
 		leaveGround()
 		-- A jump plays to its end and stops itself; the fall fades in under it.
-		fall:Play(FALL_FADE)
+		start("fall", FALL_FADE)
 	else
 		land()
 		onGround()
@@ -210,7 +300,7 @@ humanoid.Swimming:Connect(function(newSpeed)
 	end
 end)
 humanoid.Climbing:Connect(function(newSpeed)
-	climb:AdjustSpeed(newSpeed / CLIMB_AUTHORED_SPEED)
+	atSpeed("climb", newSpeed / CLIMB_AUTHORED_SPEED)
 end)
 humanoid.StateChanged:Connect(onState)
 
@@ -218,9 +308,9 @@ humanoid.StateChanged:Connect(onState)
 local held = nil
 
 local function onToolMove(value)
-	local track = value:IsA("StringValue") and value.Name == "toolanim" and toolMoves[value.Value]
-	if track then
-		track:Play(0.05)
+	local move = value:IsA("StringValue") and value.Name == "toolanim" and TOOL_MOVES[value.Value]
+	if move then
+		start(move, 0.05)
 	end
 end
 
@@ -234,7 +324,7 @@ local function onHeld()
 	end
 	if tool then
 		if not held then
-			holdTool:Play(TOOL_FADE)
+			start("toolnone", TOOL_FADE)
 		end
 		local moves
 		moves = tool.ChildAdded:Connect(function(child)
@@ -245,7 +335,7 @@ local function onHeld()
 			end
 		end)
 	else
-		holdTool:Stop(TOOL_FADE)
+		stop("toolnone", TOOL_FADE)
 	end
 	held = tool
 end
@@ -254,36 +344,87 @@ character.ChildAdded:Connect(onHeld)
 character.ChildRemoved:Connect(onHeld)
 humanoid.Died:Connect(function()
 	dead = true
-	for _, track in { idle, walk, jump, fall, swim, tread, climb, sit, holdTool } do
-		track:Stop(DEATH_FADE)
+	for name in PRIORITY do
+		stop(name, DEATH_FADE)
 	end
 end)
 
--- The moves its description names, as they were last loaded.
-local function described()
-	local description = humanoid:FindFirstChildOfClass("HumanoidDescription")
-	local ids = {}
-	for _, property in { "Idle", "Walk", "Jump", "Fall", "Swim", "Climb" } do
-		table.insert(ids, if description then description[property .. "Animation"] else 0)
-	end
-	return table.concat(ids, " ")
-end
-local moves = described()
-
-humanoid.ApplyDescriptionFinished:Connect(function()
-	local now = described()
-	if now == moves or dead then
+-- What a state plays is another now: what goes on goes on with that.
+local function changed(name)
+	if dead then
 		return
 	end
-	moves = now
-	for _, track in { idle, walk, jump, fall, swim, tread, climb } do
-		track:Stop(0)
+	local was = playing[name]
+	if was and was.IsPlaying and was.Looped then
+		local rate = was.Speed
+		start(name, CHANGE_FADE)
+		atSpeed(name, rate)
 	end
-	walking, airborne, swimming, posture = false, false, nil, nil
-	loadMoves()
-	idle:Play(0)
-	onState(nil, humanoid:GetState())
+	-- Which of the two it is goes by whether they are the same.
+	if name == "walk" or name == "run" then
+		onGround()
+	end
+end
+
+local function watch(thing)
+	local holder = thing.Parent
+	if not (thing:IsA("Animation") and holder and holder.Parent == script and PRIORITY[holder.Name]) then
+		return
+	end
+	local name = holder.Name
+	if thing.AnimationId ~= "" then
+		trackOf(name, thing)
+	end
+	thing:GetPropertyChangedSignal("AnimationId"):Connect(function()
+		if thing.Parent == holder then
+			changed(name)
+		end
+	end)
+end
+
+-- The states whose animation the description names, which are its own again without it.
+local described = {}
+
+-- A character that is dressed may move in a way of its own. What it wears is made for a body
+-- of fifteen parts.
+local function describe()
+	local description = humanoid:FindFirstChildOfClass("HumanoidDescription")
+	for name, property in if classic then {} else DESCRIBED do
+		local asset = if description then description[property] else 0
+		local id = nil
+		if asset ~= 0 then
+			id = "rbxassetid://" .. string.format("%d", asset)
+		elseif described[name] then
+			id = CLIPS .. if name == "run" then "walk" else name
+		end
+		described[name] = asset ~= 0
+		for _, animation in if id then animationsOf(name) else {} do
+			animation.AnimationId = id
+		end
+	end
+end
+
+for name in if classic then PRIORITY else {} do
+	for _, animation in animationsOf(name) do
+		-- One that a game put there stays.
+		local clip = string.match(animation.AnimationId, "^placewright://animations/(%w+)$")
+		if clip then
+			animation.AnimationId = CLIPS .. clip
+		end
+	end
+end
+describe()
+for _, thing in script:GetDescendants() do
+	watch(thing)
+end
+script.DescendantAdded:Connect(function(thing)
+	watch(thing)
+	local holder = thing:IsA("Animation") and thing.Parent
+	if holder and holder.Parent == script then
+		changed(holder.Name)
+	end
 end)
+humanoid.ApplyDescriptionFinished:Connect(describe)
 
 -- What the face shows while nothing else moves it: under every other animation, over and
 -- over. A face that is to stand still stays as the mood begins, and the engine lets
@@ -322,7 +463,7 @@ character.DescendantAdded:Connect(function(thing)
 	end
 end)
 
-idle:Play(0)
+start("idle", 0)
 onState(nil, humanoid:GetState())
 onHeld()
 onMood()

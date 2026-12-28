@@ -46,12 +46,12 @@ Eleven `LocalScript`s and a `ModuleScript`, original Luau written against the sc
 | `DefaultNotifications` | `notifications.luau` | `StarterPlayerScripts` | It holds a child named `DefaultNotifications` |
 | `DefaultHealth` | `health.luau` | `StarterPlayerScripts` | It holds a child named `DefaultHealth` |
 | `DefaultSelection` | `selection.luau` | `StarterPlayerScripts` | It holds a child named `DefaultSelection` |
-| `DefaultAnimate` | `animate.luau` | `StarterCharacterScripts` | It holds a child named `Animate` or `DefaultAnimate` |
+| `Animate` | `animate.luau` | `StarterCharacterScripts` | It holds a child named `Animate` |
 | `DefaultSounds` | `sounds.luau` | `StarterPlayerScripts` | It holds a child named `RbxCharacterSounds` or `DefaultSounds` |
 
 So a place's own `PlayerModule`, `Animate` or `RbxCharacterSounds` replaces the default, as on Roblox; a place that names a script as ours replaces that one alone. `Wanted` lets the host leave any of them out. The sounds script gives every player's character [its sounds](sound.md#the-characters-sounds).
 
-**Both sides carry a copy, and none crosses.** A game server installs all of them when it starts, so its tree shows them where Studio does, and [`attach`](#the-starter-containers) copies them into each player's `PlayerScripts` and characters with the place's own. It never runs them: a server's runtime has no local player. A client installs its own from its own build. `defaults::is_default(model, id)` says an instance is one of them, in a starter container or a copy: one of a default's class and name and exactly its source. The server's replicator [skips](client-and-server.md#what-a-client-is-told) those, so the source of a default script is never sent; a place's own script, whatever its name, is told like any instance. Both sides read the same replicated starter containers, so both leave out the same defaults.
+**Both sides carry a copy, and none crosses.** A game server installs all of them when it starts, so its tree shows them where Studio does, and [`attach`](#the-starter-containers) copies them into each player's `PlayerScripts` and characters with the place's own. It never runs them: a server's runtime has no local player. A client installs its own from its own build. `defaults::is_default(model, id)` says an instance is one of them, in a starter container or a copy: one of a default's class and name and exactly its source. The server's replicator [skips](client-and-server.md#what-a-client-is-told) those, so the source of a default script is never sent, nor what is in one; a place's own script, whatever its name, is told like any instance. Both sides read the same replicated starter containers, so both leave out the same defaults.
 
 ## Starting a client
 
@@ -122,12 +122,13 @@ Every number is a choice for the feel pass, at the top of the script:
 
 ## The animation script
 
-One copy runs in each character. It loads the [bundled clips](rig-and-animation.md#bundled-content), those of a body of six parts for an R6 character, through the `Humanoid`'s `Animator`, each from an `Animation` named after it, and plays them from `Humanoid.StateChanged`, `Humanoid.Running` and `Humanoid.Swimming`:
+One copy runs in each character. It loads the [bundled clips](rig-and-animation.md#bundled-content), those of a body of six parts for an R6 character, through the `Humanoid`'s `Animator`, each from [an `Animation` a game can find](#what-a-game-finds-in-it), and plays them from `Humanoid.StateChanged`, `Humanoid.Running` and `Humanoid.Swimming`:
 
 | Clip | Plays |
 |---|---|
 | idle | Always, under the others |
 | walk | While on the ground and faster than 0.5 studs a second, at the speed divided by 16; fades over 0.15 seconds |
+| run | In place of the walk from 12 studs a second, where a game or the description gave it an animation other than the walk's |
 | jump | From entering `Jumping`, fading in over 0.1 seconds; it ends by itself |
 | fall | From entering `Freefall`, fading in over 0.3 seconds under the jump |
 | swim | While swimming faster than 2 studs a second, at the speed divided by 11.5; fades over 0.3 seconds |
@@ -140,9 +141,20 @@ One copy runs in each character. It loads the [bundled clips](rig-and-animation.
 
 With `StaticFacialAnimation` the mood is held at its beginning, and the step that poses a rig lets nothing else move the controls of that face, on every side. **Proposed:** the beginning, since the reference says only "a static mood pose".
 
-Where the `Humanoid`'s [`HumanoidDescription`](appearance.md#descriptions) names an animation, that one takes the place of the clip of its kind.
+Where the `Humanoid`'s [`HumanoidDescription`](appearance.md#descriptions) names an animation, that one takes the place of the clip of its kind, until a description without it is applied.
 
 Any other state is the ground: jump and fall stop over 0.1 seconds, and a swim over 0.3. On entering `Swimming` only the fall stops: a jump out of the water is in it for a moment more, and plays to its end. `Humanoid.Died` stops them all over 0.2 seconds and nothing plays again.
+
+### What a game finds in it
+
+The script is named `Animate` and holds a `StringValue` for each state, with the `Animation`s that state plays, as Roblox's [guide to default animations](https://create.roblox.com/docs/animation/using) lays them out: `idle.Animation1` and `Animation2`, `walk.WalkAnim`, `run.RunAnim`, `jump.JumpAnim`, `fall.FallAnim`, `climb.ClimbAnim`, `swim.Swim`, `swimidle.SwimIdle`; and beside those `sit.SitAnim`, `toolnone.ToolNoneAnim`, `toolslash.ToolSlashAnim` and `toollunge.ToolLungeAnim`. `defaults::ANIMATIONS` lists them.
+
+- **To know a track by.** `AnimationTrack.Animation` is the very instance in the script, so a game that wants the arm with a tool to swing with the walk stops the track whose `Animation` is under `toolnone` as `AnimationPlayed` tells of it. The script plays it once for a tool that comes to an empty hand, so it stays stopped.
+- **To put another.** A new `AnimationId`, or an `Animation` put in a state's value, takes the place of what plays at once, fading over 0.1 seconds.
+- **Several of one state** are chosen from by chance, by the number in the `Weight` of each, or 1; the idle is chosen again each time round. The idle's two weigh 9 and 1 and name the same clip.
+- **Only on the client.** What a server script sets there [does not reach the client](known-gaps.md).
+
+**Proposed:** the speed the run begins at, where Roblox passes from one to the other gradually, the weights, and the names the guide does not give.
 
 ## What it looks like
 

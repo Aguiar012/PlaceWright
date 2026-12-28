@@ -27,7 +27,7 @@ fn a_place_with_no_scripts_of_its_own_gets_them_all() {
             "PlayerModule",
             "DefaultControl",
             "DefaultCamera",
-            "DefaultAnimate",
+            "Animate",
             "DefaultSounds",
             "DefaultTools",
             "DefaultSpeed",
@@ -56,7 +56,26 @@ fn a_place_with_no_scripts_of_its_own_gets_them_all() {
             "DefaultHealth"
         ]
     );
-    assert_eq!(names(&model, character_scripts), ["DefaultAnimate"]);
+    assert_eq!(names(&model, character_scripts), ["Animate"]);
+    // What it plays is where scripts written for Roblox look for it.
+    for path in [
+        ["idle", "Animation1"],
+        ["idle", "Animation2"],
+        ["walk", "WalkAnim"],
+        ["run", "RunAnim"],
+        ["jump", "JumpAnim"],
+        ["fall", "FallAnim"],
+        ["climb", "ClimbAnim"],
+        ["swim", "Swim"],
+        ["swimidle", "SwimIdle"],
+        ["toolnone", "ToolNoneAnim"],
+    ] {
+        let animation = path.iter().fold(
+            model.children(character_scripts).unwrap()[0],
+            |parent, name| model.find_first_child(parent, name).unwrap().unwrap(),
+        );
+        assert_eq!(&*model.class_name(animation).unwrap(), "Animation");
+    }
     for child in model.children(player_scripts).unwrap() {
         let is_module = &*model.name(child).unwrap() == "PlayerModule";
         let class = if is_module {
@@ -79,7 +98,7 @@ fn a_place_with_no_starter_player_gets_the_containers_too() {
     let installed = defaults::install(&mut model, Wanted::ALL).unwrap();
     assert_eq!(installed.scripts.len(), 12);
     let character_scripts = starter_container(&model, "StarterCharacterScripts");
-    assert_eq!(names(&model, character_scripts), ["DefaultAnimate"]);
+    assert_eq!(names(&model, character_scripts), ["Animate"]);
 }
 
 #[test]
@@ -98,7 +117,7 @@ fn a_places_own_scripts_replace_the_defaults() {
     assert_eq!(
         installed.scripts,
         [
-            "DefaultAnimate",
+            "Animate",
             "DefaultSounds",
             "DefaultTools",
             "DefaultSpeed",
@@ -192,7 +211,7 @@ fn a_places_own_scripts_replace_the_defaults() {
     assert_eq!(
         installed.scripts,
         [
-            "DefaultAnimate",
+            "Animate",
             "DefaultSounds",
             "DefaultTools",
             "DefaultSpeed",
@@ -222,7 +241,7 @@ fn the_host_chooses_which_defaults_it_wants() {
         health: false,
     };
     let installed = defaults::install(&mut model, wanted).unwrap();
-    assert_eq!(installed.scripts, ["DefaultAnimate"]);
+    assert_eq!(installed.scripts, ["Animate"]);
 }
 
 #[test]
@@ -343,7 +362,7 @@ fn a_joined_player_runs_the_defaults_and_a_respawned_character_animates() {
         ]
     );
     let first = world.character();
-    assert!(world.child(first, "DefaultAnimate").is_some());
+    assert!(world.child(first, "Animate").is_some());
     world.frames(30);
     assert_eq!(world.playing(), ["idle"]);
     let died = |character| {
@@ -356,7 +375,7 @@ fn a_joined_player_runs_the_defaults_and_a_respawned_character_animates() {
     world.frames(30);
     let second = world.character();
     assert_ne!(first, second);
-    assert!(world.child(second, "DefaultAnimate").is_some());
+    assert!(world.child(second, "Animate").is_some());
     assert_eq!(world.playing(), ["idle"]);
     assert!(died(second).is_some());
     let subject = world.eval("print(workspace.CurrentCamera.CameraSubject:GetFullName())");
