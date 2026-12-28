@@ -186,6 +186,8 @@ struct Lies {
     upright: bool,
     /// Whether it is a `MeshPart`'s mesh, which its `Bone`s and the parts joined to it bend.
     bends: bool,
+    /// Whether `Bone`s bend that, its own or those of a part joined to it.
+    has_bones: bool,
 }
 
 impl Lies {
@@ -239,8 +241,9 @@ fn block(
         custom = models::of_mesh_part(model, id);
         if let Some(custom) = &mut custom {
             jointed.lent.read(model, id, &mut custom.pose);
-            custom.limbs = jointed.moved(model, id);
             lies.bends = true;
+            lies.has_bones = !custom.pose.is_empty();
+            custom.limbs = jointed.moved(model, id, lies.has_bones);
         }
         let content = model.read(id).asset("MeshContent");
         let edited = content.as_deref().and_then(placewright_core::made::edited);
