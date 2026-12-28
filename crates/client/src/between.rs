@@ -7,6 +7,10 @@
 //! moves is where its word puts it at once, for scripts and the simulation, and is seen
 //! to go there over the next step, as if that had moved it: so what stands on it, which
 //! that step moves, is seen to stand on it.
+//!
+//! The anchored parts of a model that turned as one are shown turned as one. Each going its
+//! own straight way would be out of its place among the others, and a script that moves the
+//! model in the render step, as `PivotTo` does, takes them along as it finds them.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -29,6 +33,15 @@ const ROUNDING: f32 = 1e-4;
 /// How near, in studs, a thing went to where a jump of something else would have put it,
 /// if it jumped with that.
 const JUMPED_WITH: f32 = 0.05;
+
+/// How near, in studs and in the parts of a rotation, a part is to its place on another
+/// before a step and after it, if the two moved as one; and how much farther for each stud
+/// they are from the middle of the world, where places are rounded more.
+const AS_ONE: f32 = 1e-3;
+const AS_ONE_A_STUD: f32 = 1e-6;
+
+/// The most parts of one model that others are compared with, which turned each its own way.
+const MOST_LEADERS: usize = 16;
 
 /// The most jumps of one step that others are compared with.
 const MOST_JUMPS: usize = 32;
@@ -79,11 +92,34 @@ fn far(from: &CFrame, to: &CFrame) -> f32 {
 
 /// Whether two places are the same but for rounding.
 fn alike(one: &CFrame, other: &CFrame) -> bool {
+    within(one, other, ROUNDING)
+}
+
+/// Whether two places are no farther apart than `most`.
+fn within(one: &CFrame, other: &CFrame, most: f32) -> bool {
     let rows = one.rotation.iter().flatten();
-    far(one, other) <= ROUNDING
+    far(one, other) <= most
         && rows
             .zip(other.rotation.iter().flatten())
-            .all(|(a, b)| (a - b).abs() <= ROUNDING)
+            .all(|(a, b)| (a - b).abs() <= most)
+}
+
+/// The outermost `Model` a part is in, but for the world.
+fn outermost_model(model: &DataModel, part: InstanceId) -> Option<InstanceId> {
+    let mut outermost = None;
+    let mut next = model.parent(part).ok().flatten();
+    while let Some(id) = next {
+        let read = model.read(id);
+        if read.is("Model") && !read.is("WorldRoot") {
+            outermost = Some(id);
+        }
+        next = model.parent(id).ok().flatten();
+    }
+    outermost
+}
+
+fn is_anchored(model: &DataModel, part: InstanceId) -> bool {
+    model.read(part).flag("Anchored", false)
 }
 
 /// Whether it went too far to have travelled, or nowhere there is.
@@ -162,6 +198,44 @@ impl Between {
             })
         }));
         self.leave_jumps();
+        self.turn_as_one(model);
+    }
+
+    /// Has the anchored parts of a model that turned as one go with the first of them.
+    fn turn_as_one(&mut self, model: &DataModel) {
+        let mut leaders: HashMap<InstanceId, Vec<usize>> = HashMap::new();
+        for index in 0..self.ways.len() {
+            let way = &self.ways[index];
+            // What only slides goes the same straight way as the others do.
+            let turned = way.by.is_none() && way.was.rotation != way.put.rotation;
+            if !turned || &*way.property != "CFrame" || !is_anchored(model, way.id) {
+                continue;
+            }
+            let Some(of) = outermost_model(model, way.id) else {
+                continue;
+            };
+            let leaders = leaders.entry(of).or_default();
+            let seen = |leader: &usize| {
+                let leader = &self.ways[*leader];
+                let on = leader.put.inverse().times(&way.put);
+                let out = way
+                    .put
+                    .position
+                    .iter()
+                    .fold(0.0, |most: f32, n| most.max(n.abs()));
+                let near = AS_ONE + out * AS_ONE_A_STUD;
+                within(&leader.was.inverse().times(&way.was), &on, near).then_some(on)
+            };
+            let found = leaders
+                .iter()
+                .find_map(|leader| Some((*leader, seen(leader)?)));
+            if let Some((leader, on)) = found {
+                let way = &mut self.ways[index];
+                (way.by, way.was, way.put) = (Some(leader), on, on);
+            } else if leaders.len() < MOST_LEADERS {
+                leaders.push(index);
+            }
+        }
     }
 
     /// Has what jumped, and what went the same way with it, shown where it is.
@@ -290,7 +364,8 @@ impl Between {
     }
 
     /// Puts what is shown elsewhere back where it is. What the render step moved keeps
-    /// the move, and goes on being shown between the two places it then has.
+    /// the move, and goes on being shown between the two places it then has. An anchored
+    /// part is where the render step put it: nothing carries it on from there.
     fn settle(&mut self, model: &mut DataModel) {
         if self.shown.is_empty() {
             return;
@@ -323,6 +398,9 @@ impl Between {
                 alike(&from_it(shown, &one.shown), &from_it(is, &now))
             }) {
                 to.times(&at.inverse().times(&one.at))
+            } else if is_anchored(model, way.id) {
+                (way.by, way.was, way.put, way.going) = (None, now, now, None);
+                now
             } else {
                 if way.by.is_none() {
                     way.was = moved_as(&way.was, &one.shown, &now);
@@ -331,6 +409,9 @@ impl Between {
                 }
                 moved_as(&one.at, &one.shown, &now)
             };
+            if settled != one.at {
+                self.told.remove(&one.id);
+            }
             places.push(Some([settled, one.at, one.shown, now]));
             let _ = model.place_quietly(one.id, &one.property, settled);
         }
@@ -338,6 +419,9 @@ impl Between {
             if let Some(now) = place(model, one.id, &one.property) {
                 let settled = if now == one.shown {
                     one.at
+                } else if self.told.remove(&one.id).is_some() {
+                    // Anchored, or held to what is.
+                    now
                 } else {
                     moved_as(&one.at, &one.shown, &now)
                 };

@@ -226,6 +226,9 @@ pub(crate) fn bones(
     }
 }
 
+/// Where bones are, by name.
+pub(crate) type Bones = Vec<(Arc<str>, Transform)>;
+
 /// Which bones a part has and what each hangs from, for as long as the part's
 /// [`below_revision`](DataModel::below_revision) stays the same: their names are not made
 /// again for every picture.
@@ -261,8 +264,8 @@ impl Skeleton {
     }
 
     /// Where each bone is in the part's space, as [`bones`] finds it.
-    pub(crate) fn pose(&self, model: &DataModel) -> Vec<(Arc<str>, Transform)> {
-        let mut pose: Vec<(Arc<str>, Transform)> = Vec::with_capacity(self.bones.len());
+    pub(crate) fn pose(&self, model: &DataModel) -> Bones {
+        let mut pose: Bones = Vec::with_capacity(self.bones.len());
         for (id, name, up) in &self.bones {
             let mut here = up.map_or(Transform::IDENTITY, |up| pose[up].1);
             for property in ["CFrame", "Transform"] {

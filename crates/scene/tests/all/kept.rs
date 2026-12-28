@@ -90,7 +90,15 @@ fn body(model: &mut DataModel, of: InstanceId) -> Vec<InstanceId> {
     let mesh = tree::child(model, "CylinderMesh", part);
     let offset = Value::Vector3([1.0, 2.0, 3.0]);
     model.set(mesh, "Offset", offset).unwrap();
-    vec![one, two, joint, upper, lower, part, mesh]
+    // The bones of a part with no mesh, and the weld that lends them.
+    let root = tree::child(model, "Part", of);
+    let hips = tree::child(model, "Bone", root);
+    let weld = tree::child(model, "WeldConstraint", root);
+    for (end, part) in [("Part0", root), ("Part1", two)] {
+        let part = Value::Instance(Some(part));
+        model.set(weld, end, part).unwrap();
+    }
+    vec![one, two, joint, upper, lower, part, mesh, root, hips, weld]
 }
 
 fn change(

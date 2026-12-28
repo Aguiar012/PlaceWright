@@ -457,3 +457,102 @@ fn an_anchored_part_the_server_puts_far_away_is_shown_there() {
     assert_eq!(pair.at("Platform").position, [20.0, 90.0, 0.0]);
     assert_eq!(pair.at("Kept").position, [25.0, 0.5, 0.0]);
 }
+
+/// A creature of anchored parts that its server puts at the start of each leg and a client's
+/// script walks in the render step: it stays in one piece, and is where the script last put it.
+#[test]
+fn a_model_the_server_turns_and_the_render_step_moves_stays_in_one_piece() {
+    let mut pair = pair();
+    pair.server.run_source(
+        "make",
+        r#"
+        local creature = Instance.new("Model")
+        creature.Name = "Creature"
+        for name, at in { Root = Vector3.zero, Mane = Vector3.new(0, 5, -6), Tail = Vector3.new(0, 3, 7) } do
+            local part = Instance.new("Part")
+            part.Name, part.Anchored, part.CanCollide = name, true, false
+            part.Position = at
+            part.Parent = creature
+        end
+        creature.PrimaryPart = creature.Root
+        creature.Parent = workspace
+        local leg = 0
+        while task.wait(0.15) do
+            leg += 1
+            creature:PivotTo(CFrame.new(leg % 5, 10, 40) * CFrame.Angles(0, leg * 1.1, 0))
+        end
+        "#,
+    );
+    pair.frames(5);
+    pair.run(
+        r#"
+        local creature = workspace:WaitForChild("Creature")
+        local mark = Instance.new("Part")
+        mark.Anchored, mark.CanCollide, mark.Parent = true, false, workspace
+        local time = 0
+        game:GetService("RunService").RenderStepped:Connect(function(passed)
+            time += passed
+            local target = CFrame.new(math.sin(time), 10, 40) * CFrame.Angles(0.3, time, 0.1)
+            -- Now and then it leaves the creature where the server's word has it.
+            if math.floor(time * 20) % 3 ~= 0 then
+                creature:PivotTo(target)
+                mark.Name, mark.CFrame = "Target", target
+            else
+                mark.Name = "None"
+            end
+        end)
+        "#,
+    );
+    let mut words = 0;
+    let mut last = pair.at("Creature.Root");
+    for frame in 0..600 {
+        if frame % 4 == 2 {
+            pair.server.pump_steps(1);
+        }
+        pair.shown(u32::from(frame % 4 == 0), f64::from(frame % 4) / 4.0);
+        let root = pair.at("Creature.Root");
+        for (name, place) in [("Mane", [0.0, 5.0, -6.0]), ("Tail", [0.0, 3.0, 7.0])] {
+            let from_root = root.inverse() * pair.at(&format!("Creature.{name}"));
+            let off = apart(&from_root, &CFrame::from_position(place));
+            assert!(off < 0.01, "{frame}: {name} is {off} off");
+        }
+        let marked = find(&pair.client.runtime.model().borrow(), "Workspace.Target").is_some();
+        if marked {
+            let off = apart(&root, &pair.at("Target"));
+            assert!(off < 0.001, "{frame}: {off} from where the script put it");
+        } else {
+            words += u32::from(root != last);
+        }
+        last = root;
+    }
+    assert!(words > 20, "the server's word moved it {words} times");
+}
+
+/// What the render step put somewhere stays there in the frames before the next step, though
+/// the server's word came just before.
+#[test]
+fn where_the_render_step_puts_an_anchored_part_it_stays() {
+    let mut pair = pair();
+    pair.server.run_source("make", PLATFORM);
+    pair.frames(5);
+    pair.server.run_source(
+        "turn",
+        "workspace.Platform.CFrame = CFrame.new(24, 2, 0) * CFrame.Angles(0, 1, 0)",
+    );
+    pair.server.pump_steps(1);
+    pair.run(
+        r#"
+        local put = false
+        game:GetService("RunService").RenderStepped:Connect(function()
+            if not put then
+                put = true
+                workspace.Platform.CFrame = CFrame.new(30, 5, 1)
+            end
+        end)
+        "#,
+    );
+    for (steps, into_next) in [(0, 0.25), (0, 0.5), (1, 0.0), (0, 0.5), (1, 0.5)] {
+        pair.shown(steps, into_next);
+        assert_eq!(pair.at("Platform"), CFrame::from_position([30.0, 5.0, 1.0]));
+    }
+}
