@@ -1,0 +1,42 @@
+[game]
+name = "Purchases"
+
+[[places]]
+file = "Purchases.rbxlx"
+
+[purchases]
+provider = "paypal"
+currency = "USD"
+robux = 0.01
+
+[purchases.paypal]
+# No account has this address: put your own here before anyone pays.
+email = "shop@example.com"
+
+[[purchases.products]]
+id = 1810000001
+name = "100 coins"
+description = "A pouch of 100 coins."
+robux = 300
+
+[[purchases.products]]
+id = 1810000002
+name = "A chest"
+description = "25 coins, given on the second try."
+robux = 150
+
+# Not for sale: it has no price.
+[[purchases.products]]
+id = 1810000003
+name = "Retired"
+
+[[purchases.passes]]
+id = 1820000001
+name = "Gold"
+description = "It shines."
+robux = 499
+
+[[purchases.passes]]
+id = 1820000002
+name = "VIP"
+robux = 1250

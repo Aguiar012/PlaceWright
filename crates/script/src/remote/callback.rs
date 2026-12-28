@@ -19,11 +19,12 @@ use crate::runtime::{Outcome, OutputLevel, Shared};
 
 /// The callbacks a script may set. Roblox calls that of an `AdGui` no more, and nothing
 /// here does.
-const CALLBACKS: [(&str, &str); 4 + crate::chat::CALLBACKS.len()] = [
+const CALLBACKS: [(&str, &str); 5 + crate::chat::CALLBACKS.len()] = [
     (REMOTE_FUNCTION, ON_SERVER_INVOKE),
     (REMOTE_FUNCTION, ON_CLIENT_INVOKE),
     (BINDABLE_FUNCTION, ON_INVOKE),
     ("AdGui", "OnAdEvent"),
+    crate::market::CALLBACK,
     crate::chat::CALLBACKS[0],
     crate::chat::CALLBACKS[1],
     crate::chat::CALLBACKS[2],
@@ -31,7 +32,7 @@ const CALLBACKS: [(&str, &str); 4 + crate::chat::CALLBACKS.len()] = [
     crate::chat::CALLBACKS[4],
 ];
 
-pub(super) fn callback(shared: &Shared, id: InstanceId, name: &'static str) -> Option<Function> {
+pub(crate) fn callback(shared: &Shared, id: InstanceId, name: &'static str) -> Option<Function> {
     shared.remote.callbacks.borrow().get(&(id, name)).cloned()
 }
 
@@ -115,6 +116,9 @@ fn is_of_chat(name: &str) -> bool {
 
 /// Hands a callback what was invoked before it was set.
 fn answer(shared: &Rc<Shared>, id: InstanceId, name: &'static str) {
+    if name == crate::market::PROCESS_RECEIPT {
+        return crate::market::callback_set(shared);
+    }
     if name == ON_INVOKE {
         let threads = shared.remote.unanswered.borrow_mut().remove(&id);
         for thread in threads.unwrap_or_default() {
@@ -227,7 +231,7 @@ pub(super) fn invoke_across(
 /// Runs a script's function in a thread of its own, and calls `finish` once it has
 /// returned or failed, however long it waits first; see [`outcome`]. Returns why it will
 /// never be called, if the function was stopped or could not start.
-pub(super) fn run_function(
+pub(crate) fn run_function(
     shared: &Shared,
     name: &str,
     function: Function,
@@ -265,7 +269,7 @@ pub(super) fn run_function(
 }
 
 /// What a function run by [`run_function`] returned, or its error in words.
-pub(super) fn outcome(name: &str, values: MultiValue) -> Result<Vec<LuaValue>, String> {
+pub(crate) fn outcome(name: &str, values: MultiValue) -> Result<Vec<LuaValue>, String> {
     let mut values = values.into_vec();
     if matches!(values.first(), Some(LuaValue::Boolean(true))) {
         values.remove(0);

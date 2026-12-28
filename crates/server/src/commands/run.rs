@@ -20,23 +20,25 @@ use std::time::{Duration, Instant};
 
 use placewright_http::agent::{self as agent_wire, AgentClient, AgentSecret};
 use placewright_http::{trust, CoordinatorUrl, GameKey, GamePublicKey, HttpsClient};
-use placewright_identity::{AccountIdentity, Https};
+use placewright_identity::{AccountIdentity, Https, Outside};
 use placewright_login::Desk;
 use placewright_native::files::{make_folder, read_text};
-use placewright_netstore::PostgresUserRecords;
+use placewright_netstore::{PostgresDataStore, PostgresUserRecords};
+use placewright_payments::Asks;
 use placewright_roles::{
-    Coordinator, GameId, InProcessCoordinator, InProcessLauncher, LaunchError, PlaceId,
+    Coordinator, DataStore, GameId, InProcessCoordinator, InProcessLauncher, LaunchError, PlaceId,
     RunningServer, ServerNotice, UserRecords, WhenEmpty,
 };
 use placewright_server::agents::Agents;
 use placewright_server::hearing::Hearing;
-use placewright_store::{place_save_folder, SqliteUserRecords};
-use placewright_ticket::{wall_clock, TicketSigner};
+use placewright_server::payments::Payments;
+use placewright_store::{place_save_folder, SqliteDataStore, SqliteUserRecords};
+use placewright_ticket::{unix_ms, wall_clock, TicketSigner};
 use placewright_web::Settings;
 
 use crate::commands::agent::Capacity;
 use crate::commands::pack::Places;
-use crate::commands::place::{from_env, DATA_URL_VAR, REDIS_URL_VAR};
+use crate::commands::place::{from_env, read_till, DATA_URL_VAR, PAYMENTS_VAR, REDIS_URL_VAR};
 use crate::commands::stop::Stop;
 use crate::commands::{flags, pack};
 use crate::launcher::child::{self, ChildSetup};
@@ -102,7 +104,6 @@ impl Command {
             "--server-bind"
             | "--server-ports"
             | "--server-host"
-            | "--data-url"
             | "--redis-url"
             | "--server-script"
             | "--secrets"
@@ -111,7 +112,8 @@ impl Command {
             "--agent-secret" => self != Command::Run,
             "--agent-timeout" => self == Command::Coordinator,
             "--coordinator" | "--max-servers" => self == Command::Agent,
-            "--config" | "--save" | "--game-key" => true,
+            // Players' orders are in the data store, where both sides reach them.
+            "--config" | "--save" | "--game-key" | "--data-url" | "--payments" => true,
             _ => false,
         }
     }
@@ -164,6 +166,8 @@ pub struct Options {
     save: Option<String>,
     data_url: Option<String>,
     redis_url: Option<String>,
+    /// The file of how players pay.
+    payments: Option<String>,
     outside: Settings,
     users_url: Option<String>,
     server_scripts: Vec<String>,
@@ -247,7 +251,7 @@ fn config_args(command: Command, path: &Path) -> Result<Vec<String>, String> {
         match field {
             "pack" => args.push(file()?),
             "game-key" | "save" | "certificate" | "private-key" | "web-root" | "agent-secret"
-            | "secrets" => {
+            | "secrets" | "payments" => {
                 args.extend([flag, file()?]);
             }
             "listen"
@@ -334,6 +338,7 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
     let mut save = None;
     let mut data_url = None;
     let mut redis_url = None;
+    let mut payments = None;
     let mut outside = Settings::default();
     let mut users_url = None;
     let mut server_scripts = Vec::new();
@@ -388,6 +393,7 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
             "--save" => save = Some(value("a folder")?),
             "--data-url" => data_url = Some(value("a URL")?),
             "--redis-url" => redis_url = Some(value("a URL")?),
+            "--payments" => payments = Some(value("a file")?),
             "--users-url" => users_url = Some(value("a URL")?),
             "--server-script" => server_scripts.push(value("a file")?),
             "--web-root" => web_root = Some(value("a folder")?),
@@ -448,6 +454,7 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
         // URLs may come from the environment instead, out of the list of processes.
         data_url: data_url.or_else(|| from_env(DATA_URL_VAR)),
         redis_url: redis_url.or_else(|| from_env(REDIS_URL_VAR)),
+        payments: payments.or_else(|| from_env(PAYMENTS_VAR)),
         outside: outside.or_from(from_env),
         users_url: users_url.or_else(|| from_env(USERS_URL_VAR)),
         server_scripts,
@@ -494,6 +501,7 @@ struct CoordinatorSide {
     web_root: Option<PathBuf>,
     identity: AccountIdentity,
     places: Places,
+    payments: Option<Payments>,
 }
 
 /// The API's side, and a coordinator that knows the game's places and signs tickets
@@ -584,6 +592,7 @@ fn coordinator_side(
     logins.google_secret = options.google_secret.clone();
     let outside = Arc::new(Https::default());
     let identity = AccountIdentity::new(logins, pages, records, wall_clock(), outside);
+    let payments = take_payments(options, save)?;
     let side = CoordinatorSide {
         listener,
         url,
@@ -591,8 +600,59 @@ fn coordinator_side(
         web_root,
         identity,
         places,
+        payments,
     };
     Ok((side, coordinator))
+}
+
+/// Whether the game servers and the coordinator share the data store players' orders are
+/// in: `run` has both on one machine, and across machines only a database is shared.
+fn sells(options: &Options) -> bool {
+    let shares = options.command == Command::Run || options.data_url.is_some();
+    if options.payments.is_some() && !shares {
+        eprintln!(
+            "warning: payments are off: the game servers and the coordinator are on machines of \
+             their own, so both need `--data-url`, a database that holds players' orders"
+        );
+    }
+    shares && options.payments.is_some()
+}
+
+/// Begins to take what the payment provider says, if players may pay.
+fn take_payments(options: &Options, save: &Path) -> Result<Option<Payments>, String> {
+    let Some(file) = options.payments.as_ref().filter(|_| sells(options)) else {
+        return Ok(None);
+    };
+    let till = read_till(file)?;
+    let (provider, settings) = (till.provider(), till.settings().clone());
+    let (url, save) = (options.data_url.clone(), save.to_path_buf());
+    let open = move || -> Result<Box<dyn DataStore>, String> {
+        Ok(match url {
+            Some(url) => Box::new(PostgresDataStore::connect(&url).map_err(|e| e.to_string())?),
+            None => Box::new(SqliteDataStore::open_in(&save).map_err(|e| e.to_string())?),
+        })
+    };
+    let asks = Box::new(ProviderServers(Https::default()));
+    let payments = Payments::start(provider, settings, asks, unix_ms, open)?;
+    let title = provider.title();
+    eprintln!("placewright-server: players pay through {title}");
+    if !options.plain_http && options.certificate.is_none() {
+        eprintln!(
+            "warning: {title} cannot say that a payment came: it does not trust the game key's \
+             own certificate. Give `--certificate` and `--private-key` from a public authority, \
+             or put a proxy that has one in front"
+        );
+    }
+    Ok(Some(payments))
+}
+
+/// A payment provider's own servers.
+struct ProviderServers(Https);
+
+impl Asks for ProviderServers {
+    fn post(&self, address: &str, form: &str) -> Result<String, String> {
+        Outside::post(&self.0, address, form)
+    }
 }
 
 /// Serves the API, says where, and answers each request until asked to stop, doing
@@ -614,6 +674,7 @@ fn answer_until_stopped<C: Coordinator>(
         web_root,
         mut identity,
         places,
+        payments,
     } = side;
     let (ask, asks) = mpsc::channel();
     let mut face = Face::serve(
@@ -623,6 +684,7 @@ fn answer_until_stopped<C: Coordinator>(
         web_root.clone(),
         options.allowed_origins.clone(),
         agents,
+        payments,
     )?;
     // The one line on standard output: where the coordinator is.
     println!("coordinator {url}");
@@ -688,6 +750,7 @@ fn child_setup(options: &Options, place: String, save: PathBuf) -> Result<ChildS
         server_scripts: options.server_scripts.clone(),
         data_url: options.data_url.clone(),
         redis_url: options.redis_url.clone(),
+        payments: sells(options).then(|| options.payments.clone()).flatten(),
         outside: options.outside.clone(),
     })
 }

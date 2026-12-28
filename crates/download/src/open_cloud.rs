@@ -13,18 +13,28 @@
 //! is asked with first and a refusal can name the owner. `GET /cloud/v2/groups/{groupId}`
 //! gives a group's name and asks for no scope.
 //!
+//! What a game sells is asked of two more, each with its experience's id and a scope of its
+//! own, and answers JSON that holds the name, the description, the icon and the price:
+//! `GET /developer-products/v2/universes/{universeId}/developer-products/{productId}/creator`
+//! with `developer-product:read`, and
+//! `GET /game-passes/v1/universes/{universeId}/game-passes/{gamePassId}/creator` with
+//! `game-pass:read`. See
+//! <https://create.roblox.com/docs/cloud/reference/features/developer-products> and
+//! <https://create.roblox.com/docs/cloud/reference/features/game-passes>.
+//!
 //! See <https://create.roblox.com/docs/cloud/reference/features/assets>.
 
 use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
 
+use placewright_roles::Goods;
 use rustls::crypto::CryptoProvider;
 use ureq::http::{Response, StatusCode};
 use ureq::tls::{RootCerts, TlsConfig};
 use ureq::{Agent, Body};
 
-use crate::{ApiKey, Downloader, Failure, OwnerId};
+use crate::{ApiKey, Catalog, Details, Downloader, Failure, OwnerId};
 
 /// The scope that lets a key say whose an asset is; a key works without it.
 pub const OWNER_SCOPE: &str = "asset:read";
@@ -182,6 +192,39 @@ impl Downloader for OpenCloud {
         let name = json["displayName"].as_str()?;
         let line: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
         (!line.trim().is_empty()).then(|| line.trim().to_owned())
+    }
+}
+
+impl Catalog for OpenCloud {
+    fn details(
+        &self,
+        experience: u64,
+        goods: Goods,
+        id: u64,
+        key: &ApiKey,
+    ) -> Result<Details, Failure> {
+        let (path, icon) = match goods {
+            Goods::Product => (
+                format!("/developer-products/v2/universes/{experience}/developer-products/{id}"),
+                "iconImageAssetId",
+            ),
+            Goods::Pass => (
+                format!("/game-passes/v1/universes/{experience}/game-passes/{id}"),
+                "iconAssetId",
+            ),
+        };
+        let json = self.ask(&format!("{path}/creator"), key)?;
+        let Some(name) = json["name"].as_str() else {
+            return Err(Failure::Refused("the answer gives no name".to_owned()));
+        };
+        let price = &json["priceInformation"]["defaultPriceInRobux"];
+        let for_sale = json["isForSale"].as_bool() != Some(false);
+        Ok(Details {
+            name: name.trim().to_owned(),
+            description: json["description"].as_str().unwrap_or_default().to_owned(),
+            robux: id_in(price).filter(|_| for_sale),
+            icon: id_in(&json[icon]),
+        })
     }
 }
 

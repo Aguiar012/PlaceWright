@@ -6,7 +6,7 @@ use std::rc::Rc;
 use mlua::{Lua, Thread, Value as LuaValue};
 use placewright_core::{InstanceId, Value};
 use placewright_roles::{
-    DataReply, DataRequest, DataResult, ListKeys, ListStores, ListVersions, Sorted,
+    DataReply, DataRequest, DataResult, ListKeys, ListStores, ListVersions, Sorted, LEDGER,
 };
 
 use super::budget;
@@ -106,7 +106,8 @@ fn stores_page(
             };
             let more = more(&mut stores, size);
             let items = lua.create_table()?;
-            for store in &stores {
+            // The engine's own, which no script can open, is not told of.
+            for store in stores.iter().filter(|store| store.name != LEDGER) {
                 let properties = [
                     ("DataStoreName", Value::string(&*store.name)),
                     ("CreatedTime", Value::Number(store.created_ms as f64)),

@@ -251,6 +251,22 @@ fn send(shared: &Rc<Shared>, request: DataRequest, then: Then<DataResult>) {
     }
 }
 
+/// Hands over a request of the engine's own.
+pub(super) fn send_uncounted(
+    shared: &Rc<Shared>,
+    lua: &Lua,
+    request: DataRequest,
+    then: Then<DataResult>,
+) {
+    match shared.stores.ask_data(request) {
+        Ok(id) => {
+            let mut waiting = shared.stores.data.waiting.borrow_mut();
+            waiting.insert(id, (None, then));
+        }
+        Err(why) => then(shared, lua, Err(DataError::Failed(why))),
+    }
+}
+
 /// Makes a request, now or when its budget and its key have room for it.
 pub(super) fn ask(shared: &Rc<Shared>, ask: Ask) -> mlua::Result<()> {
     let Some(queue) = ask.queue else {

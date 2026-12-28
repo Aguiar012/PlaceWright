@@ -13,6 +13,7 @@
 //!   programs;
 //! - [`videos`] has the developer's own `ffmpeg` convert those the engine does not play;
 //! - [`place_ids`] works out from the scripts which id each place of a game has;
+//! - [`purchases`] says whether the scripts sell anything, and what;
 //! - [`bake`] makes ahead of time what a player would make of each image and mesh;
 //! - [`build::build`] bakes the packs, saying each step through a callback;
 //! - [`outputs::write`] makes the outputs from the packs and the prebuilt runtimes,
@@ -23,6 +24,7 @@ pub mod bake;
 pub mod build;
 pub mod place_ids;
 pub mod project;
+pub mod purchases;
 pub mod report;
 pub mod scripts;
 mod shipping;

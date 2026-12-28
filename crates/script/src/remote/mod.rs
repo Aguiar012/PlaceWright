@@ -8,7 +8,7 @@
 //!
 //! The design is in `.claude/docs/design/remotes.md`.
 
-mod callback;
+pub(crate) mod callback;
 pub(crate) mod carry;
 mod ownership;
 pub(crate) mod session;

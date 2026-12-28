@@ -925,6 +925,15 @@ pub fn uses(project: &Project, places: &[PlaceReport]) -> Vec<Use> {
             Use::at(references::reference_to(*id), at, Some(kind))
         })
     });
+    let sales = &project.purchases.sales;
+    let sold = [("products", &sales.products), ("passes", &sales.passes)];
+    let icons = sold.into_iter().flat_map(|(list, items)| {
+        items.iter().filter_map(move |item| {
+            let at = format!("[[purchases.{list}]] {} in {FILE_NAME}", item.id);
+            let icon = references::reference_to(item.icon?);
+            Some(Use::at(icon, at, Some(AssetKind::Image)))
+        })
+    });
     project
         .places
         .iter()
@@ -937,6 +946,7 @@ pub fn uses(project: &Project, places: &[PlaceReport]) -> Vec<Use> {
             })
         })
         .chain(offered)
+        .chain(icons)
         .collect()
 }
 

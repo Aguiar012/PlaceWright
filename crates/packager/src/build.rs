@@ -227,6 +227,7 @@ pub fn build_for(
         places: project.places.iter().map(named).collect(),
         everyone: project.avatar.everyone,
         choice: project.avatar.offer(),
+        sales: project.purchases.sales.clone(),
     };
     details.add(&mut builder, &project.assets_folder())?;
 

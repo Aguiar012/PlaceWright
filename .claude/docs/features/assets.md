@@ -89,7 +89,7 @@ How it is built is in [models of a game's own](../design/game-models.md). All of
 | `require` of an asset id | Built | The asset's `MainModule`, once for each side that runs it, on the server |
 | Accessories, clothing, limbs, make-up and emotes a `HumanoidDescription` names | Built | The call that dresses waits for them |
 | Meshes, images, sounds, animations, fonts and videos by id | Built | Wherever a property or a call takes one: `AssetService:CreateMeshPartAsync`, `CreateEditableMeshAsync`, `CreateEditableImageAsync`, `KeyframeSequenceProvider` and the rest |
-| `MarketplaceService:GetProductInfo` and its `Async` form, `GetCreatorAssetID` | Built | Of the game's own assets and bundles. The name and type come from the file and `details/<id>.json` [may say more](../packager.md#what-is-known-of-an-asset). A pass or a product raises an error: nothing is sold here |
+| `MarketplaceService:GetProductInfo` and its `Async` form, `GetCreatorAssetID` | Built | Of the game's own assets and bundles. The name and type come from the file and `details/<id>.json` [may say more](../packager.md#what-is-known-of-an-asset). A product and a pass come from [the list of what the game sells](../design/purchases.md#what-is-sold) |
 | `AssetService:GetBundleDetailsAsync`, `GetAssetIdsForPackage` | Built | From `bundles/<id>.json` |
 | `AssetService:GetGamePlacesAsync` | Built | The project's places |
 | `AssetService:GetAudioMetadataAsync` | Built | Of the game's own sounds |

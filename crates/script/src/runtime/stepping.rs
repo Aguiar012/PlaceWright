@@ -80,6 +80,7 @@ impl Runtime {
         // What the stores answered resumes its threads in this step.
         crate::stores::poll(&self.shared, &self.lua);
         crate::services::poll(&self.shared, &self.lua);
+        crate::market::step(&self.shared, &self.lua);
         crate::localization::step(&self.shared);
         crate::chat::step(&self.shared, &self.lua);
         crate::runtime::services::sweep(&self.shared);

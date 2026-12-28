@@ -18,6 +18,8 @@
 //!   until it expires; [`Messaging`] carries messages by topic between them.
 //! - [`Web`] makes a game server's requests to web services, and [`TextFilter`] says how
 //!   a text a player wrote may be shown.
+//! - [`Checkout`] begins a player's payment with the provider the game chose; an
+//!   [`Order`] in the data store says whether it was paid.
 //! - [`Identity`] turns a login into a stable user id, keeping its [`UserRecords`]. A
 //!   [`SignIn`] at the login screen is answered with a [`SessionToken`].
 //! - [`admit`] takes a client's own [`ClientJoin`]: its build, then its login, then
@@ -43,6 +45,7 @@ pub mod hex;
 mod identity;
 mod ids;
 mod outside;
+mod purchases;
 mod sign_in;
 mod stores;
 
@@ -72,6 +75,9 @@ pub use outside::filter::{FilterRequest, TextContext, TextFilter, WordFilter};
 pub use outside::web::{
     may_reach, Web, WebAnswer, WebError, WebHeader, WebMethod, WebRequest, WebSecret,
 };
+pub use purchases::checkout::{Begun, Bill, Checkout};
+pub use purchases::ledger::{orders_of, pass_key, Goods, Order, OrderId, LEDGER, UNPAID_MS};
+pub use purchases::money::{Money, DEFAULT_CURRENCY, DEFAULT_ROBUX};
 pub use sign_in::{
     EnterAs, LoginAsk, LoginReply, Secret, SessionToken, SignIn, SignedIn, TOKEN_LEN,
 };

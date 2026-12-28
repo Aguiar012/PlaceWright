@@ -48,6 +48,7 @@ mod reaching;
 mod receiving;
 mod remotes;
 mod sending;
+mod shop;
 mod smooth;
 pub mod sound;
 mod streaming;
@@ -149,6 +150,7 @@ pub struct Client {
     /// Whether the game has the engine's list of players.
     player_list: bool,
     looks: looks::Looks,
+    shop: Option<shop::Panel>,
     /// What the machine's language and country are set to; empty if nothing said.
     locale: String,
 }
@@ -256,6 +258,7 @@ impl Client {
             chat_bar: 0.0,
             player_list: true,
             looks: looks::Looks::default(),
+            shop: None,
             locale: String::new(),
         })
     }
@@ -366,6 +369,7 @@ impl Client {
         self.reach(passed);
         self.chat(passed);
         self.look();
+        self.show_shop();
         self.send_remotes()?;
         self.play_videos(passed);
         self.play_sounds();

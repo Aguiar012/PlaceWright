@@ -9,6 +9,7 @@ use std::rc::Rc;
 use placewright_core::value::asset::{asset_id, references_to};
 use placewright_core::{ClassDb, DataModel};
 use placewright_pack::{ids, FileType, Kind, Loader, Location, MemoryFetch, PackBuilder, Side};
+use placewright_payments::Sales;
 use placewright_place::{
     load_with_report, make_unions, may_hold_unions, pack_animation, supply, ModelFile, Report,
     StandsFor, Unions,
@@ -154,11 +155,25 @@ pub fn add_place(
     details(place).add(builder, &folder(place))
 }
 
+/// What the project file beside a place says is sold, if there is one: names and prices are
+/// nowhere in a place, and a script that sells asks for them.
+fn sales(place: &Path) -> Sales {
+    let file = place.with_file_name("placewright.toml");
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let document: Option<toml_edit::DocumentMut> = text.parse().ok();
+    let table = document
+        .as_ref()
+        .and_then(|document| document.get("purchases"));
+    let table = table.and_then(|purchases| purchases.as_table_like());
+    table.map(Sales::read).unwrap_or_default()
+}
+
 /// What is said of a place played with no pack, but for what the folder beside it does.
 fn details(place: &Path) -> Details {
     let name = place.file_stem().unwrap_or_default().to_string_lossy();
     Details {
         places: vec![(name.into_owned(), PlaceId::default().0)],
+        sales: sales(place),
         ..Details::default()
     }
 }

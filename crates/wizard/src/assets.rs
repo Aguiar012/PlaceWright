@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use placewright_download::{
-    Cache, Downloader, Event, Failure, Fetching, Job, NamedKey, OpenCloud, Owner, Pace,
+    Cache, Catalog, Downloader, Event, Failure, Fetching, Job, NamedKey, OpenCloud, Owner, Pace,
 };
 use placewright_packager::assets::{self, Asset, Files, Seen, Status};
 use placewright_packager::{MadeId, PlaceReport, Project};
@@ -17,6 +17,8 @@ use crate::keys::{self, KeyStore};
 /// where their keys are remembered. A test gives stand-ins.
 pub struct Services {
     pub downloader: Arc<dyn Downloader>,
+    /// Where products and passes are looked up.
+    pub catalog: Arc<dyn Catalog>,
     pub cache: Cache,
     pub keys: Box<dyn KeyStore>,
     pub pace: Pace,
@@ -25,8 +27,10 @@ pub struct Services {
 impl Services {
     /// The user's own.
     pub fn of_user() -> Services {
+        let service = Arc::new(OpenCloud::new());
         Services {
-            downloader: Arc::new(OpenCloud::new()),
+            downloader: service.clone(),
+            catalog: service,
             cache: Cache::of_user()
                 .unwrap_or_else(|| Cache::at(std::env::temp_dir().join("PlaceWright/assets"))),
             keys: keys::of_user(),

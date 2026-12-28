@@ -39,7 +39,7 @@ pub(super) const METHODS: &[ServiceMethod] = &[
 ];
 
 /// The asset id a call is given.
-pub(super) fn asset_arg(args: &Args, index: usize) -> mlua::Result<i64> {
+pub(crate) fn asset_arg(args: &Args, index: usize) -> mlua::Result<i64> {
     let id = args.cast_number(index)?;
     if id.is_finite() {
         Ok(id as i64)

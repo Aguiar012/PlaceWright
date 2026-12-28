@@ -26,8 +26,8 @@ use mlua::thread::ThreadStatus;
 use mlua::{Function, Lua, MultiValue, Value as LuaValue, Variadic};
 use placewright_core::InstanceId;
 use placewright_roles::{
-    DataRequest, DataStore, GameId, MemoryRequest, MemoryStore, Messaging, MessagingRequest,
-    RequestId,
+    DataRequest, DataResult, DataStore, GameId, MemoryRequest, MemoryStore, Messaging,
+    MessagingRequest, RequestId,
 };
 
 use crate::runtime::call::{fail, or_fail};
@@ -84,14 +84,14 @@ impl StoreState {
         *self.handles.borrow_mut() = Some(stores);
     }
 
-    fn game(&self) -> GameId {
+    pub(crate) fn game(&self) -> GameId {
         self.handles
             .borrow()
             .as_ref()
             .map_or(GameId(0), |stores| stores.game)
     }
 
-    fn unix_ms(&self) -> u64 {
+    pub(crate) fn unix_ms(&self) -> u64 {
         self.handles
             .borrow()
             .as_ref()
@@ -143,6 +143,22 @@ fn reachable(shared: &Shared, service: &str) -> mlua::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Whether there is a data store here.
+pub(crate) fn has_data(shared: &Shared) -> bool {
+    shared.stores.handles.borrow().is_some()
+}
+
+/// Makes a request of the data store for the engine itself, which is counted against no
+/// budget of the scripts'.
+pub(crate) fn ask_data(
+    shared: &Rc<Shared>,
+    lua: &Lua,
+    request: DataRequest,
+    then: impl FnOnce(&Rc<Shared>, &Lua, DataResult) + 'static,
+) {
+    data::send_uncounted(shared, lua, request, Box::new(then));
 }
 
 /// Makes the instance that stands for a store, outside the tree, named as it is. It

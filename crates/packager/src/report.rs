@@ -38,6 +38,8 @@ pub struct PlaceReport {
     pub refused: Vec<String>,
     /// What the scripts say of the ids of the game's places.
     pub place_ids: Evidence,
+    /// What the scripts do with purchases.
+    pub purchases: crate::purchases::Evidence,
     /// What the loader left out, as `Name (Class): why`.
     pub skipped: Vec<String>,
     /// The properties a pack cannot carry, as `Full.Name.Property (type)`: values of
@@ -232,7 +234,7 @@ fn describe(
         .map(|&id| (model.full_name(id).unwrap_or_default(), class_of(id)))
         .collect();
     said(Stage::Scripts);
-    let (scan, place_ids) = scripts::scan(model);
+    let (scan, place_ids, purchases) = scripts::scan(model);
     said(Stage::Assets);
     let (uses, made, refused) =
         find_uses(model, scan, &|id| model.full_name(id).unwrap_or_default());
@@ -247,6 +249,7 @@ fn describe(
         made,
         refused,
         place_ids,
+        purchases,
         not_carried: not_carried(model),
         skipped: skipped
             .iter()
@@ -291,7 +294,7 @@ pub(crate) fn uses_of_model(
 ) -> (Vec<Use>, Vec<MadeId>, Vec<String>) {
     let model = &file.model;
     let holder = model.full_name(file.holder).unwrap_or_default() + ".";
-    let (scan, _) = scripts::scan(model);
+    let (scan, ..) = scripts::scan(model);
     find_uses(model, scan, &|id| {
         let name = model.full_name(id).unwrap_or_default();
         format!("{called}: {}", name.strip_prefix(&holder).unwrap_or(&name))
@@ -513,6 +516,25 @@ impl fmt::Display for PlaceReport {
             for used in in_scripts {
                 let possible = if used.possible { "possible: " } else { "" };
                 writeln!(f, "  {possible}{} ({used})", used.reference)?;
+            }
+        }
+        let purchases = &self.purchases;
+        if purchases.sells() {
+            writeln!(f, "purchases: {}", purchases.uses.len())?;
+            for used in &purchases.uses {
+                writeln!(f, "  {used}")?;
+            }
+            for (what, ids) in [
+                ("developer products", &purchases.products),
+                ("game passes", &purchases.passes),
+            ] {
+                if !ids.is_empty() {
+                    let ids: Vec<_> = ids.keys().map(u64::to_string).collect();
+                    writeln!(f, "  {what}: {}", ids.join(", "))?;
+                }
+            }
+            for at in &purchases.untold {
+                writeln!(f, "  an id that cannot be told: {at}")?;
             }
         }
         for at in &self.made {

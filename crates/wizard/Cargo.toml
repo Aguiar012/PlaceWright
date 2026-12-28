@@ -11,6 +11,7 @@ publish.workspace = true
 placewright-packager.workspace = true
 placewright-pack.workspace = true
 placewright-download.workspace = true
+placewright-payments.workspace = true
 placewright-roles.workspace = true
 placewright-native.workspace = true
 eframe.workspace = true

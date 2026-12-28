@@ -18,6 +18,7 @@ mod instance;
 mod interface;
 mod lighting;
 mod localization;
+mod market;
 mod playback;
 mod remote;
 mod runtime;
@@ -28,6 +29,7 @@ mod teleport;
 mod values;
 mod world;
 
+pub use market::{ShopPrompt, ShopState};
 pub use placewright_core::input::{InputEvent, Key, MouseBehavior, MouseButton};
 pub use placewright_core::scheduler::StepReport;
 pub use placewright_gui::Gui;

@@ -6,12 +6,15 @@
 //! fields this version does not know among them. The wizard changes a project that
 //! way.
 
+mod purchases;
+
 use std::collections::BTreeSet;
 use std::fmt;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 pub use placewright_pack::{GameOptions, Logins, Saves};
+pub use purchases::{check_currency, check_worth, Purchases, MOST_ROBUX, MOST_SALE_NAME};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike};
 
 use crate::asset_refs::ids::{self, Sure};
@@ -132,6 +135,8 @@ pub struct Project {
     pub logins: Logins,
     /// What players may choose of how they look, and what everyone wears.
     pub avatar: Avatar,
+    /// How players pay for what the game sells, and what that is.
+    pub purchases: Purchases,
     /// What the file says that is not acted on: fields kept for a later version,
     /// and fields this version does not know, each with its line.
     pub notes: Vec<Note>,
@@ -402,7 +407,7 @@ const AVATAR_FIELDS: [(&str, bool); 10] = [
     ("pants", true),
     ("accessories", true),
 ];
-const TABLES: [(&str, bool); 7] = [
+const TABLES: [(&str, bool); 8] = [
     ("game", true),
     ("places", true),
     ("outputs", true),
@@ -410,6 +415,7 @@ const TABLES: [(&str, bool); 7] = [
     ("options", true),
     ("login", true),
     ("avatar", true),
+    ("purchases", true),
 ];
 
 /// Reads and checks a project file. A place file it names must be there; whether it
@@ -766,6 +772,8 @@ fn parse_with(path: &Path, text: &str, needs_ids: bool) -> Result<Project, Proje
         }
     }
 
+    let purchases = checker.purchases(root, &mut notes)?;
+
     Ok(Project {
         path: path.to_owned(),
         name,
@@ -790,6 +798,7 @@ fn parse_with(path: &Path, text: &str, needs_ids: bool) -> Result<Project, Proje
         options,
         logins,
         avatar,
+        purchases,
         notes,
         document,
     })
@@ -1023,6 +1032,7 @@ impl Project {
             options: GameOptions::default(),
             logins: Logins::default(),
             avatar: Avatar::default(),
+            purchases: Purchases::default(),
             notes: Vec::new(),
             document: DocumentMut::new(),
         }
@@ -1248,6 +1258,7 @@ impl Project {
                 }
             }
         }
+        purchases::write(root, &self.purchases);
         document.to_string()
     }
 }

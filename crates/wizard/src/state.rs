@@ -7,6 +7,7 @@
 //! is kept when it saves.
 
 mod place_ids;
+mod purchases;
 
 use std::path::{Path, PathBuf};
 
@@ -25,6 +26,8 @@ use crate::scan::{Looking, Progress, Read, Scanning};
 
 pub use place_ids::PlaceId;
 use place_ids::PlaceIds;
+use purchases::Shop;
+pub use purchases::{LookUp, Sold};
 
 /// How the single-player game is made, if it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +154,8 @@ pub struct Wizard {
     /// The packager's report of each place, in the project's order.
     reports: Vec<PlaceReport>,
     ids: PlaceIds,
+    /// What the places sell.
+    shop: Shop,
     /// The places being read now, if any are.
     reading: Option<Reading>,
     /// Whether long work is done on threads of its own.
@@ -197,6 +202,7 @@ impl Wizard {
             summaries: Vec::new(),
             reports: Vec::new(),
             ids: PlaceIds::default(),
+            shop: Shop::default(),
             reading: None,
             off_thread: false,
             looking: None,
@@ -428,6 +434,8 @@ impl Wizard {
         self.reports = reports;
         // An id the file lacks and the scripts tell is a change to save.
         self.changed = self.take_ids_given();
+        self.close_shop();
+        self.changed |= self.take_sold();
         self.assets.start_again();
         self.step = Step::Places;
         self.out = None;
@@ -466,6 +474,7 @@ impl Wizard {
         });
         self.summaries.push(PlaceSummary::of(&report));
         self.reports.push(report);
+        self.take_sold();
         self.guess_start();
         self.place_id_added();
         if self.project.name.trim().is_empty() {
@@ -489,6 +498,7 @@ impl Wizard {
         let removed = self.project.places.remove(index);
         self.summaries.remove(index);
         self.reports.remove(index);
+        self.take_sold();
         if removed.start {
             if let Some(first) = self.project.places.first_mut() {
                 first.start = true;
@@ -1081,7 +1091,8 @@ impl Wizard {
                     let version = self.project.version.as_deref()?;
                     project::check_version(version).err().map(capitalise)
                 })
-                .or_else(|| self.login_problem()),
+                .or_else(|| self.login_problem())
+                .or_else(|| self.purchases_problem()),
             _ => None,
         }
     }

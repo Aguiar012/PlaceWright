@@ -1,0 +1,340 @@
+//! The table `[purchases]`: how players pay, what a Robux is worth, and what the game
+//! sells. What a provider needs of the developer is the provider's own to say, in
+//! `placewright_payments`; here its settings are checked and kept as it declares them.
+
+use placewright_payments::{
+    provider, providers, Field, Item as Sale, Provider, Sales, Settings, DEFAULT_PROVIDER,
+};
+use placewright_roles::{Goods, Money};
+use toml_edit::{ArrayOfTables, Item, Table, TableLike};
+
+use super::{put, put_ids, put_text, Checker, Note, ProjectError, LARGEST_ID};
+
+/// The most Robux a product or a pass may cost, as on Roblox.
+pub const MOST_ROBUX: u64 = 1_000_000_000;
+
+/// The longest name of what is sold, in characters.
+pub const MOST_SALE_NAME: usize = 100;
+
+const FIELDS: [(&str, bool); 8] = [
+    ("provider", true),
+    ("currency", true),
+    ("robux", true),
+    ("experience", true),
+    ("skipped-products", true),
+    ("skipped-passes", true),
+    ("products", true),
+    ("passes", true),
+];
+const SALE_FIELDS: [(&str, bool); 6] = [
+    ("id", true),
+    ("name", true),
+    ("description", true),
+    ("robux", true),
+    ("icon", true),
+    ("fetched", true),
+];
+
+/// How a game's players buy what it sells.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Purchases {
+    /// The name of the provider that takes their money.
+    provider: &'static str,
+    /// What the provider was told, by [`Field::key`]; one not given is not in it.
+    pub settings: Settings,
+    pub sales: Sales,
+    /// The game's id on Roblox, which its products and passes are looked up by.
+    pub experience: Option<u64>,
+    /// The products and the passes the scripts name that the developer took off the list.
+    pub skipped_products: Vec<u64>,
+    pub skipped_passes: Vec<u64>,
+}
+
+impl Default for Purchases {
+    fn default() -> Purchases {
+        Purchases {
+            provider: DEFAULT_PROVIDER,
+            settings: Settings::new(),
+            sales: Sales::default(),
+            experience: None,
+            skipped_products: Vec::new(),
+            skipped_passes: Vec::new(),
+        }
+    }
+}
+
+impl Purchases {
+    pub fn provider(&self) -> &'static dyn Provider {
+        // Only names of providers are ever kept.
+        provider(self.provider).unwrap_or(providers()[0])
+    }
+
+    /// Chooses another provider, with none of its settings given yet.
+    pub fn set_provider(&mut self, chosen: &'static dyn Provider) {
+        if self.provider != chosen.name() {
+            self.provider = chosen.name();
+            self.settings.clear();
+        }
+    }
+
+    /// The products, or the passes, on the list.
+    pub fn items(&self, goods: Goods) -> &Vec<Sale> {
+        match goods {
+            Goods::Product => &self.sales.products,
+            Goods::Pass => &self.sales.passes,
+        }
+    }
+
+    pub fn items_mut(&mut self, goods: Goods) -> &mut Vec<Sale> {
+        match goods {
+            Goods::Product => &mut self.sales.products,
+            Goods::Pass => &mut self.sales.passes,
+        }
+    }
+
+    /// The ids taken off the list.
+    pub fn skipped_mut(&mut self, goods: Goods) -> &mut Vec<u64> {
+        match goods {
+            Goods::Product => &mut self.skipped_products,
+            Goods::Pass => &mut self.skipped_passes,
+        }
+    }
+
+    pub fn skipped(&self, goods: Goods) -> &[u64] {
+        match goods {
+            Goods::Product => &self.skipped_products,
+            Goods::Pass => &self.skipped_passes,
+        }
+    }
+
+    /// The first thing the provider needs that is not given, or will not do.
+    pub fn missing_field(&self) -> Option<&'static Field> {
+        let mut fields = self.provider().fields().iter();
+        fields.find(|field| {
+            let given = self.settings.get(field.key);
+            given.is_none_or(|given| (field.check)(given).is_err())
+        })
+    }
+}
+
+/// Whether a provider takes a currency: why not, if it does not.
+pub fn check_currency(provider: &dyn Provider, currency: &str) -> Result<(), String> {
+    let taken = |code: &&str| provider.takes(code);
+    if Money::currencies().any(|code| code == currency && taken(&code)) {
+        return Ok(());
+    }
+    let all: Vec<_> = Money::currencies().filter(taken).collect();
+    Err(format!(
+        "purchases.currency must be one {} takes, by its code: {}",
+        provider.title(),
+        all.join(", ")
+    ))
+}
+
+/// Whether one Robux may be worth so much: why not, if it may not.
+pub fn check_worth(robux: f64) -> Result<(), &'static str> {
+    if robux.is_finite() && robux > 0.0 && robux <= 1_000_000.0 {
+        return Ok(());
+    }
+    Err("purchases.robux must be what one Robux is worth, a number above 0, as robux = 0.01")
+}
+
+impl Checker<'_> {
+    pub(super) fn purchases(
+        &self,
+        root: &dyn TableLike,
+        notes: &mut Vec<Note>,
+    ) -> Result<Purchases, ProjectError> {
+        let mut purchases = Purchases::default();
+        let within = "purchases";
+        let Some(table) = self.table(root, within, false)? else {
+            return Ok(purchases);
+        };
+        // Each provider has a table of its own.
+        let mut known = FIELDS.to_vec();
+        known.extend(providers().iter().map(|one| (one.name(), true)));
+        self.note_fields(table, "purchases.", &known, notes);
+        let names: Vec<_> = providers().iter().map(|one| one.name()).collect();
+        let how = format!(
+            "one of these: {}, as provider = \"{DEFAULT_PROVIDER}\"",
+            names.join(", ")
+        );
+        if let Some(name) = self.string(table, within, "provider", &how)? {
+            let Some(chosen) = provider(&name) else {
+                let why = format!("purchases.provider must be {how}");
+                return Err(self.error(self.value_line(table, "provider"), &why));
+            };
+            purchases.set_provider(chosen);
+        }
+        let chosen = purchases.provider();
+        let own = format!("{within}.{}", chosen.name());
+        if let Some(settings) = self.table(table, chosen.name(), false)? {
+            let fields: Vec<_> = chosen.fields().iter().map(|one| (one.key, true)).collect();
+            self.note_fields(settings, &format!("{own}."), &fields, notes);
+            for field in chosen.fields() {
+                let how = format!("{} = \"{}\"", field.key, field.hint);
+                let given = self.string(settings, &own, field.key, &how)?;
+                let Some(given) = given.filter(|given| !given.is_empty()) else {
+                    continue;
+                };
+                if let Err(why) = (field.check)(&given) {
+                    let why = format!("{own}.{} {why}", field.key);
+                    return Err(self.error(self.value_line(settings, field.key), &why));
+                }
+                purchases.settings.insert(field.key.to_owned(), given);
+            }
+        }
+        let sales = &mut purchases.sales;
+        let how = "a currency's code, as currency = \"USD\"";
+        if let Some(currency) = self.string(table, within, "currency", how)? {
+            check_currency(chosen, &currency)
+                .map_err(|why| self.error(self.value_line(table, "currency"), &why))?;
+            sales.currency = currency;
+        }
+        if let Some(item) = table.get("robux") {
+            let whole = item.as_integer().map(|whole| whole as f64);
+            let worth = item.as_float().or(whole).unwrap_or(0.0);
+            check_worth(worth).map_err(|why| self.error(self.value_line(table, "robux"), why))?;
+            sales.robux = worth;
+        }
+        sales.products = self.sales(table, "products", notes)?;
+        sales.passes = self.sales(table, "passes", notes)?;
+        purchases.experience = self.integer(table, within, "experience", 1, LARGEST_ID)?;
+        purchases.skipped_products = self.ids(table, within, "skipped-products")?;
+        purchases.skipped_passes = self.ids(table, within, "skipped-passes")?;
+        Ok(purchases)
+    }
+
+    /// The `[[purchases.products]]` or `[[purchases.passes]]` entries.
+    fn sales(
+        &self,
+        table: &dyn TableLike,
+        list: &str,
+        notes: &mut Vec<Note>,
+    ) -> Result<Vec<Sale>, ProjectError> {
+        let within = format!("purchases.{list}");
+        let Some(item) = table.get(list) else {
+            return Ok(Vec::new());
+        };
+        let Some(array) = item.as_array_of_tables() else {
+            let why = format!(
+                "{within} must be a list of tables, each written [[{within}]] on a line of its own"
+            );
+            return Err(self.error(self.value_line(table, list), &why));
+        };
+        let mut sales: Vec<Sale> = Vec::new();
+        for one in array {
+            self.note_fields(one, &format!("{within}."), &SALE_FIELDS, notes);
+            let id = self.integer(one, &within, "id", 1, LARGEST_ID)?;
+            let id = id.ok_or_else(|| {
+                let why = "this has no id. Give it the one the game's scripts sell it by, as \
+                           id = 123456";
+                self.error(self.line(one.span()), why)
+            })?;
+            if sales.iter().any(|sale| sale.id == id) {
+                let why = format!("two of [[{within}]] have the id {id}. Keep one of them");
+                return Err(self.error(self.value_line(one, "id"), &why));
+            }
+            let text = |field: &str| {
+                let how = format!("{field} = \"100 coins\"");
+                self.string(one, &within, field, &how)
+                    .map(Option::unwrap_or_default)
+            };
+            let name = text("name")?;
+            if name.chars().count() > MOST_SALE_NAME {
+                let why = format!("{within}.name may have {MOST_SALE_NAME} characters at most");
+                return Err(self.error(self.value_line(one, "name"), &why));
+            }
+            sales.push(Sale {
+                id,
+                name,
+                description: text("description")?,
+                robux: self.integer(one, &within, "robux", 1, MOST_ROBUX)?,
+                icon: self.integer(one, &within, "icon", 1, LARGEST_ID)?,
+                fetched: self.boolean(one, &within, "fetched")?.unwrap_or_default(),
+            });
+        }
+        Ok(sales)
+    }
+}
+
+/// Writes the table, if it says anything or was there.
+pub(super) fn write(root: &mut Table, purchases: &Purchases) {
+    let usual = Purchases::default();
+    if !root.contains_key("purchases") && *purchases == usual {
+        return;
+    }
+    let table = root.entry("purchases").or_insert_with(toml_edit::table);
+    let Some(table) = table.as_table_like_mut() else {
+        return;
+    };
+    let name = purchases.provider;
+    // Always said, so that the file reads by itself.
+    put(table, "provider", false, name.into());
+    let sales = &purchases.sales;
+    put(table, "currency", false, sales.currency.as_str().into());
+    put(table, "robux", false, sales.robux.into());
+    match purchases.experience {
+        Some(id) => put(table, "experience", false, (id as i64).into()),
+        None => drop(table.remove("experience")),
+    }
+    put_ids(table, "skipped-products", &purchases.skipped_products);
+    put_ids(table, "skipped-passes", &purchases.skipped_passes);
+    if table.contains_key(name) || !purchases.settings.is_empty() {
+        let own = table.entry(name).or_insert_with(toml_edit::table);
+        if let Some(own) = own.as_table_like_mut() {
+            for field in purchases.provider().fields() {
+                let given = purchases.settings.get(field.key);
+                put_text(own, field.key, given.map(String::as_str));
+            }
+        }
+    }
+    write_sales(table, "products", &sales.products);
+    write_sales(table, "passes", &sales.passes);
+}
+
+fn write_sales(table: &mut dyn TableLike, list: &str, sales: &[Sale]) {
+    if sales.is_empty() {
+        table.remove(list);
+        return;
+    }
+    let array = table
+        .entry(list)
+        .or_insert_with(|| Item::ArrayOfTables(ArrayOfTables::new()));
+    let Some(array) = array.as_array_of_tables_mut() else {
+        return;
+    };
+    let id_of = |one: &Table| {
+        let id = one.get("id").and_then(Item::as_integer);
+        id.and_then(|id| u64::try_from(id).ok())
+    };
+    // One still sold keeps the comments in it.
+    array.retain(|one| sales.iter().any(|sale| id_of(one) == Some(sale.id)));
+    for sale in sales {
+        let at = array.iter().position(|one| id_of(one) == Some(sale.id));
+        let at = at.unwrap_or_else(|| {
+            array.push(Table::new());
+            array.len() - 1
+        });
+        let Some(one) = array.get_mut(at) else {
+            continue;
+        };
+        put(one, "id", false, (sale.id as i64).into());
+        let some = |text: &'_ str| (!text.is_empty()).then(|| text.to_owned());
+        put_text(one, "name", some(&sale.name).as_deref());
+        put_text(one, "description", some(&sale.description).as_deref());
+        match sale.robux {
+            Some(robux) => put(one, "robux", false, (robux as i64).into()),
+            None => drop(one.remove("robux")),
+        }
+        match sale.icon {
+            Some(icon) => put(one, "icon", false, (icon as i64).into()),
+            None => drop(one.remove("icon")),
+        }
+        if sale.fetched {
+            put(one, "fetched", false, true.into());
+        } else {
+            one.remove("fetched");
+        }
+    }
+}

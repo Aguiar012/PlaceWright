@@ -17,4 +17,4 @@ pub mod style;
 pub use assets::Services;
 pub use build::Report;
 pub use screens::Dialogs;
-pub use state::{Notice, PlaceId, PlaceSummary, Standalone, Step, Wizard};
+pub use state::{LookUp, Notice, PlaceId, PlaceSummary, Standalone, Step, Wizard};

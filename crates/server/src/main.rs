@@ -26,7 +26,8 @@ commands:
   place <place> [--listen <address>] [--host <host>] [--ticket-key <hex>]
         [--game-id N] [--place-id N] [--server-id N] [--job-id <id>]
         [--private-server-id <id>] [--max-players N] [--save <folder>]
-        [--data-url <url>] [--redis-url <url>] [--secrets <file>]
+        [--data-url <url>] [--redis-url <url>] [--payments <file>]
+        [--secrets <file>]
         [--text-filter <url | file>] [--http-allow-private]
         [--server-script <file.luau>]... [--steps N] [--seconds S] [--launched]
                        run one game server for a place file, with no client
@@ -51,7 +52,8 @@ commands:
         [--allow-plain-http-on-network]] [--certificate <file.pem> --private-key
         <file.pem>] [--game-id N] [--place-id N] [--max-players N]
         [--keep-empty-servers] [--ready-server] [--allow-origin <origin>]...
-        [--save <folder>] [--users-url <url>] [--web-root <folder>]
+        [--save <folder>] [--users-url <url>] [--data-url <url>]
+        [--payments <file>] [--web-root <folder>]
         [--page-origin <origin>]... [--google-client-secret <secret>]
                        the coordinator alone: clients join it, and their game
                        servers run on the agents that join it, until stopped
@@ -59,7 +61,8 @@ commands:
   agent [<place>] [--config <file>] --coordinator <url> [--game-key <key>]
         --agent-secret <file> [--max-servers N] [--server-bind <ip>]
         [--server-ports <first>-<last>] [--server-host <host>] [--save <folder>]
-        [--data-url <url>] [--redis-url <url>] [--secrets <file>]
+        [--data-url <url>] [--redis-url <url>] [--payments <file>]
+        [--secrets <file>]
         [--text-filter <url | file>] [--http-allow-private]
         [--server-script <file.luau>]...
                        join a coordinator from a host machine and start the
@@ -111,6 +114,9 @@ place:
                        yours, or by this file of words to hide, one a line; or
                        PLACEWRIGHT_TEXT_FILTER. Without it text is shown as it
                        is written
+  --payments <file>    how players pay for what the game sells: the payments.toml
+                       of a build; or PLACEWRIGHT_PAYMENTS. Without it nothing
+                       can be bought
   --http-allow-private let HttpService reach this machine and its network, and
                        every port, for a service of yours that is not on the
                        internet; or PLACEWRIGHT_HTTP_ALLOW_PRIVATE=1
@@ -181,6 +187,10 @@ run:
   --users-url <url>    keep players' user records in this Postgres database,
                        shared with coordinators on other machines, instead of
                        the save folder; or PLACEWRIGHT_USERS_URL
+  --payments <file>    how players pay, as for place: this program hears from the
+                       payment provider at /v1/payments/<provider>, so the
+                       provider must reach it at the file's address, by a
+                       certificate it trusts
   --secrets <file>, --text-filter <url | file>, --http-allow-private
                        as for place, for every game server, handed to them in
                        the environment
@@ -188,6 +198,9 @@ run:
                        run this script on every game server
 
 coordinator:
+  --data-url <url>, --payments <file>
+                       as for run: a coordinator takes payments only with the
+                       database its agents' game servers share
   <place>              a place file or a server pack's folder, for the game's
                        build; the config file is read without one if there is
                        one, and none is needed
@@ -211,7 +224,8 @@ agent:
   --max-servers N      the most game servers it runs at once (default: the
                        number of --server-ports, or 20)
   --server-bind, --server-ports, --server-host, --save, --data-url,
-  --redis-url, --secrets, --text-filter, --http-allow-private, --server-script
+  --redis-url, --payments, --secrets, --text-filter, --http-allow-private,
+  --server-script
                        as for run, for the game servers it starts";
 
 fn main() -> ExitCode {

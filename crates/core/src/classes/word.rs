@@ -1,5 +1,5 @@
 //! What the engine's own parts on one side say to their other side, beside the tree and
-//! the remotes of scripts: a player's click on a detector, a line of chat.
+//! the remotes of scripts: a player's click on a detector, a line of chat, a purchase.
 //!
 //! Each side keeps two lists with its tree. What is to be said to a player's other side
 //! waits with that `Player`; what was heard waits with `Players` until whoever the word is
@@ -23,6 +23,7 @@ const MOST_WAITING: usize = 256;
 /// are what a player asks for its own character.
 pub const INTERACT: u8 = 32;
 pub const CHAT: u8 = 64;
+pub const SHOP: u8 = 96;
 
 /// The numbers and the texts of a word.
 #[derive(Clone, Debug, Default, PartialEq)]

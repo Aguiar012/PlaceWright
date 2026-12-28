@@ -1,0 +1,201 @@
+//! What the player is asked to buy, shown on real instances in the client's own `CoreGui`:
+//! what it is, its price in real money, and a button to buy it or to close it. The buying
+//! itself is the server's; see `.claude/docs/design/purchases.md`.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use placewright_core::{DataModel, InstanceId, Signal, Value};
+use placewright_gui::build::palette::{LIGHT, PANEL, PART, QUIET};
+use placewright_gui::build::{colour, dress, face, place, put, round};
+use placewright_gui::INSET;
+use placewright_script::{ShopPrompt, ShopState};
+
+use crate::Client;
+
+/// The size of the panel, and the space at its edge, in pixels.
+const WIDE: f32 = 420.0;
+const HIGH: f32 = 236.0;
+const EDGE: f32 = 20.0;
+const BUTTON: f32 = 44.0;
+
+#[derive(Clone, Copy, Debug)]
+enum Press {
+    Buy,
+    OpenAgain,
+    Close,
+}
+
+/// The panel, made again for each thing it has to say.
+pub(crate) struct Panel {
+    says: ShopPrompt,
+    top: InstanceId,
+    scale: InstanceId,
+    pressed: Rc<RefCell<Vec<Press>>>,
+}
+
+/// The buttons a prompt has: the first stands out.
+fn buttons(state: &ShopState) -> &'static [(Press, &'static str, &'static str)] {
+    match state {
+        ShopState::Offered => &[
+            (Press::Buy, "Buy", "Buy"),
+            (Press::Close, "Close", "Cancel"),
+        ],
+        ShopState::Asked => &[(Press::Close, "Close", "Cancel")],
+        ShopState::Paying => &[
+            (Press::OpenAgain, "OpenAgain", "Open the page again"),
+            (Press::Close, "Close", "Close"),
+        ],
+        ShopState::Told(_) | ShopState::Bought => &[(Press::Close, "Close", "OK")],
+    }
+}
+
+fn message(prompt: &ShopPrompt) -> String {
+    match &prompt.state {
+        ShopState::Offered if prompt.is_test => {
+            "This is a test purchase. You will not be charged.".to_owned()
+        }
+        ShopState::Offered => "You pay on a page that opens in your browser.".to_owned(),
+        ShopState::Told(why) => why.clone(),
+        ShopState::Asked => "One moment...".to_owned(),
+        ShopState::Paying => {
+            "Pay on the page that has opened in your browser. The game can take a \
+                              minute to notice. If you close this, what you pay for is still \
+                              yours."
+                .to_owned()
+        }
+        ShopState::Bought => "Your purchase is complete.".to_owned(),
+    }
+}
+
+fn words(text: &str, size: f64, weight: u16, tint: [u8; 3]) -> Vec<(&'static str, Value)> {
+    vec![
+        ("BackgroundTransparency", Value::Number(1.0)),
+        ("BorderSizePixel", Value::Int(0)),
+        ("Text", Value::string(text)),
+        ("TextSize", Value::Number(size)),
+        ("TextColor3", colour(tint)),
+        ("FontFace", face(weight)),
+        ("TextWrapped", Value::Bool(true)),
+    ]
+}
+
+impl Panel {
+    fn open(model: &mut DataModel, prompt: ShopPrompt) -> Option<Panel> {
+        let core = model.create_service("CoreGui").ok()?;
+        let item = Value::enum_item;
+        let layer = [
+            ("ResetOnSpawn", Value::Bool(false)),
+            ("DisplayOrder", Value::Int(30)),
+            ("ZIndexBehavior", item("ZIndexBehavior", 1)),
+        ];
+        let top = put(model, Some(core), "ScreenGui", "Purchase", &layer)?;
+        let ground = [
+            ("AnchorPoint", Value::Vector2([0.5; 2])),
+            ("Position", place([0.5; 2], [0.0; 2])),
+            ("Size", place([0.0; 2], [WIDE, HIGH])),
+            ("BackgroundColor3", colour(PANEL)),
+            ("BorderSizePixel", Value::Int(0)),
+            ("Active", Value::Bool(true)),
+        ];
+        let ground = put(model, Some(top), "Frame", "Panel", &ground)?;
+        round(model, ground, 10.0);
+        let scale = put(model, Some(ground), "UIScale", "Fits", &[])?;
+        let title = match prompt.state {
+            ShopState::Bought => "Thank you",
+            _ => "Buy item",
+        };
+        let left = item("TextXAlignment", 0);
+        for (name, text, size, weight, tint, from, high) in [
+            ("Title", title, 20.0, 700, LIGHT, EDGE, 24.0),
+            ("Item", &prompt.name, 18.0, 500, LIGHT, 58.0, 24.0),
+            ("Price", &prompt.price, 24.0, 700, LIGHT, 84.0, 30.0),
+            ("Message", &message(&prompt), 14.0, 400, QUIET, 116.0, 50.0),
+        ] {
+            let mut line = words(text, size, weight, tint);
+            line.extend([
+                ("Position", place([0.0; 2], [EDGE, from])),
+                ("Size", place([1.0, 0.0], [-EDGE * 2.0, high])),
+                ("TextXAlignment", left.clone()),
+            ]);
+            if name == "Item" {
+                line.push(("TextTruncate", item("TextTruncate", 1)));
+            }
+            put(model, Some(ground), "TextLabel", name, &line)?;
+        }
+        let pressed: Rc<RefCell<Vec<Press>>> = Rc::default();
+        let shown = buttons(&prompt.state);
+        let each = (WIDE - EDGE * 2.0 - 10.0 * (shown.len() - 1) as f32) / shown.len() as f32;
+        // What it is for is at the right, where it is on Roblox's own.
+        for (at, (press, name, text)) in shown.iter().rev().enumerate() {
+            let first = at + 1 == shown.len();
+            let (under, over) = if first { (LIGHT, PANEL) } else { (PART, LIGHT) };
+            let mut button = words(text, 18.0, 500, over);
+            button.extend([
+                ("BackgroundTransparency", Value::Number(0.0)),
+                ("BackgroundColor3", colour(under)),
+                ("AnchorPoint", Value::Vector2([0.0, 1.0])),
+                (
+                    "Position",
+                    place([0.0, 1.0], [EDGE + (each + 10.0) * at as f32, -EDGE]),
+                ),
+                ("Size", place([0.0; 2], [each, BUTTON])),
+            ]);
+            let button = put(model, Some(ground), "TextButton", name, &button)?;
+            round(model, button, 8.0);
+            let (pressed, press) = (pressed.clone(), *press);
+            let hear = move |_: &[Value]| pressed.borrow_mut().push(press);
+            let _ = model.connect(button, Signal::named("Activated"), Rc::new(hear));
+        }
+        Some(Panel {
+            says: prompt,
+            top,
+            scale,
+            pressed,
+        })
+    }
+}
+
+impl Client {
+    /// The page the player is to pay on, once each time it is to be opened, for the host to
+    /// open in the player's browser. It is always one of `https://`.
+    pub fn take_shop_page(&mut self) -> Option<String> {
+        self.runtime.take_shop_page()
+    }
+
+    /// One frame of what the player is asked to buy.
+    pub(crate) fn show_shop(&mut self) {
+        let pressed = self.shop.as_ref().map(|panel| panel.pressed.take());
+        for press in pressed.unwrap_or_default() {
+            match press {
+                Press::Buy => self.runtime.shop_buy(),
+                Press::OpenAgain => self.runtime.shop_open_again(),
+                Press::Close => self.runtime.shop_close(),
+            }
+        }
+        let prompt = self.runtime.shop_prompt();
+        if prompt.is_none() && self.shop.is_none() {
+            return;
+        }
+        let size = {
+            let camera = self.runtime.camera();
+            let model = self.runtime.model().borrow();
+            camera.and_then(|camera| model.read(camera.instance).pair("ViewportSize"))
+        };
+        let mut model = self.runtime.model().borrow_mut();
+        if self.shop.as_ref().map(|panel| &panel.says) != prompt.as_ref() {
+            if let Some(panel) = self.shop.take() {
+                let _ = model.destroy(panel.top);
+            }
+            self.shop = prompt.and_then(|prompt| Panel::open(&mut model, prompt));
+        }
+        let Some(panel) = &self.shop else {
+            return;
+        };
+        // Made smaller where the screen has no room for it under the top bar.
+        let screen = size.unwrap_or([1280.0, 720.0]);
+        let room = ((screen[0] - 16.0) / WIDE).min((screen[1] - INSET - 16.0) / HIGH);
+        let scale = Value::Number(f64::from(room.clamp(0.3, 1.0)));
+        dress(&mut model, panel.scale, &[("Scale", scale)]);
+    }
+}
