@@ -53,6 +53,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | [localization.md](design/localization.md) | Working on `LocalizationService`, tables, translators, the interface's words in the player's language, or how that language is known |
 | [identity.md](design/identity.md) | Working on the identity role: guest keys, accounts, sessions, user records or the login wire |
 | [login-screen.md](design/login-screen.md) | Working on the ways to log in, the login screen, Steam's and Google's pages, the kept login or Logoff, or setting them up for a game |
+| [purchases.md](design/purchases.md) | Working on `MarketplaceService`, orders, prices, the prompt, PayPal, or adding a payment provider |
 | [server-executable.md](design/server-executable.md) | Working on `placewright-server`, its `run` command or the launcher's control lines |
 | [http-api.md](design/http-api.md) | Working on the coordinator's HTTP API or the game key |
 | [tier-guard.md](design/tier-guard.md) | Working on the tier check guard test, or on code it flags |
@@ -94,7 +95,8 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | `placewright-pack` | `sha2`, `miniz_oxide`, `png`, `zune-jpeg` | Yes |
 | `placewright-assets` | core, classdata, mesh, render, scene, rig, replication, pack, sound, text, http1, native | No |
 | `placewright-roles` | Nothing | Yes |
-| `placewright-native` | core, classdata, roles, pack, place, players, sound, `serde_json` | No |
+| `placewright-payments` | roles, `toml_edit`, `serde_json`, `url`, `getrandom` | No |
+| `placewright-native` | core, classdata, roles, payments, pack, place, players, sound, `serde_json`, `toml_edit` | No |
 | `placewright-datasql` | roles | No |
 | `placewright-store` | datasql, native, roles, login, `sqlx` with SQLite, `tokio`, `getrandom`; on Windows, `windows-sys` | No |
 | `placewright-netstore` | datasql, native, roles, `sqlx` with Postgres, `tokio`, `redis`, `futures-util` | No |
@@ -102,9 +104,9 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | `placewright-ticket` | roles, transport, `ed25519-dalek`, `getrandom` | No |
 | `placewright-login` | roles, transport, `ed25519-dalek` without `rand_core`, `sha2`, `base64` | Yes |
 | `placewright-identity` | roles, login, pack, `getrandom`, `argon2`, `sha2`, `base64`, `ring`, `ureq`, `rustls`, `serde_json` | No |
-| `placewright-packager` | core, classdata, place, rig, script, pack, assets, native, sound, video, mesh, physics, render, simulation, http1, http, `serde_json`, `toml_edit`, `miniz_oxide`, `crc32fast`, `editpe`, `intel_tex_2`, `bcdec_rs`, `vorbis_rs` | No |
-| `placewright-download` | native, pack, `ureq`, `rustls`, `flate2`, `serde_json` | No |
-| `placewright-wizard` | packager, pack, download, native, roles, `eframe`, `egui`, `rfd`, `modern-egui`; on Windows and macOS, `keyring` | No |
+| `placewright-packager` | core, classdata, place, rig, script, pack, assets, native, roles, payments, sound, video, mesh, physics, render, simulation, http1, http, `serde_json`, `toml_edit`, `miniz_oxide`, `crc32fast`, `editpe`, `intel_tex_2`, `bcdec_rs`, `vorbis_rs` | No |
+| `placewright-download` | native, pack, roles, `ureq`, `rustls`, `flate2`, `serde_json` | No |
+| `placewright-wizard` | packager, pack, download, native, roles, payments, `eframe`, `egui`, `rfd`, `modern-egui`; on Windows and macOS, `keyring` | No |
 | `placewright-cli` | core, classdata, script, place, simulation, roles, pack, assets, native, packager | No |
 | `placewright-http1` | Nothing | No |
 | `placewright-http` | http1, native, roles, login, `rustls`, `rustls-webpki`, `rcgen`, `ring`, `sha2`, `serde`, `serde_json` | No |
@@ -112,8 +114,8 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | `placewright-client` | core, classdata, script, interact, chat, gui, character, players, starter, transport, replication, roles, simulation, pack, sound, video | Yes |
 | `placewright-view` | client, gui, pack, render, roles, scene, script, simulation | Yes |
 | `placewright-browser` | core, client, view, gui, render, scene, script, starter, transport, pack, rig, roles, login, sound, `wgpu`, `wasm-bindgen`, `wasm-bindgen-futures`, `js-sys`, `web-sys`, `getrandom`; for `wasm32` alone, and empty for any other target | Yes |
-| `placewright-server` | core, classdata, script, character, simulation, starter, transport, replication, roles, pack, native, store, netstore, web, ticket, quic, http, login, identity, `axum`, `tokio`, `tokio-rustls`, `rustls`, `serde_json`, `toml_edit`, `ctrlc`. Never render, scene, `wgpu` or `winit`; `scripts/check.sh` fails if they reach it | No |
-| `placewright-player` | core, classdata, script, place, render, scene, rig, starter, transport, replication, roles, store, web, ticket, server, client, view, gui, quic, http, login, identity, pack, assets, native, simulation, sound, `winit`, `cpal`, `arboard`, `gilrs`, `egui`, `pollster`, `rustls`, `toml_edit`, `getrandom`; on Windows, `windows` and `windows-sys` | No |
+| `placewright-server` | core, classdata, script, character, simulation, starter, transport, replication, roles, pack, native, payments, store, netstore, web, ticket, quic, http, login, identity, `axum`, `tokio`, `tokio-rustls`, `rustls`, `serde_json`, `toml_edit`, `ctrlc`. Never render, scene, `wgpu` or `winit`; `scripts/check.sh` fails if they reach it | No |
+| `placewright-player` | core, classdata, script, place, render, scene, rig, starter, transport, replication, roles, store, web, ticket, server, client, view, gui, quic, http, login, identity, pack, assets, native, payments, simulation, sound, `winit`, `cpal`, `arboard`, `gilrs`, `egui`, `pollster`, `rustls`, `toml_edit`, `getrandom`; on Windows, `windows` and `windows-sys` | No |
 | `placewright-dev` | nothing; runs the scripts in `scripts/` for the cargo aliases in `.cargo/config.toml` | No |
 | `placewright-testkit` | core, classdata, place, pack, transport, `rbx_binary`, `rbx_dom_weak`, `rbx_reflection_database`, `rbx_types`; with its `world` feature, script, physics and character. A dev-dependency only: nothing that ships links it | No |
 

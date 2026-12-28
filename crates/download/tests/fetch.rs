@@ -10,9 +10,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use placewright_download::{
-    fetch, ApiKey, Cache, Downloader, Event, Failure, Fetching, Job, NamedKey, OpenCloud, Owner,
-    OwnerId, Pace,
+    fetch, look_up_here, why_not, Answer, ApiKey, Cache, Details, Downloader, Event, Failure,
+    Fetching, Job, Lookup, NamedKey, OpenCloud, Owner, OwnerId, Pace,
 };
+use placewright_roles::Goods;
 
 const KEY: &str = "made-up-key";
 
@@ -721,4 +722,103 @@ fn content_of_every_type_is_kept_under_its_own_end() {
         let kept = job.folder.join(format!("{id}.{end}"));
         assert_eq!(std::fs::read(kept).unwrap(), bytes, "{end}");
     }
+}
+
+#[test]
+fn what_a_game_sells_is_looked_up_as_it_is_documented() {
+    const PRODUCTS: &str = "/developer-products/v2/universes/9/developer-products/";
+    const PASSES: &str = "/game-passes/v1/universes/9/game-passes/";
+    let (address, requests) = serve(|request, _| {
+        let key = request.headers["x-api-key"].as_str();
+        let path = request.path.strip_suffix("/creator").unwrap_or_default();
+        if let Some(id) = path.strip_prefix(PRODUCTS) {
+            return match (key, id) {
+                (_, "73") => error(404, "Not found"),
+                ("made-up-key", "71") => (
+                    200,
+                    vec![],
+                    json(
+                        r#"{"productId":71,"name":"100 coins","description":"Shiny.",
+                        "iconImageAssetId":555,"universeId":9,"isForSale":true,
+                        "priceInformation":{"defaultPriceInRobux":300,"enabledFeatures":[]}}"#,
+                    ),
+                ),
+                ("made-up-key", _) => (
+                    200,
+                    vec![],
+                    json(
+                        r#"{"productId":72,"name":"Old","description":"","isForSale":false,
+                        "priceInformation":{"defaultPriceInRobux":5,"enabledFeatures":[]}}"#,
+                    ),
+                ),
+                _ => error(403, "Scope not authorized."),
+            };
+        }
+        match (key, path.strip_prefix(PASSES)) {
+            ("passes-key", Some("81")) => (
+                200,
+                vec![],
+                json(
+                    r#"{"gamePassId":81,"name":"Gold","description":"It shines.",
+                    "isForSale":true,"iconAssetId":556,
+                    "priceInformation":{"defaultPriceInRobux":99,"enabledFeatures":[]}}"#,
+                ),
+            ),
+            _ => error(403, "Scope not authorized."),
+        }
+    });
+    let look = |keys: Vec<NamedKey>| {
+        let sold = [
+            (Goods::Product, 71),
+            (Goods::Product, 72),
+            (Goods::Product, 73),
+            (Goods::Pass, 81),
+        ];
+        let lookup = Lookup {
+            experience: 9,
+            sold: sold.to_vec(),
+            keys,
+        };
+        let ends = Mutex::new(BTreeMap::new());
+        let stop = AtomicBool::new(false);
+        look_up_here(&lookup, &OpenCloud::at(&address), quick(), &stop, &|a| {
+            match a {
+                Answer::Started(..) => return,
+                Answer::Came(_, id, details) => ends.lock().unwrap().insert(id, Ok(details)),
+                Answer::Failed(_, id, why) => ends.lock().unwrap().insert(id, Err(why)),
+            };
+        });
+        ends.into_inner().unwrap()
+    };
+    let details = |name: &str, about: &str, robux, icon| {
+        Ok(Details {
+            name: name.to_owned(),
+            description: about.to_owned(),
+            robux,
+            icon,
+        })
+    };
+    // Each key has the scope for one kind alone, and both kinds are had.
+    let ends = look(vec![named("Mine", KEY), named("Passes", "passes-key")]);
+    assert_eq!(
+        ends[&71],
+        details("100 coins", "Shiny.", Some(300), Some(555))
+    );
+    assert_eq!(ends[&72], details("Old", "", None, None));
+    assert_eq!(ends[&73], Err(Failure::NotFound));
+    assert_eq!(
+        ends[&81],
+        details("Gold", "It shines.", Some(99), Some(556))
+    );
+
+    let ends = look(vec![named("Mine", KEY)]);
+    assert!(ends[&71].is_ok());
+    assert_eq!(ends[&81], Err(Failure::MissingScope));
+    let why = why_not(Goods::Pass, &Failure::MissingScope);
+    assert!(why.contains("game-pass:read"), "{why}");
+
+    requests.lock().unwrap().clear();
+    let ends = look(vec![]);
+    assert!(ends.values().all(|end| *end == Err(Failure::NeedsKey)));
+    assert!(requests.lock().unwrap().is_empty());
 }

@@ -1,0 +1,643 @@
+//! The server's side: the prompts that are open, the orders players have made, and giving
+//! what was paid for.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use mlua::Lua;
+use placewright_core::word::Word;
+use placewright_core::InstanceId;
+use placewright_roles::{
+    orders_of, pass_key, Begun, Bill, Checkout, DataReply, DataRequest, DataResult, Goods,
+    ListKeys, Order, OrderId, Version, Write, LEDGER, UNPAID_MS,
+};
+
+use super::{finished, receipts, say, word, words, Kind};
+use crate::assets::details::{sold, when_known, Sold};
+use crate::remote::session::is_here;
+use crate::runtime::{OutputLevel, Shared};
+use crate::stores::{ask_data, has_data};
+
+/// Seconds between looks at an order whose player waits for it, and at any other.
+const LOOK_SOON: f64 = 2.0;
+const LOOK_LATER: f64 = 20.0;
+
+/// The most orders a player may have that are not paid. More are refused until some are
+/// paid or are as old as [`UNPAID_MS`].
+const MOST_UNPAID: usize = 20;
+
+/// The most questions of one client that are answered at once.
+const MOST_ASKED: usize = 16;
+
+/// A prompt a player has before it.
+struct Prompt {
+    number: u64,
+    kind: Kind,
+    id: i64,
+    /// What is sold, for one that can be bought.
+    sold: Option<Sold>,
+    /// The order made for it, once the player wants it.
+    order: Option<OrderId>,
+}
+
+/// An order of a player who is here.
+pub(super) struct Open {
+    pub(super) id: OrderId,
+    pub(super) order: Order,
+    player: InstanceId,
+    /// Whether a request or `ProcessReceipt` is under way for it.
+    pub(super) busy: bool,
+    /// Whether it has been given, and is only to be removed.
+    pub(super) given: bool,
+    look_at: f64,
+}
+
+#[derive(Default)]
+pub(super) struct ServerState {
+    checkout: RefCell<Option<Box<dyn Checkout>>>,
+    prompts: RefCell<HashMap<InstanceId, Prompt>>,
+    pub(super) orders: RefCell<Vec<Open>>,
+    /// When each player's orders of before are to be asked for: never again, once they are.
+    known: RefCell<HashMap<InstanceId, f64>>,
+    asked: RefCell<HashMap<InstanceId, usize>>,
+    last: Cell<u64>,
+}
+
+impl ServerState {
+    pub(super) fn set_checkout(&self, checkout: Box<dyn Checkout>) {
+        *self.checkout.borrow_mut() = Some(checkout);
+    }
+}
+
+pub(super) fn now(shared: &Shared) -> f64 {
+    shared.scheduler.borrow().time()
+}
+
+fn user_of(shared: &Shared, player: InstanceId) -> i64 {
+    shared.model.borrow().read(player).whole("UserId", 0)
+}
+
+fn warn(shared: &Shared, what: &str, why: impl std::fmt::Display) {
+    shared.emit(OutputLevel::Warn, &format!("{what}: {why}"));
+}
+
+// ----- What is owned -----
+
+/// Finds whether a user owns a pass.
+pub(super) fn owns(
+    shared: &Rc<Shared>,
+    lua: &Lua,
+    user: i64,
+    pass: i64,
+    then: impl FnOnce(&Rc<Shared>, &Lua, Result<bool, String>) + 'static,
+) {
+    // A game with nowhere to keep it has sold nothing.
+    if !has_data(shared) {
+        return then(shared, lua, Ok(false));
+    }
+    let key = pass_key(shared.stores.game(), user, pass);
+    ask_data(
+        shared,
+        lua,
+        DataRequest::Get(key),
+        move |shared, lua, reply| {
+            let owns = match reply {
+                Ok(DataReply::Got(found)) => Ok(found.is_some()),
+                Ok(_) => Ok(false),
+                Err(error) => Err(error.to_string()),
+            };
+            then(shared, lua, owns);
+        },
+    );
+}
+
+/// Answers a client that asks for a script of its own.
+fn answer_owns(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, said: &Word) {
+    let call = said.details.text(0).to_owned();
+    let reply = move |shared: &Shared, call: String, owns: Result<bool, String>| {
+        let number = f32::from(u8::from(owns == Ok(true)));
+        let why = owns.err().unwrap_or_default();
+        say(
+            shared,
+            player,
+            word(words::OWNED, [call, why], vec![number]),
+        );
+    };
+    let ids = [1, 2].map(|at| said.details.text(at).parse::<i64>().ok());
+    let [Some(user), Some(pass)] = ids else {
+        return;
+    };
+    let state = &shared.market.server;
+    let count = state.asked.borrow().get(&player).copied().unwrap_or(0);
+    if count >= MOST_ASKED {
+        let why = "too many calls of UserOwnsGamePassAsync at once";
+        return reply(shared, call, Err(why.to_owned()));
+    }
+    state.asked.borrow_mut().insert(player, count + 1);
+    owns(shared, lua, user, pass, move |shared, _, owns| {
+        if let Some(count) = shared.market.server.asked.borrow_mut().get_mut(&player) {
+            *count = count.saturating_sub(1);
+        }
+        reply(shared, call, owns);
+    });
+}
+
+// ----- Prompts -----
+
+/// Prompts a player to buy something.
+pub(super) fn prompt(shared: &Rc<Shared>, player: InstanceId, kind: Kind, id: i64) {
+    let state = &shared.market.server;
+    let number = state.last.get() + 1;
+    state.last.set(number);
+    // One at a time, as on Roblox. In a runtime with no client there is nobody to ask.
+    let alone = crate::remote::session::local_player(shared).is_some();
+    if alone || state.prompts.borrow().contains_key(&player) {
+        return end(shared, player, kind, id, false);
+    }
+    let prompt = Prompt {
+        number,
+        kind,
+        id,
+        sold: None,
+        order: None,
+    };
+    state.prompts.borrow_mut().insert(player, prompt);
+    let Some(lua) = shared.lua.try_upgrade() else {
+        return;
+    };
+    when_known(shared, &lua, move |shared, lua| {
+        let Some(goods) = kind.goods() else {
+            return show(shared, player, number, None, "This item is not for sale.");
+        };
+        let found = sold(shared, lua, goods, id);
+        if goods == Goods::Product {
+            return offer(shared, player, number, found);
+        }
+        let user = user_of(shared, player);
+        owns(shared, lua, user, id, move |shared, _, owns| match owns {
+            Ok(false) => offer(shared, player, number, found),
+            Ok(true) => show(shared, player, number, found, "You already own this item."),
+            Err(why) => {
+                warn(shared, "a player could not be asked to buy a pass", why);
+                show(shared, player, number, found, SORRY);
+            }
+        });
+    });
+}
+
+const SORRY: &str = "Something went wrong. You have not been charged.";
+
+/// Offers what is sold, if it can be bought.
+fn offer(shared: &Shared, player: InstanceId, number: u64, found: Option<Sold>) {
+    let has_checkout = shared.market.server.checkout.borrow().is_some() && has_data(shared);
+    let has_price = found.as_ref().is_some_and(|found| found.price.is_some());
+    let message = match (has_price, has_checkout) {
+        (false, _) => "This item is not for sale.",
+        (_, false) => "Nothing can be bought in this game.",
+        _ => "",
+    };
+    show(shared, player, number, found, message);
+}
+
+/// Shows a prompt to its player: to be bought, or with why it cannot be.
+fn show(shared: &Shared, player: InstanceId, number: u64, found: Option<Sold>, message: &str) {
+    let mut prompts = shared.market.server.prompts.borrow_mut();
+    let prompt = prompts.get_mut(&player).filter(|one| one.number == number);
+    let Some(prompt) = prompt else {
+        return;
+    };
+    let name = found.as_ref().map_or("", |found| &found.name);
+    let price = found.as_ref().and_then(|found| found.price);
+    let price = price.map_or_else(String::new, |(_, money)| money.to_string());
+    let checkout = shared.market.server.checkout.borrow();
+    let is_test = checkout.as_ref().is_some_and(|one| one.is_test());
+    let texts = [
+        number.to_string(),
+        prompt.kind.text().to_owned(),
+        prompt.id.to_string(),
+        name.to_owned(),
+        price,
+        message.to_owned(),
+    ];
+    // With no message it can be bought.
+    prompt.sold = found.filter(|_| message.is_empty());
+    drop(prompts);
+    let numbers = vec![f32::from(u8::from(is_test))];
+    say(shared, player, word(words::SHOW, texts, numbers));
+}
+
+/// Tells the scripts of both sides how a prompt ended.
+fn end(shared: &Shared, player: InstanceId, kind: Kind, id: i64, bought: bool) {
+    end_as(shared, player, 0, kind, id, bought);
+}
+
+fn end_as(shared: &Shared, player: InstanceId, number: u64, kind: Kind, id: i64, bought: bool) {
+    let texts = [number.to_string(), kind.text().to_owned(), id.to_string()];
+    let numbers = vec![f32::from(u8::from(bought))];
+    say(shared, player, word(words::DONE, texts, numbers));
+    finished(shared, player, kind, id, bought);
+}
+
+/// Hears a player's client.
+pub(super) fn hear(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, said: &Word) {
+    if !is_here(shared, player) {
+        return;
+    }
+    let number: u64 = said.details.text(0).parse().unwrap_or(0);
+    let state = &shared.market.server;
+    let is_open = || {
+        let prompts = state.prompts.borrow();
+        prompts.get(&player).is_some_and(|one| one.number == number)
+    };
+    match said.what {
+        words::PROMPT => {
+            let id = said.details.text(1).parse();
+            if let (Some(kind), Ok(id)) = (Kind::read(said.details.text(0)), id) {
+                prompt(shared, player, kind, id);
+            }
+        }
+        words::BUY if is_open() => buy(shared, lua, player, number),
+        words::CLOSE if is_open() => {
+            // An order that was made stays, and is given if it is paid after all.
+            if let Some(closed) = state.prompts.borrow_mut().remove(&player) {
+                finished(shared, player, closed.kind, closed.id, false);
+            }
+        }
+        words::OWNS => answer_owns(shared, lua, player, said),
+        _ => {}
+    }
+}
+
+// ----- Orders -----
+
+/// Tells a player that what it wanted could not be begun.
+fn refuse(shared: &Shared, player: InstanceId, number: u64, why: &str) {
+    let texts = [number.to_string(), why.to_owned()];
+    say(shared, player, word(words::FAILED, texts, Vec::new()));
+}
+
+/// The player wants what it was offered: writes the order, then begins its payment.
+fn buy(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, number: u64) {
+    let state = &shared.market.server;
+    let unpaid = {
+        let orders = state.orders.borrow();
+        let own = orders.iter().filter(|open| open.player == player);
+        own.filter(|open| open.order.paid.is_none()).count()
+    };
+    let bill = {
+        let mut prompts = state.prompts.borrow_mut();
+        let mut checkout = state.checkout.borrow_mut();
+        let prompt = prompts.get_mut(&player).filter(|one| one.order.is_none());
+        let (Some(prompt), Some(checkout)) = (prompt, checkout.as_mut()) else {
+            return;
+        };
+        let sold = prompt.sold.as_ref();
+        let sold = sold.and_then(|sold| Some((sold.name.clone(), sold.price?)));
+        let (Some((name, (robux, amount))), Some(goods)) = (sold, prompt.kind.goods()) else {
+            return;
+        };
+        if unpaid >= MOST_UNPAID {
+            let why = "You have too many purchases that are not paid. Try again later.";
+            return refuse(shared, player, number, why);
+        }
+        let id = OrderId {
+            game: shared.stores.game(),
+            user: user_of(shared, player),
+            unique: checkout.unique(),
+        };
+        prompt.order = Some(id.clone());
+        let place = {
+            let model = shared.model.borrow();
+            model.read(model.root()).whole("PlaceId", 0)
+        };
+        let order = Order {
+            goods,
+            item: prompt.id,
+            robux,
+            amount,
+            place: u64::try_from(place).unwrap_or(0),
+            made_ms: shared.stores.unix_ms(),
+            paid: None,
+        };
+        let bill = Bill {
+            order: id,
+            name,
+            amount,
+        };
+        (bill, order)
+    };
+    let (bill, order) = bill;
+    let write = write_order(shared, &bill.order, &order, None);
+    ask_data(shared, lua, write, move |shared, lua, reply| {
+        let version = match reply {
+            Ok(DataReply::Stored(version, _)) => version,
+            other => {
+                let why = failure(other);
+                warn(shared, "a player's order could not be written", why);
+                return refuse(shared, player, number, SORRY);
+            }
+        };
+        let begun = {
+            let mut checkout = shared.market.server.checkout.borrow_mut();
+            checkout.as_mut().map(|checkout| checkout.begin(&bill))
+        };
+        let id = bill.order;
+        match begun {
+            Some(Ok(Begun::Page(page))) => {
+                watch(shared, player, id, order, LOOK_SOON);
+                let texts = [number.to_string(), page];
+                say(shared, player, word(words::PAY, texts, Vec::new()));
+            }
+            Some(Ok(Begun::Paid)) => pay_at_once(shared, lua, player, id, order, version),
+            Some(Err(why)) => {
+                warn(shared, "a player's payment could not begin", why);
+                remove(shared, lua, &id);
+                refuse(shared, player, number, SORRY);
+            }
+            None => {}
+        }
+    });
+}
+
+fn failure(reply: DataResult) -> String {
+    match reply {
+        Err(error) => error.to_string(),
+        Ok(_) => "the data store gave another answer".to_owned(),
+    }
+}
+
+/// The write of an order at the version it was read at, or of a new one.
+fn write_order(
+    shared: &Shared,
+    id: &OrderId,
+    order: &Order,
+    expected: Option<Version>,
+) -> DataRequest {
+    DataRequest::WriteIf {
+        key: id.key(),
+        expected,
+        write: Write {
+            user_ids: vec![id.user],
+            ..Write::new(order.write(), shared.stores.unix_ms())
+        },
+    }
+}
+
+/// An order there is nothing to pay for.
+fn pay_at_once(
+    shared: &Rc<Shared>,
+    lua: &Lua,
+    player: InstanceId,
+    id: OrderId,
+    mut order: Order,
+    version: Version,
+) {
+    order.paid = Some("test".to_owned());
+    let write = write_order(shared, &id, &order, Some(version));
+    ask_data(shared, lua, write, move |shared, lua, reply| match reply {
+        Ok(_) => {
+            watch(shared, player, id.clone(), order, LOOK_LATER);
+            paid(shared, lua, &id);
+        }
+        // It stays as it was written, and is of no harm: nobody pays for it.
+        Err(error) => warn(shared, "a player's order could not be written", error),
+    });
+}
+
+/// Keeps an order of a player who is here, to look at it from now on.
+fn watch(shared: &Shared, player: InstanceId, id: OrderId, order: Order, seconds: f64) {
+    let mut orders = shared.market.server.orders.borrow_mut();
+    if orders.iter().all(|open| open.id != id) {
+        orders.push(Open {
+            id,
+            order,
+            player,
+            busy: false,
+            given: false,
+            look_at: now(shared) + seconds,
+        });
+    }
+}
+
+/// Changes an order that is watched.
+pub(super) fn with_order(shared: &Shared, id: &OrderId, change: impl FnOnce(&mut Open)) {
+    let mut orders = shared.market.server.orders.borrow_mut();
+    if let Some(open) = orders.iter_mut().find(|open| open.id == *id) {
+        change(open);
+    }
+}
+
+fn remove(shared: &Rc<Shared>, lua: &Lua, id: &OrderId) {
+    let request = DataRequest::Remove {
+        key: id.key(),
+        now_ms: shared.stores.unix_ms(),
+    };
+    let id = id.clone();
+    ask_data(shared, lua, request, move |shared, _, reply| match reply {
+        Ok(_) => {
+            let mut orders = shared.market.server.orders.borrow_mut();
+            orders.retain(|open| open.id != id);
+        }
+        // Tried again when it is next looked at.
+        Err(error) => {
+            warn(
+                shared,
+                "an order that is done with could not be removed",
+                error,
+            );
+            with_order(shared, &id, |open| open.busy = false);
+        }
+    });
+}
+
+/// What an order is for has been given: it is no longer kept.
+pub(super) fn given(shared: &Rc<Shared>, lua: &Lua, id: &OrderId) {
+    with_order(shared, id, |open| {
+        open.given = true;
+        open.busy = true;
+    });
+    remove(shared, lua, id);
+}
+
+/// An order is found to be paid: gives what it is for.
+fn paid(shared: &Rc<Shared>, lua: &Lua, id: &OrderId) {
+    let found = {
+        let orders = shared.market.server.orders.borrow();
+        let open = orders.iter().find(|open| open.id == *id);
+        open.map(|open| (open.player, open.order.goods, open.order.item))
+    };
+    let Some((player, goods, item)) = found else {
+        return;
+    };
+    match goods {
+        Goods::Product => {
+            bought(shared, player, id);
+            // Those that were not taken before are offered again with it.
+            receipts::give(shared, lua, id.user);
+        }
+        Goods::Pass => {
+            with_order(shared, id, |open| open.busy = true);
+            let key = pass_key(id.game, id.user, item);
+            let write = Write {
+                user_ids: vec![id.user],
+                ..Write::new(id.unique.clone(), shared.stores.unix_ms())
+            };
+            let id = id.clone();
+            let request = DataRequest::Set(key, write);
+            ask_data(
+                shared,
+                lua,
+                request,
+                move |shared, lua, reply| match reply {
+                    Ok(_) => {
+                        bought(shared, player, &id);
+                        given(shared, lua, &id);
+                    }
+                    Err(error) => {
+                        warn(shared, "a pass that is paid could not be given yet", error);
+                        with_order(shared, &id, |open| open.busy = false);
+                    }
+                },
+            );
+        }
+    }
+}
+
+/// Ends the prompt an order was made for, if it is still open.
+fn bought(shared: &Shared, player: InstanceId, id: &OrderId) {
+    let prompt = {
+        let mut prompts = shared.market.server.prompts.borrow_mut();
+        match prompts.get(&player) {
+            Some(prompt) if prompt.order.as_ref() == Some(id) => prompts.remove(&player),
+            _ => None,
+        }
+    };
+    if let Some(prompt) = prompt {
+        end_as(shared, player, prompt.number, prompt.kind, prompt.id, true);
+    }
+}
+
+/// Asks for what players who have come ordered before, and looks at the orders of those
+/// who are here.
+pub(super) fn step(shared: &Rc<Shared>, lua: &Lua) {
+    let state = &shared.market.server;
+    if state.checkout.borrow().is_none() || !has_data(shared) {
+        // The prompts of players who left are forgotten all the same.
+        let mut prompts = state.prompts.borrow_mut();
+        prompts.retain(|player, _| is_here(shared, *player));
+        return;
+    }
+    let players = shared.players.borrow().players().to_vec();
+    let here = |player: &InstanceId| players.contains(player);
+    state.known.borrow_mut().retain(|player, _| here(player));
+    state.prompts.borrow_mut().retain(|player, _| here(player));
+    state.asked.borrow_mut().retain(|player, _| here(player));
+    state.orders.borrow_mut().retain(|open| here(&open.player));
+    let now = now(shared);
+    for player in &players {
+        let asked = state.known.borrow().get(player).copied();
+        if asked.is_none_or(|at| at <= now) {
+            state.known.borrow_mut().insert(*player, f64::INFINITY);
+            ask_orders(shared, lua, *player);
+        }
+    }
+    let due: Vec<_> = {
+        let waited: HashSet<_> = {
+            let prompts = state.prompts.borrow();
+            prompts
+                .values()
+                .filter_map(|one| one.order.clone())
+                .collect()
+        };
+        let mut orders = state.orders.borrow_mut();
+        let due = orders.iter_mut().filter(|open| {
+            // One paid waits for its receipt to be taken, which is not tried by the clock.
+            let waits = open.order.paid.is_none() || open.given || is_pass(open);
+            !open.busy && waits && open.look_at <= now
+        });
+        due.map(|open| {
+            let soon = waited.contains(&open.id);
+            open.look_at = now + if soon { LOOK_SOON } else { LOOK_LATER };
+            open.busy = true;
+            (open.id.clone(), open.player, open.given)
+        })
+        .collect()
+    };
+    for (id, player, is_given) in due {
+        if is_given {
+            remove(shared, lua, &id);
+        } else {
+            look(shared, lua, player, id);
+        }
+    }
+}
+
+fn is_pass(open: &Open) -> bool {
+    open.order.goods == Goods::Pass
+}
+
+/// Asks for the orders a player who has just come made before.
+fn ask_orders(shared: &Rc<Shared>, lua: &Lua, player: InstanceId) {
+    let user = user_of(shared, player);
+    let (scope, prefix) = orders_of(user);
+    let list = DataRequest::ListKeys(ListKeys {
+        game: shared.stores.game(),
+        store: LEDGER.to_owned(),
+        scope: Some(scope.to_owned()),
+        prefix,
+        after: None,
+        limit: 100,
+        exclude_deleted: true,
+        now_ms: shared.stores.unix_ms(),
+    });
+    ask_data(shared, lua, list, move |shared, lua, reply| match reply {
+        Ok(DataReply::Keys(keys)) => {
+            let game = shared.stores.game();
+            for id in keys.iter().filter_map(|key| OrderId::of_key(game, key)) {
+                look(shared, lua, player, id);
+            }
+        }
+        other => {
+            let why = failure(other);
+            warn(shared, "a player's orders could not be read", why);
+            let again = now(shared) + LOOK_LATER;
+            let mut known = shared.market.server.known.borrow_mut();
+            known.insert(player, again);
+        }
+    });
+}
+
+/// Reads an order, and gives what it is for if it is paid.
+fn look(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, id: OrderId) {
+    ask_data(
+        shared,
+        lua,
+        DataRequest::Get(id.key()),
+        move |shared, lua, reply| {
+            with_order(shared, &id, |open| open.busy = false);
+            let entry = match reply {
+                Ok(DataReply::Got(Some(entry))) => entry,
+                Ok(_) => {
+                    // Given by the server the player was on before.
+                    let mut orders = shared.market.server.orders.borrow_mut();
+                    return orders.retain(|open| open.id != id);
+                }
+                Err(error) => return warn(shared, "a player's order could not be read", error),
+            };
+            let Some(order) = Order::read(&entry.value).filter(|_| is_here(shared, player)) else {
+                return;
+            };
+            let is_paid = order.paid.is_some();
+            let age = shared.stores.unix_ms().saturating_sub(order.made_ms);
+            watch(shared, player, id.clone(), order.clone(), LOOK_LATER);
+            with_order(shared, &id, |open| open.order = order);
+            if is_paid {
+                paid(shared, lua, &id);
+            } else if age > UNPAID_MS {
+                with_order(shared, &id, |open| open.busy = true);
+                remove(shared, lua, &id);
+            }
+        },
+    );
+}

@@ -12,6 +12,7 @@ use winit::event_loop::ActiveEventLoop;
 use super::app::{App, Phase};
 use super::view::capture;
 use crate::dev::timings::{DRAWING, SCREENSHOT};
+use crate::machine::pages::{NoPages, Pages, SystemPages};
 use crate::screens::menu::{self, Choice, Menu};
 use crate::session::game::Game;
 use crate::session::saves;
@@ -111,6 +112,15 @@ impl App {
         }
         if let Some(look) = game.client.take_look() {
             if let Err(error) = saves::keep_look(&self.setup.save, &look) {
+                eprintln!("placewright-player: {error}");
+            }
+        }
+        if let Some(page) = game.client.take_shop_page() {
+            let opened = match self.setup.hidden {
+                true => NoPages.open(&page),
+                false => SystemPages::default().open(&page),
+            };
+            if let Err(error) = opened {
                 eprintln!("placewright-player: {error}");
             }
         }

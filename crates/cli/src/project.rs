@@ -89,6 +89,10 @@ pub(crate) fn check(args: &[String]) -> Result<(), CliError> {
     if !ids.is_empty() {
         let _ = write!(text, "\n{ids}");
     }
+    let sold = placewright_packager::purchases::of_project(&reports);
+    for missing in placewright_packager::purchases::missing(&project, &sold) {
+        let _ = writeln!(text, "\npurchases: {missing}");
+    }
     let (list, files) =
         assets::of_project(&project, &reports, &mut Seen::default()).map_err(CliError::failed)?;
     let _ = writeln!(

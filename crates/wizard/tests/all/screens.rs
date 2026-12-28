@@ -19,7 +19,7 @@ use placewright_wizard::{screens, style, Dialogs, Notice, Step, Wizard};
 /// The test's stand-in for the file dialogs and the file manager: each dialog gives
 /// what it was set to, and each folder opened is noted.
 #[derive(Default)]
-struct TestDialogs {
+pub struct TestDialogs {
     places: Vec<PathBuf>,
     project: Option<PathBuf>,
     save: Option<PathBuf>,
@@ -57,7 +57,7 @@ impl Dialogs for TestDialogs {
     }
 }
 
-type State = (Wizard, TestDialogs);
+pub type State = (Wizard, TestDialogs);
 
 /// Whether this machine has a graphics adapter to draw the pictures with. The test
 /// renderer panics when it is made without one, so that is tried once, apart.
@@ -71,7 +71,7 @@ fn can_draw() -> bool {
     })
 }
 
-fn harness(state: State, theme: eframe::egui::Theme) -> Harness<'static, State> {
+pub fn harness(state: State, theme: eframe::egui::Theme) -> Harness<'static, State> {
     let mut builder = Harness::builder()
         .with_size([900.0, 640.0])
         .with_theme(theme)
@@ -89,7 +89,7 @@ fn harness(state: State, theme: eframe::egui::Theme) -> Harness<'static, State> 
 /// with no graphics adapter draws nothing, and says so.
 /// Draws until the places and the assets folder being read are read, which is on threads
 /// of their own, and checks that the window says so meanwhile.
-fn read_places(harness: &mut Harness<'_, State>) {
+pub fn read_places(harness: &mut Harness<'_, State>) {
     harness.run();
     let started = std::time::Instant::now();
     let busy = |wizard: &Wizard| {
@@ -109,7 +109,7 @@ fn read_places(harness: &mut Harness<'_, State>) {
     harness.run();
 }
 
-fn picture(harness: &mut Harness<'_, State>, name: &str) {
+pub fn picture(harness: &mut Harness<'_, State>, name: &str) {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wizard-steps");
     std::fs::create_dir_all(&folder).unwrap();
     if !can_draw() {
@@ -144,7 +144,7 @@ fn is_button<'l>(
 }
 
 /// The button with a label.
-fn button<'h>(harness: &'h Harness<'_, State>, label: &'h str) -> egui_kittest::Node<'h> {
+pub fn button<'h>(harness: &'h Harness<'_, State>, label: &'h str) -> egui_kittest::Node<'h> {
     harness.get_by(is_button(label))
 }
 
@@ -173,7 +173,7 @@ fn system<'h>(harness: &'h Harness<'_, State>, of: &str, label: &'h str) -> egui
 }
 
 /// The check box, radio button or text field with a label.
-fn labelled<'h>(
+pub fn labelled<'h>(
     harness: &'h Harness<'_, State>,
     role: eframe::egui::accesskit::Role,
     label: &'h str,

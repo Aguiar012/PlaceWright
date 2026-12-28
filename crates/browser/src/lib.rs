@@ -506,6 +506,14 @@ impl BrowserClient {
         if let Some(Err(error)) = client.take_look().map(|look| storage::keep_look(&look)) {
             console(OutputLevel::Warn, &format!("placewright-browser: {error}"));
         }
+        if let Some(page) = client.take_shop_page() {
+            // One a browser will not open by itself is opened by the button on the panel.
+            let window = web_sys::window();
+            let opened = window.map(|window| window.open_with_url_and_target(&page, "_blank"));
+            if !matches!(opened, Some(Ok(Some(_)))) {
+                log("placewright-browser: the page to pay on was not opened");
+            }
+        }
         if !self.scripts_started && client.local_player().is_some() {
             self.scripts_started = true;
             self.loading = Some(Loading::new(now));

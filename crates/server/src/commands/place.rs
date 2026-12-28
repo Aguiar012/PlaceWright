@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use placewright_native::{files, loose};
 use placewright_netstore::{PostgresDataStore, RedisMemoryStore, RedisMessaging, DEFAULT_PREFIX};
 use placewright_pack::Loader;
+use placewright_payments::Till;
 use placewright_quic::{QuicAddress, QuicConfig, QuicListener, ServerIdentity};
 use placewright_roles::{
     hex, DataStore, GameId, InProcessMemoryHub, InProcessMessageHub, MemoryStore, Messaging,
@@ -47,6 +48,15 @@ pub const DATA_URL_VAR: &str = "PLACEWRIGHT_DATA_URL";
 /// `--redis-url`, for the same reason.
 pub const REDIS_URL_VAR: &str = "PLACEWRIGHT_REDIS_URL";
 
+/// The environment variable the file of how players pay may be given in instead of
+/// `--payments`.
+pub const PAYMENTS_VAR: &str = "PLACEWRIGHT_PAYMENTS";
+
+/// Reads the file of how players pay.
+pub fn read_till(file: &str) -> Result<Till, String> {
+    Till::read(&files::read_text(file)?).map_err(|why| format!("`{file}`: {why}"))
+}
+
 /// A URL kept out of the command line, where others on the machine see it.
 pub fn from_env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
@@ -68,6 +78,7 @@ pub struct Options {
     save: Option<String>,
     data_url: Option<String>,
     redis_url: Option<String>,
+    payments: Option<String>,
     outside: Settings,
     server_scripts: Vec<String>,
     steps: Option<u64>,
@@ -90,6 +101,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
     let mut save = None;
     let mut data_url = None;
     let mut redis_url = None;
+    let mut payments = None;
     let mut outside = Settings::default();
     let mut server_scripts = Vec::new();
     let mut steps = None;
@@ -116,6 +128,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
             "--save" => save = Some(value("a folder")?),
             "--data-url" => data_url = Some(value("a URL")?),
             "--redis-url" => redis_url = Some(value("a URL")?),
+            "--payments" => payments = Some(value("a file")?),
             "--server-script" => server_scripts.push(value("a file")?),
             "--steps" => {
                 let n: u64 = flags::number(arg, &value("a number")?)?;
@@ -152,6 +165,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
         save,
         data_url: data_url.or_else(|| from_env(DATA_URL_VAR)),
         redis_url: redis_url.or_else(|| from_env(REDIS_URL_VAR)),
+        payments: payments.or_else(|| from_env(PAYMENTS_VAR)),
         outside: outside.or_from(from_env),
         server_scripts,
         steps,
@@ -268,6 +282,7 @@ pub fn run(options: &Options) -> Result<(), String> {
     for path in &options.server_scripts {
         scripts.push((path.clone(), files::read_text(path)?));
     }
+    let till = options.payments.as_deref().map(read_till).transpose()?;
     let path = &options.place;
     let classes = Rc::new(placewright_classdata::class_db());
     // A server pack gives its start place, or the one asked for, and the game's build, which the server
@@ -363,6 +378,9 @@ pub fn run(options: &Options) -> Result<(), String> {
     let mut served = Served::start(model, listener, door, stores, sink, &scripts, || {
         failed.set(true)
     })?;
+    if let Some(till) = till {
+        served.server.runtime().set_checkout(Box::new(till));
+    }
     let cuts = placewright_native::work::runner("collision hulls");
     (served.server).set_meshes(MeshFeed::new(loader()).with_runner(cuts));
     served.server.set_animations(AnimationFeed::new(loader()));

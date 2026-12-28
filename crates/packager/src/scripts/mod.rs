@@ -101,8 +101,9 @@ pub fn is_script(model: &DataModel, id: InstanceId) -> bool {
     )
 }
 
-/// The assets a place's scripts name, and what they say of the ids of places.
-pub fn scan(model: &DataModel) -> (Scan, Evidence) {
+/// The assets a place's scripts name, what they say of the ids of places, and what they
+/// sell.
+pub fn scan(model: &DataModel) -> (Scan, Evidence, crate::purchases::Evidence) {
     let all = model.descendants(model.root()).unwrap_or_default();
     let mut scripts = Vec::new();
     for &id in &all {
@@ -130,7 +131,8 @@ pub fn scan(model: &DataModel) -> (Scan, Evidence) {
     scanner.named_like_assets();
     scanner.objects(&all);
     let places = crate::place_ids::scan(&mut scanner.follow, &all);
-    scanner.long_as_ids(&places);
+    let purchases = crate::purchases::scan(&mut scanner.follow, &all);
+    scanner.long_as_ids(&places, &purchases);
     let mut scan = scanner.scan;
     // One way of using a number may refuse it and another take it.
     let taken: HashSet<_> = scan.found.iter().map(|found| found.spot.clone()).collect();
@@ -148,7 +150,7 @@ pub fn scan(model: &DataModel) -> (Scan, Evidence) {
     scan.made
         .sort_by_key(|made| (order.get(&made.script).copied(), made.line));
     scan.made.dedup();
-    (scan, places)
+    (scan, places, purchases)
 }
 
 struct Scanner<'t> {
@@ -822,18 +824,20 @@ impl<'t> Scanner<'t> {
 
     /// The numbers as long as the ids assets are given now that nothing else took, as the
     /// way from one to where it is loaded may be longer than is followed. One that is a
-    /// place's id by its use, or that its names say is something else, is passed over.
-    fn long_as_ids(&mut self, places: &Evidence) {
+    /// place's id by its use, a product's or a pass's, or that its names say is something
+    /// else, is passed over.
+    fn long_as_ids(&mut self, places: &Evidence, sold: &crate::purchases::Evidence) {
         // What is only named as a place's is judged by its names below.
         let used = places.uses.iter().filter(|used| used.how != How::Named);
-        let places: HashSet<u64> = used.map(|used| used.id).collect();
+        let mut others: HashSet<u64> = used.map(|used| used.id).collect();
+        others.extend(sold.products.keys().chain(sold.passes.keys()));
         for at in self.each_expr() {
             let id = digits_of(self.follow.node(at)).map(|text| ids::check(&text, Sure::Possible));
             let Some(Ok(id)) = id else {
                 continue;
             };
             let origin = Origin::Script(at);
-            if id < ids::LEAST_MODERN || places.contains(&id) || self.taken.contains_key(&origin) {
+            if id < ids::LEAST_MODERN || others.contains(&id) || self.taken.contains_key(&origin) {
                 continue;
             }
             let names = self.follow.names_to(at);

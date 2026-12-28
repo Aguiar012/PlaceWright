@@ -5,6 +5,7 @@
 
 mod build;
 mod places;
+mod purchases;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -52,6 +53,7 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         wizard.dropped(&dropped);
     }
     let fetching = wizard.poll_assets();
+    let fetching = wizard.poll_sold() || fetching;
     let reading = wizard.poll_places();
     let reading = wizard.poll_assets_folder() || reading;
     if wizard.poll_build() || fetching || reading {
@@ -165,8 +167,8 @@ fn reading_places(ui: &mut Ui, progress: &Progress) {
     style::page_title(ui, "Reading the places");
     style::muted(
         ui,
-        "Each place's scripts are read for the assets and the places they name. A large \
-         place takes a while.",
+        "Each place's scripts are read for the assets, the places and the products they name. \
+         A large place takes a while.",
     );
     style::space_section(ui);
     style::card(ui, |ui| {
@@ -316,6 +318,7 @@ fn download(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         style::card_title(ui, "Download");
         let fetching = wizard.assets().is_fetching();
         keys(ui, wizard, fetching);
+        owners_without_a_key(ui, wizard);
         style::space_group(ui);
         let new = wizard.assets().wanted(false).len();
         let all = wizard.assets().wanted(true).len();
@@ -375,6 +378,19 @@ fn download(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     });
 }
 
+/// Whose the assets are that no key may have.
+fn owners_without_a_key(ui: &mut Ui, wizard: &Wizard) {
+    for (owner, count) in wizard.assets().owners_without_a_key() {
+        style::error_text(
+            ui,
+            &format!(
+                "{count} missing {} to {owner}: add a key from an account with access.",
+                plural(count, "asset belongs", "assets belong")
+            ),
+        );
+    }
+}
+
 /// The API keys: those kept, and the fields for another.
 fn keys(ui: &mut Ui, wizard: &mut Wizard, fetching: bool) {
     let kept = wizard.assets().keys().to_vec();
@@ -399,15 +415,6 @@ fn keys(ui: &mut Ui, wizard: &mut Wizard, fetching: bool) {
                 let _ = wizard.remove_key(&key.name);
             }
         });
-    }
-    for (owner, count) in wizard.assets().owners_without_a_key() {
-        style::error_text(
-            ui,
-            &format!(
-                "{count} missing {} to {owner}: add a key from an account with access.",
-                plural(count, "asset belongs", "assets belong")
-            ),
-        );
     }
     let add = |ui: &mut Ui, wizard: &mut Wizard| {
         let replaces = {
@@ -455,6 +462,13 @@ fn keys(ui: &mut Ui, wizard: &mut Wizard, fetching: bool) {
                 placewright_download::SCOPE,
                 placewright_download::OWNER_SCOPE
             ));
+            if wizard.sells() {
+                ui.label(format!(
+                    "4. For what your game sells, give it {} and {} for the experience too.",
+                    placewright_download::PRODUCT_SCOPE,
+                    placewright_download::PASS_SCOPE
+                ));
+            }
             let place = wizard.assets().key_place().unwrap_or_default();
             style::muted(ui, &format!("The key is kept {place}, never in a project."));
         });
@@ -954,6 +968,10 @@ fn game(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     style::space_group(ui);
     style::card(ui, |ui| login(ui, wizard));
     style::space_group(ui);
+    if wizard.sells() {
+        style::card(ui, |ui| purchases::show(ui, wizard));
+        style::space_group(ui);
+    }
     style::card(ui, |ui| {
         style::card_title(ui, "Saves");
         player_saves(ui, wizard);

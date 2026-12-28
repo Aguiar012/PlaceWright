@@ -95,6 +95,28 @@ email = false          # Email/Password
 google-client = "1-a.apps.googleusercontent.com"      # Google's id for the exes; no default
 google-client-secret = "..."                          # the secret with it; no default
 google-web-client = "1-b.apps.googleusercontent.com"  # Google's id for the page; no default
+
+[purchases]            # for a game that sells something; the defaults are these
+provider = "paypal"    # who takes the players' money
+currency = "USD"       # what players pay in
+robux = 0.01           # what one Robux is worth in it: 300 Robux is $3.00
+experience = 1234567   # the game's id on Roblox, to look what it sells up by; no default
+skipped-products = [1810000009]  # ids the places name that are not to be listed; no default
+skipped-passes = [1820000009]
+
+[purchases.paypal]     # what the provider needs, in a table of its name
+email = "you@example.com"
+
+[[purchases.products]] # one for each developer product
+id = 1810000001
+name = "100 coins"
+description = "A pouch."
+robux = 300            # its price; without one it is not for sale
+icon = 123464          # the asset id of its icon
+fetched = true         # it is as Roblox gave it, and may be fetched again
+
+[[purchases.passes]]   # one for each game pass, the same
+id = 1820000001
 ```
 
 `places.id` is a real place id, up to 2^53 - 1, the largest whole number a script holds exactly. With several places every one needs its own, and the error for one without says to run `check` or open the wizard, which [work the ids out](#which-id-each-place-has). **Proposed:** a game of one place may still say `id = 0`.
@@ -117,6 +139,8 @@ The single-player output's key is `standalone` because names that say single pla
 
 `avatar` is for [a player's own look](design/appearance.md#a-players-own-look). What its lists name are assets like any other, so they are listed, downloaded and packed. `everyone` is one of [the game's outfits](#what-is-known-of-an-asset); a build whose outfit is not there fails and names the file. **Proposed:** the fields and their names, and that players choose unless `choose` is false.
 
+`purchases` is [what the game sells and how players pay](design/purchases.md). The fields of a provider's own table are those the provider declares. `check` lists what the places sell and what is missing for it; a build of a game that sells says the same in its report, and never fails for it. The server output has a `payments.toml` with the provider's settings, and no client's output does. **Proposed:** the names of the fields but for what they hold.
+
 A field the packager does not know is not an error: it is noted with its line, kept as written, and the note asks for its spelling to be checked.
 
 **Reading and writing.** The file is read with [`toml_edit`](https://crates.io/crates/toml_edit) 0.25 (MIT or Apache-2.0), once with the position of every key and value, for the errors, and once as a document that can be changed. `Project::to_toml` writes the project back into that document: comments, layout, order and every field it does not know are kept; a known field the file gives keeps its place and comment with its new value; a default the file did not give is not added. A file read and written back unchanged is the same text. `toml_edit` was chosen over `toml` with `serde` because `serde` drops what it does not know, which the wizard must keep.
@@ -131,6 +155,7 @@ A field the packager does not know is not an error: it is noted with its line, k
 | `project::read_unfinished(path)` | `read`, but places of several may have no id yet and get `NO_ID`, 0: for `check` and the wizard, which tell the ids |
 | `place_ids::of_project(project, reports, settled)` | [The id of each place](#which-id-each-place-has) as the scripts tell it, with how sure it is and why, the ids no place was given and where the scripts disagree; `settled` holds ids not to doubt |
 | `place_ids::report(project, reports)`, `untold(project, reports)`, `check_id(text)` | The lines `check` prints of the ids; the teleports whose place cannot be told; and the place id a text gives |
+| `purchases::of_project(reports)`, `list(purchases, found)`, `missing(project, found)` | [What the places sell](design/purchases.md#what-is-sold), with where each id is used and the uses whose id cannot be told; that put on the project's list; and what is needed before anything can be bought |
 | `Project::to_toml()` | The project as a project file; see above |
 | `Project::new(path, name)` | A project with no file behind it yet, for the [wizard](wizard.md) |
 | `project::check_name(name)` | Whether a game's name can name the files built |

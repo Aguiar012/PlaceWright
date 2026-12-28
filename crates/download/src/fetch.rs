@@ -65,20 +65,55 @@ pub enum Event {
     KeyRefused(String),
 }
 
+/// What is done with each of the things a run asks for.
+pub(crate) struct Asking<'a, T> {
+    pub started: &'a (dyn Fn(&T) + Sync),
+    /// Asks once. What is kept with it holds the keys that were refused it already, by
+    /// their place in the list, for a try after one that may pass.
+    #[expect(clippy::type_complexity, reason = "it is used once")]
+    pub ask: &'a (dyn Fn(&T, &mut HashMap<usize, Failure>) -> Result<(), Failure> + Sync),
+    pub ended: &'a (dyn Fn(&T, Result<(), Failure>) + Sync),
+    /// Whether a failure would be every other's too, so that the rest are given up.
+    pub ends_run: &'a (dyn Fn(&Failure) -> bool + Sync),
+}
+
 /// What the threads of one run share.
-struct Shared<'a> {
-    job: &'a Job,
-    keys: Keys<'a>,
+struct Shared<'a, T> {
+    asking: &'a Asking<'a, T>,
     pace: Pace,
     stop: &'a AtomicBool,
-    say: &'a (dyn Fn(Event) + Sync),
-    queue: Mutex<VecDeque<u64>>,
+    queue: Mutex<VecDeque<T>>,
     /// When the next request may go, once one was told to wait.
     not_before: Mutex<Instant>,
     /// Why the rest are given up, once they are.
     halted: Mutex<Option<Failure>>,
     /// How many in a row failed by the connection.
     lost: Mutex<usize>,
+}
+
+/// Asks for each of a queue, [`AT_ONCE`] at a time, waiting where it is told to and trying
+/// again what may pass, until all are done or `stop` is set.
+pub(crate) fn run<T: Send>(
+    queue: VecDeque<T>,
+    pace: Pace,
+    stop: &AtomicBool,
+    asking: &Asking<'_, T>,
+) {
+    let threads = queue.len().min(AT_ONCE);
+    let shared = Shared {
+        asking,
+        pace,
+        stop,
+        queue: Mutex::new(queue),
+        not_before: Mutex::new(Instant::now()),
+        halted: Mutex::new(None),
+        lost: Mutex::new(0),
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| shared.work());
+        }
+    });
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -115,27 +150,37 @@ pub fn fetch(
             None => queue.push_back(id),
         }
     }
-    let threads = queue.len().min(AT_ONCE);
     let refused = |name: &str| say(Event::KeyRefused(name.to_owned()));
-    let shared = Shared {
-        job,
-        keys: Keys::new(&job.keys, downloader, &refused),
+    let keys = Keys::new(&job.keys, downloader, &refused);
+    run(
+        queue,
         pace,
         stop,
-        say,
-        queue: Mutex::new(queue),
-        not_before: Mutex::new(Instant::now()),
-        halted: Mutex::new(None),
-        lost: Mutex::new(0),
-    };
-    std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| shared.work());
-        }
-    });
+        &Asking {
+            started: &|&id| say(Event::Started(id)),
+            ask: &|&id, tried| keep(job, id, &keys.download(id, tried)?),
+            ended: &|&id, result| {
+                say(match result {
+                    Ok(()) => Event::Downloaded(id),
+                    Err(why) => Event::Failed(id, why),
+                });
+            },
+            ends_run: &Failure::is_of_all,
+        },
+    );
 }
 
-impl Shared<'_> {
+/// Keeps what came in the cache, then in the project.
+fn keep(job: &Job, id: u64, bytes: &[u8]) -> Result<(), Failure> {
+    if bytes.is_empty() || FileType::of(bytes) == FileType::Page {
+        return Err(Failure::Refused("what came is not an asset".to_owned()));
+    }
+    job.cache.put(id, bytes).map_err(Failure::Disk)?;
+    asset_folder::store(&job.folder, id, bytes, None).map_err(Failure::Disk)?;
+    Ok(())
+}
+
+impl<T> Shared<'_, T> {
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }
@@ -149,36 +194,30 @@ impl Shared<'_> {
             let result = match halted {
                 Some(why) => Err(why),
                 None => {
-                    (self.say)(Event::Started(id));
-                    match self.one(id) {
+                    (self.asking.started)(&id);
+                    match self.one(&id) {
                         Some(result) => result,
                         None => return,
                     }
                 }
             };
-            (self.say)(match result {
-                Ok(()) => Event::Downloaded(id),
-                Err(why) => Event::Failed(id, why),
-            });
+            (self.asking.ended)(&id, result);
         }
     }
 
-    /// Fetches one asset, trying again what may pass; `None` when stopped.
-    fn one(&self, id: u64) -> Option<Result<(), Failure>> {
+    /// Asks for one, trying again what may pass; `None` when stopped.
+    fn one(&self, id: &T) -> Option<Result<(), Failure>> {
         let mut delays = self.pace.delays.into_iter();
         let mut tried = HashMap::new();
         let failure = loop {
             if !self.wait() {
                 return None;
             }
-            let failure = match self.keys.download(id, &mut tried) {
-                Ok(bytes) => match self.keep(id, &bytes) {
-                    Ok(()) => {
-                        *lock(&self.lost) = 0;
-                        return Some(Ok(()));
-                    }
-                    Err(failure) => failure,
-                },
+            let failure = match (self.asking.ask)(id, &mut tried) {
+                Ok(()) => {
+                    *lock(&self.lost) = 0;
+                    return Some(Ok(()));
+                }
                 Err(failure) => failure,
             };
             if !failure.passes() {
@@ -202,11 +241,7 @@ impl Shared<'_> {
             }
         };
         let ends_run = match &failure {
-            Failure::NeedsKey
-            | Failure::KeyRefused
-            | Failure::MissingScope
-            | Failure::RateLimited(_)
-            | Failure::Disk(_) => true,
+            failure if (self.asking.ends_run)(failure) => true,
             Failure::Network(_) => {
                 let mut lost = lock(&self.lost);
                 *lost += 1;
@@ -221,16 +256,6 @@ impl Shared<'_> {
             lock(&self.halted).get_or_insert(failure.clone());
         }
         Some(Err(failure))
-    }
-
-    /// Keeps what came in the cache, then in the project.
-    fn keep(&self, id: u64, bytes: &[u8]) -> Result<(), Failure> {
-        if bytes.is_empty() || FileType::of(bytes) == FileType::Page {
-            return Err(Failure::Refused("what came is not an asset".to_owned()));
-        }
-        self.job.cache.put(id, bytes).map_err(Failure::Disk)?;
-        asset_folder::store(&self.job.folder, id, bytes, None).map_err(Failure::Disk)?;
-        Ok(())
     }
 
     /// Waits until requests may go. False when stopped first.
@@ -259,34 +284,49 @@ impl Shared<'_> {
 }
 
 /// A job running on a thread of its own. Dropping it stops it.
-pub struct Fetching {
-    events: Receiver<Event>,
+pub struct Fetching<E = Event> {
+    events: Receiver<E>,
     stop: Arc<AtomicBool>,
 }
 
 impl Fetching {
     pub fn start(job: Job, downloader: Arc<dyn Downloader>, pace: Pace) -> Fetching {
+        Fetching::on_a_thread("assets", move |stop, say| {
+            fetch(&job, &*downloader, pace, stop, say);
+        })
+    }
+}
+
+impl<E: Send + 'static> Fetching<E> {
+    /// Starts `work` on a thread of this name, with what stops it and what it says its
+    /// events by.
+    pub(crate) fn on_a_thread(
+        name: &str,
+        work: impl FnOnce(&AtomicBool, &(dyn Fn(E) + Sync)) + Send + 'static,
+    ) -> Fetching<E> {
         let (send, events) = channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         std::thread::Builder::new()
-            .name("assets".to_owned())
+            .name(name.to_owned())
             .spawn(move || {
-                fetch(&job, &*downloader, pace, &stopped, &|event| {
+                work(&stopped, &|event| {
                     let _ = send.send(event);
                 });
             })
             .expect("a thread can be started");
         Fetching { events, stop }
     }
+}
 
+impl<E> Fetching<E> {
     /// Asks it to stop: what is being asked for now is finished, and no more is begun.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
 
     /// What has happened since the last call, and whether it is over.
-    pub fn poll(&mut self) -> (Vec<Event>, bool) {
+    pub fn poll(&mut self) -> (Vec<E>, bool) {
         let mut events = Vec::new();
         loop {
             match self.events.try_recv() {
@@ -298,7 +338,7 @@ impl Fetching {
     }
 }
 
-impl Drop for Fetching {
+impl<E> Drop for Fetching<E> {
     fn drop(&mut self) {
         self.stop();
     }

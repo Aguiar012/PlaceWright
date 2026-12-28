@@ -1,4 +1,4 @@
-//! What a game's own pack says of its assets, its bundles and its places, for the calls
+//! What a game's own pack says of its assets, its bundles, its places and what it sells, for the calls
 //! of `MarketplaceService` and `AssetService` that ask the platform on Roblox. It is one
 //! list, which `placewright_native::details` writes, and both sides have it.
 
@@ -8,6 +8,7 @@ use std::rc::Rc;
 use mlua::{Lua, Table, Thread, Value as LuaValue};
 use placewright_core::value::asset::asset_id;
 use placewright_core::{InstanceId, Value};
+use placewright_roles::{Goods, Money};
 
 use super::insert::asset_arg;
 use crate::runtime::call::{cannot_cast, fail, Args};
@@ -22,6 +23,11 @@ const MARKET: &str = "MarketplaceService";
 pub(super) const METHODS: &[ServiceMethod] = &[
     (MARKET, "GetProductInfo", Does::Waits(product_info)),
     (MARKET, "GetProductInfoAsync", Does::Waits(product_info)),
+    (
+        MARKET,
+        "GetDeveloperProductsAsync",
+        Does::Waits(developer_products),
+    ),
     (ASSETS, "GetBundleDetailsAsync", Does::Waits(bundle)),
     (ASSETS, "GetAssetIdsForPackage", Does::Waits(package)),
     (ASSETS, "GetAssetIdsForPackageAsync", Does::Waits(package)),
@@ -49,6 +55,8 @@ const MOST_SOUNDS: usize = 30;
 
 /// The items of `Enum.InfoType` a pack answers for.
 const INFO_ASSET: u32 = 0;
+const INFO_PRODUCT: u32 = 1;
+const INFO_PASS: u32 = 2;
 const INFO_BUNDLE: u32 = 4;
 
 /// The items of `Enum.AudioSubType`.
@@ -196,7 +204,83 @@ fn product_info(
     answer(shared, lua, thread, move |shared, lua| match of {
         INFO_ASSET => product(shared, lua, id),
         INFO_BUNDLE => bundle_of(shared, lua, id),
-        _ => fail("this game sells nothing: it has only details of its own assets and bundles"),
+        INFO_PRODUCT => sold_info(shared, lua, Goods::Product, id),
+        INFO_PASS => sold_info(shared, lua, Goods::Pass, id),
+        _ => fail("this game has no subscriptions"),
+    });
+    Ok(())
+}
+
+/// Where the list has what is sold.
+fn goods_part(goods: Goods) -> &'static str {
+    match goods {
+        Goods::Product => "Products",
+        Goods::Pass => "Passes",
+    }
+}
+
+fn sold_info(shared: &Shared, lua: &Lua, goods: Goods, id: i64) -> mlua::Result<LuaValue> {
+    match entry(shared, lua, goods_part(goods), id) {
+        Some(found) => copy(lua, &found).map(LuaValue::Table),
+        None => {
+            let (what, list) = match goods {
+                Goods::Product => ("developer product", "products"),
+                Goods::Pass => ("game pass", "passes"),
+            };
+            fail(format!(
+                "the game's project says nothing of the {what} {id}: it is to be in \
+                 [[purchases.{list}]]"
+            ))
+        }
+    }
+}
+
+/// What a product or a pass is called and costs.
+pub(crate) struct Sold {
+    pub(crate) name: String,
+    /// Its price as scripts know it, and in real money; `None` for one not for sale.
+    pub(crate) price: Option<(u64, Money)>,
+}
+
+/// What the list says of a product or a pass, if it knows it.
+pub(crate) fn sold(shared: &Shared, lua: &Lua, goods: Goods, id: i64) -> Option<Sold> {
+    let found = entry(shared, lua, goods_part(goods), id)?;
+    let robux: Option<f64> = found.raw_get("PriceInRobux").ok()?;
+    let worth = part(shared, lua, "Purchases")?;
+    let currency: String = worth.raw_get("Currency").ok()?;
+    let each: f64 = worth.raw_get("Robux").ok()?;
+    let price = robux.map(|robux| robux as u64).and_then(|robux| {
+        let money = Money::of_robux(robux, each, &currency)?;
+        Some((robux, money))
+    });
+    Some(Sold {
+        name: found.raw_get("Name").ok()?,
+        price,
+    })
+}
+
+fn developer_products(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    _: InstanceId,
+    _: &Args,
+    thread: Thread,
+) -> mlua::Result<()> {
+    when_known(shared, lua, move |shared, lua| {
+        let items = (|| {
+            let items = lua.create_table()?;
+            let all = part(shared, lua, goods_part(Goods::Product));
+            for pair in all.iter().flat_map(Table::pairs::<LuaValue, Table>) {
+                items.raw_push(copy(lua, &pair?.1)?)?;
+            }
+            Ok(items)
+        })();
+        let page = items.map(|items| Page {
+            items,
+            cursor: String::new(),
+            next: None,
+        });
+        show(shared, lua, thread, Target::New("StandardPages"), page);
     });
     Ok(())
 }

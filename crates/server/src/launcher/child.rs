@@ -40,6 +40,8 @@ pub struct ChildSetup {
     /// The Redis server's URL, for the memory store and messaging, handed on the
     /// same way.
     pub redis_url: Option<String>,
+    /// The file of how players pay, handed on the same way.
+    pub payments: Option<String>,
     /// What the servers' scripts may reach outside the game, handed on the same way.
     pub outside: placewright_web::Settings,
 }
@@ -89,6 +91,9 @@ pub fn start(
     }
     if let Some(url) = &setup.redis_url {
         command.env(crate::commands::place::REDIS_URL_VAR, url);
+    }
+    if let Some(file) = &setup.payments {
+        command.env(crate::commands::place::PAYMENTS_VAR, file);
     }
     command.envs(setup.outside.variables());
     if let Some(host) = &setup.host {

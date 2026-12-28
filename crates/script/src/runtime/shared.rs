@@ -111,6 +111,8 @@ pub(crate) struct Shared {
     pub(crate) assets: crate::assets::AssetState,
     /// The teleports asked for and what players brought here.
     pub(crate) teleport: crate::teleport::TeleportState,
+    /// What players are asked to buy, and what they have ordered.
+    pub(crate) market: crate::market::MarketState,
     /// Every `Sound` in the game and what the host's output was told of it.
     pub(crate) sound: crate::playback::sound::SoundState,
     /// What was asked of effects, and the explosions to set off.

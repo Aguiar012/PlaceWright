@@ -88,6 +88,15 @@ A game with [more ways to log in](design/login-screen.md) than Guest Key needs l
 - **Behind a proxy** (`--plain-http`), have it set `X-Forwarded-For`: attempts at a password are counted by the player's address, and without it every player has the proxy's.
 - **`users.sqlite`** in the save folder, or the `--users-url` database, holds players' emails. Look after it, and its backups, as personal data. Passwords and logins are there only as hashes.
 
+## Taking payments
+
+A game that [sells something](design/purchases.md) has a `payments.toml` in its server output, which `server.toml`'s `payments` names: the provider, its settings and the coordinator's address, from the project file. It goes on every machine and to no player.
+
+- The provider tells the coordinator of each payment, so the coordinator's address must be public and its certificate a public authority's (`certificate` and `private-key`): the game key's own will not do, and the server says so as it starts.
+- With PayPal, serve the coordinator on port 443, behind a proxy with `plain-http` if need be. Whether PayPal reaches another port, or speaks TLS 1.3 as the coordinator alone does, is not verified.
+- With many machines, give the coordinator and every host the same `data-url`: orders are kept there. Without it payments are off.
+- Try it with a payment of your own before any player does. An order's line in the coordinator's log says whether it was taken for paid, and if not why.
+
 ## Getting the game key to players
 
 The packager makes the game key once, keeps it with the project, puts both halves in the server output's `game-key` folder and the public half in the client's join file. Only `game-key.pub` goes to players; `game-key.pem` never leaves the server machine. Started by hand with no `--game-key` folder, the first `run` on a save folder makes a key there, and a player is given the file or its hex with `--game-key`:

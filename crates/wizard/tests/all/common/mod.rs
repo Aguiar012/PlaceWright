@@ -2,10 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use placewright_download::{ApiKey, Cache, Downloader, Failure, OwnerId, Pace};
+use placewright_download::{ApiKey, Cache, Catalog, Details, Downloader, Failure, OwnerId, Pace};
+use placewright_roles::Goods;
 
 /// A small place file of our own: a workspace with one part.
 pub const SMALL_PLACE: &str = r#"<roblox version="4">
@@ -189,6 +190,9 @@ pub struct Fake {
     asked: Mutex<Vec<u64>>,
     files: Mutex<BTreeMap<u64, Vec<u8>>>,
     given: AtomicUsize,
+    sold: Mutex<BTreeMap<(Goods, u64), Details>>,
+    /// While set, looking a product up waits.
+    slow: AtomicBool,
 }
 
 impl Fake {
@@ -198,6 +202,8 @@ impl Fake {
             asked: Mutex::default(),
             files: Mutex::default(),
             given: AtomicUsize::new(0),
+            sold: Mutex::default(),
+            slow: AtomicBool::new(false),
         })
     }
 
@@ -210,6 +216,22 @@ impl Fake {
     pub fn give_as(&self, id: u64, bytes: Vec<u8>) {
         self.give(id);
         self.files.lock().unwrap().insert(id, bytes);
+    }
+
+    /// Has it know a product or a pass by this name and price.
+    pub fn sell(&self, goods: Goods, id: u64, name: &str, robux: u64) {
+        let details = Details {
+            name: name.to_owned(),
+            description: format!("{name}, described."),
+            robux: Some(robux),
+            icon: None,
+        };
+        self.sold.lock().unwrap().insert((goods, id), details);
+    }
+
+    /// Has looking up wait from now on, or no more.
+    pub fn hold(&self, slow: bool) {
+        self.slow.store(slow, Ordering::SeqCst);
     }
 
     /// The ids asked for since the last call, in order.
@@ -228,10 +250,29 @@ impl Fake {
     pub fn services(self: &Arc<Fake>, cache: &Path) -> placewright_wizard::Services {
         placewright_wizard::Services {
             downloader: self.clone(),
+            catalog: self.clone(),
             cache: Cache::at(cache.to_owned()),
             keys: Box::new(placewright_wizard::keys::Held::default()),
             pace: Pace::default(),
         }
+    }
+}
+
+impl Catalog for Fake {
+    fn details(
+        &self,
+        experience: u64,
+        goods: Goods,
+        id: u64,
+        _key: &ApiKey,
+    ) -> Result<Details, Failure> {
+        assert_eq!(experience, 4321);
+        self.asked.lock().unwrap().push(id);
+        while self.slow.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let sold = self.sold.lock().unwrap();
+        sold.get(&(goods, id)).cloned().ok_or(Failure::NotFound)
     }
 }
 

@@ -32,11 +32,11 @@ A game of its own has no platform behind it. **Proposed:** the ones a game leans
 
 ## Buying
 
-With the [Purchases row](index.md#less-common), none of it built.
+With the [Purchases row](index.md#less-common). [Purchases](../design/purchases.md) says how they work.
 
 | Class | State | Notes |
 |---|---|---|
-| `MarketplaceService` | Not built | But for [what is known of an asset](assets.md#by-id-in-a-running-game) |
+| `MarketplaceService` | Partial | Developer products and game passes, for real money: `PromptProductPurchase`, `PromptGamePassPurchase` and their finished events, `ProcessReceipt`, `UserOwnsGamePassAsync`, `GetProductInfo` and its `Async` form. `PromptPurchase` and `PromptBundlePurchase` say the item is not for sale, and `PlayerOwnsAsset`, `PlayerOwnsBundle` and their `Async` forms give false. Not there: `BindReceiptHandler`, `PromptBulkPurchase`, `PromptPremiumPurchase`, `PromptSubscriptionPurchase` and the rest of subscriptions, `GetDeveloperProductsAsync`. [What is known of an asset](assets.md#by-id-in-a-running-game) comes from it too |
 | `CommerceService` | Not built | Goods of the real world |
 | `CreatorStoreService` | Not built | A script may use nothing of it |
 | `AdService`, `AdPortal`, `AdPlacement` | Not built | There are no ads. [`AdGui`](gui.md#classes) shows its fallback |

@@ -16,6 +16,7 @@
 //! <out>/<Game> client.zip        that folder, zipped, as <Game>/
 //! <out>/server/placewright-server.exe, placewright-server-linux   (server, per platform)
 //! <out>/server/server.toml       the `run` command's settings, and the command
+//! <out>/server/payments.toml     how players pay, for a game that takes payments
 //! <out>/server/README.txt        how to start it
 //! <out>/server/server-pack/      the server pack
 //! <out>/server/game-key/         the game key, both halves
@@ -42,6 +43,7 @@ use placewright_assets::disk;
 use placewright_http::{GameKey, PRIVATE_FILE, PUBLIC_FILE};
 use placewright_pack::image::Effort;
 use placewright_pack::Pack;
+use placewright_payments::Till;
 
 use crate::bake::Baked;
 use crate::build::Built;
@@ -75,6 +77,9 @@ pub const LINUX_FOLDER: &str = "linux";
 pub const JOIN_FILE: &str = "join.toml";
 /// The server output's settings for `run`.
 pub const SERVER_CONFIG: &str = "server.toml";
+/// The server output's payment provider with its settings, for the machines that take
+/// players' payments and no other: no client's output has it.
+pub const PAYMENTS_FILE: &str = "payments.toml";
 /// The server output's pack folder, and its game key's.
 pub const SERVER_PACK: &str = "server-pack";
 pub const KEY_FOLDER: &str = "game-key";
@@ -276,6 +281,8 @@ pub fn write_with(
     say: &mut dyn FnMut(Writing<'_>),
 ) -> Result<Written, String> {
     let mut written = Written::default();
+    let cannot = cannot_sell(project, built).into_iter();
+    written.skipped = cannot.map(|why| format!("purchases: {why}")).collect();
     let outputs = project.outputs;
     let say = &mut Teller {
         say,
@@ -430,9 +437,22 @@ fn server_folder(
     Ok(())
 }
 
-/// The settings and the readme of a server's folder.
-fn settings_and_readme(folder: &Path, config: &str, readme: &str) -> Result<(), String> {
+/// The settings of a server's folder, how its players pay, and its readme.
+fn settings_and_readme(
+    project: &Project,
+    folder: &Path,
+    config: &str,
+    readme: &str,
+) -> Result<(), String> {
     disk::write(folder.join(SERVER_CONFIG), config.as_bytes())?;
+    if let Some(till) = till(project) {
+        let text = format!(
+            "# How players pay: the provider, where it reaches the coordinator to say that a\n\
+             # payment came, and the provider's settings. server.toml's `payments` names it.\n\n{}",
+            till.write()
+        );
+        disk::write(folder.join(PAYMENTS_FILE), text.as_bytes())?;
+    }
     disk::write(folder.join(README), readme.as_bytes())
 }
 
@@ -498,7 +518,7 @@ fn run_folder(
     let config = server_config(project, &built.server, browser);
     let build = &built.server.index.build;
     let readme = server_readme(project, build, programs);
-    settings_and_readme(&folder, &config, &readme)?;
+    settings_and_readme(project, &folder, &config, &readme)?;
     written
         .made
         .push((folder.clone(), format!("the server, build {build}")));
@@ -538,7 +558,7 @@ fn agents_folders(
     let browser = browser_files(project, built, runtimes, &folder, written)?;
     let config = coordinator_config(project, &built.server, browser);
     let readme = coordinator_readme(project, build, programs);
-    settings_and_readme(&folder, &config, &readme)?;
+    settings_and_readme(project, &folder, &config, &readme)?;
     written.made.push((
         folder.clone(),
         format!("the coordinator, for its machine, build {build}"),
@@ -552,7 +572,7 @@ fn agents_folders(
     server_folder(&folder, programs, built, key, &[PUBLIC_FILE])?;
     let config = host_config(project, &built.server);
     let readme = host_readme(project, build, programs);
-    settings_and_readme(&folder, &config, &readme)?;
+    settings_and_readme(project, &folder, &config, &readme)?;
     written.made.push((
         folder.clone(),
         format!("the host, for each machine that runs game servers, build {build}"),
@@ -811,8 +831,53 @@ pub fn server_config(project: &Project, server: &Pack, browser: bool) -> String 
     );
     let host = format!("server-host = \"{host}\"   # the host players reach game servers by");
     game_server_settings(&mut text, port, here, &host);
+    payments_setting(&mut text, project);
     joining_settings(&mut text, project, plain, browser);
     text
+}
+
+/// The provider that takes the players' money, with its settings and where it reaches the
+/// coordinator, if the project says all of it.
+fn till(project: &Project) -> Option<Till> {
+    let purchases = &project.purchases;
+    let address = project.coordinator.as_deref()?;
+    let settings = purchases.settings.clone();
+    let till = Till::new(purchases.provider(), settings, address);
+    purchases.missing_field().is_none().then_some(till)
+}
+
+/// The line that names the file of how players pay.
+fn payments_setting(text: &mut String, project: &Project) {
+    let off = if till(project).is_some() { "" } else { "# " };
+    let _ = writeln!(
+        text,
+        "{off}payments = \"{PAYMENTS_FILE}\"   # how players pay for what the game sells"
+    );
+}
+
+/// What the outputs of a game that sells cannot do, each as a sentence.
+fn cannot_sell(project: &Project, built: &Built) -> Vec<String> {
+    let sold = crate::purchases::of_project(&built.places);
+    if !sold.sells() {
+        return Vec::new();
+    }
+    let mut missing = crate::purchases::missing(project, &sold);
+    let hosted = project.outputs.client || project.outputs.server;
+    if hosted && project.coordinator.is_none() {
+        missing.push(
+            "nothing can be bought until outputs.coordinator says where the payment provider \
+             reaches the coordinator"
+                .to_owned(),
+        );
+    }
+    if project.outputs.standalone {
+        missing.push(
+            "nothing can be bought in the single-player game: it has no server that a payment \
+             provider can tell of a payment"
+                .to_owned(),
+        );
+    }
+    missing
 }
 
 /// The settings of the game servers a machine runs: the address and ports they
@@ -985,6 +1050,14 @@ pub fn coordinator_config(project: &Project, server: &Pack, browser: bool) -> St
     for line in lines {
         let _ = writeln!(text, "{line}");
     }
+    payments_setting(&mut text, project);
+    if till(project).is_some() {
+        let _ = writeln!(
+            text,
+            "# data-url = \"postgres://...\"  # the database every host shares, which players' \
+             orders are in too: payments need it; or PLACEWRIGHT_DATA_URL"
+        );
+    }
     joining_settings(&mut text, project, plain, browser);
     text
 }
@@ -1026,6 +1099,7 @@ pub fn host_config(project: &Project, server: &Pack) -> String {
         "# server-host = \"<this machine's host>\"   # fill in: the host or address players \
          reach this machine by";
     game_server_settings(&mut text, port, here, fill_in);
+    payments_setting(&mut text, project);
     let _ = writeln!(
         text,
         "# max-servers = 20             # the most game servers this machine runs at once; \

@@ -38,6 +38,7 @@ placewright-path = { path = "crates/path" }
 placewright-store = { path = "crates/store" }
 placewright-datasql = { path = "crates/datasql" }
 placewright-web = { path = "crates/web" }
+placewright-payments = { path = "crates/payments" }
 placewright-ticket = { path = "crates/ticket" }
 placewright-login = { path = "crates/login" }
 placewright-identity = { path = "crates/identity" }

@@ -11,11 +11,14 @@ publish.workspace = true
 placewright-core.workspace = true
 placewright-classdata.workspace = true
 placewright-pack.workspace = true
+# What a place played with no pack sells, from the project file beside it.
+placewright-payments.workspace = true
 placewright-place.workspace = true
 placewright-players.workspace = true
 placewright-roles.workspace = true
 placewright-sound.workspace = true
 serde_json.workspace = true
+toml_edit.workspace = true
 
 [lints]
 workspace = true

@@ -6,19 +6,25 @@
 //! [`Cache`] where a good copy is there, and only then asked of a [`Downloader`]; what
 //! comes is kept in the cache and put in the project's assets folder, so nothing is
 //! asked for twice. [`OpenCloud`] is the downloader, over the documented asset delivery
-//! endpoint. [`Fetching`] runs it all on a thread of its own.
+//! endpoint. [`Fetching`] runs it all on a thread of its own. [`look_up`] asks what a game's
+//! developer products and game passes are called and cost, of a [`Catalog`], which
+//! [`OpenCloud`] is too.
 
 mod cache;
 mod fetch;
 mod key;
 mod open_cloud;
 mod owners;
+mod sold;
 
 pub use cache::Cache;
 pub use fetch::{fetch, Event, Fetching, Job, Pace, AT_ONCE};
 pub use key::{ApiKey, NamedKey};
 pub use open_cloud::{OpenCloud, OWNER_SCOPE, SCOPE};
 pub use owners::{Owner, OwnerId};
+pub use sold::{
+    look_up, look_up_here, why_not, Answer, Catalog, Details, Lookup, PASS_SCOPE, PRODUCT_SCOPE,
+};
 
 use std::fmt;
 use std::time::Duration;
@@ -71,6 +77,18 @@ impl Failure {
         matches!(
             self,
             Failure::NotPermitted(_) | Failure::NotFound | Failure::Moderated | Failure::Refused(_)
+        )
+    }
+
+    /// Whether every other of the same run would fail by it too.
+    fn is_of_all(&self) -> bool {
+        matches!(
+            self,
+            Failure::NeedsKey
+                | Failure::KeyRefused
+                | Failure::MissingScope
+                | Failure::RateLimited(_)
+                | Failure::Disk(_)
         )
     }
 

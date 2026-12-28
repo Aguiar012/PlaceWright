@@ -159,6 +159,7 @@ static SIGNAL_CLASSES: LazyLock<FxHashMap<&str, Vec<&str>>> = LazyLock::new(|| {
         .chain([&crate::camera::SIGNALS])
         .chain(&crate::remote::SIGNALS)
         .chain(&crate::teleport::SIGNALS)
+        .chain(&crate::market::SIGNALS)
         .chain(crate::playback::animation::SIGNALS)
         .chain(&crate::playback::sound::SIGNALS)
         .chain(crate::characters::SIGNALS);

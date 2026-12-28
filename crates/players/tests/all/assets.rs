@@ -320,7 +320,7 @@ fn what_the_pack_says_answers_for_the_platform() {
             "Crown",
             "Royal",
             "false the game's own files say nothing of the asset 12",
-            "false this game sells nothing: it has only details of its own assets and bundles",
+            "false the game's project says nothing of the game pass 11: it is to be in [[purchases.passes]]",
             "UserOutfit 1",
             "false HTTP 400 (Bad Request)",
             "2 Cave true",

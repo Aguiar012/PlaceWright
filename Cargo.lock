@@ -4200,6 +4200,7 @@ dependencies = [
  "flate2",
  "placewright-native",
  "placewright-pack",
+ "placewright-roles",
  "placewright-testkit",
  "rustls",
  "serde_json",
@@ -4302,11 +4303,13 @@ dependencies = [
  "placewright-classdata",
  "placewright-core",
  "placewright-pack",
+ "placewright-payments",
  "placewright-place",
  "placewright-players",
  "placewright-roles",
  "placewright-sound",
  "serde_json",
+ "toml_edit",
 ]
 
 [[package]]
@@ -4350,10 +4353,12 @@ dependencies = [
  "placewright-mesh",
  "placewright-native",
  "placewright-pack",
+ "placewright-payments",
  "placewright-physics",
  "placewright-place",
  "placewright-render",
  "placewright-rig",
+ "placewright-roles",
  "placewright-script",
  "placewright-simulation",
  "placewright-sound",
@@ -4367,6 +4372,17 @@ dependencies = [
 [[package]]
 name = "placewright-path"
 version = "0.0.0"
+
+[[package]]
+name = "placewright-payments"
+version = "0.0.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "placewright-roles",
+ "serde_json",
+ "toml_edit",
+ "url",
+]
 
 [[package]]
 name = "placewright-physics"
@@ -4428,6 +4444,7 @@ dependencies = [
  "placewright-native",
  "placewright-pack",
  "placewright-packager",
+ "placewright-payments",
  "placewright-place",
  "placewright-quic",
  "placewright-render",
@@ -4596,6 +4613,7 @@ dependencies = [
  "placewright-netstore",
  "placewright-pack",
  "placewright-packager",
+ "placewright-payments",
  "placewright-quic",
  "placewright-replication",
  "placewright-roles",
@@ -4787,6 +4805,7 @@ dependencies = [
  "placewright-native",
  "placewright-pack",
  "placewright-packager",
+ "placewright-payments",
  "placewright-roles",
  "placewright-testkit",
  "rfd",

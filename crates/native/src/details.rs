@@ -1,4 +1,4 @@
-//! What a pack says of a game's assets, bundles, places and people, where Roblox's
+//! What a pack says of a game's assets, bundles, places, people and what it sells, where Roblox's
 //! platform would be asked: one list of JSON, which both sides of a pack hold.
 //!
 //! It is worked out from the assets folder. An asset's name and type come from its file,
@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use placewright_core::{ClassDb, DataModel, InstanceId};
 use placewright_pack::{ids, FileType, Kind, PackBuilder};
+use placewright_payments::Sales;
 use placewright_place::ModelFile;
 use placewright_players::appearance::{description, look, DESCRIPTION};
 use serde_json::{json, Map, Value as Json};
@@ -37,6 +38,8 @@ pub struct Details {
     pub everyone: Option<u64>,
     /// What a player may choose to look like, if players choose.
     pub choice: Option<Json>,
+    /// The game's developer products and game passes, and what a Robux is worth.
+    pub sales: Sales,
 }
 
 /// The type of an asset, by its number and its class in the tree, as `AssetType` has it.
@@ -188,6 +191,9 @@ impl Details {
         if let Some(choice) = &self.choice {
             list["Choice"] = choice.clone();
         }
+        for (part, said) in self.sales.details() {
+            list[part] = said;
+        }
         Ok(list)
     }
 
@@ -231,6 +237,7 @@ mod tests {
             places: vec![("Start".to_owned(), 3)],
             everyone: Some(7),
             choice: None,
+            sales: Sales::default(),
         };
         let list = details.of(&folder).unwrap();
         details.everyone = Some(8);

@@ -18,6 +18,8 @@ placewright-script.workspace = true
 placewright-character.workspace = true
 placewright-simulation.workspace = true
 placewright-roles.workspace = true
+# How players pay for what the game sells.
+placewright-payments.workspace = true
 placewright-native.workspace = true
 placewright-replication.workspace = true
 placewright-transport.workspace = true

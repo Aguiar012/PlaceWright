@@ -761,6 +761,13 @@ fn start_server(
     let mut served = Served::start(model, listener, door, stores, sink, scripts, || {
         setup.failed.store(true, Ordering::Relaxed)
     })?;
+    // A place played from its file is one being made: what it sells is bought at once and
+    // costs nothing. A game played alone from its pack sells nothing, as the player's own
+    // machine is all there is to say what they own.
+    if let PlaceFrom::File(_) = &setup.place {
+        let practice = Box::new(placewright_payments::Practice);
+        served.server.runtime().set_checkout(practice);
+    }
     if let Some(meshes) = loader()? {
         let cuts = placewright_native::work::runner("collision hulls");
         (served.server).set_meshes(MeshFeed::new(meshes).with_runner(cuts));

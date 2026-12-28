@@ -4,5 +4,6 @@ mod assets;
 mod build;
 mod common;
 mod place_ids;
+mod purchases;
 mod screens;
 mod state;

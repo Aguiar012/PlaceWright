@@ -4,7 +4,7 @@
 //! The design is in `.claude/docs/design/game-models.md`.
 
 pub(crate) mod details;
-mod insert;
+pub(crate) mod insert;
 pub(crate) mod models;
 
 use crate::runtime::services::ServiceMethod;

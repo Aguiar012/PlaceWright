@@ -54,6 +54,7 @@ mod owners;
 mod packaged;
 mod parts;
 mod pointer;
+mod purchases_place;
 mod reaching;
 mod remotes;
 mod replicated;

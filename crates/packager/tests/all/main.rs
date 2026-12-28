@@ -8,5 +8,6 @@ mod outputs;
 mod packs;
 mod place_ids;
 mod project;
+mod purchases;
 mod supplied;
 mod videos;
