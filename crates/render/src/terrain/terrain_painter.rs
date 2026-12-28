@@ -388,7 +388,7 @@ impl TerrainPainter {
 
     /// Readies a frame's terrain to be drawn as far as [`upload`](Self::upload) has
     /// brought it: the images that have come, of which so many have been `given`, and what the
-    /// shader is told at a `time`, seen from `eye`. With no terrain, nothing is drawn.
+    /// shader is told at a `time`. With no terrain, nothing is drawn.
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -396,7 +396,7 @@ impl TerrainPainter {
         encoder: &mut wgpu::CommandEncoder,
         terrain: Option<&Terrain>,
         (images, given): (&HashMap<String, Held>, u64),
-        (time, eye): (f64, [f32; 3]),
+        time: f64,
     ) {
         self.drawn = terrain.is_some();
         let Some(terrain) = terrain else {
@@ -444,7 +444,7 @@ impl TerrainPainter {
         floats.extend([waves.rise, waves.crests, waves.run, waves.ripple]);
         floats.extend([time as f32, water.reflectance.clamp(0.0, 1.0)]);
         let wind = terrain.grass.map_or([0.0; 3], |grass| grass.wind);
-        floats.extend(self.winds.advance(time, wind, eye));
+        floats.extend(self.winds.advance(time, wind));
         floats.extend(grass_floats(terrain.grass));
         debug_assert_eq!(floats.len(), TERRAIN_FLOATS);
         queue.write_buffer(&made.uniform, 0, &bytes(&floats));

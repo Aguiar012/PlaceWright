@@ -32,22 +32,21 @@ const BLADE_WIDTHS = array<f32, 4>(1.0, 0.66, 0.33, 0.0);
 const GRASS_FADE: f32 = 0.3;
 // How many times wider a blade is at most far off, where fewer are drawn.
 const FAR_WIDEN: f32 = 3.0;
-// How far the wind leans a blade from upright at most, in radians, and the wind
-// speed, in studs a second, that leans it all but 1/e of the way there. The same
-// numbers are in `grass.rs`, whose test holds the rule.
+// How far the wind leans a blade from upright at most, in radians; the wind speed, in
+// studs a second, that leans it all but 1/e of the way there; and how slowly it starts
+// to in a light wind. `grass.rs` reads these numbers in its test of the rule.
 const LEAN_MOST: f32 = 0.95;
-const LEAN_EASE: f32 = 7.0;
-// How far a blade sways on its own with no wind, in radians, and how often, per
-// second, from the slowest blade to the fastest.
-const CALM_SWAY: f32 = 0.16;
-const CALM_RATE = vec2<f32>(0.6, 0.85);
-// How far a blade flutters about its lean in full wind, in radians. How often is in
-// `grass.rs`, whose `WindClock` counts the flutters.
-const FLUTTER: f32 = 0.25;
-// In wind, neighbouring blades flutter more and more in step, at most this share of
-// it, in ripples this many studs long running downwind.
-const RIPPLE_SHARE: f32 = 0.75;
-const RIPPLE_STUDS: f32 = 16.0;
+const LEAN_EASE: f32 = 13.0;
+const LEAN_POWER: f32 = 1.7;
+// How far a blade sways at most, in radians, with no wind and in wind, and the wind
+// speed that takes it all but 1/e of the way from one to the other.
+const SWAY_CALM: f32 = 0.095;
+const SWAY_WIND: f32 = 0.17;
+const SWAY_EASE: f32 = 2.5;
+// The grass sways by a field of smooth noise that drifts over the ground: how wide its
+// cells are, in studs. It repeats after 256 of them. `WindClock` in `grass.rs` holds the
+// same number, and says how far the field has drifted.
+const SWAY_CELL: f32 = 1.4;
 // The most a blade leans, so it never lies flat.
 const LEAN_LAST: f32 = 1.4;
 // What the grass's colour is times for its blades, linear: yellower than the ground,
@@ -83,13 +82,37 @@ fn grass_patches(root: vec3<f32>) -> f32 {
     return mix(1.0, patches, MACRO_SHARE) * mix(1.0, spots, 0.5);
 }
 
+// Two numbers from -1 to 1 for a corner of the noise's cells, the same 256 cells on.
+fn sway_corner(cell: vec2<i32>) -> vec2<f32> {
+    let at = vec2<u32>(cell & vec2<i32>(255));
+    var h = (at.x | (at.y << 8u)) * 0x9e3779b1u;
+    h ^= h >> 15u;
+    h *= 0x85ebca77u;
+    h ^= h >> 13u;
+    return vec2<f32>(f32(h & 0xffffu), f32(h >> 16u)) / 32767.5 - 1.0;
+}
+
+// Smooth noise over the ground, in two directions, each from -1 to 1.
+fn sway_noise(at: vec2<f32>) -> vec2<f32> {
+    let low = floor(at);
+    let cell = vec2<i32>(low);
+    let part = at - low;
+    let share = part * part * (3.0 - 2.0 * part);
+    return mix(
+        mix(sway_corner(cell), sway_corner(cell + vec2<i32>(1, 0)), share.x),
+        mix(sway_corner(cell + vec2<i32>(0, 1)), sway_corner(cell + vec2<i32>(1, 1)), share.x),
+        share.y,
+    );
+}
+
 @vertex
 fn grass_vertex(in: BladeIn) -> BladeOut {
     var out: BladeOut;
-    // Three more numbers from 0 to 1 of the blade's own, from the four it has.
+    // Four more numbers from 0 to 1 of the blade's own, from the four it has.
     let lean_own = fract(in.own.y * 17.31 + in.own.z * 5.73);
     let way_own = fract(in.own.w * 11.71 + in.own.x * 3.37);
     let hue_own = fract(in.own.y * 9.73 + in.own.w * 3.31);
+    let pace_own = fract(in.own.z * 13.7 + in.own.x * 5.9);
 
     let to_root = in.root - globals.eye.xyz;
     let distance = length(to_root);
@@ -113,38 +136,26 @@ fn grass_vertex(in: BladeIn) -> BladeOut {
     let across = vec3<f32>(cos(turn), 0.0, sin(turn));
     let facing = vec3<f32>(-across.z, 0.0, across.x);
 
-    // Each blade leans its own way, mostly over its face, some far, and with no wind
-    // sways slowly on its own, out of step with the others. The wind leans every blade
-    // its way, nearly all the way by a moderate wind, and the blade flutters about that
-    // lean, faster as the wind grows and more in step with its neighbours, in short
-    // ripples that run downwind. A change of wind shows at once in the lean; the flutter
-    // goes on from where it is, at its new pace.
+    // Each blade leans its own way, mostly over its face, few far. The wind leans every
+    // blade its way on top of that, and each sways about where it leans by the noise that
+    // drifts past it, so blades within a stud or so of each other sway alike and the sway
+    // runs over the field, against the wind. A change of wind shows at once in the lean;
+    // the noise goes on from where it is, at its new pace.
     let way = (way_own - 0.5) * 2.4;
-    let own_lean = (facing.xz * cos(way) + across.xz * sin(way)) * (0.2 + 1.1 * lean_own * lean_own);
-    let time = terrain.moment.x;
+    let own_lean = (facing.xz * cos(way) + across.xz * sin(way)) * (0.08 + 0.44 * lean_own * lean_own);
     let wind = terrain.grass.xyz;
     let flat_wind = vec2<f32>(wind.x, wind.z);
     let speed = length(flat_wind);
-    let strength = 1.0 - exp(-speed / LEAN_EASE);
-    var along = facing.xz;
+    var along = vec2<f32>(1.0, 0.0);
     if speed > 0.0001 {
         along = flat_wind / speed;
     }
-    let phase = fract(in.own.w * 7.13 + in.own.y * 3.71) * 6.2831853;
-    let pace = fract(in.own.z * 13.7 + in.own.x * 5.9);
-    let calm_rate = mix(CALM_RATE.x, CALM_RATE.y, pace);
-    let calm = CALM_SWAY * sin(6.2831853 * calm_rate * time + phase);
-    let own_at = 6.2831853 * (0.85 + 0.3 * pace) * terrain.moment.z + phase;
-    let ripple_at = 6.2831853 * (terrain.moment.w - dot(to_root.xz, along) / RIPPLE_STUDS);
-    let in_step = RIPPLE_SHARE * strength * strength * strength;
-    let flutter = FLUTTER * strength * mix(
-        (sin(own_at) + 0.5 * sin(2.3 * own_at + 1.7)) / 1.5,
-        sin(ripple_at) + 0.15 * sin(own_at),
-        in_step,
-    );
-    let lean = min(LEAN_MOST * strength + flutter, LEAN_LAST);
-    let sway_way = facing.xz * cos(phase) + across.xz * sin(phase);
-    let bend = (own_lean + sway_way * calm) * (1.0 - strength) + along * tan(lean);
+    let most = mix(SWAY_WIND, SWAY_CALM, exp(-speed / SWAY_EASE)) * (0.6 + 0.8 * pace_own);
+    let sway_by = most * sway_noise((in.root.xz + terrain.moment.zw) / SWAY_CELL);
+    let lean = LEAN_MOST * (1.0 - exp(-pow(speed / LEAN_EASE, LEAN_POWER)));
+    let beside = vec2<f32>(-along.y, along.x);
+    let bend = own_lean + along * tan(min(lean + dot(sway_by, along), LEAN_LAST))
+        + beside * dot(sway_by, beside);
     // The tip moves furthest, and the blade keeps about its length as it bends.
     let keep = inverseSqrt(1.0 + dot(bend, bend));
     let sway = bend * mix(h, h * h, 0.3) * height * keep;

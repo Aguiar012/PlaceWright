@@ -140,7 +140,7 @@ impl WgpuRenderer {
             &mut encoder,
             frame.terrain.as_ref(),
             (&self.images, self.given),
-            (frame.time, frame.camera.transform.position),
+            frame.time,
         );
         // Whether all the frame wants is drawn as it is meant to be.
         let mut whole = viewports_whole && (frame.terrain.is_none() || !self.terrain.waits());
