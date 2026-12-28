@@ -41,10 +41,9 @@ const LEAN_EASE: f32 = 7.0;
 // second, from the slowest blade to the fastest.
 const CALM_SWAY: f32 = 0.16;
 const CALM_RATE = vec2<f32>(0.6, 0.85);
-// How far a blade flutters about its lean in full wind, in radians, and how often,
-// per second, in light wind and in full wind.
+// How far a blade flutters about its lean in full wind, in radians. How often is in
+// `grass.rs`, whose `WindClock` counts the flutters.
 const FLUTTER: f32 = 0.25;
-const FLUTTER_RATE = vec2<f32>(0.75, 2.5);
 // In wind, neighbouring blades flutter more and more in step, at most this share of
 // it, in ripples this many studs long running downwind.
 const RIPPLE_SHARE: f32 = 0.75;
@@ -118,7 +117,8 @@ fn grass_vertex(in: BladeIn) -> BladeOut {
     // sways slowly on its own, out of step with the others. The wind leans every blade
     // its way, nearly all the way by a moderate wind, and the blade flutters about that
     // lean, faster as the wind grows and more in step with its neighbours, in short
-    // ripples that run downwind. A change of wind shows at once.
+    // ripples that run downwind. A change of wind shows at once in the lean; the flutter
+    // goes on from where it is, at its new pace.
     let way = (way_own - 0.5) * 2.4;
     let own_lean = (facing.xz * cos(way) + across.xz * sin(way)) * (0.2 + 1.1 * lean_own * lean_own);
     let time = terrain.moment.x;
@@ -134,9 +134,8 @@ fn grass_vertex(in: BladeIn) -> BladeOut {
     let pace = fract(in.own.z * 13.7 + in.own.x * 5.9);
     let calm_rate = mix(CALM_RATE.x, CALM_RATE.y, pace);
     let calm = CALM_SWAY * sin(6.2831853 * calm_rate * time + phase);
-    let flutter_rate = mix(FLUTTER_RATE.x, FLUTTER_RATE.y, strength);
-    let own_at = 6.2831853 * flutter_rate * (0.85 + 0.3 * pace) * time + phase;
-    let ripple_at = 6.2831853 * (flutter_rate * time - dot(in.root.xz, along) / RIPPLE_STUDS);
+    let own_at = 6.2831853 * (0.85 + 0.3 * pace) * terrain.moment.z + phase;
+    let ripple_at = 6.2831853 * (terrain.moment.w - dot(to_root.xz, along) / RIPPLE_STUDS);
     let in_step = RIPPLE_SHARE * strength * strength * strength;
     let flutter = FLUTTER * strength * mix(
         (sin(own_at) + 0.5 * sin(2.3 * own_at + 1.7)) / 1.5,

@@ -34,6 +34,60 @@ impl Default for Grass {
     }
 }
 
+/// The wind speed, in studs a second, that takes the grass all but 1/e of the way to how
+/// it stands in full wind. `grass.wgsl` holds the same number.
+const LEAN_EASE: f64 = 7.0;
+
+/// How often a blade flutters about its lean, per second, in light wind and in full wind.
+const FLUTTER_RATE: [f64; 2] = [0.75, 2.5];
+
+/// How long the ripples that neighbouring blades flutter in are, in studs. `grass.wgsl`
+/// holds the same number.
+const RIPPLE_STUDS: f64 = 16.0;
+
+/// How many times the grass has fluttered: at the wind's pace each second, so a change of
+/// wind changes how fast the blades move from where they are.
+///
+/// The pace times the time will not do: while the wind changes, that also moves by the
+/// change of pace times all the time gone by, and the blades shake the faster the longer
+/// the game has run.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct WindClock {
+    /// The last frame's time, and where it was seen from.
+    last: Option<(f64, [f32; 3])>,
+    /// How many flutters there have been.
+    flutters: f64,
+    /// How far the ripples are through one at the eye, from 0 to 1. Counted there, so that
+    /// when the wind turns they turn about the eye and do not run past it.
+    ripple: f64,
+}
+
+impl WindClock {
+    /// Moves the grass on to a frame's `time`, seen from `eye`, in a `wind`. Gives how many
+    /// flutters there have been, and how far the ripples are through one at the eye. Time
+    /// that goes back, or jumps more than a second, does not move it.
+    pub fn advance(&mut self, time: f64, wind: [f32; 3], eye: [f32; 3]) -> [f32; 2] {
+        // At first as if this wind had blown since the game's time began, so the grass
+        // stands the same at one time whenever it was first drawn.
+        let (last, from) = self.last.unwrap_or((0.0, [0.0; 3]));
+        let mut step = time - last;
+        if self.last.is_some() && !(0.0..=1.0).contains(&step) {
+            step = 0.0;
+        }
+        self.last = Some((time, eye));
+        let [x, z] = [wind[0], wind[2]].map(f64::from);
+        let speed = x.hypot(z);
+        let strength = 1.0 - (-speed / LEAN_EASE).exp();
+        let turns = step * (FLUTTER_RATE[0] + (FLUTTER_RATE[1] - FLUTTER_RATE[0]) * strength);
+        self.flutters += turns;
+        // The ripples stay where they are in the world as the eye moves.
+        let moved = [0, 2].map(|a| f64::from(eye[a]) - f64::from(from[a]));
+        let downwind = (moved[0] * x + moved[1] * z) / speed.max(1e-4);
+        self.ripple = (self.ripple + turns - downwind / RIPPLE_STUDS).rem_euclid(1.0);
+        [self.flutters as f32, self.ripple as f32]
+    }
+}
+
 /// The material blades grow on, by its number: grass, slot 2.
 pub(crate) const GRASS_MATERIAL: u8 = 0;
 /// The least a triangle's normal faces up for blades to grow on it: a slope of 45
@@ -577,6 +631,64 @@ mod tests {
         assert!((7.0..11.0).contains(&calm), "{calm}");
         assert!(shader_number("FLUTTER").to_degrees() < most / 3.0);
         assert!(shader_number("LEAN_LAST") < std::f32::consts::FRAC_PI_2);
+    }
+
+    #[test]
+    fn a_changing_wind_does_not_hurry_the_grass() {
+        const FRAME: f64 = 1.0 / 60.0;
+        let eye = [2000.0, 20.0, -1500.0];
+        let around = |d: f32| (d + 0.5).rem_euclid(1.0) - 0.5;
+        // The same whenever it is first drawn, in a wind that has not changed: 1.23 flutters
+        // a second in 2.24 studs a second.
+        let steady = |from: f64| {
+            let mut clock = WindClock::default();
+            let mut last = clock.advance(from, [2.0, 0.0, 1.0], eye);
+            for i in 1..=60 {
+                last = clock.advance(from + f64::from(i) * FRAME, [2.0, 0.0, 1.0], eye);
+            }
+            last
+        };
+        let (a, b) = (steady(100.0), steady(100.5));
+        assert!((b[0] - a[0] - 0.6142).abs() < 1e-3, "{a:?} {b:?}");
+        // Late in a game, a light wind grows to a gale and turns, over half a minute. No
+        // frame moves the blades further than the gale does on its own, nor back.
+        let mut clock = WindClock::default();
+        let (mut wind, start) = ([2.0, 0.0, 1.0], 3600.0);
+        let mut last = clock.advance(start, wind, eye);
+        for i in 1..=1800 {
+            let t = i as f32 / 1800.0;
+            wind = [2.0 + 20.0 * t, 0.0, 1.0 - 9.0 * t];
+            let now = clock.advance(start + f64::from(i) * FRAME, wind, eye);
+            let most = (FLUTTER_RATE[1] * FRAME) as f32 + 1e-3;
+            assert!(
+                (0.0..=most).contains(&(now[0] - last[0])),
+                "{last:?} {now:?}"
+            );
+            assert!(
+                (-1e-3..=most).contains(&around(now[1] - last[1])),
+                "{last:?} {now:?}"
+            );
+            last = now;
+        }
+        // The ripples keep their place in the world as the eye moves 4 studs downwind, a
+        // quarter of one, and nothing moves in no time or when time goes back.
+        let still = clock.advance(start + 30.0, wind, eye);
+        let speed = wind[0].hypot(wind[2]);
+        let ahead = [
+            eye[0] + 4.0 * wind[0] / speed,
+            eye[1],
+            eye[2] + 4.0 * wind[2] / speed,
+        ];
+        let moved = clock.advance(start + 30.0, wind, ahead);
+        assert_eq!(moved[0], still[0]);
+        assert!(
+            (around(moved[1] - still[1]) + 0.25).abs() < 1e-3,
+            "{still:?} {moved:?}"
+        );
+        assert_eq!(clock.advance(start, wind, ahead), moved);
+        // The shader leans the grass and spaces its ripples by the same numbers.
+        assert_eq!(f64::from(shader_number("LEAN_EASE")), LEAN_EASE);
+        assert_eq!(f64::from(shader_number("RIPPLE_STUDS")), RIPPLE_STUDS);
     }
 
     fn chunk(material: u8) -> TerrainChunk {

@@ -16,7 +16,7 @@ use crate::lighting::shadow::{Moved, Moves};
 use crate::math::{Mat4, Sides};
 use crate::terrain::blades::{blade_box, plant, Blades, BLADE_CORNERS};
 use crate::terrain::chunks::{Buffers, Part, Slot};
-use crate::terrain::grass::{box_distance, grass_floats, Lawn, Reach};
+use crate::terrain::grass::{box_distance, grass_floats, Lawn, Reach, WindClock};
 use crate::terrain::group::{group, ripple_texture, terrain_layout, Made, TERRAIN_FLOATS};
 use crate::terrain::layers::{Stack, FIRST_LAYERS, FIRST_MAP_LAYERS, IMAGE_SIDE, MAP_SIDE};
 use crate::terrain::material::material_floats;
@@ -98,6 +98,8 @@ pub(crate) struct TerrainPainter {
     grass_on: bool,
     /// The waves' clock, which `WaterWaveSpeed` runs faster or slower.
     waves: WaveClock,
+    /// The grass's clock, which the wind runs faster or slower.
+    winds: WindClock,
     /// The changes of the shadows the ground casts: where a chunk's was put on, taken off or
     /// changed.
     moves: Moves,
@@ -160,6 +162,7 @@ impl TerrainPainter {
             lawn: Lawn::default(),
             grass_on: false,
             waves: WaveClock::default(),
+            winds: WindClock::default(),
             moves: Moves::default(),
             told: None,
         }
@@ -385,7 +388,7 @@ impl TerrainPainter {
 
     /// Readies a frame's terrain to be drawn as far as [`upload`](Self::upload) has
     /// brought it: the images that have come, of which so many have been `given`, and what the
-    /// shader is told. With no terrain, nothing is drawn.
+    /// shader is told at a `time`, seen from `eye`. With no terrain, nothing is drawn.
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -393,7 +396,7 @@ impl TerrainPainter {
         encoder: &mut wgpu::CommandEncoder,
         terrain: Option<&Terrain>,
         (images, given): (&HashMap<String, Held>, u64),
-        time: f64,
+        (time, eye): (f64, [f32; 3]),
     ) {
         self.drawn = terrain.is_some();
         let Some(terrain) = terrain else {
@@ -439,7 +442,9 @@ impl TerrainPainter {
         let run = self.waves.advance(time, water.wave_speed);
         let waves = Waves::new(water.wave_size, run);
         floats.extend([waves.rise, waves.crests, waves.run, waves.ripple]);
-        floats.extend([time as f32, water.reflectance.clamp(0.0, 1.0), 0.0, 0.0]);
+        floats.extend([time as f32, water.reflectance.clamp(0.0, 1.0)]);
+        let wind = terrain.grass.map_or([0.0; 3], |grass| grass.wind);
+        floats.extend(self.winds.advance(time, wind, eye));
         floats.extend(grass_floats(terrain.grass));
         debug_assert_eq!(floats.len(), TERRAIN_FLOATS);
         queue.write_buffer(&made.uniform, 0, &bytes(&floats));

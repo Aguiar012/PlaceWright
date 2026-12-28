@@ -86,7 +86,7 @@ Every property can be read and set from a script unless the note says otherwise,
 | `Materials` | Built | The material slots a place stores; hidden. Read and written byte for byte as Studio stores them |
 | `PhysicsGrid` | Built | Hidden. [Kept, of no effect](#the-voxels) |
 | `IsSmooth` | Built | Deprecated. Always true, read only |
-| `Workspace.GlobalWind` on grass | Built | Leans the blades further as the wind grows and sends ripples downwind, set against Studio at several wind speeds; in still air the blades sway gently |
+| `Workspace.GlobalWind` on grass | Built | Leans the blades further as the wind grows and sends ripples downwind, set against Studio at several steady wind speeds; a wind that changes moves them on smoothly; in still air the blades sway gently |
 
 ## Materials
 
