@@ -847,7 +847,7 @@ fn the_game_step_fits_the_window_with_no_scrolling() {
     assert_eq!(told(&harness), Some(by_pointer));
     picture(&mut harness, "6-game-help");
     // At the smallest the window goes the page does scroll, so the wheel is felt.
-    harness.set_size(eframe::egui::vec2(640.0, 480.0));
+    harness.set_size(eframe::egui::vec2(720.0, 480.0));
     harness.run_steps(20);
     picture(&mut harness, "6-game-smallest");
     assert!(scrolled(&mut harness, "Game") > 0.0);

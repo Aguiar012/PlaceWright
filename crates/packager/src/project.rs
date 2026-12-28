@@ -14,7 +14,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 pub use placewright_pack::{GameOptions, Logins, Saves};
-pub use purchases::{check_currency, check_worth, Purchases, MOST_ROBUX, MOST_SALE_NAME};
+use placewright_payments::Use;
+pub use purchases::{check_currency, check_worth, Purchases, Told, MOST_ROBUX, MOST_SALE_NAME};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike};
 
 use crate::asset_refs::ids::{self, Sure};
@@ -236,6 +237,18 @@ pub struct Outputs {
     /// Attach the pack into the single-player exe, rather than beside it. The Linux
     /// program always has it attached.
     pub attach: bool,
+}
+
+impl Outputs {
+    /// The ways the game is played with these: on the developer's servers, on the player's
+    /// machine alone, or both.
+    pub fn uses(&self) -> Vec<Use> {
+        let hosted = self.client || self.server || self.browser;
+        let ways = [(hosted, Use::Hosted), (self.standalone, Use::Alone)];
+        ways.into_iter()
+            .filter_map(|(on, way)| on.then_some(way))
+            .collect()
+    }
 }
 
 impl Default for Outputs {

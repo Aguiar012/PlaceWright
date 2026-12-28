@@ -64,17 +64,21 @@ pub enum Step {
     Outputs,
     /// The game's name, icon and version, its window and core menu, and where saves go.
     Game,
+    /// What the game sells and how its players pay, for a game that sells something.
+    Purchases,
     /// The build, its log and the packager's report.
     Build,
 }
 
 impl Step {
-    pub const ALL: [Step; 6] = [
+    /// Every step. [`Wizard::steps`] has those of one game.
+    pub const ALL: [Step; 7] = [
         Step::Start,
         Step::Places,
         Step::Assets,
         Step::Outputs,
         Step::Game,
+        Step::Purchases,
         Step::Build,
     ];
 
@@ -86,12 +90,9 @@ impl Step {
             Step::Assets => "Assets",
             Step::Outputs => "Outputs",
             Step::Game => "Game",
+            Step::Purchases => "Purchases",
             Step::Build => "Build",
         }
-    }
-
-    pub fn index(self) -> usize {
-        Step::ALL.iter().position(|&step| step == self).unwrap_or(0)
     }
 }
 
@@ -228,6 +229,20 @@ impl Wizard {
 
     pub fn step(&self) -> Step {
         self.step
+    }
+
+    /// The game's steps, in order: a game that sells nothing is not asked about purchases.
+    pub fn steps(&self) -> Vec<Step> {
+        let mut steps = Step::ALL.to_vec();
+        steps.retain(|&step| step != Step::Purchases || self.sells());
+        steps
+    }
+
+    /// The step so many after the one shown, or before it.
+    fn beside(&self, by: isize) -> Option<Step> {
+        let steps = self.steps();
+        let at = steps.iter().position(|&step| step == self.step)?;
+        steps.get(at.checked_add_signed(by)?).copied()
     }
 
     /// Where the project file is, once it is opened or saved.
@@ -436,6 +451,7 @@ impl Wizard {
         self.changed = self.take_ids_given();
         self.close_shop();
         self.changed |= self.take_sold();
+        self.recall_secrets();
         self.assets.start_again();
         self.step = Step::Places;
         self.out = None;
@@ -1091,8 +1107,8 @@ impl Wizard {
                     let version = self.project.version.as_deref()?;
                     project::check_version(version).err().map(capitalise)
                 })
-                .or_else(|| self.login_problem())
-                .or_else(|| self.purchases_problem()),
+                .or_else(|| self.login_problem()),
+            Step::Purchases => self.purchases_problem(),
             _ => None,
         }
     }
@@ -1128,9 +1144,12 @@ impl Wizard {
 
     /// Whether a step can be shown: every step before it has nothing stopping it.
     pub fn can_reach(&self, step: Step) -> bool {
-        Step::ALL[..step.index()]
-            .iter()
-            .all(|&before| self.problem(before).is_none())
+        let steps = self.steps();
+        let Some(at) = steps.iter().position(|&one| one == step) else {
+            return false;
+        };
+        let mut before = steps[..at].iter();
+        before.all(|&before| self.problem(before).is_none())
     }
 
     /// Has builds compress with this effort: a test builds quickly. The packs are made
@@ -1244,14 +1263,14 @@ impl Wizard {
     }
 
     pub fn next(&mut self) {
-        if self.can_next() {
-            self.show(Step::ALL[self.step.index() + 1]);
+        if let Some(step) = self.beside(1).filter(|_| self.can_next()) {
+            self.show(step);
         }
     }
 
     pub fn back(&mut self) {
-        if self.can_back() {
-            self.show(Step::ALL[self.step.index() - 1]);
+        if let Some(step) = self.beside(-1) {
+            self.show(step);
         }
     }
 
@@ -1318,10 +1337,14 @@ impl Wizard {
         if let Err(error) = std::fs::write(path, &text) {
             return self.refuse(format!("cannot write {}: {error}", path.display()));
         }
+        // The file has no secrets: the project goes on with those it was given.
+        let told = std::mem::take(&mut self.project.purchases.settings);
         self.project = checked;
+        self.project.purchases.settings = told;
         self.saved = Some(path.to_owned());
         self.changed = false;
         self.done(format!("Saved {}.", path.display()));
+        self.remember_secrets();
         self.look_at_assets()
     }
 

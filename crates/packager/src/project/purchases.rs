@@ -2,8 +2,11 @@
 //! sells. What a provider needs of the developer is the provider's own to say, in
 //! `placewright_payments`; here its settings are checked and kept as it declares them.
 
+use std::fmt;
+
 use placewright_payments::{
-    provider, providers, Field, Item as Sale, Provider, Sales, Settings, DEFAULT_PROVIDER,
+    env_var, provider, providers, Field, Item as Sale, Provider, Sales, Settings, Use,
+    DEFAULT_PROVIDER,
 };
 use placewright_roles::{Goods, Money};
 use toml_edit::{ArrayOfTables, Item, Table, TableLike};
@@ -38,10 +41,11 @@ const SALE_FIELDS: [(&str, bool); 6] = [
 /// How a game's players buy what it sells.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Purchases {
-    /// The name of the provider that takes their money.
-    provider: &'static str,
-    /// What the provider was told, by [`Field::key`]; one not given is not in it.
-    pub settings: Settings,
+    /// The provider that takes their money.
+    provider: Chosen,
+    /// What the provider was told, by [`Field::key`]; one not given is not in it. Its
+    /// secrets are here only while the program runs: the file never has them.
+    pub settings: Told,
     pub sales: Sales,
     /// The game's id on Roblox, which its products and passes are looked up by.
     pub experience: Option<u64>,
@@ -50,11 +54,50 @@ pub struct Purchases {
     pub skipped_passes: Vec<u64>,
 }
 
+/// A provider, which is the one of its name.
+#[derive(Clone, Copy)]
+struct Chosen(&'static dyn Provider);
+
+impl PartialEq for Chosen {
+    fn eq(&self, other: &Chosen) -> bool {
+        self.0.name() == other.0.name()
+    }
+}
+
+impl fmt::Debug for Chosen {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.name())
+    }
+}
+
+/// What a provider was told, printed by its keys alone, as some of it is secret.
+#[derive(Clone, Default, PartialEq)]
+pub struct Told(pub Settings);
+
+impl std::ops::Deref for Told {
+    type Target = Settings;
+    fn deref(&self) -> &Settings {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Told {
+    fn deref_mut(&mut self) -> &mut Settings {
+        &mut self.0
+    }
+}
+
+impl fmt::Debug for Told {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_set().entries(self.0.keys()).finish()
+    }
+}
+
 impl Default for Purchases {
     fn default() -> Purchases {
         Purchases {
-            provider: DEFAULT_PROVIDER,
-            settings: Settings::new(),
+            provider: Chosen(provider(DEFAULT_PROVIDER).unwrap_or(providers()[0])),
+            settings: Told::default(),
             sales: Sales::default(),
             experience: None,
             skipped_products: Vec::new(),
@@ -65,14 +108,14 @@ impl Default for Purchases {
 
 impl Purchases {
     pub fn provider(&self) -> &'static dyn Provider {
-        // Only names of providers are ever kept.
-        provider(self.provider).unwrap_or(providers()[0])
+        self.provider.0
     }
 
     /// Chooses another provider, with none of its settings given yet.
     pub fn set_provider(&mut self, chosen: &'static dyn Provider) {
-        if self.provider != chosen.name() {
-            self.provider = chosen.name();
+        let chosen = Chosen(chosen);
+        if self.provider != chosen {
+            self.provider = chosen;
             self.settings.clear();
         }
     }
@@ -107,13 +150,35 @@ impl Purchases {
         }
     }
 
-    /// The first thing the provider needs that is not given, or will not do.
-    pub fn missing_field(&self) -> Option<&'static Field> {
-        let mut fields = self.provider().fields().iter();
-        fields.find(|field| {
-            let given = self.settings.get(field.key);
+    /// What the provider needs for a game played in these ways.
+    pub fn fields(&self, uses: &[Use]) -> impl Iterator<Item = &'static Field> {
+        let uses = uses.to_vec();
+        let fields = self.provider().fields().iter();
+        fields.filter(move |field| field.is_for(&uses))
+    }
+
+    /// Those of [`fields`](Self::fields) that are not given, or will not do.
+    pub fn missing_fields(&self, uses: &[Use]) -> Vec<&'static Field> {
+        let fails = |field: &&'static Field| {
+            let given = field.given(&self.settings);
             given.is_none_or(|given| (field.check)(given).is_err())
-        })
+        };
+        self.fields(uses).filter(fails).collect()
+    }
+
+    /// Takes each secret that is not given yet from `var`, by the name [`env_var`] gives:
+    /// the project file never has them.
+    pub fn take_secrets(&mut self, var: impl Fn(&str) -> Option<String>) {
+        let provider = self.provider();
+        for field in provider.fields().iter().filter(|field| field.secret) {
+            if self.settings.contains_key(field.key) {
+                continue;
+            }
+            let given = var(&env_var(provider, field)).map(|given| given.trim().to_owned());
+            if let Some(given) = given.filter(|given| !given.is_empty()) {
+                self.settings.insert(field.key.to_owned(), given);
+            }
+        }
     }
 }
 
@@ -172,6 +237,15 @@ impl Checker<'_> {
             let fields: Vec<_> = chosen.fields().iter().map(|one| (one.key, true)).collect();
             self.note_fields(settings, &format!("{own}."), &fields, notes);
             for field in chosen.fields() {
+                if field.secret && settings.contains_key(field.key) {
+                    let why = format!(
+                        "{own}.{} may not be in this file, which others may come to have. Take \
+                         it out, and give it in the wizard, or as {} when you build",
+                        field.key,
+                        env_var(chosen, field)
+                    );
+                    return Err(self.error(self.value_line(settings, field.key), &why));
+                }
                 let how = format!("{} = \"{}\"", field.key, field.hint);
                 let given = self.string(settings, &own, field.key, &how)?;
                 let Some(given) = given.filter(|given| !given.is_empty()) else {
@@ -268,7 +342,7 @@ pub(super) fn write(root: &mut Table, purchases: &Purchases) {
     let Some(table) = table.as_table_like_mut() else {
         return;
     };
-    let name = purchases.provider;
+    let name = purchases.provider().name();
     // Always said, so that the file reads by itself.
     put(table, "provider", false, name.into());
     let sales = &purchases.sales;
@@ -280,10 +354,11 @@ pub(super) fn write(root: &mut Table, purchases: &Purchases) {
     }
     put_ids(table, "skipped-products", &purchases.skipped_products);
     put_ids(table, "skipped-passes", &purchases.skipped_passes);
-    if table.contains_key(name) || !purchases.settings.is_empty() {
+    let fields = || purchases.provider().fields().iter().filter(|f| !f.secret);
+    if table.contains_key(name) || fields().any(|f| purchases.settings.contains_key(f.key)) {
         let own = table.entry(name).or_insert_with(toml_edit::table);
         if let Some(own) = own.as_table_like_mut() {
-            for field in purchases.provider().fields() {
+            for field in fields() {
                 let given = purchases.settings.get(field.key);
                 put_text(own, field.key, given.map(String::as_str));
             }

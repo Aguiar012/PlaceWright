@@ -43,7 +43,7 @@ use placewright_assets::disk;
 use placewright_http::{GameKey, PRIVATE_FILE, PUBLIC_FILE};
 use placewright_pack::image::Effort;
 use placewright_pack::Pack;
-use placewright_payments::Till;
+use placewright_payments::{Till, Use};
 
 use crate::bake::Baked;
 use crate::build::Built;
@@ -281,7 +281,8 @@ pub fn write_with(
     say: &mut dyn FnMut(Writing<'_>),
 ) -> Result<Written, String> {
     let mut written = Written::default();
-    let cannot = cannot_sell(project, built).into_iter();
+    let sold = crate::purchases::of_project(&built.places);
+    let cannot = crate::purchases::missing(project, &sold).into_iter();
     written.skipped = cannot.map(|why| format!("purchases: {why}")).collect();
     let outputs = project.outputs;
     let say = &mut Teller {
@@ -437,22 +438,9 @@ fn server_folder(
     Ok(())
 }
 
-/// The settings of a server's folder, how its players pay, and its readme.
-fn settings_and_readme(
-    project: &Project,
-    folder: &Path,
-    config: &str,
-    readme: &str,
-) -> Result<(), String> {
+/// The settings of a server's folder and its readme.
+fn settings_and_readme(folder: &Path, config: &str, readme: &str) -> Result<(), String> {
     disk::write(folder.join(SERVER_CONFIG), config.as_bytes())?;
-    if let Some(till) = till(project) {
-        let text = format!(
-            "# How players pay: the provider, where it reaches the coordinator to say that a\n\
-             # payment came, and the provider's settings. server.toml's `payments` names it.\n\n{}",
-            till.write()
-        );
-        disk::write(folder.join(PAYMENTS_FILE), text.as_bytes())?;
-    }
     disk::write(folder.join(README), readme.as_bytes())
 }
 
@@ -518,7 +506,8 @@ fn run_folder(
     let config = server_config(project, &built.server, browser);
     let build = &built.server.index.build;
     let readme = server_readme(project, build, programs);
-    settings_and_readme(project, &folder, &config, &readme)?;
+    settings_and_readme(&folder, &config, &readme)?;
+    payments_file(project, &folder)?;
     written
         .made
         .push((folder.clone(), format!("the server, build {build}")));
@@ -558,7 +547,7 @@ fn agents_folders(
     let browser = browser_files(project, built, runtimes, &folder, written)?;
     let config = coordinator_config(project, &built.server, browser);
     let readme = coordinator_readme(project, build, programs);
-    settings_and_readme(project, &folder, &config, &readme)?;
+    settings_and_readme(&folder, &config, &readme)?;
     written.made.push((
         folder.clone(),
         format!("the coordinator, for its machine, build {build}"),
@@ -572,7 +561,8 @@ fn agents_folders(
     server_folder(&folder, programs, built, key, &[PUBLIC_FILE])?;
     let config = host_config(project, &built.server);
     let readme = host_readme(project, build, programs);
-    settings_and_readme(project, &folder, &config, &readme)?;
+    settings_and_readme(&folder, &config, &readme)?;
+    payments_file(project, &folder)?;
     written.made.push((
         folder.clone(),
         format!("the host, for each machine that runs game servers, build {build}"),
@@ -836,48 +826,55 @@ pub fn server_config(project: &Project, server: &Pack, browser: bool) -> String 
     text
 }
 
-/// The provider that takes the players' money, with its settings and where it reaches the
-/// coordinator, if the project says all of it.
+/// The provider that takes the players' money, with its settings, for a game played on
+/// servers: `None` until the project says all of it that is no secret.
 fn till(project: &Project) -> Option<Till> {
     let purchases = &project.purchases;
-    let address = project.coordinator.as_deref()?;
-    let settings = purchases.settings.clone();
-    let till = Till::new(purchases.provider(), settings, address);
-    purchases.missing_field().is_none().then_some(till)
+    let missing = purchases.missing_fields(&[Use::Hosted]);
+    let ready = missing.iter().all(|field| field.secret);
+    let settings = purchases.settings.0.clone();
+    ready.then(|| Till::new(purchases.provider(), settings))
 }
 
-/// The line that names the file of how players pay.
+/// The line that names the file of how players pay, which is one to turn on while a secret
+/// is still to be given.
 fn payments_setting(text: &mut String, project: &Project) {
-    let off = if till(project).is_some() { "" } else { "# " };
+    let missing = project.purchases.missing_fields(&[Use::Hosted]);
+    let off = if missing.is_empty() { "" } else { "# " };
     let _ = writeln!(
         text,
         "{off}payments = \"{PAYMENTS_FILE}\"   # how players pay for what the game sells"
     );
 }
 
-/// What the outputs of a game that sells cannot do, each as a sentence.
-fn cannot_sell(project: &Project, built: &Built) -> Vec<String> {
-    let sold = crate::purchases::of_project(&built.places);
-    if !sold.sells() {
-        return Vec::new();
-    }
-    let mut missing = crate::purchases::missing(project, &sold);
-    let hosted = project.outputs.client || project.outputs.server;
-    if hosted && project.coordinator.is_none() {
-        missing.push(
-            "nothing can be bought until outputs.coordinator says where the payment provider \
-             reaches the coordinator"
-                .to_owned(),
-        );
-    }
-    if project.outputs.standalone {
-        missing.push(
-            "nothing can be bought in the single-player game: it has no server that a payment \
-             provider can tell of a payment"
-                .to_owned(),
-        );
-    }
-    missing
+/// How players pay, in the folder of a machine that runs game servers: it holds the
+/// provider's secret, so no other folder has it.
+fn payments_file(project: &Project, folder: &Path) -> Result<(), String> {
+    let Some(till) = till(project) else {
+        return Ok(());
+    };
+    let text = format!(
+        "# How players pay: the provider and its settings. server.toml's `payments` names it.\n\
+         # A secret in it is for this machine alone: keep it private.\n\n{}",
+        till.write()
+    );
+    let path = folder.join(PAYMENTS_FILE);
+    // The folder was made empty, so there is none yet.
+    placewright_native::files::write_secret(&path, text.as_bytes())
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
+/// What a readme says of [`PAYMENTS_FILE`], if the folder has it.
+fn payments_words(project: &Project) -> String {
+    let Some(till) = till(project) else {
+        return String::new();
+    };
+    format!(
+        "\n{PAYMENTS_FILE} holds your {} settings, with their secret: keep it private too. The\n\
+         game servers reach {} themselves, so no port is opened for it.\n",
+        till.provider().title(),
+        till.provider().title()
+    )
 }
 
 /// The settings of the game servers a machine runs: the address and ports they
@@ -1050,14 +1047,6 @@ pub fn coordinator_config(project: &Project, server: &Pack, browser: bool) -> St
     for line in lines {
         let _ = writeln!(text, "{line}");
     }
-    payments_setting(&mut text, project);
-    if till(project).is_some() {
-        let _ = writeln!(
-            text,
-            "# data-url = \"postgres://...\"  # the database every host shares, which players' \
-             orders are in too: payments need it; or PLACEWRIGHT_DATA_URL"
-        );
-    }
     joining_settings(&mut text, project, plain, browser);
     text
 }
@@ -1108,7 +1097,7 @@ pub fn host_config(project: &Project, server: &Pack) -> String {
     let _ = writeln!(
         text,
         "# data-url = \"postgres://...\"  # a database every host shares, so players' data \
-         follows them; or PLACEWRIGHT_DATA_URL"
+         follows them, and payments need it; or PLACEWRIGHT_DATA_URL"
     );
     let _ = writeln!(
         text,
@@ -1181,9 +1170,11 @@ fn server_readme(project: &Project, build: &str, programs: &Programs) -> String 
          {reach}\n\
          game-key/ holds the game key. game-key.pem, its private half, proves to players\n\
          that this server is the game's: keep it private, and never share it or this\n\
-         folder's zip. The client is given game-key.pub alone.\n",
+         folder's zip. The client is given game-key.pub alone.\n\
+         {pays}",
         name = project.name,
         start = start_lines(programs, "run"),
+        pays = payments_words(project),
     )
 }
 
@@ -1227,9 +1218,11 @@ fn host_readme(project: &Project, build: &str, programs: &Programs) -> String {
          {start}\n\
          It joins the coordinator at {coordinator} and runs the game servers it is\n\
          told to. This machine lets in UDP to its server-ports, and needs only to\n\
-         reach the coordinator.\n",
+         reach the coordinator.\n\
+         {pays}",
         name = project.name,
         start = start_lines(programs, "agent"),
+        pays = payments_words(project),
     )
 }
 

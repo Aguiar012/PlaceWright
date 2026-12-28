@@ -3,8 +3,8 @@
 //! The server decides everything. A prompt, wherever a script asks for it, is the
 //! server's: it says to the player's client what is sold and for how much, and the client
 //! says back that the player wants it or does not. What the client says starts a payment
-//! and never ends one: an order is written in the game's data store, and only whoever hears
-//! from the payment provider marks it paid. The server then gives the pass, or has
+//! and never ends one: an order is written in the game's data store, and is marked paid only
+//! once the payment provider, asked by the server, says that it has the money. The server then gives the pass, or has
 //! `ProcessReceipt` give the product.
 //!
 //! The design is in `.claude/docs/design/purchases.md`.

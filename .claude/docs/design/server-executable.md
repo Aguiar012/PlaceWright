@@ -70,7 +70,7 @@ text-filter = "https://..."
 http-allow-private = false
 ```
 
-`payments` names the file of [how players pay](purchases.md): the provider, its settings, and the address it reaches the coordinator at. `run`, `coordinator` and `agent` take it, as `--payments`. The first two serve the route the provider sends its notifications to; `run` and `agent` hand the file to each game server they start, in its environment (`PLACEWRIGHT_PAYMENTS`). A `coordinator` needs `--data-url` with it, the database the hosts share, and an `agent` too; without it each says that payments are off. They warn when the certificate is one a provider cannot trust. **Proposed.**
+`payments` names the file of [how players pay](purchases.md): the provider and its settings. `run` and `agent` take it, as `--payments`, and hand it to each game server they start, in its environment (`PLACEWRIGHT_PAYMENTS`). A secret the file leaves out is read from the environment. An `agent` needs `--data-url` with it, the database the hosts share; without it, it says that payments are off. **Proposed.**
 
 The last three are what a game server's scripts may [reach outside the game](web-services.md#what-is-outside-the-game); `run` and `agent` hand them to each game server they start in its environment.
 

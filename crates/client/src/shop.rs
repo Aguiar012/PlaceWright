@@ -46,7 +46,9 @@ fn buttons(state: &ShopState) -> &'static [(Press, &'static str, &'static str)] 
             (Press::OpenAgain, "OpenAgain", "Open the page again"),
             (Press::Close, "Close", "Close"),
         ],
-        ShopState::Told(_) | ShopState::Bought => &[(Press::Close, "Close", "OK")],
+        ShopState::Told(_) | ShopState::Ended(_) | ShopState::Bought => {
+            &[(Press::Close, "Close", "OK")]
+        }
     }
 }
 
@@ -56,7 +58,7 @@ fn message(prompt: &ShopPrompt) -> String {
             "This is a test purchase. You will not be charged.".to_owned()
         }
         ShopState::Offered => "You pay on a page that opens in your browser.".to_owned(),
-        ShopState::Told(why) => why.clone(),
+        ShopState::Told(why) | ShopState::Ended(why) => why.clone(),
         ShopState::Asked => "One moment...".to_owned(),
         ShopState::Paying => {
             "Pay on the page that has opened in your browser. The game can take a \

@@ -1,6 +1,7 @@
-//! Where the developer's API keys are remembered, for every project: the system's own
-//! credential store on Windows and macOS, and a file only the user can read elsewhere.
-//! They are never written to a project, and no part of the packager is given them.
+//! Where the developer's API keys and their payment provider's secrets are remembered, for
+//! every project: the system's own credential store on Windows and macOS, and files only
+//! the user can read elsewhere. They are never written to a project file. No part of the
+//! packager is given an API key; it is given the provider's secret for a server's folder.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -27,10 +28,26 @@ pub(crate) fn put(keys: &mut Vec<NamedKey>, key: &NamedKey) {
     }
 }
 
-/// The user's own store.
-pub fn of_user() -> Box<dyn KeyStore> {
+/// One kind of thing remembered: the credential store's name for it, and its file.
+#[derive(Clone, Copy)]
+pub struct Kept {
+    pub service: &'static str,
+    pub file: &'static str,
+}
+
+pub const API_KEYS: Kept = Kept {
+    service: "PlaceWright",
+    file: "api-keys",
+};
+pub const PAYMENT_SECRETS: Kept = Kept {
+    service: "PlaceWright payments",
+    file: "payment-secrets",
+};
+
+/// The user's own store of a kind.
+pub fn of_user(kept: Kept) -> Box<dyn KeyStore> {
     #[cfg(any(windows, target_os = "macos"))]
-    return Box::new(System::new("PlaceWright"));
+    return Box::new(System::new(kept.service));
     #[cfg(not(any(windows, target_os = "macos")))]
     {
         let var = |name| {
@@ -41,7 +58,7 @@ pub fn of_user() -> Box<dyn KeyStore> {
         let config =
             var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|home| home.join(".config")));
         match config {
-            Some(config) => Box::new(File::at(config.join("PlaceWright/api-keys"))),
+            Some(config) => Box::new(File::at(config.join("PlaceWright").join(kept.file))),
             None => Box::new(Held::default()),
         }
     }

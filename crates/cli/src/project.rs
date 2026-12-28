@@ -64,6 +64,13 @@ fn read_project(path: &Path) -> Result<Project, CliError> {
     project::read(path).map_err(|error| CliError::failed(error.to_string()))
 }
 
+/// Takes what the project file may not hold from the environment.
+fn give_secrets(project: &mut Project) {
+    project
+        .purchases
+        .take_secrets(|name| std::env::var(name).ok());
+}
+
 /// Runs `check`.
 pub(crate) fn check(args: &[String]) -> Result<(), CliError> {
     let (path, _) = arguments("check", args, false)?;
@@ -72,8 +79,9 @@ pub(crate) fn check(args: &[String]) -> Result<(), CliError> {
         return crate::print(&report.to_string());
     }
     // Places whose ids are not known yet are what `check` helps with.
-    let project =
+    let mut project =
         project::read_unfinished(&path).map_err(|error| CliError::failed(error.to_string()))?;
+    give_secrets(&mut project);
     let mut text = describe(&project);
     if let Some(path) = project.translations_path() {
         placewright_packager::translations::read(&path).map_err(CliError::failed)?;
@@ -275,7 +283,8 @@ pub(crate) fn build(args: &[String]) -> Result<(), CliError> {
             project::FILE_NAME
         )));
     }
-    let project = read_project(&path)?;
+    let mut project = read_project(&path)?;
+    give_secrets(&mut project);
     let out = folders.out.unwrap_or_else(|| project.out_folder());
     let runtimes = match folders.runtimes {
         Some(folder) => Runtimes { folder },

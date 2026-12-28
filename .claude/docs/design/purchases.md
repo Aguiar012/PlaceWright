@@ -7,7 +7,9 @@ What a game sells for Robux on Roblox it sells for real money here, through `Mar
 - Prices are shown as real money and never as Robux or a currency of the game's: a price in Robux times what the developer says one Robux is worth, 0.01 in USD unless they say otherwise. 300 Robux is `$3.00`.
 - A provider is a module of its own behind an interface, so that others are easily added.
 - The products and passes a game sells are found in its places as [the ids of places](../packager.md#which-id-each-place-has) are, looked up on Roblox, and kept in a list the developer can change; that list is what the game reads.
-- A purchase is never given on the client's word.
+- In a hosted game a purchase is never given on the client's word.
+- A hosted game reaches PayPal by its REST Orders API, with a client id and a secret. Every call goes out from the game's own servers: nothing outside has to reach them.
+- The wizard asks for what the chosen outputs need, for a server, the single-player game or both.
 
 ## Who does what
 
@@ -15,35 +17,36 @@ What a game sells for Robux on Roblox it sells for real money here, through `Mar
 script: PromptProductPurchase
   -> game server: what it is, what it costs, whether it may be bought
   -> client: the prompt; the player presses Buy
-  -> game server: writes the order in the game's data store, then has the provider begin
-  -> client: opens the provider's page in the player's browser; the player pays there
-     provider -> coordinator: POST /v1/payments/<provider>
-     coordinator -> provider: is this yours? then marks the order paid
-  <- game server: sees the order paid; gives the pass, or asks ProcessReceipt
+  -> game server: writes the order in the game's data store
+     game server -> provider: begin a payment; its name for the payment goes in the order
+  -> client: opens the provider's page in the player's browser; the player agrees there
+     game server -> provider: has the player agreed? then takes the money
+  <- game server: marks the order paid; gives the pass, or asks ProcessReceipt
 ```
 
 | Part | Where |
 |---|---|
-| Orders, money and the `Checkout` a game server begins payments with | `crates/roles/src/purchases/` |
-| Providers, the list of what is sold, `settle`, the `Till` | `crates/payments` |
-| `MarketplaceService`, both sides | `crates/script/src/market/` |
+| Orders, money and the `Checkout` a game server takes payments with | `crates/roles/src/purchases/` |
+| Providers, the list of what is sold, the `Till` and the `Cashier` at work on a thread of its own | `crates/payments` |
+| `MarketplaceService`, both sides, and what becomes of an order | `crates/script/src/market/` |
 | The default prompt | `crates/client/src/shop.rs` |
-| The route providers reach | `crates/server/src/coordinator/payments.rs` |
 | Finding ids | `crates/packager/src/purchases.rs` |
 | Looking them up | `crates/download/src/sold.rs`, `open_cloud.rs` |
-| The wizard's section | `crates/wizard/src/screens/purchases.rs`, `state/purchases.rs` |
+| The wizard's step | `crates/wizard/src/screens/purchases.rs`, `state/purchases.rs` |
 
 ## Orders
 
-An order is one entry of the game's data store, in a store whose name is longer than a script may give one, so no script reads or writes it. It holds what is bought, its price in Robux, the amount asked, the place, the time, and the provider's name for the payment once it came. It is written before the payment begins, and removed once what it is for is given, so nothing that was paid for is lost by a server or a coordinator that stops in between.
+An order is one entry of the game's data store, in a store whose name is longer than a script may give one, so no script reads or writes it. It holds what is bought, its price in Robux, the amount asked, the place, the time, the provider's name for the payment, and its receipt once the money is taken. It is removed once what it is for is given.
 
-- The amount is worked out by the server from the game's own list. The client sends only which prompt it answers.
-- An order is marked paid by `settle` alone, on the coordinator, when the provider has confirmed the notification and the amount is at least the order's, in its currency. The write is made only over the version that was read.
-- The game server looks at the order every 2 seconds while its player waits at the prompt, and every 20 otherwise. A player's orders from before are read as they join, on whichever server.
+- The amount is worked out by the server from the game's own list. The client sends only which prompt it answers, and where its player's browser is to go afterwards.
+- **Nothing is lost by a server that stops.** The order is written before the payment begins, and the provider's name for the payment before the player is shown the page. A player's orders from before are read as they join, on whichever server, and each is asked after: one agreed to meanwhile is taken then, one taken already is found taken, and it is given once. An order with no payment's name was never shown to its player, and is dropped.
+- **Money is taken once.** Taking it carries the same request id every time it is tried, so the provider answers a repeat with what became of the first. The order is marked paid over the version that was read, and only if the amount taken is at least the order's, in its currency.
+- **The provider is asked in bounds**: after 3 seconds while the player waits at the prompt, and then after a twentieth of the time the order has been watched, 15 seconds at most; with nobody waiting, after 15 seconds to 10 minutes. No order is asked after twice at once.
+- **A prompt waits 20 minutes** for its player to pay, then finishes as not bought and says so. What they pay for after that, or after closing the prompt, is still theirs. A payment that is declined ends the prompt and the order; one the provider holds back ends the prompt, and is given when it comes.
 - A pass is given by an entry that says the user owns it. A product is given when `ProcessReceipt` returns `PurchaseGranted`; anything else leaves the order, and the function is asked again when the player joins again, buys something more, or a script sets it again, as on Roblox. A server that stops between the two asks twice, as Roblox may: a game tells by `PurchaseId`.
-- A player may have 20 orders that are not paid. One not paid is dropped after 30 days.
+- A player may have 20 orders that are not paid. One not paid is dropped after 4 days, longer than PayPal keeps one.
 
-The coordinator and the game servers must share the data store. `run` on one machine has them share the save folder; with many machines each needs the same `--data-url`, and without it `coordinator` and `agent` say that payments are off.
+Servers on many machines must share the data store, so each host needs the same `--data-url`; without it `agent` says that payments are off. The coordinator has no part in payments.
 
 ## A provider
 
@@ -52,29 +55,36 @@ The coordinator and the game servers must share the data store. `run` on one mac
 | Function | Gives |
 |---|---|
 | `name`, `title` | Its name in the project file, and as people know it |
-| `fields` | What it needs of the developer: each a key, a label, an example, a help text and a check. The project file checks them and the wizard draws them, neither knowing what they are |
+| `fields` | What it needs of the developer: each a key, a label, an example, a help text, a check, what there is to choose from if it is a choice, which `Use` it is needed for, and whether it is secret |
+| `guide` | How the developer gets those, a step each |
+| `serves(use)` | Whether players can pay in a game played so, and if not why, as a sentence for the developer |
 | `takes(currency)` | Whether it takes a currency |
-| `begin(settings, bill, notify)` | The page the player pays on, or that nothing is to be paid |
-| `names(body)` | The order a notification says it is about, before anything is believed. One that names no unpaid order is dropped there, and the provider not asked |
-| `confirm(settings, body, asks)` | Whether the notification is the provider's own and to this developer, and what was paid. `asks` is how it reaches its servers, and a test's stand-in |
+| `open(settings, asks)` | A `Teller` at work. `asks` is how it reaches its servers: `Internet`, or a test's stand-in |
 
-**To add a provider:** write a module in `crates/payments/src` that implements `Provider`, and add it to the list in `providers()`. The project file, the wizard, the outputs, the coordinator's route and the game server need no change; with more than one, the wizard shows a choice. `fake.rs` is a second one, for tests, which no project can name.
+A `Use` is `Hosted` or `Alone`: on the developer's servers, or on the player's machine with none. The outputs of a project say which it has. The project file, the wizard, the packager and the server ask only these functions, and know no provider's fields.
+
+A `Teller` has `begin(bill)`, which gives the page the player pays on and the provider's name for the payment, and `look(order, payment)`, which says how it stands and takes the money if the player has agreed.
+
+**To add a provider:** write a module in `crates/payments/src` that implements `Provider`, and add it to the list in `providers()`. With more than one, the wizard shows a choice. One that serves `Alone` also needs a runtime that takes its payments with no server, which is not built. `fake.rs` is a second provider, for tests, which no project can name.
+
+**Secrets.** A field marked secret is refused in the project file, which others may come to have. The wizard remembers it [where it keeps keys](../wizard.md#where-keys-are-kept); a build by the command line and a server take it from the environment, as `PLACEWRIGHT_PAYPAL_SECRET`. A build writes it to one file, the `payments.toml` of the folder that runs game servers, and to no pack, client, single-player game or browser file.
 
 ## PayPal
 
-It needs the email address of a PayPal account and nothing else, no key and no secret. The player pays on the page of a payment button (`_xclick`), whose address carries the order, and PayPal posts an [Instant Payment Notification](https://developer.paypal.com/api/nvp-soap/ipn/IPNImplementation) to the coordinator, which sends it back to PayPal to be told `VERIFIED` or `INVALID`. It counts only if verified, `Completed`, and paid to the developer's address.
+It serves hosted games by the [Orders API, version 2](https://developer.paypal.com/api/orders/v2/). The developer gives the mode, live or sandbox, and the client id and secret of an app made for it at developer.paypal.com. The game server asks for a token with the two, and keeps it until it runs out; creates an order (`POST /v2/checkout/orders`); has the player's browser open its `payer-action` page; reads the order until it is `APPROVED`; and captures it. A capture counts only if it is `COMPLETED`: the order says so of itself even when the money was declined.
 
-- **PayPal has deprecated this button** (Payments Standard) and [says not to use it for new integrations](https://developer.paypal.com/docs/archive/paypal-payments-standard/integration-guide/html-reference-landing/). It is what works with an email address alone. What PayPal recommends instead needs an account's API credentials, and would be another provider, or more fields of this one.
-- **No real payment has been made with it.** The tests stand in for PayPal's servers with the answers its documentation gives.
-- A player can change the amount in the page's address; a payment of less than the order is not taken for paid, and the developer has to refund it.
+- PayPal's [create call](https://developer.paypal.com/api/orders/v2/orders-create) gives a player 6 hours to open the page and 6 more to agree. One agreed to whose player does not come back in that time lapses, and is never charged.
+- Once done, PayPal sends the browser to a page that says to go back to the game: the native client listens for it on a port of its own machine, and the browser client has `back.html`. Nothing is believed of it, and without it the purchase goes the same.
+- PayPal recommends webhooks over asking again and again, and [says that it limits rates](https://developer.paypal.com/api/rate-limiting) without giving a number. A webhook would need a public address.
+- **Nothing is sold in the single-player game.** PayPal's documentation leaves no way to take a payment without a server: version 6 of its browser kit [has no `actions.order.create` or `capture`](https://developer.paypal.com/v4-v6), and says orders are made and captured on a server; version 5 [is deprecated](https://developer.paypal.com/v5-v6); and the only scope of the Orders API for a browser is named as one being withdrawn, for limited merchants. A secret in the player's files would be anyone's.
+- **It has not been tried with PayPal**, live or in the sandbox: the tests stand in for its servers with the answers its documentation gives. Not verified: that it takes a return address of `http://127.0.0.1`, and what a player sees with no return address.
 - A refund or a dispute takes nothing back from the player.
-- PayPal has to reach the coordinator: at a public address, with a certificate of a public authority. The game key's own certificate will not do, and the server warns. Two more things are not verified: whether PayPal sends notifications to a port other than 443 or 80, and whether it speaks TLS 1.3, the only version the coordinator does. A proxy on port 443 with `--plain-http` behind it avoids both.
 
 ## What is sold
 
 `[purchases]` in the [project file](../packager.md#the-project-file) holds the list: each product and pass with its id, name, description, price in Robux and icon. It goes to both packs beside [what is known of assets](../packager.md#what-is-known-of-an-asset), and `GetProductInfo`, the prompt and the price all read it. The provider's settings go to the server's `payments.toml` alone. What has no price is not for sale.
 
-**Finding the ids.** The place's scripts are read by the same `Follower` that finds the ids of places, so an id is found through variables, tables, module constants, parameters and attributes. Products and passes are told apart by what takes them: the methods that prompt, `UserOwnsGamePassAsync`, `GetProductInfo` with its `InfoType`, and what `receipt.ProductId` is compared with or looks up in a table. After those, a number of a million or more that nothing uses in a way that can be followed counts if its names say it is one, as `Products = { Coins = ... }` or an attribute `VipPassId`. This looks only at places that use a purchase call at all, which is also what makes the wizard show its section. A use whose id cannot be told is listed for the developer to add by hand.
+**Finding the ids.** The place's scripts are read by the same `Follower` that finds the ids of places, so an id is found through variables, tables, module constants, parameters and attributes. Products and passes are told apart by what takes them: the methods that prompt, `UserOwnsGamePassAsync`, `GetProductInfo` with its `InfoType`, and what `receipt.ProductId` is compared with or looks up in a table. After those, a number of a million or more that nothing uses in a way that can be followed counts if its names say it is one, as `Products = { Coins = ... }` or an attribute `VipPassId`. This looks only at places that use a purchase call at all, which is also what makes the wizard show its Purchases step. A use whose id cannot be told is listed for the developer to add by hand.
 
 **Looking them up.** On the developer's click, with the keys and manners of [the asset step](../packager.md#downloading-assets), from Roblox's documented Open Cloud:
 
@@ -102,15 +112,15 @@ A place played from its file charges nobody, as in Studio: the prompt says it is
 
 ## Guests
 
-A guest is a key on one computer, so what a guest bought is gone when the key is. The wizard warns when a game that sells lets guests in.
+A guest is a key on one computer, so what a guest bought is gone when the key is. The wizard warns when a hosted game that sells lets guests in.
 
 ## Not built
 
-- Purchases in the single-player game, which has no server a provider could tell of a payment.
+- Purchases in the single-player game: [PayPal allows none](#paypal). The owner wants them, so a provider that serves a game with no server is what is missing.
 - Subscriptions, Premium, bulk purchases and `BindReceiptHandler`, `GetDeveloperProductsAsync`, `GetPassOwnershipAsync`.
 - Taking back what was refunded.
 - The item's icon in the prompt. A game's own text that says `R$` is left as it is.
 
 ## Tests
 
-None calls a provider or Roblox. `crates/payments` has PayPal's page and each answer to its notification; `crates/server/tests/payments.rs` posts to the coordinator's route over HTTP; `crates/player/src/tests/purchases_place.rs` plays [the fixture place](../purchases-place.md) from both sides with the fake provider, a client that cheats among them; `crates/packager/tests/all/purchases.rs` finds ids; `crates/download/tests/fetch.rs` looks them up from a stand-in; `crates/wizard/tests/all/purchases.rs` drives the section, with a fetch that hangs while the window goes on.
+None calls a provider or Roblox. `crates/payments` asks a stand-in for PayPal's servers (`stand_in.rs`) for tokens, orders and captures, with each way they fail; `crates/player/src/tests/purchases_place.rs` plays [the fixture place](../purchases-place.md) from both sides through the same stand-in: a purchase, a server that stops between the player's agreeing and the taking, one that stops after it, a decline, a player who never pays, a receipt put off, a pass, and a client that cheats. `crates/packager/tests/all/purchases.rs` finds ids, says what each choice of outputs needs, and builds every output to find the secret in the game servers' folder and nowhere else; `crates/download/tests/fetch.rs` looks ids up from a stand-in; `crates/wizard/tests/all/purchases.rs` drives the step, with a fetch that hangs while the window goes on.

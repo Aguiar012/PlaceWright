@@ -8,7 +8,6 @@ The coordinator speaks HTTP/1.1, served through `axum` 0.8. It serves HTTPS itse
 |---|---|---|
 | `POST /v1/join` | A request of [the login wire](identity.md), `application/octet-stream`: a challenge request, a join with its proof or its session, a sign-in or a sign-off | 200 and the coordinator's answer frame, a refusal among them |
 | `GET /v1/health` | | 200 `{"servers": [{"game": 0, "place": 0, "server": 1, "players": 1, "max_players": 50, "closing": false}]}` |
-| `POST /v1/payments/<provider>` | A [payment provider's](purchases.md) notification, as it writes them; only with `--payments` | 200 once it is dealt with, believed or not; 503 if it could not be looked into now, so that the provider sends it again |
 | `POST /v1/agent/...` | JSON | The [agents' paths](#agents), served by the `coordinator` command alone |
 
 - Every path starts with its version. A body over 64 KiB is refused with 413, a path that is not there with 404, and a request while stopping with 503, each with a line of text.

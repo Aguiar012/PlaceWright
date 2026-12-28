@@ -313,6 +313,12 @@ const RULES: &[Rule] = &[
                       running game reads",
             },
             Allow {
+                path: "crates/cli/src/project.rs",
+                item: Some("fn give_secrets"),
+                why: "takes a payment provider's secret for a build, as the project file may not \
+                      hold it; no running game reads it",
+            },
+            Allow {
                 path: "crates/packager/src/asset_refs/videos.rs",
                 item: Some("fn ready"),
                 why: "finds the developer's own `ffmpeg` on the PATH, for the packager, which no \

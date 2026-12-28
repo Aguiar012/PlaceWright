@@ -1,48 +1,37 @@
-//! PayPal, with nothing but the email address of the developer's account.
+//! PayPal, by its Orders API, version 2, with the client id and the secret of an app of
+//! the developer's.
 //!
-//! The player pays on the page of a payment button (`_xclick`), whose address says who is
-//! paid, how much and for which order. PayPal then posts an Instant Payment Notification to
-//! the coordinator. The notification is sent back to PayPal as it came, and PayPal says
-//! whether it is its own; only then is it believed, and only if it is paid to this email.
-//! Both are in PayPal's public documentation.
+//! An order is made for the price, and the player agrees to pay it on PayPal's page. PayPal
+//! is then asked how the order stands, and once the player has agreed the money is taken
+//! with a capture. PayPal calls nobody. All of it is as PayPal's public documentation says.
 
-use placewright_roles::{Begun, Bill, Money, OrderId};
-use url::form_urlencoded::{parse, Serializer};
+use std::time::{Duration, Instant};
 
-use crate::{Asks, Confirmed, Field, Provider, Settings, Unsure};
+use base64::prelude::{Engine, BASE64_STANDARD};
+use placewright_roles::{Begun, Bill, Looked, Money, OrderId};
+use serde_json::{json, Value};
 
-/// The page a player pays on.
-const PAGE: &str = "https://www.paypal.com/cgi-bin/webscr";
+use crate::asks::{Asks, Method, Reply, Request};
+use crate::{Field, Provider, Settings, Teller, Use};
 
-/// Where PayPal says whether a notification is its own.
-const VERIFY: &str = "https://ipnpb.paypal.com/cgi-bin/webscr";
+/// PayPal's own servers, and those that move no real money.
+const LIVE: &str = "https://api-m.paypal.com";
+const SANDBOX: &str = "https://api-m.sandbox.paypal.com";
 
-/// The most characters the name of what is bought may have.
+/// The most characters of what is bought that PayPal shows.
 const MOST_NAME: usize = 127;
 
-const EMAIL: &str = "email";
+const CLIENT_ID: &str = "client-id";
+const SECRET: &str = "secret";
+const MODE: &str = "mode";
 
 pub(crate) struct PayPal;
 
-fn check_email(text: &str) -> Result<(), String> {
-    let plain = |part: &str| {
-        !part.is_empty() && !part.contains(|c: char| c.is_whitespace() || c.is_control())
-    };
-    let good = text.split_once('@').is_some_and(|(name, host)| {
-        let dotted = host.split('.').count() > 1 && host.split('.').all(plain);
-        plain(name) && dotted && !host.contains('@')
-    });
-    match good {
+fn check_word(text: &str) -> Result<(), String> {
+    match text.len() <= 300 && text.bytes().all(|byte| byte.is_ascii_graphic()) {
         true => Ok(()),
-        false => Err("must be an email address, as you@example.com".to_owned()),
+        false => Err("must be one word, as PayPal shows it".to_owned()),
     }
-}
-
-/// The first value a form has under a name.
-fn value(body: &str, name: &str) -> String {
-    let mut all = parse(body.as_bytes());
-    let found = all.find(|(key, _)| key == name);
-    found.map_or_else(String::new, |(_, value)| value.into_owned())
 }
 
 impl Provider for PayPal {
@@ -55,14 +44,67 @@ impl Provider for PayPal {
     }
 
     fn fields(&self) -> &'static [Field] {
-        &[Field {
-            key: EMAIL,
-            label: "PayPal email",
-            hint: "you@example.com",
-            help: "The email address of the PayPal account that players pay. They see it when \
-                   they pay.",
-            check: check_email,
-        }]
+        const HOSTED: &[Use] = &[Use::Hosted];
+        &[
+            Field {
+                key: MODE,
+                label: "PayPal mode",
+                hint: "live",
+                help: "Live takes real money. Sandbox is PayPal's own place to try things in: \
+                       no money moves, and it has a client id and a secret of its own.",
+                choices: &[("live", "Live"), ("sandbox", "Sandbox")],
+                needed: HOSTED,
+                secret: false,
+                check: |text| match text {
+                    "live" | "sandbox" => Ok(()),
+                    _ => Err("must be live or sandbox".to_owned()),
+                },
+            },
+            Field {
+                key: CLIENT_ID,
+                label: "PayPal client id",
+                hint: "AbCd1234",
+                help: "The client id of your app: at developer.paypal.com, under Apps & \
+                       Credentials, make an app for the mode chosen and copy its client id.",
+                choices: &[],
+                needed: HOSTED,
+                secret: false,
+                check: check_word,
+            },
+            Field {
+                key: SECRET,
+                label: "PayPal secret",
+                hint: "EfGh5678",
+                help: "The secret PayPal shows beside the client id. Whoever has it can act as \
+                       you, so only the server is given it: no player's files hold it, and nor \
+                       does the project file.",
+                choices: &[],
+                needed: HOSTED,
+                secret: true,
+                check: check_word,
+            },
+        ]
+    }
+
+    fn guide(&self) -> &'static [&'static str] {
+        &[
+            "Log in at developer.paypal.com with a PayPal business account.",
+            "Choose Sandbox to try things in, or Live to take real money, and open Apps & \
+             Credentials.",
+            "Create an app, and copy its client id and its secret here.",
+            "To buy in the sandbox, log in on PayPal's page as one of the personal accounts \
+             under Testing Tools, Sandbox Accounts.",
+        ]
+    }
+
+    fn serves(&self, how: Use) -> Result<(), &'static str> {
+        match how {
+            Use::Hosted => Ok(()),
+            Use::Alone => Err(
+                "PayPal needs a server to take a payment, so nothing can be \
+                               bought in the single-player game.",
+            ),
+        }
     }
 
     fn takes(&self, currency: &str) -> bool {
@@ -70,179 +112,387 @@ impl Provider for PayPal {
         Money::currencies().any(|known| known == currency) && currency != "CNY"
     }
 
-    fn begin(&self, settings: &Settings, bill: &Bill, notify: &str) -> Result<Begun, String> {
-        let email = settings.get(EMAIL).filter(|email| !email.is_empty());
-        let email = email.ok_or("no PayPal email address is given")?;
+    fn open(&self, settings: &Settings, asks: Box<dyn Asks>) -> Box<dyn Teller> {
+        let of = |key: &str| settings.get(key).cloned().unwrap_or_default();
+        let pair = format!("{}:{}", of(CLIENT_ID), of(SECRET));
+        Box::new(AtWork {
+            host: match of(MODE).as_str() {
+                "sandbox" => SANDBOX,
+                _ => LIVE,
+            },
+            basic: format!("Basic {}", BASE64_STANDARD.encode(pair)),
+            asks,
+            token: None,
+        })
+    }
+}
+
+struct AtWork {
+    host: &'static str,
+    basic: String,
+    asks: Box<dyn Asks>,
+    /// What the calls are made with, and until when it is good.
+    token: Option<(String, Instant)>,
+}
+
+/// What a part of an answer says, or nothing.
+fn text<'a>(value: &'a Value, at: &str) -> &'a str {
+    value.pointer(at).and_then(Value::as_str).unwrap_or("")
+}
+
+/// What is wrong, in PayPal's own names for it.
+fn wrong(reply: &Reply) -> String {
+    let said: Value = serde_json::from_str(&reply.body).unwrap_or_default();
+    let names = ["/details/0/issue", "/name", "/error"].map(|at| text(&said, at));
+    let name = names.into_iter().find(|name| !name.is_empty());
+    let id = text(&said, "/debug_id");
+    let id = if id.is_empty() {
+        String::new()
+    } else {
+        format!(", debug id {id}")
+    };
+    format!(
+        "PayPal answered {} {}{id}",
+        reply.status,
+        name.unwrap_or("")
+    )
+}
+
+fn is_good(reply: &Reply) -> bool {
+    matches!(reply.status, 200 | 201)
+}
+
+/// Whether a text can be a part of an address, as every id PayPal gives can.
+fn is_plain(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+impl AtWork {
+    fn token(&mut self) -> Result<String, String> {
+        if let Some((token, until)) = &self.token {
+            if *until > Instant::now() {
+                return Ok(token.clone());
+            }
+        }
+        let reply = self.asks.ask(&Request {
+            method: Method::Post,
+            address: format!("{}/v1/oauth2/token", self.host),
+            headers: vec![
+                ("Authorization", self.basic.clone()),
+                (
+                    "Content-Type",
+                    "application/x-www-form-urlencoded".to_owned(),
+                ),
+            ],
+            body: "grant_type=client_credentials".to_owned(),
+        })?;
+        if reply.status == 401 {
+            return Err("PayPal does not know the client id with this secret, in this mode".into());
+        }
+        if !is_good(&reply) {
+            return Err(wrong(&reply));
+        }
+        let said: Value = serde_json::from_str(&reply.body).unwrap_or_default();
+        let token = text(&said, "/access_token").to_owned();
+        if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return Err("PayPal gave no access token".to_owned());
+        }
+        let seconds = said["expires_in"].as_u64().unwrap_or(0);
+        let until = Instant::now() + Duration::from_secs(seconds.saturating_sub(60).min(86_400));
+        self.token = Some((token.clone(), until));
+        Ok(token)
+    }
+
+    /// Makes a call. `once` names it, so that made again it is not done again.
+    fn call(&mut self, path: &str, post: Option<(&Value, String)>) -> Result<Reply, String> {
+        let mut retried = false;
+        loop {
+            let token = self.token()?;
+            let mut headers = vec![
+                ("Authorization", format!("Bearer {token}")),
+                ("Content-Type", "application/json".to_owned()),
+            ];
+            let (method, body) = match &post {
+                None => (Method::Get, String::new()),
+                Some((body, once)) => {
+                    headers.push(("PayPal-Request-Id", once.clone()));
+                    headers.push(("Prefer", "return=representation".to_owned()));
+                    (Method::Post, body.to_string())
+                }
+            };
+            let reply = self.asks.ask(&Request {
+                method,
+                address: format!("{}/v2/checkout/orders{path}", self.host),
+                headers,
+                body,
+            })?;
+            // A token PayPal no longer takes is asked for anew, once.
+            if reply.status == 401 && !retried {
+                retried = true;
+                self.token = None;
+                continue;
+            }
+            return Ok(reply);
+        }
+    }
+
+    /// Takes the money of an order the player has agreed to.
+    fn capture(&mut self, order: &OrderId, payment: &str) -> Looked {
+        // At most 38 characters, and another than the order was made with.
+        let once = format!("take-{}", order.unique);
+        match self.call(&format!("/{payment}/capture"), Some((&json!({}), once))) {
+            Ok(reply) if is_good(&reply) => {
+                let said: Value = serde_json::from_str(&reply.body).unwrap_or_default();
+                taken(&said)
+            }
+            Ok(reply) if reply.status == 422 && !reply.body.contains("ORDER_ALREADY_CAPTURED") => {
+                Looked::Over(wrong(&reply))
+            }
+            // Taken already, being taken, or PayPal is out of breath: it is looked at again.
+            Ok(reply) => Looked::Unknown(wrong(&reply)),
+            Err(why) => Looked::Unknown(why),
+        }
+    }
+}
+
+/// What came of taking the money: a completed order may well have been declined.
+fn taken(order: &Value) -> Looked {
+    let capture = &order["purchase_units"][0]["payments"]["captures"][0];
+    let status = text(capture, "/status");
+    let amount = &capture["amount"];
+    let amount = Money::parse(text(amount, "/value"), text(amount, "/currency_code"));
+    match (status, amount) {
+        ("COMPLETED", Some(amount)) => Looked::Paid {
+            amount,
+            receipt: text(capture, "/id").to_owned(),
+        },
+        ("PENDING", _) => Looked::Coming,
+        ("DECLINED" | "FAILED" | "REFUNDED" | "PARTIALLY_REFUNDED", _) => {
+            Looked::Over(format!("PayPal says the capture is {status}"))
+        }
+        _ => Looked::Unknown("PayPal says nothing of what it took".to_owned()),
+    }
+}
+
+impl Teller for AtWork {
+    fn begin(&mut self, bill: &Bill) -> Result<Begun, String> {
         let name: String = bill.name.chars().take(MOST_NAME).collect();
-        let form = Serializer::new(String::new())
-            .append_pair("cmd", "_xclick")
-            .append_pair("business", email)
-            .append_pair("item_name", &name)
-            .append_pair("amount", &bill.amount.amount())
-            .append_pair("currency_code", bill.amount.currency())
-            .append_pair("custom", &bill.order.to_string())
-            // Nothing is sent by post, and there is nobody to write a note to.
-            .append_pair("no_shipping", "1")
-            .append_pair("no_note", "1")
-            .append_pair("charset", "utf-8")
-            .append_pair("notify_url", notify)
-            .finish();
-        Ok(Begun::Page(format!("{PAGE}?{form}")))
+        let mut page = json!({
+            "user_action": "PAY_NOW",
+            // Nothing is sent by post.
+            "shipping_preference": "NO_SHIPPING",
+            "payment_method_preference": "IMMEDIATE_PAYMENT_REQUIRED",
+        });
+        if let Some(back) = &bill.back {
+            page["return_url"] = json!(back);
+            page["cancel_url"] = json!(back);
+        }
+        let mut unit = json!({
+            "custom_id": bill.order.to_string(),
+            "amount": { "currency_code": bill.amount.currency(), "value": bill.amount.amount() },
+        });
+        if !name.is_empty() {
+            unit["description"] = json!(name);
+        }
+        let order = json!({
+            "intent": "CAPTURE",
+            "purchase_units": [unit],
+            "payment_source": { "paypal": { "experience_context": page } },
+        });
+        let reply = self.call("", Some((&order, bill.order.unique.clone())))?;
+        if !is_good(&reply) {
+            return Err(wrong(&reply));
+        }
+        let said: Value = serde_json::from_str(&reply.body).unwrap_or_default();
+        let links = said["links"].as_array().map(Vec::as_slice);
+        let link = links.unwrap_or_default().iter().find(|link| {
+            // The second is of an order made without saying how it is paid.
+            matches!(text(link, "/rel"), "payer-action" | "approve")
+        });
+        let address = link.map_or("", |link| text(link, "/href")).to_owned();
+        let payment = text(&said, "/id").to_owned();
+        if !is_plain(&payment) || !address.starts_with("https://") {
+            return Err("PayPal gave no page to pay on".to_owned());
+        }
+        Ok(Begun::Page { address, payment })
     }
 
-    fn names(&self, body: &str) -> Option<OrderId> {
-        OrderId::parse(&value(body, "custom"))
-    }
-
-    fn confirm(
-        &self,
-        settings: &Settings,
-        body: &str,
-        asks: &dyn Asks,
-    ) -> Result<Confirmed, Unsure> {
-        let nothing = |why: String| Ok(Confirmed::Nothing(why));
-        // It is to be sent back with nothing of it changed.
-        let answer = asks.post(VERIFY, &format!("cmd=_notify-validate&{body}"));
-        match answer.map_err(Unsure)?.trim() {
-            "VERIFIED" => {}
-            "INVALID" => return nothing("PayPal says it did not send it".to_owned()),
-            _ => return Err(Unsure("PayPal answered neither yes nor no".to_owned())),
+    fn look(&mut self, order: &OrderId, payment: &str) -> Looked {
+        if !is_plain(payment) {
+            return Looked::Over("PayPal names no order so".to_owned());
         }
-        let of = |name: &str| value(body, name);
-        let email = settings.get(EMAIL).map_or("", String::as_str);
-        // The account may have several addresses: `receiver_email` is the first of them.
-        let ours = ["business", "receiver_email"]
-            .iter()
-            .any(|name| !email.is_empty() && of(name).eq_ignore_ascii_case(email));
-        if !ours {
-            return nothing("it is of a payment to someone else".to_owned());
+        let reply = match self.call(&format!("/{payment}"), None) {
+            Ok(reply) => reply,
+            Err(why) => return Looked::Unknown(why),
+        };
+        if reply.status == 404 {
+            // One nobody agreed to in time is forgotten.
+            return Looked::Over(wrong(&reply));
         }
-        let status = of("payment_status");
-        if status != "Completed" {
-            return nothing(format!("the payment is `{status}`, not `Completed`"));
+        if !is_good(&reply) {
+            return Looked::Unknown(wrong(&reply));
         }
-        let amount = Money::parse(&of("mc_gross"), &of("mc_currency"));
-        match (self.names(body), amount) {
-            (Some(order), Some(amount)) => Ok(Confirmed::Paid {
-                order,
-                amount,
-                payment: of("txn_id"),
-            }),
-            _ => nothing("it names no order, or no amount".to_owned()),
+        let said: Value = serde_json::from_str(&reply.body).unwrap_or_default();
+        if text(&said["purchase_units"][0], "/custom_id") != order.to_string() {
+            return Looked::Over("PayPal's order is of something else".to_owned());
+        }
+        match text(&said, "/status") {
+            "CREATED" | "SAVED" | "PAYER_ACTION_REQUIRED" => Looked::Waiting,
+            "APPROVED" => self.capture(order, payment),
+            "COMPLETED" => taken(&said),
+            "VOIDED" => Looked::Over("PayPal says the order is void".to_owned()),
+            other => Looked::Unknown(format!("PayPal says the order is `{other}`")),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use placewright_roles::GameId;
 
     use super::*;
+    use crate::stand_in::{settings, StandIn};
 
-    /// Stands for PayPal's server: it says one thing and keeps what it was asked.
-    struct Says(Result<&'static str, &'static str>, Mutex<Vec<String>>);
-
-    impl Asks for Says {
-        fn post(&self, address: &str, form: &str) -> Result<String, String> {
-            let mut asked = self.1.lock().unwrap();
-            asked.push(format!("{address} {form}"));
-            self.0.map(str::to_owned).map_err(str::to_owned)
-        }
-    }
-
-    fn settings() -> Settings {
-        Settings::from([(EMAIL.to_owned(), "shop@example.com".to_owned())])
-    }
-
-    fn order() -> OrderId {
-        OrderId {
-            game: GameId(9),
-            user: 42,
-            unique: "ab".to_owned(),
-        }
-    }
-
-    #[test]
-    fn a_player_is_sent_to_a_page_with_the_whole_order() {
-        let bill = Bill {
-            order: order(),
+    fn bill(unique: &str) -> Bill {
+        Bill {
+            order: OrderId {
+                game: GameId(9),
+                user: 42,
+                unique: unique.to_owned(),
+            },
             name: "100 coins & a hat".to_owned(),
             amount: Money::new(300, "USD").unwrap(),
-        };
-        let notify = "https://play.example.com/v1/payments/paypal";
-        let Ok(Begun::Page(page)) = PayPal.begin(&settings(), &bill, notify) else {
-            panic!("there is a page");
-        };
-        let (at, form) = page.split_once('?').unwrap();
-        assert_eq!(at, PAGE);
-        for (name, wanted) in [
-            ("cmd", "_xclick"),
-            ("business", "shop@example.com"),
-            ("item_name", "100 coins & a hat"),
-            ("amount", "3.00"),
-            ("currency_code", "USD"),
-            ("custom", "9/42/ab"),
-            ("notify_url", notify),
-        ] {
-            assert_eq!(value(form, name), wanted, "{name}");
+            back: Some("http://127.0.0.1:5/signed-in".to_owned()),
         }
-        assert!(PayPal.begin(&Settings::new(), &bill, notify).is_err());
     }
 
-    const PAID: &str = "mc_gross=3.00&payment_status=Completed&business=Shop%40Example.com&\
-                        receiver_email=other%40example.com&mc_currency=USD&custom=9%2F42%2Fab&\
-                        txn_id=61E&payer_email=a%40b.example";
+    fn begun(teller: &mut dyn Teller, bill: &Bill) -> String {
+        match teller.begin(bill) {
+            Ok(Begun::Page { payment, address }) => {
+                assert!(address.starts_with("https://"), "{address}");
+                payment
+            }
+            other => panic!("{other:?}"),
+        }
+    }
 
-    fn confirm(says: Result<&'static str, &'static str>, body: &str) -> Result<Confirmed, Unsure> {
-        PayPal.confirm(&settings(), body, &Says(says, Mutex::default()))
+    fn paid() -> Looked {
+        Looked::Paid {
+            amount: Money::new(300, "USD").unwrap(),
+            receipt: "TAKEN-1".to_owned(),
+        }
     }
 
     #[test]
-    fn only_what_paypal_owns_to_is_a_payment() {
-        let paypal = Says(Ok("VERIFIED"), Mutex::default());
+    fn an_order_is_made_as_paypal_documents_it() {
+        let paypal = StandIn::default();
+        let mut teller = PayPal.open(&settings(), Box::new(paypal.clone()));
+        begun(&mut *teller, &bill("ab"));
+        let asked = paypal.asked();
+        assert_eq!(asked[0].address, format!("{SANDBOX}/v1/oauth2/token"));
+        assert_eq!(asked[0].body, "grant_type=client_credentials");
+        let header = |at: usize, name: &str| {
+            let headers = &asked[at].headers;
+            let found = headers.iter().find(|(known, _)| *known == name);
+            found.map(|(_, value)| value.as_str())
+        };
         assert_eq!(
-            PayPal.confirm(&settings(), PAID, &paypal),
-            Ok(Confirmed::Paid {
-                order: order(),
-                amount: Money::new(300, "USD").unwrap(),
-                payment: "61E".to_owned(),
-            })
+            header(0, "Authorization"),
+            Some("Basic b3VyLWFwcDpvdXItc2VjcmV0")
         );
-        let asked = paypal.1.lock().unwrap();
-        assert_eq!(*asked, [format!("{VERIFY} cmd=_notify-validate&{PAID}")]);
-        let nothing =
-            |body: &str| matches!(confirm(Ok("VERIFIED"), body), Ok(Confirmed::Nothing(_)));
-        assert!(matches!(
-            confirm(Ok("INVALID"), PAID),
-            Ok(Confirmed::Nothing(_))
-        ));
-        assert!(nothing(&PAID.replace("Completed", "Pending")));
-        assert!(nothing(&PAID.replace("Completed", "Refunded")));
-        assert!(nothing(&PAID.replace("Shop%40", "Thief%40")));
-        assert!(nothing(&PAID.replace("mc_gross=3.00", "mc_gross=-3.00")));
-        assert!(nothing(&PAID.replace("custom", "other")));
-        // Not known yet: PayPal sends it again.
-        assert!(confirm(Err("no route"), PAID).is_err());
-        assert!(confirm(Ok("<html>busy</html>"), PAID).is_err());
+        assert_eq!(asked[1].address, format!("{SANDBOX}/v2/checkout/orders"));
+        assert_eq!(header(1, "Authorization"), Some("Bearer token-1"));
+        assert_eq!(header(1, "PayPal-Request-Id"), Some("ab"));
+        let order: Value = serde_json::from_str(&asked[1].body).unwrap();
+        let unit = &order["purchase_units"][0];
+        assert_eq!(order["intent"], "CAPTURE");
+        assert_eq!(
+            unit["amount"],
+            json!({ "currency_code": "USD", "value": "3.00" })
+        );
+        assert_eq!(unit["custom_id"], "9/42/ab");
+        assert_eq!(unit["description"], "100 coins & a hat");
+        let page = &order["payment_source"]["paypal"]["experience_context"];
+        assert_eq!(page["return_url"], "http://127.0.0.1:5/signed-in");
+        assert_eq!(page["user_action"], "PAY_NOW");
     }
 
     #[test]
-    fn an_email_address_is_told_from_what_is_none() {
-        for good in ["a@b.example", "a.b+c@d-e.example.org"] {
-            assert_eq!(check_email(good), Ok(()), "{good}");
-        }
-        for wrong in [
-            "",
-            "a",
-            "a@b",
-            "@b.example",
-            "a b@c.example",
-            "a@b..example",
-            "a@b@c.example",
-        ] {
-            assert!(check_email(wrong).is_err(), "{wrong}");
-        }
+    fn money_is_taken_once_and_only_when_the_player_has_agreed() {
+        let paypal = StandIn::default();
+        let mut teller = PayPal.open(&settings(), Box::new(paypal.clone()));
+        let bill = bill("ab");
+        let id = begun(&mut *teller, &bill);
+        assert_eq!(
+            begun(&mut *teller, &bill),
+            id,
+            "made again, it is one order"
+        );
+        assert_eq!(teller.look(&bill.order, &id), Looked::Waiting);
+        assert_eq!(paypal.captures(), 0);
+        paypal.approve(&id);
+        // The answer is lost on the way, after the money was taken.
+        paypal.lose_next_capture();
+        assert!(matches!(teller.look(&bill.order, &id), Looked::Unknown(_)));
+        assert_eq!(teller.look(&bill.order, &id), paid());
+        // And another server asks again.
+        let mut other = PayPal.open(&settings(), Box::new(paypal.clone()));
+        assert_eq!(other.look(&bill.order, &id), paid());
+        assert_eq!(paypal.captures(), 1);
+        // One token did for each.
+        let tokens = paypal.asked();
+        let tokens = tokens.iter().filter(|one| one.address.ends_with("/token"));
+        assert_eq!(tokens.count(), 2);
+        // Someone else's order is not taken for this one.
+        let mut theirs = bill.order.clone();
+        theirs.user = 43;
+        assert!(matches!(teller.look(&theirs, &id), Looked::Over(_)));
+    }
+
+    #[test]
+    fn what_is_declined_lapsed_or_on_its_way_is_told_apart() {
+        let paypal = StandIn::default();
+        let mut teller = PayPal.open(&settings(), Box::new(paypal.clone()));
+        let mut agreed = |unique: &str, capture: &str| {
+            let bill = bill(unique);
+            let id = begun(&mut *teller, &bill);
+            paypal.approve(&id);
+            paypal.answer_captures(capture);
+            let first = teller.look(&bill.order, &id);
+            (first, teller.look(&bill.order, &id))
+        };
+        assert!(matches!(
+            agreed("a", "INSTRUMENT_DECLINED").0,
+            Looked::Over(_)
+        ));
+        assert!(matches!(
+            agreed("b", "DECLINED"),
+            (Looked::Over(_), Looked::Over(_))
+        ));
+        assert_eq!(agreed("c", "PENDING"), (Looked::Coming, Looked::Coming));
+        let lapsed = bill("d");
+        let id = begun(&mut *teller, &lapsed);
+        paypal.forget(&id);
+        assert!(matches!(teller.look(&lapsed.order, &id), Looked::Over(_)));
+    }
+
+    #[test]
+    fn a_token_that_ran_out_is_asked_for_anew_and_trouble_is_no_answer() {
+        let paypal = StandIn::default();
+        let mut teller = PayPal.open(&settings(), Box::new(paypal.clone()));
+        let bill = bill("ab");
+        let id = begun(&mut *teller, &bill);
+        paypal.end_tokens();
+        assert_eq!(teller.look(&bill.order, &id), Looked::Waiting);
+        paypal.break_down(true);
+        assert!(matches!(teller.look(&bill.order, &id), Looked::Unknown(_)));
+        paypal.break_down(false);
+        assert_eq!(teller.look(&bill.order, &id), Looked::Waiting);
+        let mut wrong = settings();
+        wrong.insert(SECRET.to_owned(), "not-it".to_owned());
+        let mut teller = PayPal.open(&wrong, Box::new(paypal));
+        let why = teller.begin(&bill).unwrap_err();
+        assert!(why.contains("does not know the client id"), "{why}");
+        assert!(!why.contains("not-it"));
     }
 }

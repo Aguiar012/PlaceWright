@@ -118,7 +118,7 @@ fn main() -> eframe::Result {
         viewport: viewport
             .with_title("PlaceWright")
             .with_inner_size([900.0, 640.0])
-            .with_min_inner_size([640.0, 480.0])
+            .with_min_inner_size([720.0, 480.0])
             .with_drag_and_drop(true),
         ..Default::default()
     };

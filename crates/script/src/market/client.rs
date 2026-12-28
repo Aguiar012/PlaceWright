@@ -25,6 +25,8 @@ pub enum ShopState {
     /// The player pays, on a page of the provider's; the server says when it is done.
     Paying,
     Bought,
+    /// It is over and was not bought: why.
+    Ended(String),
 }
 
 /// What a player is asked to buy.
@@ -55,6 +57,8 @@ pub(super) struct ClientState {
     opens: Cell<bool>,
     last_call: Cell<u64>,
     asking: RefCell<HashMap<u64, Thread>>,
+    /// Where the player's browser goes once they are done on the provider's page.
+    back: RefCell<Option<String>>,
 }
 
 /// Asks the server whether a user owns a pass.
@@ -126,8 +130,11 @@ pub(super) fn hear(shared: &Rc<Shared>, lua: &Lua, said: &Word) {
                 return;
             };
             let bought = number(0) == 1.0;
-            if let Some(shown) = ours.filter(|_| bought) {
-                shown.prompt.state = ShopState::Bought;
+            if let Some(shown) = ours {
+                shown.prompt.state = match bought {
+                    true => ShopState::Bought,
+                    false => ShopState::Ended(text(3).to_owned()),
+                };
             }
             drop(shown);
             finished(shared, player, kind, id, bought);
@@ -162,9 +169,16 @@ impl Runtime {
             .filter(|shown| shown.prompt.state == ShopState::Offered);
         if let (Some(shown), Some(player)) = (offered, local_player(&self.shared)) {
             shown.prompt.state = ShopState::Asked;
-            let texts = [shown.prompt.number.to_string()];
+            let back = self.shared.market.client.back.borrow().clone();
+            let texts = [shown.prompt.number.to_string(), back.unwrap_or_default()];
             say(&self.shared, player, word(words::BUY, texts, Vec::new()));
         }
+    }
+
+    /// Where the local player's browser is to go once they are done on the page they pay on:
+    /// a page of the game's, or a port of this machine that the host listens on.
+    pub fn set_shop_back(&self, back: Option<String>) {
+        *self.shared.market.client.back.borrow_mut() = back;
     }
 
     /// The local player closes what is shown. A payment that is under way may still be
@@ -173,7 +187,7 @@ impl Runtime {
         let shown = self.shared.market.client.shown.take();
         let player = local_player(&self.shared);
         if let (Some(shown), Some(player)) = (shown, player) {
-            if shown.prompt.state != ShopState::Bought {
+            if !matches!(shown.prompt.state, ShopState::Bought | ShopState::Ended(_)) {
                 let texts = [shown.prompt.number.to_string()];
                 say(&self.shared, player, word(words::CLOSE, texts, Vec::new()));
                 finished(&self.shared, player, shown.kind, shown.id, false);
