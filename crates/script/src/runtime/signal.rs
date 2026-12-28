@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use mlua::{AnyUserData, Function, Lua, Table, UserData, UserDataFields, UserDataMethods};
 use mlua::{Value as LuaValue, Variadic};
-use placewright_core::{ConnectionId, InstanceId, Listener, Signal, Value};
+use placewright_core::{ConnectionId, DataModel, InstanceId, Listener, Signal, Value};
 
 use crate::runtime::call::{fail, guard, not_its_method, or_fail, Args};
 use crate::runtime::parallel::{Call, Source};
@@ -19,11 +19,12 @@ const ROUND_LIMIT: u32 = 80;
 /// How deep listeners may nest in immediate mode: a listener that changes the tree
 /// runs the listeners of that change before it goes on, on the native stack. Each
 /// level costs about 30 kB of it in an unoptimised build, so the limit is kept well
-/// under what a 1 MB stack holds.
-const NESTING_LIMIT: u32 = 16;
+/// under what a 1 MB stack holds. It is the depth Roblox's documentation gives.
+const NESTING_LIMIT: u32 = 10;
 
-/// The number of `Enum.SignalBehavior.Immediate`.
-const IMMEDIATE: u32 = 1;
+/// The numbers of the items of `Enum.SignalBehavior` that have events heard at once:
+/// `Default`, which Roblox documents as the same as `Immediate`, and `Immediate`.
+const AT_ONCE: [u32; 2] = [0, 1];
 
 /// Why a script outside every actor cannot connect in parallel.
 const NEEDS_ACTOR: &str = "The script must be a descendant of an Actor to connect in parallel";
@@ -91,13 +92,17 @@ impl UserData for ConnectionRef {
     }
 }
 
-/// Whether events are delivered at once: `Workspace.SignalBehavior` is `Immediate`.
-/// Every other setting, and a tree without the property, is deferred.
+/// Whether events are delivered at once: `Workspace.SignalBehavior` is `Immediate`, or
+/// `Default`, as it is where nothing sets it.
 pub(crate) fn is_immediate(shared: &Shared) -> bool {
-    let model = shared.model.borrow();
+    immediate_in(&shared.model.borrow())
+}
+
+/// As [`is_immediate`], of a tree the caller has at hand.
+pub(crate) fn immediate_in(model: &DataModel) -> bool {
     model
         .service("Workspace")
-        .is_some_and(|workspace| model.read(workspace).item("SignalBehavior", 0) == IMMEDIATE)
+        .is_none_or(|workspace| AT_ONCE.contains(&model.read(workspace).item("SignalBehavior", 0)))
 }
 
 /// Delivers everything queued when it is called. Returns whether a listener ran.
@@ -173,6 +178,33 @@ pub(crate) fn flush_if_immediate(shared: &Shared) {
         flush_round(shared);
     }
     shared.flush_depth.set(depth);
+}
+
+/// Makes a change that some events are to be heard ahead of where events are heard at
+/// once. `foretell` queues those, as [`DataModel::foretell_move`] and
+/// [`DataModel::foretell_destroy`] do; their listeners run, and then `change` is made.
+pub(crate) fn change_foretold<T>(
+    shared: &Shared,
+    foretell: impl FnOnce(&mut DataModel),
+    change: impl FnOnce() -> T,
+) -> T {
+    if shared.parallel.is_now() || !is_immediate(shared) {
+        return change();
+    }
+    foretell(&mut shared.model.borrow_mut());
+    flush_if_immediate(shared);
+    let made = change();
+    shared.model.borrow_mut().foretold();
+    made
+}
+
+/// Destroys an instance, whose listeners hear of it first where events are heard at once.
+pub(crate) fn destroy(shared: &Shared, id: InstanceId) -> Result<(), placewright_core::Error> {
+    change_foretold(
+        shared,
+        |model| model.foretell_destroy(id),
+        || shared.model.borrow_mut().destroy(id),
+    )
 }
 
 /// Fires a signal of an instance, and in immediate mode delivers it at once.

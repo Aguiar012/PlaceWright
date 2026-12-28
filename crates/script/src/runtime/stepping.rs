@@ -37,6 +37,18 @@ impl Runtime {
         super::signal::flush_if_immediate(&self.shared);
     }
 
+    /// Makes a change to the tree that takes an instance from its parent. Where events are
+    /// heard at once, scripts hear first what `foretell` tells of it, with everything still
+    /// as it was: see [`DataModel::foretell_move`] and [`DataModel::foretell_destroy`]. The
+    /// host holds no borrow of the tree.
+    pub fn change_foretold<T>(
+        &self,
+        foretell: impl FnOnce(&mut DataModel),
+        change: impl FnOnce() -> T,
+    ) -> T {
+        super::signal::change_foretold(&self.shared, foretell, change)
+    }
+
     /// Runs deferred threads and deferred signals until none are left.
     pub(crate) fn resumption_point(&self) {
         let mut host = StepDriver::new(&self.shared);

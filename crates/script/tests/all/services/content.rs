@@ -52,12 +52,12 @@ fn a_preload_ends_when_each_asset_has_come_or_failed() {
     assert_eq!(
         world.of(OutputLevel::Print),
         [
-            "ended  Failure",
             "two is Loading",
-            "ended rbxassetid://3 Success",
-            "ended rbxassetid://2 Failure",
+            "ended  Failure",
             "two is Failure",
             "failed rbxassetid://2",
+            "ended rbxassetid://3 Success",
+            "ended rbxassetid://2 Failure",
             "ended rbxassetid://1 Success",
             "done",
         ]

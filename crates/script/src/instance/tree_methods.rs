@@ -13,7 +13,7 @@ use placewright_terrain::{Live, VOXEL_STUDS};
 use crate::instance::selector::Selector;
 use crate::instance::{instances, not_a_member, scriptable};
 use crate::runtime::call::{fail, guard, missing, or_fail, share_method, Args};
-use crate::runtime::signal::{flush_if_immediate, SignalRef};
+use crate::runtime::signal::{change_foretold, flush_if_immediate, SignalRef};
 use crate::runtime::Shared;
 use crate::world::streaming::{keep_for_player, kept_players};
 
@@ -437,7 +437,14 @@ pub(crate) fn register(
     for &(name, change) in CHANGES {
         let s = shared.clone();
         let function = guard(lua, name, move |_, args| {
-            change(&s, &mut s.model.borrow_mut(), args.this()?, &args)?;
+            let id = args.this()?;
+            let make = || change(&s, &mut s.model.borrow_mut(), id, &args);
+            match name {
+                "Remove" | "remove" => {
+                    change_foretold(&s, |model| model.foretell_move(id, None), make)?;
+                }
+                _ => make()?,
+            }
             flush_if_immediate(&s);
             Ok(())
         })?;

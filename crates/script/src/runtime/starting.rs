@@ -16,10 +16,11 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use mlua::Lua;
-use placewright_core::datamodel::MOVED_WITHIN;
+use placewright_core::datamodel::{DESTROYED, MOVED_WITHIN};
 use placewright_core::{DataModel, InstanceId, Listener, Signal, Value};
 
 use crate::instance::{source_of, stored};
+use crate::runtime::signal::is_immediate;
 use crate::runtime::Shared;
 
 /// Where a `Script` with the older `RunContext` runs on the server.
@@ -73,7 +74,7 @@ impl ScriptState {
     /// of a script.
     pub(crate) fn own_connections(&self, id: InstanceId) -> usize {
         if self.watched.borrow().contains(&id) {
-            SETTINGS.len() + 1
+            SETTINGS.len() + 2
         } else {
             0
         }
@@ -204,12 +205,21 @@ fn watch(shared: &Rc<Shared>, id: InstanceId) {
         // Fails only for an instance that is gone.
         let _ = model.connect(id, Signal::property_changed(property), changed.clone());
     }
-    let destroying = listener(shared, move |shared, _, _| {
+    let gone = move |shared: &Rc<Shared>| {
         shared.scripts.watched.borrow_mut().remove(&id);
         shared.scripts.started.borrow_mut().remove(&id);
         shared.stop_script(id);
+    };
+    // Heard at once, a script's own listeners of `Destroying` still run, whichever was
+    // connected first; deferred, they come too late.
+    let destroying = listener(shared, move |shared, _, _| {
+        if !is_immediate(shared) {
+            gone(shared);
+        }
     });
+    let destroyed = listener(shared, move |shared, _, _| gone(shared));
     let _ = model.connect(id, Signal::Destroying, destroying);
+    let _ = model.connect(id, Signal::named(DESTROYED), destroyed);
 }
 
 /// Whether the property is one that decides whether a script runs.

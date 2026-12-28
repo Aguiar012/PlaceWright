@@ -113,6 +113,32 @@ impl Mirror {
         }
     }
 
+    /// Queues what is to be heard before a change is applied, where events are heard at
+    /// once: that something leaves its parent, or is destroyed. It is ended by
+    /// [`DataModel::foretold`].
+    pub fn foretell(&self, model: &mut DataModel, change: &Change) {
+        let of = |id: &NetId| self.instance(*id);
+        match change {
+            Change::Parent { id, parent } => {
+                if let (Some(id), Some(parent)) = (of(id), of(parent)) {
+                    return model.foretell_move(id, Some(parent));
+                }
+            }
+            Change::Remove { id } => {
+                if let Some(id) = of(id) {
+                    return model.foretell_destroy(id);
+                }
+            }
+            Change::StreamOut { id } => {
+                if let Some(id) = of(id) {
+                    return model.foretell_move(id, None);
+                }
+            }
+            _ => {}
+        }
+        model.foretell();
+    }
+
     /// Has an instance that comes back be as the server has it: what the client did to its
     /// properties is undone, and what it had under it that is still out is taken from it.
     fn bring_back(&mut self, model: &mut DataModel, id: InstanceId) {

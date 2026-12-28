@@ -1,7 +1,7 @@
 //! The changes that bring one client's copy of the tree up to date, and what of a property
 //! the client is told.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use placewright_core::{humanoid, sound, video, word};
@@ -24,16 +24,16 @@ struct Lists {
     made: Vec<Change>,
     new_sets: Vec<Change>,
     assembled: Vec<Change>,
-    attached: Vec<Change>,
-    /// The changed properties of instances that are among those moved in `attached`.
-    moved_sets: Vec<Change>,
+    /// What goes under a parent the client has, in order: each new subtree and each
+    /// instance that moved.
+    attached: Vec<(InstanceId, Change)>,
+    /// The changed properties of each instance that is among those moved in `attached`.
+    moved_sets: HashMap<InstanceId, Vec<Change>>,
     old_sets: Vec<Change>,
     removed: Vec<Change>,
     /// The instances made in this list, in the order made.
     fresh: Vec<InstanceId>,
     fresh_seen: HashSet<InstanceId>,
-    /// The instances the client has that go under another parent.
-    moved: HashSet<InstanceId>,
 }
 
 /// Whether the property is the source of a script that runs on the server only,
@@ -191,10 +191,8 @@ impl Replicator {
             let value =
                 value.and_then(|value| self.wire(model, view, id, &property, &value, false));
             if let Some(value) = value {
-                let sets = match lists.moved.contains(&id) {
-                    true => &mut lists.moved_sets,
-                    false => &mut lists.old_sets,
-                };
+                let moved = lists.moved_sets.get_mut(&id);
+                let sets = moved.unwrap_or(&mut lists.old_sets);
                 sets.push(Change::Set {
                     id: net,
                     property: property.to_string(),
@@ -244,8 +242,10 @@ impl Replicator {
         let mut changes = lists.made;
         changes.extend(lists.new_sets);
         changes.extend(lists.assembled);
-        changes.extend(lists.moved_sets);
-        changes.extend(lists.attached);
+        for (id, change) in lists.attached {
+            changes.extend(lists.moved_sets.remove(&id).unwrap_or_default());
+            changes.push(change);
+        }
         changes.extend(lists.old_sets);
         changes.extend(lists.removed);
         let own = view
@@ -282,11 +282,12 @@ impl Replicator {
                 if told.parent != parent {
                     told.parent = parent;
                     if let Some(parent) = parent {
-                        lists.moved.insert(id);
-                        lists.attached.push(Change::Parent {
+                        lists.moved_sets.entry(id).or_default();
+                        let change = Change::Parent {
                             id: told.net,
                             parent: self.name(parent),
-                        });
+                        };
+                        lists.attached.push((id, change));
                     }
                 }
                 continue;
@@ -310,7 +311,7 @@ impl Replicator {
                     if lists.fresh_seen.contains(&parent) {
                         lists.assembled.push(change);
                     } else {
-                        lists.attached.push(change);
+                        lists.attached.push((id, change));
                     }
                 }
             }

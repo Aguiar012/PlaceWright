@@ -1,6 +1,9 @@
 //! Signals, connections and the two delivery modes.
 
+use std::rc::Rc;
+
 use crate::support::World;
+use placewright_core::DataModel;
 use placewright_script::OutputLevel;
 
 const LISTEN: &str = r#"
@@ -81,21 +84,157 @@ fn deferred_listeners_run_at_the_resumption_point() {
 }
 
 #[test]
-fn default_and_ancestry_deferred_are_deferred() {
-    for behavior in ["Default", "AncestryDeferred"] {
-        let w = World::with_behavior(behavior);
-        w.add("Part", "Part", w.service("Workspace"));
-        w.run(LISTEN);
+fn ancestry_deferred_is_deferred() {
+    let w = World::with_behavior("AncestryDeferred");
+    w.add("Part", "Part", w.service("Workspace"));
+    w.run(LISTEN);
+    assert_eq!(
+        w.lines(),
+        [
+            "before",
+            "after",
+            "changed Transparency 0.5",
+            "signal 0 0.5"
+        ]
+    );
+}
+
+/// As observed in Studio in a place that does not set the property, with a child, a
+/// `BindableEvent` and an attribute.
+#[test]
+fn a_place_that_does_not_say_has_events_heard_at_once() {
+    let mut model = DataModel::new(Rc::new(placewright_classdata::class_db()));
+    model.create_service("Workspace").unwrap();
+    let unset = World::on(model);
+    for w in [unset, World::real_with("Default")] {
+        w.run(
+            r#"
+            local folder = Instance.new("Folder", workspace)
+            folder.ChildAdded:Connect(function(child) print("child", child.Name) end)
+            Instance.new("Part", folder)
+            print("after child")
+            local event = Instance.new("BindableEvent")
+            event.Event:Connect(function(word) print("event", word) end)
+            event:Fire("hi")
+            print("after event")
+            folder:GetAttributeChangedSignal("A"):Connect(function() print("attribute") end)
+            folder:SetAttribute("A", 1)
+            print("after attribute")
+            "#,
+        );
+        w.assert_no_errors();
         assert_eq!(
             w.lines(),
             [
-                "before",
-                "after",
-                "changed Transparency 0.5",
-                "signal 0 0.5"
-            ],
-            "{behavior}"
+                "child Part",
+                "after child",
+                "event hi",
+                "after event",
+                "attribute",
+                "after attribute"
+            ]
         );
+    }
+}
+
+const LEAVING: &str = r#"
+    local box = Instance.new("Folder", workspace)
+    box.Name = "Box"
+    local part = Instance.new("Part", box)
+    local inner = Instance.new("Folder", part)
+    inner.Name = "Inner"
+    box.DescendantRemoving:Connect(function(i) print("removing", i:GetFullName()) end)
+    box.ChildRemoved:Connect(function(i) print("removed", i:GetFullName()) end)
+    part.Destroying:Connect(function()
+        print("destroying", part:GetFullName(), #part:GetChildren())
+        task.wait()
+        print("later", part:GetFullName(), #part:GetChildren())
+    end)
+    inner.Destroying:Connect(function() print("inner", inner:GetFullName()) end)
+"#;
+
+/// Roblox's reference: `DescendantRemoving` "fires immediately before the parent changes",
+/// and `Destroying`, where signals are immediate, "immediately before the Instance or one
+/// of its ancestors is destroyed".
+#[test]
+fn what_leaves_is_heard_of_first_where_events_are_heard_at_once() {
+    let w = World::real_with("Immediate");
+    w.run(&format!("{LEAVING} part.Parent = workspace print('moved')"));
+    assert_eq!(
+        w.lines(),
+        [
+            "removing Workspace.Box.Part",
+            "removing Workspace.Box.Part.Inner",
+            "removed Workspace.Part",
+            "moved"
+        ]
+    );
+    for change in [
+        "part:Destroy()",
+        "box:ClearAllChildren()",
+        "game:GetService('Debris'):AddItem(part, 0) task.wait()",
+    ] {
+        let w = World::real_with("Immediate");
+        w.run(&format!("{LEAVING} {change} print('gone')"));
+        w.steps(3);
+        w.assert_no_errors();
+        assert_eq!(
+            w.lines(),
+            [
+                "destroying Workspace.Box.Part 1",
+                "inner Workspace.Box.Part.Inner",
+                "removing Workspace.Box.Part",
+                "removing Workspace.Box.Part.Inner",
+                "removed Part",
+                "gone",
+                "later Part 0"
+            ],
+            "{change}"
+        );
+    }
+    // Deferred, it has left by the time it is heard of.
+    let w = World::real();
+    w.run(&format!("{LEAVING} part:Destroy()"));
+    w.steps(2);
+    assert!(w.lines().contains(&"destroying Part 0".to_owned()));
+}
+
+#[test]
+fn a_listener_may_destroy_what_it_hears_is_leaving() {
+    let w = World::real_with("Immediate");
+    w.run(
+        r#"
+        local box = Instance.new("Folder", workspace)
+        local part = Instance.new("Part", box)
+        box.DescendantRemoving:Connect(function(i) print("removing") i:Destroy() end)
+        part.Destroying:Connect(function() print("destroying") part:Destroy() end)
+        part:Destroy()
+        print(part.Parent, #box:GetChildren())
+        local other = Instance.new("Part", box)
+        other.Parent = nil
+        print(other.Parent, pcall(function() other.Parent = box end))
+        "#,
+    );
+    let lines = w.lines();
+    assert_eq!(lines[..4], ["destroying", "removing", "nil 0", "removing"]);
+    assert!(lines[4].starts_with("nil false"), "{lines:?}");
+    w.assert_no_errors();
+}
+
+/// A script hears that it is destroyed itself, though it was connected after the runtime.
+#[test]
+fn a_script_hears_that_it_is_destroyed_where_events_are_heard_at_once() {
+    for (behavior, heard) in [("Immediate", &["gone Own"][..]), ("Deferred", &[])] {
+        let w = World::real_with(behavior);
+        let source = "script.Destroying:Connect(function()
+            Instance.new('Folder', workspace)
+            print('gone', script.Name)
+        end)";
+        w.add_script("Script", "Own", w.service("ServerScriptService"), source);
+        w.runtime.start_scripts();
+        w.run("game.ServerScriptService.Own:Destroy()");
+        w.assert_no_errors();
+        assert_eq!(w.lines(), heard, "{behavior}");
     }
 }
 
@@ -421,8 +560,8 @@ fn immediate_listeners_that_keep_firing_are_cut_off() {
         "{errors:?}"
     );
     let prints = w.of(OutputLevel::Print);
-    assert_eq!(prints.len(), 1);
-    assert!(prints[0].starts_with("survived "), "{prints:?}");
+    // Each call is made inside the last, up to the depth Roblox documents.
+    assert_eq!(prints, ["survived 10"]);
 }
 
 #[test]

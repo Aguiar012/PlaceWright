@@ -335,9 +335,25 @@ fn immediate_signals_respawn_the_same_way() {
     world.run(r#"game:GetService("Players").LocalPlayer.Character.Humanoid.Health = 0"#);
     world.steps(1);
     assert_eq!(world.printed(), ["health 0", "died 0 Dead"]);
+    world.run(
+        r#"
+        local player = game:GetService("Players").LocalPlayer
+        player.CharacterRemoving:Connect(function(old)
+            print("still", old == player.Character, old.Parent, old:FindFirstChild("Humanoid"))
+        end)
+        "#,
+    );
+    world.clear_output();
     world.steps(RESPAWN_STEPS);
     assert_ne!(world.character(), Some(first));
     on_the_pad(&world);
+    // Each hears while the old character is still there, and once.
+    let removed = ["removing Player", "still true Workspace Humanoid"];
+    assert_eq!(world.printed()[..2], removed);
+    world.clear_output();
+    world.run(r#"game:GetService("Players").LocalPlayer:LoadCharacter()"#);
+    assert_eq!(world.printed()[..2], removed);
+    assert_eq!(world.printed().len(), 3);
 }
 
 #[test]

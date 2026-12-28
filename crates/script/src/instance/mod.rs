@@ -22,7 +22,7 @@ use placewright_core::{ClassDb, ConnectionId, DataModel, EnumKey, Error as TreeE
 use placewright_core::{Listener, Signal, Value, ValueType};
 
 use crate::runtime::call::{fail, guard, instance_of, key_text, or_fail, Args};
-use crate::runtime::signal::{flush_if_immediate, SignalRef};
+use crate::runtime::signal::{change_foretold, destroy, flush_if_immediate, SignalRef};
 use crate::runtime::task::{HostAction, Task};
 use crate::runtime::{parallel, OutputLevel, Shared};
 use crate::values::{from_lua, script_type_name};
@@ -627,7 +627,18 @@ pub(crate) fn register(
                         .unwrap_or(value)
                 }
             };
-            if !crate::world::parts::set(&s, id, &key, &value)? {
+            if key == "Parent" {
+                let parent = match &value {
+                    Value::Instance(parent) => *parent,
+                    _ => None,
+                };
+                let moved = change_foretold(
+                    &s,
+                    |model| model.foretell_move(id, parent),
+                    || s.model.borrow_mut().set(id, &key, value),
+                );
+                or_fail(moved)?;
+            } else if !crate::world::parts::set(&s, id, &key, &value)? {
                 let mut model = s.model.borrow_mut();
                 or_fail(model.set(id, &key, value))?;
                 value_objects::limits_set(&mut model, id, &key);
@@ -702,7 +713,7 @@ pub(crate) fn register(
         Ok(LuaValue::String(lua.create_string(name)?))
     })?;
     method("Destroy", |_, s, id, _| {
-        or_fail(s.model.borrow_mut().destroy(id))?;
+        or_fail(destroy(s, id))?;
         crate::solid::destroyed(s, id);
         flush_if_immediate(s);
         Ok(LuaValue::Nil)

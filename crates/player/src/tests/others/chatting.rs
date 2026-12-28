@@ -916,8 +916,8 @@ fn a_script_sends_a_message_and_waits_for_the_answer() {
             "> in channel Success hello Ada",
             "> sent Success note nil",
             "> false test:5: Unable to assign property Text. Property is read only",
-            "> long MessageTooLong",
             "> received Success <font color=\"#CDD0D6\">Your message is too long.</font> nil",
+            "> long MessageTooLong",
         ]
     );
     let other = [

@@ -387,11 +387,11 @@ fn loading_a_character_yields_until_its_signals_are_told() {
     );
     world.steps(4);
     let once = [
-        "suspended",
         "removing true",
         "added true",
         "changed",
         "loaded Workspace",
+        "suspended",
         "back true",
     ];
     assert_eq!(world.printed(), [once, once].concat());

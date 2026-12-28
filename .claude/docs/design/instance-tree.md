@@ -43,10 +43,12 @@ The core never calls a listener. A change **queues** events; the host takes them
 
 ### Deferred and immediate
 
-Both modes are supported. Which one applies is read from `Workspace.SignalBehavior`: Immediate means immediate; Deferred and AncestryDeferred mean deferred. The Baseplate is Deferred.
+Both modes are supported. Which one applies is read from `Workspace.SignalBehavior`: Immediate and Default mean immediate; Deferred and AncestryDeferred mean deferred. A place that does not set the property has Default, which Roblox documents as equivalent to Immediate. The Baseplate is Deferred.
 
 - **Deferred:** the queue is flushed at the scheduler's resumption points, never in the middle of the code that caused the event.
-- **Immediate:** the binding flushes after every script call that changed the tree, so listeners run before that call returns to the script. A client does so after each change its server sent.
+- **Immediate:** the binding flushes after every script call that caused an event, so listeners run before that call returns to the script; every host function made with `guard` does. A client does so after each change its server sent.
+
+In immediate mode some events are heard before the change they tell of, with everything still where it was, as Roblox's reference says of them: `DescendantRemoving` before an instance changes parent, and `Destroying`, on the instance and on all that is under it, before it is destroyed. `CharacterRemoving` too runs while the character is there. The host queues them with `foretell_move` or `foretell_destroy`, flushes, makes the change, which does not queue them again, and ends with `foretold`; `signal::change_foretold` in the script crate does all of it. A script's own listener of `Destroying` is called in immediate mode and not in deferred mode, by when the script has stopped. **Proposed:** the order among these is `Destroying` from the top down and then `DescendantRemoving`; and what the engine itself destroys or moves, apart from a player's character and what a client is told of, is heard of after.
 
 The core is the same in both. Only when the host flushes differs.
 

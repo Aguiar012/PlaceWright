@@ -8,9 +8,11 @@ use mlua::{IntoLuaMulti, Lua, MultiValue};
 use placewright_core::humanoid::CLASS as HUMANOID;
 use placewright_core::value::vector::{length, sub};
 use placewright_core::{DataModel, InstanceId};
+use placewright_players::Server;
 
 use super::{list, nothing, optional, Methods};
 use crate::runtime::call::{fail, Args};
+use crate::runtime::signal::change_foretold;
 use crate::runtime::Shared;
 
 const PLAYERS: &str = "Players";
@@ -65,13 +67,33 @@ pub(super) fn players_of(model: &DataModel, service: InstanceId) -> Vec<Instance
     players
 }
 
+/// Takes the characters of these players away with `change`, which gives them new ones or
+/// has the players leave. Where events are heard at once, scripts hear of it while the
+/// characters are still there.
+pub(crate) fn taking_characters<T>(
+    shared: &Shared,
+    players: &[InstanceId],
+    change: impl FnOnce() -> T,
+) -> T {
+    if players.is_empty() {
+        return change();
+    }
+    let foretell = |model: &mut DataModel| Server::foretell_characters_gone(model, players);
+    change_foretold(shared, foretell, change)
+}
+
 /// The server's step: health, death and respawning. The runtime calls it in each
 /// step once the simulation has run and the jointed parts are placed.
 pub(crate) fn step(shared: &Shared, dt: f64) {
     let world = shared.world.host();
-    let mut server = shared.players.borrow_mut();
-    server.step(&mut shared.model.borrow_mut(), dt, world.as_deref());
-    drop(server);
+    let due = {
+        let mut server = shared.players.borrow_mut();
+        server.about_to_respawn(&mut shared.model.borrow_mut(), dt)
+    };
+    taking_characters(shared, &due, || {
+        let mut server = shared.players.borrow_mut();
+        server.step(&mut shared.model.borrow_mut(), dt, world.as_deref());
+    });
     super::looks::warn(shared);
 }
 
@@ -106,14 +128,27 @@ fn by_user_id(lua: &Lua, shared: &Shared, _: InstanceId, args: &Args) -> mlua::R
     optional(lua, shared, player)
 }
 
+/// The player, if a new character may be loaded for it here, which takes the old one away.
+pub(super) fn gives_way(shared: &Shared, player: InstanceId) -> Vec<InstanceId> {
+    let follows = shared.players.borrow().follows();
+    let here = shared.model.borrow().is_destroyed(player) == Ok(false);
+    if here && !follows {
+        vec![player]
+    } else {
+        Vec::new()
+    }
+}
+
 fn load_character(
     _: &Lua,
     shared: &Shared,
     player: InstanceId,
     _: &Args,
 ) -> mlua::Result<MultiValue> {
-    let mut server = shared.players.borrow_mut();
-    let loaded = server.load_character(&mut shared.model.borrow_mut(), player);
+    let loaded = taking_characters(shared, &gives_way(shared, player), || {
+        let mut server = shared.players.borrow_mut();
+        server.load_character(&mut shared.model.borrow_mut(), player)
+    });
     match loaded {
         Ok(_) => nothing(),
         Err(error) => fail(format!("LoadCharacter failed: {error}")),

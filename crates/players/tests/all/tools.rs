@@ -110,8 +110,8 @@ fn parenting_a_tool_to_the_character_equips_it_and_a_new_life_gives_new_ones() {
     assert_eq!(
         world.printed(),
         [
-            "true",
             "Sword Equipped",
+            "true",
             "Sword Unequipped",
             "2",
             "Sword Torch Keepsake"

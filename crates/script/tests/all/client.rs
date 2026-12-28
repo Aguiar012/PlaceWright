@@ -28,10 +28,8 @@ impl World {
     fn new(immediate: bool) -> World {
         let mut model = DataModel::new(Rc::new(placewright_classdata::class_db()));
         let workspace = model.create_service("Workspace").unwrap();
-        if immediate {
-            let behavior = Value::enum_item("SignalBehavior", 1);
-            model.set(workspace, "SignalBehavior", behavior).unwrap();
-        }
+        let behavior = Value::enum_item("SignalBehavior", if immediate { 1 } else { 2 });
+        model.set(workspace, "SignalBehavior", behavior).unwrap();
         let players = model.create_service("Players").unwrap();
         let player = model.create_unchecked("Player").unwrap();
         for class in ["PlayerScripts", "PlayerGui", "Backpack"] {

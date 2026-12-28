@@ -244,6 +244,74 @@ fn a_tag_the_server_adds_and_removes_reaches_the_client() {
     );
 }
 
+/// Sets the client's `Workspace.SignalBehavior` to the item of that number.
+fn set_behaviour(pair: &Pair, number: u32) {
+    let mut model = pair.client.runtime.model().borrow_mut();
+    let workspace = model.service("Workspace").unwrap();
+    let behaviour = Value::enum_item("SignalBehavior", number);
+    model
+        .set_unchecked(workspace, "SignalBehavior", behaviour)
+        .unwrap();
+}
+
+/// What a client of a place that does not set `SignalBehavior` was observed to hear in
+/// Studio, and what it found in each listener.
+#[test]
+fn a_client_hears_of_a_move_in_the_order_studio_tells_it() {
+    let mut pair = pair();
+    pair.server.run_source(
+        "before",
+        r#"
+        local part = Instance.new("Part")
+        part.Name = "P"
+        part.Anchored = true
+        part.Parent = game:GetService("ReplicatedStorage")
+        "#,
+    );
+    pair.frames(2);
+    set_behaviour(&pair, 0);
+    pair.client.runtime.run_source(
+        "client",
+        r#"
+        local storage = game:GetService("ReplicatedStorage")
+        local part = storage.P
+        local function tell(what)
+            print(what, part.Parent, part.Transparency)
+        end
+        storage.ChildAdded:Connect(function(folder)
+            tell(`added {folder.Name} {#folder:GetChildren()} {folder:GetAttribute("a")}`)
+            folder.ChildAdded:Connect(function(child) tell("into " .. child.Name) end)
+        end)
+        storage.ChildRemoved:Connect(function(child) tell("out " .. child.Name) end)
+        part:GetPropertyChangedSignal("Transparency"):Connect(function() tell("seen through") end)
+        part.AncestryChanged:Connect(function(_, parent) tell("under " .. parent.Name) end)
+        "#,
+    );
+    let heard = heard(
+        &mut pair,
+        r#"
+        local storage = game:GetService("ReplicatedStorage")
+        local folder = Instance.new("Folder")
+        folder.Name = "F"
+        folder:SetAttribute("a", 1)
+        folder.Parent = storage
+        local part = storage.P
+        part.Transparency = 0.5
+        part.Parent = folder
+        "#,
+    );
+    assert_eq!(
+        heard,
+        [
+            "added F 0 1 ReplicatedStorage 0",
+            "seen through ReplicatedStorage 0.5",
+            "out P F 0.5",
+            "into P F 0.5",
+            "under F F 0.5",
+        ]
+    );
+}
+
 /// A server script makes a folder, puts something new in it and moves a part the client
 /// has there, once it has marked it: what a client that watches both places hears.
 fn heard_of_a_move_into_a_new_folder(behaviour: u32) -> Vec<String> {
@@ -264,14 +332,7 @@ fn heard_of_a_move_into_a_new_folder(behaviour: u32) -> Vec<String> {
         "#,
     );
     pair.frames(2);
-    {
-        let mut model = pair.client.runtime.model().borrow_mut();
-        let workspace = model.service("Workspace").unwrap();
-        let behaviour = Value::enum_item("SignalBehavior", behaviour);
-        model
-            .set_unchecked(workspace, "SignalBehavior", behaviour)
-            .unwrap();
-    }
+    set_behaviour(&pair, behaviour);
     pair.client.runtime.run_source(
         "client",
         r#"

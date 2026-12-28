@@ -10,7 +10,7 @@ use placewright_core::InstanceId;
 
 use crate::runtime::call::{cannot_cast, fail, instance_of, Args};
 use crate::runtime::services::{nothing, Does, ServiceMethod};
-use crate::runtime::signal::flush_if_immediate;
+use crate::runtime::signal::{destroy, flush_if_immediate};
 use crate::runtime::task::Task;
 use crate::runtime::Shared;
 
@@ -65,7 +65,8 @@ fn add(_: &Lua, shared: &Rc<Shared>, _: InstanceId, args: &Args) -> mlua::Result
             .flatten()
     };
     if let Some((_, oldest)) = oldest {
-        let _ = shared.model.borrow_mut().destroy(oldest);
+        let _ = destroy(shared, oldest);
+        flush_if_immediate(shared);
     }
     let task = Task::Host(Box::new(move |shared: &Rc<Shared>| {
         let found = {
@@ -74,7 +75,7 @@ fn add(_: &Lua, shared: &Rc<Shared>, _: InstanceId, args: &Args) -> mlua::Result
             at.and_then(|at| items.remove(at))
         };
         if let Some((_, item)) = found {
-            let _ = shared.model.borrow_mut().destroy(item);
+            let _ = destroy(shared, item);
             flush_if_immediate(shared);
         }
     }));

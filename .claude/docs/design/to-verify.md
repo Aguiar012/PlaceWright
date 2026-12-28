@@ -2,7 +2,7 @@
 
 Part of the [headless core design](../core-design.md): behaviour still to check against Studio or public documentation, across every topic.
 
-1. What `SignalBehavior.Default` means today, in a place that does not set it, as one built outside Studio may not. The design treats it as Deferred. Roblox's page on the enum says "currently equivalent to `Immediate` but this will eventually change to `Deferred`", and its page on deferred events the same; a play-test has not settled it. The enum's page also says `AncestryDeferred` defers only the events of changes in ancestry; the design defers all.
+1. Whether `SignalBehavior.AncestryDeferred` defers only the events of changes in ancestry, as Roblox's page on the enum says. The design defers all.
 2. Whether "Attempt to set `X` as its own parent" shows the full name or the name alone. The design shows the full name; the measurement used an instance with no parent, where the two are the same.
 3. `Stepped` receiving the time and the step length. Public documentation says so; it could not be measured in edit mode.
 4. What happens to the task that would be the 81st in a chain of deferred tasks. The design keeps it for the next resumption point.
@@ -510,3 +510,5 @@ Part of the [headless core design](../core-design.md): behaviour still to check 
 546. What `GetAlliesAsync`, `GetEnemiesAsync` and `GetGroupInfoAsync` do for a group that does not exist, and what `PromptJoinAsync` does when a server calls it. The design gives empty pages, an error, and `None`.
 547. How terrain treats a loose part sunk into it: whether one whose middle is under the surface always comes out, which way and how fast, and whether one wholly under it rises, stays or falls. The design lifts the first at 10 studs/s the way the surface faces, and lets the second fall.
 548. Which `Bone` a mesh goes with when two parts joined to it each have one of the name, whether a joint that is off still lends bones, and whether a mesh and a part with bones that are welded but both loose in `Workspace` share them. The design takes the one fewer joints away, counts the joint, and shares none in `Workspace`.
+549. How deep listeners may nest where events are heard at once, and whether listeners of different signals count together. Roblox's page on deferred events gives a limit of 10 without saying of which mode. The design takes 10, of all signals together.
+550. The order of `Destroying` and `DescendantRemoving` where events are heard at once: whether every descendant hears `Destroying` before the top leaves its parent. The design has them all hear it first, then tells the ancestors, then removes.

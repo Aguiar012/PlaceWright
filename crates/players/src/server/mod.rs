@@ -11,7 +11,7 @@ use std::fmt;
 use placewright_core::humanoid::CLASS as HUMANOID;
 use placewright_core::players::local_player;
 use placewright_core::world::PartWorld;
-use placewright_core::{DataModel, InstanceId, Value};
+use placewright_core::{DataModel, InstanceId, Signal, Value};
 use placewright_rig::Rig;
 
 use crate::appearance::{self, Appearance};
@@ -26,6 +26,8 @@ use crate::touch::Touchers;
 /// Slack when a time is compared with a deadline, in seconds: steps of a sixtieth do
 /// not add up to whole seconds exactly.
 const TIME_SLACK: f64 = 1e-6;
+
+const CHARACTER_REMOVING: &str = "CharacterRemoving";
 
 /// Who a player is, as the host knows them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -269,6 +271,34 @@ impl Server {
             let leaving = Value::Instance(Some(player));
             model.fire_named(players, "PlayerRemoving", &[leaving, reason]);
         }
+    }
+
+    /// Queues what is to be heard before the players' characters are taken away, where
+    /// events are heard at once: `CharacterRemoving`, and that the character is destroyed.
+    /// The host lets the listeners run, has the characters taken away, by new ones or by
+    /// the player leaving, and then calls [`DataModel::foretold`].
+    pub fn foretell_characters_gone(model: &mut DataModel, players: &[InstanceId]) {
+        model.foretell();
+        for player in players {
+            if let Some(old) = character_of(model, *player) {
+                let gone = [Value::Instance(Some(old))];
+                model.foretell_event(*player, &Signal::named(CHARACTER_REMOVING), &gone);
+                model.foretell_destroying(old);
+            }
+        }
+    }
+
+    /// The players the next [`step`](Self::step), of `dt` seconds, gives a new character.
+    pub fn about_to_respawn(&mut self, model: &mut DataModel, dt: f64) -> Vec<InstanceId> {
+        let now = self.time + if dt.is_finite() { dt.max(0.0) } else { 0.0 };
+        let due = |at: f64| at <= now + TIME_SLACK;
+        let players = self.players.iter();
+        let mut due: Vec<InstanceId> = players
+            .filter(|entry| entry.respawn_at.is_some_and(due))
+            .map(|entry| entry.player)
+            .collect();
+        due.retain(|player| self.is_ready(model, *player));
+        due
     }
 
     /// A player has left: its character and its `Player` are destroyed.
@@ -523,7 +553,7 @@ fn remove_character(model: &mut DataModel, player: InstanceId) {
     let Some(old) = character_of(model, player) else {
         return;
     };
-    model.fire_named(player, "CharacterRemoving", &[Value::Instance(Some(old))]);
+    model.fire_named(player, CHARACTER_REMOVING, &[Value::Instance(Some(old))]);
     let _ = model.destroy(old);
 }
 

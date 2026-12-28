@@ -320,6 +320,10 @@ impl Client {
                     remote::removing(&mut model, instance);
                 }
             }
+            drop(model);
+            // A player that leaves is still whole when scripts hear it at once.
+            self.runtime.deliver_if_immediate();
+            let mut model = tree.borrow_mut();
             let hearing = Hearing {
                 made: &made,
                 owned: &|part| self.parts.owns(part),
@@ -330,7 +334,22 @@ impl Client {
             let Some(change) = kept else {
                 continue;
             };
-            match self.mirror.apply(&mut model, change) {
+            drop(model);
+            let leaves = matches!(
+                change,
+                Change::Parent { .. } | Change::Remove { .. } | Change::StreamOut { .. }
+            );
+            let ahead = leaves.then(|| change.clone());
+            let mirror = std::cell::RefCell::new(&mut self.mirror);
+            let applied = match ahead {
+                Some(ahead) => self.runtime.change_foretold(
+                    |model| mirror.borrow().foretell(model, &ahead),
+                    || mirror.borrow_mut().apply(&mut tree.borrow_mut(), change),
+                ),
+                None => mirror.borrow_mut().apply(&mut tree.borrow_mut(), change),
+            };
+            let mut model = tree.borrow_mut();
+            match applied {
                 Ok(Applied::Parented { id, parent }) => remote::parented(&mut model, id, parent),
                 Ok(Applied::Set { id, property, old }) => {
                     if property == "Character" && made.contains(&id) {

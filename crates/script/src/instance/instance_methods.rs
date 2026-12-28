@@ -9,7 +9,7 @@ use placewright_core::{DataModel, InstanceId};
 
 use crate::remote::session::local_player;
 use crate::runtime::call::{fail, guard, or_fail, Args};
-use crate::runtime::signal::flush_if_immediate;
+use crate::runtime::signal::{destroy, flush_if_immediate};
 use crate::runtime::Shared;
 use crate::values::from_lua;
 
@@ -60,9 +60,9 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
             methods.raw_set(name, function)
         };
     changes("ClearAllChildren", |s, id, _| {
-        let mut model = s.model.borrow_mut();
-        for child in or_fail(model.children(id))? {
-            or_fail(model.destroy(child))?;
+        let children = or_fail(s.model.borrow().children(id))?;
+        for child in children {
+            or_fail(destroy(s, child))?;
         }
         Ok(())
     })?;

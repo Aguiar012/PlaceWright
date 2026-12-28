@@ -162,16 +162,16 @@ fn a_description_is_put_on_and_read_back() {
     assert_eq!(
         printed,
         [
+            "finished 0",
             "true",
+            "finished 11",
             "rbxassetid://11 rbxassetid://12",
             "rbxassetid://13 rbxassetid://14",
             "true nil",
             "true",
             "11 Cap",
-            "nil nil Pants",
             "finished 0",
-            "finished 11",
-            "finished 0"
+            "nil nil Pants"
         ]
     );
     world.no_errors();
@@ -366,15 +366,15 @@ fn a_description_lists_accessories_and_emotes() {
         [
             "1 3 3",
             "true 9 1",
+            "changed 4",
+            "changed 4",
+            "equipped Wave 1",
             "2 Wave",
             "nil",
             "the asset 9 of a HumanoidDescription is not among the game's own models",
             "Animation \"rbxassetid://4\" is not known; its track is empty",
             "true false Bow is not a valid member of HumanoidDescription",
-            "1",
-            "changed 4",
-            "changed 4",
-            "equipped Wave 1"
+            "1"
         ]
     );
     let _ = world;

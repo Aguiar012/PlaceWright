@@ -207,6 +207,12 @@ impl DataModel {
             .is_ok_and(|instance| !instance.connections.is_empty())
     }
 
+    /// Whether anyone would hear of a property of an instance being set: someone listens
+    /// to it, or to every property in the tree.
+    pub fn hears_sets(&self, id: InstanceId) -> bool {
+        self.has_listeners(id) || self.listens(self.root, super::ITEM_CHANGED)
+    }
+
     /// Whether anything is connected to the signal of that name of an instance.
     pub(super) fn listens(&self, id: InstanceId, name: &str) -> bool {
         self.inst(id).is_ok_and(|instance| {
@@ -224,6 +230,9 @@ impl DataModel {
         else {
             return;
         };
+        if self.is_foretold(id, signal, args) {
+            return;
+        }
         let mut shared: Option<Rc<[Value]>> = None;
         for connection in &instance.connections {
             if connection.signal == *signal {

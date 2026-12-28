@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 use super::stack::{try_out, Call, Text, LEFT, METHODS};
 use super::{Host, Quick};
 use crate::instance::{attributes, is_plain_write, read_kind, refresh, value_read, Reads};
-use crate::runtime::signal::is_immediate;
+use crate::runtime::signal::immediate_in;
 use crate::runtime::Shared;
 
 /// What was found of each class and name, which stays so for as long as the runtime runs.
@@ -113,7 +113,7 @@ unsafe extern "C-unwind" fn index(state: *mut lua_State) -> c_int {
 fn write(call: &Call) -> Option<()> {
     let (id, key) = (call.instance(1)?, call.text(2)?);
     let shared = call.shared();
-    if shared.parallel.is_now() || is_immediate(shared) {
+    if shared.parallel.is_now() {
         return None;
     }
     let mut model = shared.model.try_borrow_mut().ok()?;
@@ -123,7 +123,8 @@ fn write(call: &Call) -> Option<()> {
         key.atom,
         || is_plain_write(&model, id, key.text),
     );
-    if !plain {
+    // Whoever listens where events are heard at once hears of it before this returns.
+    if !plain || (model.hears_sets(id) && immediate_in(&model)) {
         return None;
     }
     model.set(id, key.text, call.settable(3)?).ok()

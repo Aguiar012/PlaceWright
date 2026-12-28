@@ -5,6 +5,7 @@
 //! can read and change the tree.
 
 mod error;
+mod foretold;
 mod journal;
 mod lookup;
 mod properties;
@@ -44,6 +45,10 @@ pub const CHILD_RENAMED: &str = "Child renamed";
 /// for which the root sees nothing added or removed. Argument: the instance, with all that
 /// is under it. It is for the host too.
 pub const MOVED_WITHIN: &str = "Moved within";
+
+/// The signal of an instance that has been destroyed, after every other event of its
+/// destruction. It is for the host too.
+pub const DESTROYED: &str = "Is destroyed";
 
 /// The signals of the root for a service that comes and one that is about to go.
 /// Argument: the service.
@@ -133,6 +138,8 @@ pub struct DataModel {
     connections: FxHashMap<ConnectionId, InstanceId>,
     next_connection: u64,
     pending: Vec<PendingCall>,
+    /// What was told ahead of the changes under way.
+    foretold: foretold::Foretold,
     /// Whether a property is being set that nobody is to be told of.
     quiet: bool,
     next_seq: u64,
@@ -180,6 +187,7 @@ impl DataModel {
             connections: FxHashMap::default(),
             next_connection: 0,
             pending: Vec::new(),
+            foretold: foretold::Foretold::default(),
             quiet: false,
             next_seq: 0,
             moves: 0,
@@ -406,6 +414,9 @@ impl DataModel {
                 stack.extend(instance.children.iter().rev());
             }
             done.push(current);
+        }
+        for current in &done {
+            self.fire_named(*current, DESTROYED, &[]);
         }
         let cutoff = self.next_seq;
         for current in done {

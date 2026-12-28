@@ -7,6 +7,7 @@ use placewright_core::value::asset::reference_to;
 use placewright_core::{InstanceId, Value};
 use placewright_players::appearance::{description, DESCRIPTION};
 
+use super::players::{gives_way, taking_characters};
 use super::{instance_arg, list, nothing, optional, Methods};
 use crate::runtime::call::{cannot_cast, fail, missing, or_fail, Args};
 use crate::runtime::{OutputLevel, Shared};
@@ -205,10 +206,10 @@ fn play_emote(lua: &Lua, shared: &Shared, id: InstanceId, args: &Args) -> Answer
 
 fn load_as(_: &Lua, shared: &Shared, id: InstanceId, args: &Args) -> Answer {
     let description = instance_arg(shared, args, 1, DESCRIPTION)?;
-    let loaded = {
+    let loaded = taking_characters(shared, &gives_way(shared, id), || {
         let mut server = shared.players.borrow_mut();
         server.load_character_as(&mut shared.model.borrow_mut(), id, Some(description))
-    };
+    });
     warn(shared);
     or_fail(loaded)?;
     nothing()

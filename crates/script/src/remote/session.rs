@@ -146,10 +146,10 @@ pub(crate) fn remove_player(shared: &Rc<Shared>, player: InstanceId, reason: Exi
     }
     // The listeners save what is under the player before it is gone.
     crate::runtime::signal::flush_round(shared);
-    {
+    crate::characters::players::taking_characters(shared, &[player], || {
         let mut server = shared.players.borrow_mut();
         server.remove_player(&mut shared.model.borrow_mut(), player);
-    }
+    });
     crate::remote::player_left(shared, player);
 }
 

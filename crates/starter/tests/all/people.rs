@@ -305,7 +305,7 @@ fn a_humanoid_tells_of_its_animations_and_loads_them_as_its_animator_does() {
         print(track.Parent, humanoid.Animator:GetTrackByAnimationId(wave.AnimationId) == track)
         "#,
     );
-    assert_eq!(printed, ["true", "nil true", "played hello"]);
+    assert_eq!(printed, ["played hello", "true", "nil true"]);
 }
 
 #[test]

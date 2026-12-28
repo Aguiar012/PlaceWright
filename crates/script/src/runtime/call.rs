@@ -271,7 +271,8 @@ pub(crate) fn instance_of(value: &LuaValue) -> Option<InstanceId> {
 }
 
 /// Makes a host function for the glue. It returns `true` and its results, or `false`
-/// and a message; it never raises.
+/// and a message; it never raises. Where events are heard at once, what the call caused is
+/// heard before it returns.
 pub(crate) fn guard<F, R>(lua: &Lua, name: &'static str, f: F) -> mlua::Result<Function>
 where
     F: Fn(&Lua, Args) -> mlua::Result<R> + 'static,
@@ -283,7 +284,14 @@ where
             name,
             method: Cell::new(false),
         };
-        match f(lua, args).and_then(|results| results.into_lua_multi(lua)) {
+        let results = f(lua, args).and_then(|results| results.into_lua_multi(lua));
+        let shared = lua
+            .app_data_ref::<Rc<Shared>>()
+            .map(|shared| shared.clone());
+        if let Some(shared) = shared {
+            crate::runtime::signal::flush_if_immediate(&shared);
+        }
+        match results {
             Ok(mut results) => {
                 results.push_front(LuaValue::Boolean(true));
                 Ok(results)

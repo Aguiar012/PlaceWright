@@ -104,14 +104,13 @@ The changes of one call are in this order:
 1. Every new instance is made.
 2. The new instances get their properties.
 3. New instances go under their new parents, so a new subtree is whole before it is attached, in whatever order the server built it.
-4. Instances that moved get their changed properties, so each arrives as it is there.
-5. New subtrees go under parents the client already has, and instances that moved are moved.
-6. The other instances the client already has get their changed properties.
-7. Instances that are gone are removed: one `Remove` for the top of each subtree that left, or one `StreamOut` if it is only out of range.
+4. New subtrees go under parents the client already has, and instances that moved are moved. One that moved gets its changed properties just before it goes, so it arrives as it is there.
+5. The other instances the client already has get their changed properties.
+6. Instances that are gone are removed: one `Remove` for the top of each subtree that left, or one `StreamOut` if it is only out of range.
 
 So when a client hears that its `Player.Character` changed, the new character is whole and in `Workspace`, and the old one is still there. Roblox promises less: there an instance can arrive before its children, which is why its client scripts wait with `WaitForChild`.
 
-Where [events are heard at once](instance-tree.md#deferred-and-immediate) the client's scripts hear each change as it is applied, with those after it still to come: a new folder is heard of before what is moved into it comes. Where they are deferred the whole list is applied first.
+Where [events are heard at once](instance-tree.md#deferred-and-immediate) the client's scripts hear each change as it is applied, with those after it still to come: a new folder is heard of, with its attributes and still empty, then the changed properties of a part that moves into it, while the part is where it was, and then the move. This is the order a client was observed to hear in Studio. Where they are deferred the whole list is applied first.
 
 **References.** A property that refers to an instance the client lacks is told as a reference to none, and the view notes it. When the client is given that instance, the property is told again in the same list, though nothing set it.
 
