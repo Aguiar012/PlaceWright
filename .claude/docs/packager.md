@@ -60,7 +60,8 @@ sign = ["signtool", "sign", "/a", "{file}"]   # run on the attached exe; no defa
 coordinator = "https://play.example.com:50000" # where clients join; the client output needs it
 hosting = "run"        # the server on one machine; "agents" for many. Default run
 coordinator-for-hosts = "https://10.0.0.2:50000"  # where host machines join, if not coordinator
-compression = "minimal" # how small images are made: "none", "minimal" or "high". Default minimal
+compression = "minimal" # how small the game is made: "none", "minimal", "medium" or "high". Default minimal
+# image-compression, sound-compression and mesh-compression set one kind apart, with the same values
 
 [assets]
 folder = "assets"      # the files of the game's own assets, each named for its id; default assets
@@ -104,7 +105,7 @@ The single-player output's key is `standalone` because names that say single pla
 
 `hosting` is how the server output is laid out over machines, named for the server commands it is run with: `run`, `placewright-server run` on one machine, or `agents`, `placewright-server coordinator` on one machine and `agent` on each host machine; see [the outputs](#the-outputs). `agents` needs `coordinator`, which its hosts join too unless `coordinator-for-hosts` names another address they reach the coordinator by, as on a network of their own; it is checked as `coordinator` is. The value names the commands rather than one machine or many because the [tier check guard](design/tier-guard.md) keeps those words to startup. **Proposed:** the two fields, their names and values, and `run` as the default.
 
-`compression` is how small a build makes [the images in blocks](#images-and-meshes), at what loss; any other value is an error naming the three. **Proposed:** the field, its name and values, and `minimal` as the default.
+`compression` is how small a build makes the game's [images, sounds and meshes](#images-meshes-and-sounds), at what loss: `none`, `minimal`, `medium` or `high`. `image-compression`, `sound-compression` and `mesh-compression` each set one kind, over `compression`. Any other value is an error naming the four. The packager writes the one field where the three kinds are at one level, and the three where they are not. **Proposed:** the fields, their names and values, and `minimal` as the default.
 
 `icon` is a square PNG of at least 16 pixels a side, as 256 by 256; a larger one is scaled down to 256, each pixel the alpha-weighted average of those it covers. `translations` is the file the site's localisation page exports, put in every place as a [table](design/localization.md#a-games-translations). `version` is one to four whole numbers from 0 to 65535 separated by dots; the exes' version information carries it. `player-saves` is where the single-player game and the client keep a player's saves: a folder in that player's own application data, as `"My Studio/My Game"`, or, starting `./`, one beside the game's exe, as `"./saves"`, for a game that keeps everything in its own folder; its parts are separated by `/`, and none may be empty, `.` or `..`, or hold `\ : * ? " < > |`. Without it they go in the player's application data in a folder named for the game. It is carried to the player by the pack index's [`saves` line](packs.md#the-index), and the player's `--save` still overrides it. `saves` is the server output's `save` folder. **Proposed:** the four fields, the icon's rules, the default version 1.0, and two fields for saves: `player-saves` for the player's side and `saves` for the server's, so a file written before `player-saves` keeps its meaning.
 
@@ -176,27 +177,30 @@ A value the engine keeps undecoded crosses only if `placewright_classdata::wire`
 
 **Checks.** A test bakes a place with a server script, a module, a client script and a falling part, and the Baseplate (`PLACEWRIGHT_BASEPLATE`, or the one in `fixtures/places/`), reads the baked place back through the loader from the server pack, and finds the same tree as the file loaded, every script bytecode; it then runs both for 90 steps with a player joining, as `placewright-cli run` does, and finds the same output and the same tree.
 
-### Images and meshes
+### Images, meshes and sounds
 
-**Proposed.** `placewright_packager::bake` makes each image and mesh of the pack, the engine's own among them, into its [ready forms](packs.md#ready-forms), on every thread of the machine:
+**Proposed.** `placewright_packager::bake` makes each image and mesh of the pack, the engine's own among them, into its [ready forms](packs.md#ready-forms), and writes its sounds again smaller, on every thread of the machine:
 
-- **Which uses.** The places and models are walked for what each image is drawn as and how closely parts collide as each mesh (`bake::Wants`), by the same rules the scene and the physics go by. An image a script names, or that nothing does, is made ready to be shown whole and over a mesh. Every mesh gets its box and its one hull, and the cuts of the fidelities parts have.
+- **Which uses.** The places and models are walked for what each image is drawn as, how closely parts collide as each mesh, which meshes are wanted as their files, and where each sound is heard from (`bake::Wants`), by the same rules the scene and the physics go by. An image a script names, or that nothing does, is made ready to be shown whole and over a mesh. Every mesh gets its box and its one hull, and the cuts of the fidelities parts have.
 - **Which images.** One of at least 128 by 128 pixels, its sides multiples of four, whose colours in blocks come within 38 dB (peak signal to noise, colour weighed by alpha) of its own. Any other is left as its file. A map over a mesh is kept no larger than the renderer holds one.
-- **How small**, by `outputs.compression`:
+- **How small**, by `outputs.compression` or the field of each kind. The sizes are those in the single-player pack of a large game of 2,300 images, 1,500 meshes and 84 sounds:
 
-  | Value | Does | A large game's 2,300 images | Its single-player pack | Its bake |
-  |---|---|---|---|---|
-  | `none` | Each image at its own size, colour in BC7 | 781 MB | 1,160 MB | 113 s |
-  | `minimal` | Colour with nothing clear in it goes in BC1, half the bytes, where BC1 too comes within 38 dB of the largest copy; all else as `none` | 630 MB | 1,008 MB | 64 s |
-  | `high` | Colour with nothing clear in it always goes in BC1, an image of over 256 pixels a side is held at half its width and height where a device takes the half in blocks, and an image is packed however far from it the blocks come | 163 MB | 503 MB | 31 s |
+  | Value | Images | | Sounds | | Meshes ready to draw | | The pack | The build |
+  |---|---|---|---|---|---|---|---|---|
+  | `none` | Each at its own size, colour in BC7 | 865 MB | As their files are | 54 MB | Corners as the device takes them, 40 bytes each | 136 MB | 1,116 MB | 131 s |
+  | `minimal` | Colour with nothing clear in it goes in BC1, half the bytes, where BC1 too comes within 38 dB of the largest copy; all else as `none` | 706 MB | A WAV file, which a FLAC file is by then, becomes Ogg Vorbis at about 192 kbps for two channels; MP3 and Ogg are left | 54 MB | A place in 16 bits an axis, a normal and a tangent in 3 bytes each | 73 MB | 894 MB | 110 s |
+  | `medium` | Colour with nothing clear in it always goes in BC1, in an image that is packed at all | 642 MB | A file of over 112 kbps becomes Ogg Vorbis at about 96 | 33 MB | A place in 14 bits, a normal and a tangent in 2 bytes each | 60 MB | 797 MB | 97 s |
+  | `high` | As `medium`, and an image of over 256 pixels a side is held at half its width and height where a device takes the half in blocks, and an image is packed however far from it the blocks come | 174 MB | A file of over 72 kbps becomes Ogg Vorbis at about 64, at no more than 32,000 samples a second, and with one channel where every use of it the places hold is a `Sound` under a part or an attachment | 22 MB | A place in 12 bits | 57 MB | 317 MB | 97 s |
 
-  The times are on 16 threads with nothing kept. A texture says the image's own size, so what lays an image out or cuts it by pixels is told the same whatever the compression. The file of an image in blocks is in no native pack; see [ready forms](packs.md#ready-forms). With the files beside the blocks that pack would be 2,567 MB.
+  The times are whole builds on 16 threads with nothing kept. The images' sizes count the files of those not packed. A texture says the image's own size, so what lays an image out or cuts it by pixels is told the same whatever the compression. The file of an image in blocks, and of a mesh ready to draw, is in no native pack; see [ready forms](packs.md#ready-forms). With the image files beside the blocks the `none` pack would be 2,567 MB.
+- **Sounds.** One channel is given six tenths of the bits of two. A sound is kept as its file where the new one is not at least a tenth smaller, where the engine does not read the new one back as long and with the same channels, or where it cannot be encoded. A sound made smaller takes its file's place under the same id, in every pack. The encoder is `vorbis_rs`, which builds Xiph's libogg and libvorbis with the aoTuV changes from C; all are BSD-3-Clause, and the packager alone links them. The same sound gives the same file.
+- **Meshes.** A mesh in fewer bits is written by `placewright_mesh::Kept`: each number of every corner together, a byte at a time, and each triangle's corners as steps from the one before, in two bytes where the corners can be counted in them. A place is so many parts of the box round the mesh; a normal is folded onto a square. Where in its images a corner lies is in 16 bits where they span no more than 4, and else as it was. Colours, triangles, levels of detail and hulls are never changed. The hulls a mesh collides as are made of its file whatever this is.
 - **The encoder** is Intel's, `intel_tex_2`, at its basic settings; its slow ones gain 0.1 dB for four times the time. `bcdec_rs` reads the blocks back for the check.
-- **What was made is kept** in `baked` in the outputs folder, each under a hash of the file, what was made of it and, for an image, the compression, so a build makes only what is new, and one with another compression makes every image again. What the project no longer comes to is removed. The folder may be deleted.
+- **What was made is kept** in `baked` in the outputs folder, each under a hash of the file, what was made of it and its kind's compression, so a build makes only what is new, and one with another compression for a kind makes everything of that kind again. What the project no longer comes to is removed. The folder may be deleted.
 
 A quick build, `Effort::Quick`, which tests use, leaves this out.
 
-**Checks.** Tests hold that a baked mesh and its hulls are those made as a game loads, that a texture's blocks read back are the image and its smaller copies, that each compression packs a flat image, a striped one, a clear one and noise as the table says and the pack reads each back to the image at its own size, that a picture drawn from blocks is the one drawn from pixels, and that a mesh collides the same with its hulls in the pack, with some of them, and with damaged ones.
+**Checks.** Tests hold that a baked mesh and its hulls are those made as a game loads, that a texture's blocks read back are the image and its smaller copies, that each compression packs a flat image, a striped one, a clear one and noise as the table says and the pack reads each back to the image at its own size, that a sound is smaller at each level, as long, the same file each time and with one channel only where it is heard from a place alone, that a mesh in fewer bits is as near as its bits and has the same triangles, that a tree says where its sounds are heard and which meshes are wanted as files, that a picture drawn from blocks is the one drawn from pixels, and that a mesh collides the same with its hulls in the pack, with some of them, and with damaged ones.
 
 ## Defaults from Roblox
 
@@ -393,7 +397,7 @@ A copy is `<id>`, with `<id>.record` holding its size, SHA-256 and type, written
 |---|---|---|
 | Both sides (single player) | Everything below | One process plays every role |
 | Server | The baked place of each place, the game's models and meshes with the hulls they collide as, the rig, the clips, and how long each sound is | A game server runs the whole place with its server scripts; it builds characters and plays clips. It draws and plays nothing, so no image or sound; its scripts are told when a sound ends, so it knows how long each is |
-| Client | Every sound, the images and meshes [ready to draw](#images-and-meshes), the file of each image that is not, the rig, the clips, and each place's view | A client is given the place by replication when it joins, so it needs no baked place and no server script. The view is there for what draws before a server has spoken: the browser's static scene and a loading screen. Its client scripts and modules are bytecode, so the client pack holds no script source at all |
+| Client | Every sound, the images and meshes [ready to draw](#images-meshes-and-sounds), the file of each image that is not and of each mesh that is not or that is wanted as its file, the rig, the clips, and each place's view | A client is given the place by replication when it joins, so it needs no baked place and no server script. The view is there for what draws before a server has spoken: the browser's static scene and a loading screen. Its client scripts and modules are bytecode, so the client pack holds no script source at all |
 
 A test cuts both from a baked place and checks the server pack holds no `image` or `sound`, the client pack no `place` or `server-script`, the client's view has no `ServerScriptService` and no source but that of its client script and its replicated module, both bytecode, and that no piece of the client pack holds the server script's names. The `client-script` and `server-script` kinds are not used: scripts travel inside their place.
 

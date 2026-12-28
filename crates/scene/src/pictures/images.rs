@@ -165,7 +165,9 @@ fn make(id: &str, result: Result<Vec<u8>, String>, uses: &[Use], away: bool, fil
     if let Ok(bytes) = &result {
         // Blocks that come for a file are all the pack has of the image: what they hold
         // ready is not what is wanted, or the device takes none, so their pixels are read.
-        let pixels_alone = file && is_texture(bytes);
+        // So with a mesh: what is ready to draw comes for its file, and the mesh is read
+        // from that.
+        let pixels_alone = file && (is_texture(bytes) || ModelMesh::is_kept(bytes));
         if let Some(kept) = kept(id, bytes, uses).filter(|_| !pixels_alone) {
             return (kept, None);
         }

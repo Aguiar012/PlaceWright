@@ -1,6 +1,6 @@
 //! Making a pack.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::bundle::{Trailer, TRAILER_LEN};
@@ -280,6 +280,15 @@ impl Pack {
     /// [`Index::images_in_blocks_alone`].
     pub fn images_in_blocks_alone(&self) -> Pack {
         let index = self.index.images_in_blocks_alone();
+        let mut pieces = self.pieces.clone();
+        pieces.retain(|hash, _| index.pieces.contains_key(hash));
+        Pack { index, pieces }
+    }
+
+    /// The pack without the file of each mesh it also holds ready to draw; see
+    /// [`Index::meshes_ready_alone`].
+    pub fn meshes_ready_alone(&self, keep: &BTreeSet<String>) -> Pack {
+        let index = self.index.meshes_ready_alone(keep);
         let mut pieces = self.pieces.clone();
         pieces.retain(|hash, _| index.pieces.contains_key(hash));
         Pack { index, pieces }

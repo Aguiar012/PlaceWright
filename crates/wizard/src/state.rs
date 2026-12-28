@@ -14,7 +14,7 @@ use placewright_pack::image::Effort;
 use placewright_packager::assets::{id_of_file, Status};
 use placewright_packager::outputs::Runtimes;
 use placewright_packager::project::{
-    self, Compression, GameOptions, Hosting, Logins, PlaceEntry, Project, Saves,
+    self, Compress, GameOptions, Hosting, Logins, PlaceEntry, Project, Saves,
     AGENTS_NEED_COORDINATOR, CLIENT_NEEDS_COORDINATOR, FILE_NAME, MOST_PLAYERS,
 };
 use placewright_packager::{icon, ids, PlaceReport, Resolution};
@@ -666,8 +666,8 @@ impl Wizard {
         }
     }
 
-    /// How much smaller the build makes the game's images, at what loss.
-    pub fn set_compression(&mut self, compression: Compression) {
+    /// How much smaller the build makes each kind of the game's content, at what loss.
+    pub fn set_compression(&mut self, compression: Compress) {
         if self.project.compression != compression {
             self.project.compression = compression;
             self.changed = true;

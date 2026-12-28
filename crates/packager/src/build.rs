@@ -4,6 +4,7 @@
 //! server's packs cut from one.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 
@@ -209,11 +210,18 @@ pub fn build_for(
     let assets = assets::list(project, &assets::uses(project, &places), &files);
     boxes.extend(assets::pack(&mut builder, &assets, &files, &mut wants)?);
     let mut baked = Baked::default();
+    // The meshes wanted as their files, which no pack is then without.
+    let mut kept_files = BTreeSet::new();
     if bakes {
         let what = "making the images and meshes ready to draw and to collide";
         tell(what, (0, 1));
         wants.note_scripts(assets.iter().flat_map(|asset| &asset.uses));
         let how = project.compression;
+        kept_files.extend(
+            (builder.named(Kind::Mesh))
+                .filter(|(names, _)| wants.keeps_file(names))
+                .map(|(names, _)| names[0].to_owned()),
+        );
         baked = bake::add(&mut builder, &wants, how, Some(&kept), &mut |done, of| {
             tell(what, (done, of));
         });
@@ -257,8 +265,11 @@ pub fn build_for(
     let client = game.subset(Side::Client);
     let server = game.subset(Side::Server);
     let web = client.subset_of(Side::Client, &|kind| kind != Kind::Texture);
-    let client = client.images_in_blocks_alone();
-    let game = game.images_in_blocks_alone();
+    let ready_alone = |pack: &Pack| {
+        pack.images_in_blocks_alone()
+            .meshes_ready_alone(&kept_files)
+    };
+    let (client, game) = (ready_alone(&client), ready_alone(&game));
     for pack in [&game, &client, &web, &server] {
         let wrong = check(&pack.index);
         if !wrong.is_empty() {

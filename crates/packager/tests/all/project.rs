@@ -624,36 +624,73 @@ fn the_outputs_and_the_address_are_checked_by_the_same_rules_the_file_is() {
 }
 
 #[test]
-fn how_small_the_images_are_made_is_read_written_and_checked() {
-    use placewright_packager::Compression;
+fn how_small_the_game_is_made_is_read_written_and_checked() {
+    use placewright_packager::{Compress, Compression};
 
     let text = "[game]\nname = \"G\"\n\n[[places]]\nid = 1\nfile = \"G.rbxl\"\n\n[outputs]\n\
                 compression = \"high\"   # for a small download\n";
     let mut project = parse(text).unwrap();
-    assert_eq!(project.compression, Compression::High);
+    assert_eq!(project.compression, Compress::all(Compression::High));
     assert!(project.notes.is_empty(), "{:?}", project.notes);
     assert_eq!(project.to_toml(), text);
-    project.compression = Compression::None;
+    project.compression = Compress::all(Compression::None);
     let changed = project.to_toml();
     assert!(
         changed.contains("compression = \"none\"   # for a small download"),
         "{changed}"
     );
-    assert_eq!(parse(&changed).unwrap().compression, Compression::None);
+    let none = Compress::all(Compression::None);
+    assert_eq!(parse(&changed).unwrap().compression, none);
 
     // A file that says nothing of it is built with minimal, and a new project says
     // nothing of it until it is another.
     let plain = text.replace("compression = \"high\"   # for a small download\n", "");
-    assert_eq!(parse(&plain).unwrap().compression, Compression::Minimal);
+    assert_eq!(parse(&plain).unwrap().compression, Compress::default());
     let mut new = project::Project::new(PathBuf::from("n/placewright.toml"), "N".into());
-    assert_eq!(new.compression, Compression::Minimal);
+    assert_eq!(new.compression, Compress::all(Compression::Minimal));
     assert!(!new.to_toml().contains("compression"));
-    new.compression = Compression::High;
-    assert!(new.to_toml().contains("[outputs]\ncompression = \"high\""));
+    new.compression = Compress::all(Compression::Medium);
+    assert!(new
+        .to_toml()
+        .contains("[outputs]\ncompression = \"medium\""));
+
+    // Kinds at different levels have a line each, in place of the one for all; back at
+    // one level, they have the one line again.
+    project.compression.sound = Compression::High;
+    let custom = project.to_toml();
+    assert!(!custom.contains("\ncompression ="), "{custom}");
+    for line in [
+        "image-compression = \"none\"",
+        "sound-compression = \"high\"",
+        "mesh-compression = \"none\"",
+    ] {
+        assert!(custom.contains(line), "{custom}");
+    }
+    let read = parse(&custom).unwrap();
+    assert_eq!(read.compression, project.compression);
+    assert!(read.notes.is_empty(), "{:?}", read.notes);
+    assert_eq!(read.to_toml(), custom);
+    project = read;
+    project.compression = Compress::all(Compression::High);
+    let again = project.to_toml();
+    assert!(again.contains("compression = \"high\"") && !again.contains("-compression"));
+
+    // A kind's own line is over the line for all, in a file written by hand.
+    let both = format!("{text}mesh-compression = \"none\"\n");
+    let read = parse(&both).unwrap().compression;
+    assert_eq!(
+        (read.images, read.sound, read.meshes),
+        (Compression::High, Compression::High, Compression::None)
+    );
 
     let wrong = text.replace("\"high\"", "\"most\"");
+    let said = ":9: outputs.compression must be \"none\", \"minimal\", \"medium\" or \"high\"";
+    assert!(error(&wrong).contains(said), "{}", error(&wrong));
+    let wrong = format!("{text}sound-compression = 3\n");
     assert!(
-        error(&wrong).contains(":9: outputs.compression must be \"none\", \"minimal\" or \"high\"")
+        error(&wrong).contains(":10: outputs.sound-compression"),
+        "{}",
+        error(&wrong)
     );
 }
 

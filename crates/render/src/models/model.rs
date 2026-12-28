@@ -10,7 +10,7 @@ use crate::models::bend::Bend;
 
 /// Bytes in one corner of a mesh: its place, its place in the images, its normal, its
 /// tangent and its colour.
-pub(crate) const MODEL_VERTEX_BYTES: usize = 40;
+pub(crate) const MODEL_VERTEX_BYTES: usize = placewright_mesh::CORNER_BYTES;
 
 /// A custom mesh ready for the device. Making one takes a while for a large mesh, and
 /// may be done on any thread.

@@ -695,11 +695,15 @@ pub fn report(built: &Built, written: &Written) -> Vec<String> {
         images,
         meshes,
         hulls,
+        sounds,
     } = built.baked;
     if built.baked != Baked::default() {
         lines.push(format!(
             "ready to load: {images} images, {meshes} meshes to draw and {hulls} to collide as"
         ));
+    }
+    if sounds > 0 {
+        lines.push(format!("made smaller: {sounds} sounds"));
     }
     for (path, what) in &written.made {
         lines.push(format!("made {}: {what}", path.display()));

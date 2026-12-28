@@ -791,3 +791,61 @@ fn a_pack_with_an_image_in_blocks_alone_gives_the_blocks_for_its_file() {
     let plain = whole.subset_of(Side::Client, &|kind| kind != Kind::Texture);
     assert_eq!(plain.images_in_blocks_alone(), plain);
 }
+
+#[test]
+fn a_pack_with_a_mesh_ready_alone_gives_that_for_its_file_and_its_hulls_by_its_name() {
+    use placewright_pack::ids::Form;
+    use std::collections::BTreeSet;
+    let (one, two, three) = (
+        "placewright://meshes/1",
+        "placewright://meshes/2",
+        "placewright://meshes/3",
+    );
+    let mut builder = PackBuilder::new();
+    for (id, byte) in [(one, 1), (two, 2), (three, 3)] {
+        builder.add(id, Kind::Mesh, vec![byte; 30]);
+        builder.add(&Form::Hulls.of(id), Kind::Hulls, vec![byte + 20; 30]);
+    }
+    // One with bones has nothing ready to draw.
+    for (id, byte) in [(one, 11), (two, 12)] {
+        builder.add(&Form::Drawn.of(id), Kind::DrawnMesh, vec![byte; 30]);
+    }
+    builder.add("placewright://assets/i", Kind::Image, vec![9; 30]);
+    builder.add("placewright://assets/i#drawn", Kind::Texture, vec![8; 30]);
+    builder.alias("rbxassetid://1", one);
+    builder.alias("rbxassetid://2", two);
+    let whole = builder.build(BUILD, Sides::BOTH).unwrap();
+    // The second is wanted as its file.
+    let pack = whole.meshes_ready_alone(&BTreeSet::from([two.to_owned()]));
+    assert_eq!(pack.index.assets.len(), whole.index.assets.len() - 1);
+    assert!(!pack.index.assets.contains_key(one));
+    assert_eq!(
+        pack.pieces.keys().collect::<Vec<_>>(),
+        pack.index.pieces.keys().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        Index::parse(pack.index.write().as_bytes()),
+        Ok(pack.index.clone())
+    );
+    let mut loader = Loader::new(
+        Box::new(folder_fetch(&pack)),
+        Location::Folder("pack".into()),
+    );
+    let mut had = |id: &str| {
+        loader.request(id);
+        settle(&mut loader).remove(0).result
+    };
+    for name in [one, "rbxassetid://1", "rbxassetid://1#drawn"] {
+        assert_eq!(had(name), Ok(vec![11; 30]), "{name}");
+    }
+    for name in ["placewright://meshes/1#hulls", "rbxassetid://1#hulls"] {
+        assert_eq!(had(name), Ok(vec![21; 30]), "{name}");
+    }
+    assert_eq!(had(two), Ok(vec![2; 30]));
+    assert_eq!(had("rbxassetid://2#drawn"), Ok(vec![12; 30]));
+    assert_eq!(had("rbxassetid://2#hulls"), Ok(vec![22; 30]));
+    assert_eq!(had(three), Ok(vec![3; 30]));
+    assert_eq!(had("placewright://meshes/3#drawn"), Ok(vec![3; 30]));
+    // The image keeps its file: that is another choice.
+    assert_eq!(had("placewright://assets/i"), Ok(vec![9; 30]));
+}

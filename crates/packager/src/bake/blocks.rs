@@ -32,7 +32,7 @@ pub(super) fn texture(
         .iter()
         .filter_map(|want| match want {
             Want::Image(used) => Some(*used),
-            Want::Fit(_) => None,
+            Want::Fit(_) | Want::File | Want::Placed | Want::Around => None,
         })
         .collect();
     // With high compression an image is packed however far from it the blocks come.
@@ -51,7 +51,15 @@ pub(super) fn texture(
         let blocks = pack(BlockKind::Opaque, width, height, pixels);
         // Blocks of half the bytes are taken where they come as near as any must.
         if nearness(BlockKind::Opaque, &blocks, width, pixels) < NEAREST {
-            return kind;
+            if compression == Compression::Minimal {
+                return kind;
+            }
+            // With medium they are taken all the same, by an image that is packed at
+            // all: one the nearest blocks come near enough to.
+            let nearest = pack(kind, width, height, pixels);
+            if width * height >= FEWEST && nearness(kind, &nearest, width, pixels) < NEAREST {
+                near.set(false);
+            }
         }
         *tried.borrow_mut() = Some(blocks);
         BlockKind::Opaque
@@ -277,6 +285,13 @@ mod tests {
         assert!(bytes == opaque_blocks && off < 2.0, "{bytes} {off}");
         assert_eq!(made(&striped, Compression::Minimal).unwrap().0, color);
         assert_eq!(made(&clear, Compression::Minimal).unwrap().0, 256 * 256);
+        // With medium every one with nothing clear in it is, at its full size.
+        for (file, off) in [(&flat, 2.0), (&striped, 255.0)] {
+            let (bytes, was_off) = made(file, Compression::Medium).unwrap();
+            assert_eq!(bytes, color / 2);
+            assert!(was_off < off, "{was_off}");
+        }
+        assert_eq!(made(&clear, Compression::Medium).unwrap().0, 256 * 256);
         // With high, all with nothing clear are, at half their width and height, and what
         // reads them is still given the image's own size.
         for file in [&flat, &striped] {

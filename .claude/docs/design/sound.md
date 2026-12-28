@@ -115,7 +115,7 @@ A server hears nothing but its scripts are told of ends, so its pack has a list 
 
 ## Clips in a pack
 
-A `sound` asset is a WAV file (PCM samples of 8, 16, 24 or 32 bits, or 32-bit floats) or an Ogg Vorbis file, in any number of channels, at any rate, or an MP3 file of one or two channels. The packager makes a WAV of a FLAC file ([assets](../features/assets.md)), and the client refuses one. A file whose rate or channels change part way is not read. Where there is no other thread, an Ogg or an MP3 file is read a stretch at each turn, so a long one holds up no frame.
+A `sound` asset is a WAV file (PCM samples of 8, 16, 24 or 32 bits, or 32-bit floats) or an Ogg Vorbis file, in any number of channels, at any rate, or an MP3 file of one or two channels. The packager makes a WAV of a FLAC file ([assets](../features/assets.md)), and the client refuses one. It writes a sound again as Ogg Vorbis where [the project's compression](../packager.md#images-meshes-and-sounds) says. A file whose rate or channels change part way is not read. Where there is no other thread, an Ogg or an MP3 file is read a stretch at each turn, so a long one holds up no frame.
 
 | Dependency | For | Licence |
 |---|---|---|

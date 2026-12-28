@@ -1,6 +1,7 @@
 //! What a player and a server would else make of a game's images and meshes each time they
 //! load, made once and put in the packs beside them: images in the blocks a graphics card
-//! reads, meshes with their lesser levels of detail, and the hulls meshes collide as.
+//! reads, meshes with their lesser levels of detail, and the hulls meshes collide as. Its
+//! sounds are written again smaller, where the project asks for that.
 //!
 //! Each is made by the function that makes it as it loads. A form that cannot be made, or
 //! that a reader finds no use in, is left out: what asks for it is then given the file.
@@ -9,19 +10,21 @@
 //! only those of files that are new.
 
 mod blocks;
+mod sound;
 mod wants;
 
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use placewright_mesh::Fewer;
 use placewright_pack::ids::{Form, GAME_ICON};
 use placewright_pack::image::Effort;
 use placewright_pack::{Encoding, Hash, Kind, PackBuilder, Stored};
 use placewright_physics::{write_cuts, Fit};
 use placewright_render::ModelMesh;
 
-use crate::project::Compression;
+use crate::project::{Compress, Compression};
 pub use wants::{Want, Wants};
 
 /// The folder in a project's outputs that keeps what was made.
@@ -37,6 +40,8 @@ pub struct Baked {
     pub images: usize,
     pub meshes: usize,
     pub hulls: usize,
+    /// The sounds written again smaller.
+    pub sounds: usize,
 }
 
 /// One thing to make: of which asset, as what, and what for.
@@ -45,17 +50,17 @@ struct Work<'a> {
     kind: Kind,
     bytes: &'a [u8],
     wants: BTreeSet<Want>,
-    /// How much smaller an image is made; a mesh is made the same whatever this is.
+    /// How much smaller it is made; hulls are made the same whatever this is.
     compression: Compression,
 }
 
 /// Makes what the images and meshes of `builder` are wanted as, and adds it to them. What
 /// `kept` holds of an earlier build is taken from there, and what is made is put there.
-/// Images are made as small as `compression` says.
+/// Images and meshes are made as small as `compress` says.
 pub fn add(
     builder: &mut PackBuilder,
     wants: &Wants,
-    compression: Compression,
+    compress: Compress,
     kept: Option<&Path>,
     told: &mut dyn FnMut(usize, usize),
 ) -> Baked {
@@ -70,7 +75,7 @@ pub fn add(
             kind: Kind::Texture,
             bytes,
             wants: wants.of_image(&names),
-            compression,
+            compression: compress.images,
         });
     }
     for (names, bytes) in builder.named(Kind::Mesh) {
@@ -83,7 +88,21 @@ pub fn add(
                     Form::Drawn => BTreeSet::new(),
                     Form::Hulls => wants.of_mesh(&names),
                 },
-                compression: Compression::None,
+                compression: match form {
+                    Form::Drawn => compress.meshes,
+                    Form::Hulls => Compression::None,
+                },
+            });
+        }
+    }
+    for (names, bytes) in builder.named(Kind::Sound) {
+        if compress.sound != Compression::None {
+            work.push(Work {
+                id: names[0].to_owned(),
+                kind: Kind::Sound,
+                bytes,
+                wants: wants.of_sound(&names),
+                compression: compress.sound,
             });
         }
     }
@@ -102,6 +121,18 @@ pub fn add(
         match kind {
             Kind::Texture => baked.images += 1,
             Kind::DrawnMesh => baked.meshes += 1,
+            Kind::Sound => {
+                // In place of its file, and as a file: its length is still to be read.
+                baked.sounds += 1;
+                let bytes = match piece.encoding {
+                    Encoding::None => Some(piece.bytes),
+                    Encoding::Deflate => miniz_oxide::inflate::decompress_to_vec(&piece.bytes).ok(),
+                };
+                if let Some(bytes) = bytes {
+                    builder.add(&id, kind, bytes);
+                }
+                continue;
+            }
             _ => baked.hulls += 1,
         }
         builder.add_stored(&id, kind, piece);
@@ -180,14 +211,15 @@ fn make(
 ) -> Option<Vec<u8>> {
     match kind {
         Kind::Texture => blocks::texture(bytes, wants, compression),
+        Kind::Sound => sound::smaller(bytes, wants, compression),
         Kind::DrawnMesh => {
             let mesh = placewright_mesh::read(bytes).ok()?;
-            ModelMesh::with_levels(mesh).write()
+            ModelMesh::with_levels(mesh).write_in(fewer(compression))
         }
         Kind::Hulls => {
             let fits = wants.iter().filter_map(|want| match want {
                 Want::Fit(fit) => Some(*fit),
-                Want::Image(_) => None,
+                _ => None,
             });
             // Every mesh has these two, which are small: a script may ask for either.
             let fits: BTreeSet<Fit> = fits.chain([Fit::Box, Fit::Hull]).collect();
@@ -196,6 +228,19 @@ fn make(
         }
         _ => None,
     }
+}
+
+/// In how many bits a mesh's corners are written at each level: 16 for each axis of a
+/// place tell apart a hundredth of a stud across a mesh 600 studs wide, 14 across one of
+/// 160, and 12 across one of 40.
+fn fewer(compression: Compression) -> Option<Fewer> {
+    let (place, way) = match compression {
+        Compression::None => return None,
+        Compression::Minimal => (16, 12),
+        Compression::Medium => (14, 8),
+        Compression::High => (12, 8),
+    };
+    Some(Fewer { place, way })
 }
 
 /// A kept piece as a file: how it is stored, its size once decoded, and its bytes; or an
@@ -279,7 +324,7 @@ mod tests {
             let baked = add(
                 &mut builder,
                 wants,
-                Compression::None,
+                Compress::all(Compression::None),
                 Some(&folder),
                 &mut |_, _| {},
             );
@@ -322,6 +367,85 @@ mod tests {
         assert_eq!(same, drawn);
         assert_eq!(read_cuts(&fewer).unwrap().len(), 2);
         assert_eq!(kept().count(), 4);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_sound_made_smaller_takes_its_files_place_and_a_mesh_is_kept_in_fewer_bits() {
+        let folder = std::env::temp_dir().join(format!("placewright-less-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let file = sound::tests::wav(44_100, 2.0);
+        let mut builder = PackBuilder::new();
+        builder.add("placewright://s", Kind::Sound, file.clone());
+        builder.alias("rbxassetid://2", "placewright://s");
+        builder.add("placewright://m", Kind::Mesh, trough());
+        let bake = |compress: Compress| {
+            let mut builder = builder.clone();
+            let baked = add(
+                &mut builder,
+                &Wants::default(),
+                compress,
+                Some(&folder),
+                &mut |_, _| {},
+            );
+            let sounds: Vec<Vec<u8>> = (builder.named(Kind::Sound))
+                .map(|(names, bytes)| {
+                    assert_eq!(names, ["placewright://s", "rbxassetid://2"]);
+                    bytes.to_vec()
+                })
+                .collect();
+            let pack = builder.build("b", placewright_pack::Sides::BOTH).unwrap();
+            let asset = &pack.index.assets[&Form::Drawn.of("placewright://m")];
+            let stored = &pack.pieces[&asset.piece];
+            let drawn = match pack.index.pieces[&asset.piece].encoding {
+                Encoding::None => stored.clone(),
+                Encoding::Deflate => miniz_oxide::inflate::decompress_to_vec(stored).unwrap(),
+            };
+            (baked.sounds, sounds, drawn, stored.len())
+        };
+        // With none the sound is its file, and the mesh as it is made when a game loads.
+        let (count, sounds, whole, stored_whole) = bake(Compress::all(Compression::None));
+        assert_eq!((count, &sounds), (0, &vec![file.clone()]));
+        let mesh = placewright_mesh::read(&trough()).unwrap();
+        assert_eq!(Some(&whole), ModelMesh::with_levels(mesh).write().as_ref());
+        // With more, the sound is an Ogg file as long, still a file whose length is read,
+        // and the mesh is the same triangles in fewer bytes.
+        let high = Compress::all(Compression::High);
+        let (count, sounds, fewer, stored_fewer) = bake(high);
+        assert_eq!(count, 1);
+        assert!(sounds[0].starts_with(b"OggS") && sounds[0].len() < file.len() / 4);
+        let seconds = placewright_sound::seconds(&sounds[0]).unwrap();
+        assert!((seconds - 2.0).abs() < 0.01, "{seconds}");
+        assert!(fewer.len() < whole.len() && stored_fewer <= stored_whole);
+        let (whole, fewer) = (
+            ModelMesh::read(&whole).unwrap(),
+            ModelMesh::read(&fewer).unwrap(),
+        );
+        assert_eq!(
+            placewright_mesh::read(&fewer.write().unwrap())
+                .unwrap()
+                .triangles
+                .len(),
+            {
+                placewright_mesh::read(&whole.write().unwrap())
+                    .unwrap()
+                    .triangles
+                    .len()
+            }
+        );
+        // What collides as the mesh can be cut from what is ready to draw alone.
+        let ready = fewer.write_in(super::fewer(Compression::High)).unwrap();
+        assert!(placewright_simulation::cut_mesh(&ready, [Fit::Hull]).is_ok());
+        // The next build takes both from the folder.
+        assert_eq!(bake(high).1, sounds);
+        // Each kind goes by its own level.
+        let sound_alone = Compress {
+            sound: Compression::High,
+            ..Compress::all(Compression::None)
+        };
+        let (count, again, drawn, _) = bake(sound_alone);
+        assert_eq!((count, &again), (1, &sounds));
+        assert_eq!(Some(drawn), whole.write());
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

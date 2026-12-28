@@ -7,8 +7,13 @@ use crate::{draco, Bone, FacePose, Frame, Mesh, MeshError, Vertex, MOST_TRIANGLE
 /// The most levels of detail taken from a file; the usual has four.
 const MOST_LEVELS: usize = 16;
 
-/// Reads a mesh file of any version from 1.00 to 7.00.
+/// Reads a mesh file of any version from 1.00 to 7.00. A mesh [ready to draw](crate::Kept),
+/// which is all a pack may hold of one, is read as the mesh it draws.
 pub fn read(bytes: &[u8]) -> Result<Mesh, MeshError> {
+    if crate::is_kept(bytes) {
+        let kept = crate::Kept::read(bytes).ok_or(MeshError::NotAMesh)?;
+        return Ok(kept.mesh());
+    }
     let line = bytes
         .iter()
         .take(16)

@@ -1,89 +1,48 @@
-//! A mesh ready for the device as bytes.
-//!
-//! ```text
-//! "PWMESH" | version u8 | low, high: 6 f32 | corners' bytes u32 | corners of triangles u32
-//!   | levels u8: start u32, end u32 | strays u8: f32 | the corners | the triangles, u32 each
-//! ```
-//!
-//! Numbers are little-endian.
+//! A mesh ready for the device as bytes, in the form [`placewright_mesh::Kept`] writes.
 
-use crate::kept::{take, take_bytes, take_u32};
-use crate::models::model::MODEL_VERTEX_BYTES;
+use placewright_mesh::{Fewer, Kept};
+
 use crate::ModelMesh;
 
-const HEAD: &[u8] = b"PWMESH\x01";
-
 impl ModelMesh {
-    /// Writes it to be kept. `None` for a mesh with bones, which is bent by what its file
-    /// says and so is read from that.
+    /// Writes it whole to be kept. `None` for a mesh with bones, which is bent by what its
+    /// file says and so is read from that.
     pub fn write(&self) -> Option<Vec<u8>> {
+        self.write_in(None)
+    }
+
+    /// Writes it to be kept, whole or with its corners in fewer bits.
+    pub fn write_in(&self, fewer: Option<Fewer>) -> Option<Vec<u8>> {
         if self.bends.is_some() || self.bend.is_some() {
             return None;
         }
-        let mut out = HEAD.to_vec();
-        out.extend(
-            self.low
-                .iter()
-                .chain(&self.high)
-                .flat_map(|n| n.to_le_bytes()),
-        );
-        for count in [self.vertices.len(), self.indices.len()] {
-            out.extend(u32::try_from(count).ok()?.to_le_bytes());
-        }
-        out.push(u8::try_from(self.levels.len()).ok()?);
-        for level in &self.levels {
-            out.extend(level.start.to_le_bytes());
-            out.extend(level.end.to_le_bytes());
-        }
-        out.push(u8::try_from(self.strays.len()).ok()?);
-        out.extend(self.strays.iter().flat_map(|n| n.to_le_bytes()));
-        out.extend(&self.vertices);
-        out.extend(self.indices.iter().flat_map(|n| n.to_le_bytes()));
-        Some(out)
+        let kept = Kept {
+            corners: self.vertices.clone(),
+            indices: self.indices.clone(),
+            levels: self.levels.clone(),
+            strays: self.strays.clone(),
+            low: self.low,
+            high: self.high,
+        };
+        kept.write(fewer)
     }
 
     /// Whether bytes are what [`write`](Self::write) wrote, and not a mesh's file.
     pub fn is_kept(bytes: &[u8]) -> bool {
-        bytes.starts_with(HEAD)
+        placewright_mesh::is_kept(bytes)
     }
 
     /// Reads what [`write`](Self::write) wrote. `None` for bytes that are not whole, or
     /// that name a corner there is none of.
     pub fn read(bytes: &[u8]) -> Option<ModelMesh> {
-        let mut left = bytes.strip_prefix(HEAD)?;
-        let left = &mut left;
-        let mut box_round = [0.0; 6];
-        for number in &mut box_round {
-            *number = f32::from_le_bytes(take(left)?);
-        }
-        let [a, b, c, d, e, f] = box_round;
-        let (corners, count) = (take_u32(left)?, take_u32(left)?);
-        let [levels] = take(left)?;
-        let levels: Option<Vec<_>> = (0..levels)
-            .map(|_| Some(take_u32(left)?..take_u32(left)?))
-            .collect();
-        let levels = levels?;
-        let [strays] = take(left)?;
-        let strays: Option<Vec<f32>> = (0..strays)
-            .map(|_| take(left).map(f32::from_le_bytes))
-            .collect();
-        let vertices = take_bytes(left, corners as usize)?.to_vec();
-        let indices = take_bytes(left, (count as usize).checked_mul(4)?)?;
-        let indices: Vec<u32> = (indices.chunks_exact(4))
-            .map(|n| u32::from_le_bytes([n[0], n[1], n[2], n[3]]))
-            .collect();
-        let corners = vertices.len() / MODEL_VERTEX_BYTES;
-        let sound = left.is_empty()
-            && vertices.len() % MODEL_VERTEX_BYTES == 0
-            && levels.iter().all(|l| l.start <= l.end && l.end <= count)
-            && indices.iter().all(|n| (*n as usize) < corners);
-        sound.then_some(ModelMesh {
-            vertices,
-            indices,
-            levels,
-            strays: strays?,
-            low: [a, b, c],
-            high: [d, e, f],
+        let kept = Kept::read(bytes)?;
+        Some(ModelMesh {
+            vertices: kept.corners,
+            indices: kept.indices,
+            levels: kept.levels,
+            strays: kept.strays,
+            low: kept.low,
+            high: kept.high,
             bends: None,
             bend: None,
         })

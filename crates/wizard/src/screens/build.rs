@@ -1,5 +1,5 @@
-//! The Build step: where the runtimes and the outputs are, how small the images are made,
-//! folded shut, how far the build is and how it ended, its log, folded shut, and the report. The page fits the window: the log and
+//! The Build step: where the runtimes and the outputs are, how small the game is made, each
+//! kind of its content folded shut, how far the build is and how it ended, its log, folded shut, and the report. The page fits the window: the log and
 //! the report scroll by themselves in what room is left.
 
 use std::path::Path;
@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use eframe::egui::Ui;
 use placewright_packager::outputs::Runtimes;
-use placewright_packager::Compression;
+use placewright_packager::{Compress, Compression};
 
 use super::Dialogs;
 use crate::build::{Ended, Report, Stage, Track, REPORT_FILE};
@@ -105,64 +105,218 @@ fn folders(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         }
         style::path_line(ui, &wizard.out_folder());
     });
-    style::fold(ui, COMPRESSION_FOLD, |ui| {
-        compression(ui, wizard, can_change)
-    });
+    compression(ui, wizard, can_change);
 }
 
-/// The title of the part that says how small the images are made.
+/// The title of the part that says how small the game is made.
 const COMPRESSION_FOLD: &str = "Compression";
 
-/// What every choice says of the time it costs, after its own.
-const KEPT: &str = "Each image is packed once and kept for the next build, so only the first \
-                    build and images that changed take the time. Changing this choice packs \
-                    every image again.";
+/// What the level of all three kinds is called when they are not at one.
+const CUSTOM: &str = "Custom";
 
-/// What each choice of compression is called, what it does to the game, and what it does to
-/// the time a build takes. The sizes and times are those of a game of 2,300 images.
-fn compression_choice(compression: Compression) -> (&'static str, String) {
-    let (name, does, time) = match compression {
-        Compression::None => (
-            "No compression",
-            "Every image keeps its full size, in the best quality a graphics card holds. The \
-             game looks as it does in Studio, and is at its largest.",
-            "the longest of the three. A game of 2,300 images takes about 2 minutes.",
-        ),
-        Compression::Minimal => (
-            "Minimal compression",
-            "Images with no transparency are stored in half the space wherever that comes as \
-             close to the original as the best quality must; the rest are left as they are. \
-             The game looks the same, and its images take about a fifth less room.",
-            "no longer than with no compression, and often shorter.",
-        ),
-        Compression::High => (
-            "High compression",
-            "Images over 256 pixels a side are stored at half their width and height, and \
-             every image with no transparency in half the space again. Images look softer up \
-             close, and smooth colours may show bands. The game's images take about a fifth \
-             of the room.",
-            "the shortest, about a third of the time of no compression.",
-        ),
-    };
-    (name, format!("{does}\n\nBuild time: {time} {KEPT}"))
+/// What the levels are called, in the order of [`Compression::ALL`].
+const LEVELS: [&str; 4] = ["None", "Minimal", "Medium", "High"];
+
+/// A kind of content that is made smaller by itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Content {
+    Images,
+    Sound,
+    Meshes,
 }
 
-/// How small the game's images are made: one choice a line, each with what it means.
+impl Content {
+    const ALL: [Content; 3] = [Content::Images, Content::Sound, Content::Meshes];
+
+    fn name(self) -> &'static str {
+        match self {
+            Content::Images => "Images",
+            Content::Sound => "Sound",
+            Content::Meshes => "Meshes",
+        }
+    }
+
+    fn level(self, of: Compress) -> Compression {
+        match self {
+            Content::Images => of.images,
+            Content::Sound => of.sound,
+            Content::Meshes => of.meshes,
+        }
+    }
+
+    fn set(self, of: &mut Compress, level: Compression) {
+        match self {
+            Content::Images => of.images = level,
+            Content::Sound => of.sound = level,
+            Content::Meshes => of.meshes = level,
+        }
+    }
+
+    /// What a level does to this kind, and what it does to the time a build takes. The
+    /// sizes are those of a game of 2,300 images, 1,500 meshes and 84 sounds.
+    fn help(self, level: Compression) -> String {
+        let (does, time) = match (self, level) {
+            (Content::Images, Compression::None) => (
+                "Every image keeps its full size, in the best quality a graphics card \
+                 holds. Images look as they do in Studio, and are at their largest: 865 MB \
+                 for a game of 2,300.",
+                "the most of the four: about a minute and a half for those 2,300 images \
+                 on a computer of 16 threads.",
+            ),
+            (Content::Images, Compression::Minimal) => (
+                "Images with no transparency are stored in half the space wherever that \
+                 comes as close to the original as the best quality must; the rest are left \
+                 as they are. Images look the same, and take about a fifth less room.",
+                "about three quarters of that of None.",
+            ),
+            (Content::Images, Compression::Medium) => (
+                "Every image with no transparency is stored in half the space, at its full \
+                 size. Images stay sharp; smooth colours may show faint bands. They take \
+                 about a quarter less room than with None.",
+                "about two thirds of that of None.",
+            ),
+            (Content::Images, Compression::High) => (
+                "Images over 256 pixels a side are stored at half their width and height, \
+                 and every image with no transparency in half the space again. Images look \
+                 softer up close, and smooth colours may show bands. They take about a \
+                 fifth of the room.",
+                "the least, about a third of that of None.",
+            ),
+            (Content::Sound, Compression::None) => (
+                "Every sound is packed as its file is. Nothing is lost.",
+                "none.",
+            ),
+            (Content::Sound, Compression::Minimal) => (
+                "WAV and FLAC sounds are written as Ogg Vorbis at about 192 kbps, which few \
+                 can tell from the original. MP3 and Ogg sounds are left as they are, so \
+                 nothing loses quality twice. A game whose sounds are MP3 or Ogg already \
+                 gains nothing.",
+                "a second or two for each minute of WAV or FLAC sound.",
+            ),
+            (Content::Sound, Compression::Medium) => (
+                "Every sound of more than about 112 kbps is written as Ogg Vorbis at about \
+                 96 kbps. Music keeps its body; a careful listener may hear less air in \
+                 cymbals and other high sounds. Sounds take about two fifths less room.",
+                "a second or two for each minute of sound.",
+            ),
+            (Content::Sound, Compression::High) => (
+                "Every sound of more than about 72 kbps is written as Ogg Vorbis at about \
+                 64 kbps and no more than 32 kHz, and a sound that only plays from a part \
+                 or an attachment in the world as one channel. Sounds are audibly duller, and take about three fifths less room.",
+                "a second or two for each minute of sound.",
+            ),
+            (Content::Meshes, Compression::None) => (
+                "Every mesh keeps the full numbers of its file. Nothing is lost.",
+                "none.",
+            ),
+            (Content::Meshes, Compression::Minimal) => (
+                "Each corner of a mesh is stored in 16 bits an axis, and its normal in 3 \
+                 bytes: a corner moves by less than a 65,000th of the mesh's size. Meshes \
+                 look the same, and take about half the room.",
+                "none to speak of.",
+            ),
+            (Content::Meshes, Compression::Medium) => (
+                "Each corner of a mesh is stored in 14 bits an axis, and its normal in 2 \
+                 bytes: a corner moves by up to a 16,000th of the mesh's size. Smooth, \
+                 shiny curves may be shaded a little less evenly. Meshes take a little \
+                 less room than with Minimal.",
+                "none to speak of.",
+            ),
+            (Content::Meshes, Compression::High) => (
+                "Each corner of a mesh is stored in 12 bits an axis, and its normal in 2 \
+                 bytes: a corner moves by up to a 4,000th of the mesh's size, which may \
+                 show as a small wobble or a thin gap on a large mesh. The number of \
+                 triangles never changes, and nor does what a mesh collides as.",
+                "none to speak of.",
+            ),
+        };
+        let kept = match self {
+            Content::Images => "image",
+            Content::Sound => "sound",
+            Content::Meshes => "mesh",
+        };
+        format!(
+            "{does}\n\nAdded build time: {time} Each {kept} is made once and kept for the \
+             next build, so only the first build and what changed take the time. Changing \
+             this makes every {kept} again."
+        )
+    }
+}
+
+/// What a level of all three kinds does, or what it means that they are not at one.
+fn all_help(level: Option<Compression>) -> &'static str {
+    match level {
+        Option::None => {
+            "Images, sound and meshes are made smaller by different amounts. Open this \
+             part to see and change each; its own mark says what it does and what it adds \
+             to a build's time."
+        }
+        Some(Compression::None) => {
+            "Nothing is lost: images at their full size in the best quality a graphics \
+             card holds, and sounds and meshes as their files are. The game is at its \
+             largest, 1.1 GB for a game of 2,300 images, 1,500 meshes and 84 sounds, and \
+             takes longest to build: that game in about 130 seconds, where nothing is kept \
+             from an earlier build."
+        }
+        Some(Compression::Minimal) => {
+            "Nothing a player would notice is lost: images are stored in half the space \
+             where that looks the same, WAV and FLAC sounds become Ogg Vorbis at about 192 \
+             kbps, and meshes are stored in fewer bits. The game takes about 0.9 GB \
+             where None takes 1.1 GB, and builds in about 110 seconds where None takes 130."
+        }
+        Some(Compression::Medium) => {
+            "A little is lost that can be found by looking or listening for it: faint \
+             bands in smooth colours, sounds at about 96 kbps, and smooth meshes shaded a \
+             little less evenly. The game takes about 0.8 GB where None takes \
+             1.1 GB, and builds in about 100 seconds where None takes 130."
+        }
+        Some(Compression::High) => {
+            "The smallest game, with loss that shows: images at half their width and \
+             height, sounds at about 64 kbps, and meshes whose corners may shift a little. \
+             The game takes about 0.3 GB where None takes 1.1 GB, and builds in about 100 \
+             seconds where None takes 130."
+        }
+    }
+}
+
+/// How small the game is made: one box for all of its content, and folded under it one
+/// for each kind. The mark beside a box says what its level does and costs a build.
 fn compression(ui: &mut Ui, wizard: &mut Wizard, can_change: bool) {
     let chosen = wizard.project().compression;
-    for one in Compression::ALL {
-        let (name, help) = compression_choice(one);
-        ui.horizontal(|ui| {
-            let choice = ui.add_enabled(
-                can_change,
-                eframe::egui::RadioButton::new(chosen == one, name),
-            );
-            if choice.on_hover_text(&help).clicked() {
-                wizard.set_compression(one);
-            }
-            style::help_mark(ui, &help);
-        });
+    let mut now = chosen;
+    let level_at = |level: Compression| Compression::ALL.iter().position(|one| *one == level);
+    let head = |ui: &mut Ui| {
+        let names: Vec<&str> = LEVELS.into_iter().chain([CUSTOM]).collect();
+        let same = chosen.same();
+        let at = same.and_then(level_at).unwrap_or(LEVELS.len());
+        let picked = style::select(ui, COMPRESSION_FOLD, can_change, at, &names);
+        style::help_mark(ui, all_help(same));
+        match picked.map(|at| Compression::ALL.get(at)) {
+            Some(Some(level)) => now = Compress::all(*level),
+            // Custom is made of the kinds' own boxes, which it opens.
+            Some(Option::None) => return true,
+            Option::None => {}
+        }
+        false
+    };
+    let mut each = chosen;
+    style::fold_with(ui, COMPRESSION_FOLD, NAMES, head, |ui| {
+        for content in Content::ALL {
+            let level = content.level(chosen);
+            let help = content.help(level);
+            style::setting(ui, content.name(), NAMES - 18.0, &help, |ui, _| {
+                let at = level_at(level).unwrap_or_default();
+                let picked = style::select(ui, content.name(), can_change, at, &LEVELS);
+                if let Some(level) = picked.and_then(|at| Compression::ALL.get(at)) {
+                    content.set(&mut each, *level);
+                }
+            });
+        }
+    });
+    if now == chosen {
+        now = each;
     }
+    wizard.set_compression(now);
 }
 
 /// What Build would make.

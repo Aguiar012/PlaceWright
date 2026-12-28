@@ -106,7 +106,7 @@ pub struct Project {
     /// several: a coordinator and host machines.
     pub hosting: Hosting,
     /// How much smaller the images of the packs are made, at what loss.
-    pub compression: Compression,
+    pub compression: Compress,
     /// The address the host machines join the coordinator at, if not
     /// [`Project::coordinator`], as on a network of the hosts' own.
     pub coordinator_for_hosts: Option<String>,
@@ -273,31 +273,97 @@ impl Hosting {
     }
 }
 
-/// How much smaller a build makes the images in the blocks a graphics card reads, at
-/// what loss: `outputs.compression`. Whichever it is, a pack for a device that reads the
-/// blocks holds no file of an image it has in them.
+/// How much smaller a build makes one kind of content, at what loss. What each level does
+/// to a kind is said where that kind is made: [`Compress`] names the three.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Compression {
-    /// Each image at its own size, in the blocks that come nearest to it.
+    /// Nothing is lost.
     None,
-    /// An image with nothing clear in it goes in blocks of half the bytes wherever those
-    /// come as near to it as any blocks must.
+    /// What is lost is not to be noticed.
     #[default]
     Minimal,
-    /// Every image with nothing clear in it goes in those, and each image of over 256
-    /// pixels a side at half its width and height: what shows is less sharp.
+    /// What is lost can be found by looking or listening for it.
+    Medium,
+    /// What is lost shows.
     High,
 }
 
 impl Compression {
-    pub const ALL: [Compression; 3] = [Compression::None, Compression::Minimal, Compression::High];
+    pub const ALL: [Compression; 4] = [
+        Compression::None,
+        Compression::Minimal,
+        Compression::Medium,
+        Compression::High,
+    ];
 
     /// The value a project file gives it by.
     pub fn text(self) -> &'static str {
         match self {
             Compression::None => "none",
             Compression::Minimal => "minimal",
+            Compression::Medium => "medium",
             Compression::High => "high",
+        }
+    }
+}
+
+/// How much smaller a build makes each kind of content: `outputs.compression` for all
+/// three, or `image-compression`, `sound-compression` and `mesh-compression` there for
+/// each. Whichever they are, a pack for a device that reads the ready forms holds no file
+/// of an image or a mesh it has ready.
+///
+/// - **Images** go in the blocks a graphics card reads. `None`: those that come nearest.
+///   `Minimal`: an image with nothing clear in it goes in blocks of half the bytes
+///   wherever those come as near to it as any blocks must. `Medium`: every such image
+///   does. `High`: and each image of over 256 pixels a side is held at half its width
+///   and height.
+/// - **Sounds** are written again as Ogg Vorbis, where that is smaller. `None`: no sound
+///   is. `Minimal`: one that lost nothing yet, a WAV or FLAC file. `Medium` and `High`:
+///   every sound, at fewer bits a second; `High` also holds no more than 32,000 samples
+///   a second, and one channel of a sound heard only from a place in the world.
+/// - **Meshes** ready to draw hold their corners in fewer bits. `None`: as their files
+///   do. `Minimal`: places in 16 bits an axis. `Medium`: in 14. `High`: in 12.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Compress {
+    pub images: Compression,
+    pub sound: Compression,
+    pub meshes: Compression,
+}
+
+impl Compress {
+    /// The fields a project file gives each by, beside `compression` for them all.
+    pub const FIELDS: [&'static str; 3] =
+        ["image-compression", "sound-compression", "mesh-compression"];
+
+    /// Every kind at one level.
+    pub fn all(level: Compression) -> Compress {
+        Compress {
+            images: level,
+            sound: level,
+            meshes: level,
+        }
+    }
+
+    /// The level every kind is at, where it is one.
+    pub fn same(self) -> Option<Compression> {
+        (self == Compress::all(self.images)).then_some(self.images)
+    }
+
+    /// Each kind's level, in the order of [`FIELDS`](Self::FIELDS).
+    pub fn each(self) -> [Compression; 3] {
+        [self.images, self.sound, self.meshes]
+    }
+
+    /// As `check` says it: one word where the kinds agree.
+    pub fn text(self) -> String {
+        match self.same() {
+            Some(level) => level.text().to_owned(),
+            None => format!(
+                "images {}, sound {}, meshes {}",
+                self.images.text(),
+                self.sound.text(),
+                self.meshes.text()
+            ),
         }
     }
 }
@@ -351,7 +417,7 @@ const PLACE_FIELDS: [(&str, bool); 4] = [
     ("start", true),
     ("max-players", true),
 ];
-const OUTPUT_FIELDS: [(&str, bool); 16] = [
+const OUTPUT_FIELDS: [(&str, bool); 19] = [
     ("standalone", true),
     ("standalone-windows", true),
     ("standalone-linux", true),
@@ -368,6 +434,9 @@ const OUTPUT_FIELDS: [(&str, bool); 16] = [
     ("hosting", true),
     ("coordinator-for-hosts", true),
     ("compression", true),
+    ("image-compression", true),
+    ("sound-compression", true),
+    ("mesh-compression", true),
 ];
 const ASSET_FIELDS: [(&str, bool); 4] = [
     ("folder", true),
@@ -594,7 +663,7 @@ fn parse_with(path: &Path, text: &str, needs_ids: bool) -> Result<Project, Proje
     let mut outputs = Outputs::default();
     let mut coordinator = None;
     let mut hosting = Hosting::default();
-    let mut compression = Compression::default();
+    let mut compression = Compress::default();
     let mut coordinator_for_hosts = None;
     let mut sign = None;
     if let Some(table) = checker.table(root, "outputs", false)? {
@@ -641,19 +710,26 @@ fn parse_with(path: &Path, text: &str, needs_ids: bool) -> Result<Project, Proje
                 ))
             }
         };
-        let how = "\"none\", \"minimal\" or \"high\", as compression = \"minimal\"";
-        let given = checker.string(table, "outputs", "compression", how)?;
-        compression = match given.as_deref() {
-            None => Compression::default(),
-            Some(text) => match Compression::ALL.into_iter().find(|one| one.text() == text) {
-                Some(one) => one,
-                None => {
-                    return Err(checker.error(
-                        checker.value_line(table, "compression"),
-                        &format!("outputs.compression must be {how}"),
-                    ))
-                }
-            },
+        let level = |field: &str| -> Result<Option<Compression>, ProjectError> {
+            let how =
+                format!("\"none\", \"minimal\", \"medium\" or \"high\", as {field} = \"minimal\"");
+            let Some(text) = checker.string(table, "outputs", field, &how)? else {
+                return Ok(None);
+            };
+            match Compression::ALL.into_iter().find(|one| one.text() == text) {
+                Some(one) => Ok(Some(one)),
+                None => Err(checker.error(
+                    checker.value_line(table, field),
+                    &format!("outputs.{field} must be {how}"),
+                )),
+            }
+        };
+        let all = level("compression")?.unwrap_or_default();
+        let [images, sound, meshes] = Compress::FIELDS;
+        compression = Compress {
+            images: level(images)?.unwrap_or(all),
+            sound: level(sound)?.unwrap_or(all),
+            meshes: level(meshes)?.unwrap_or(all),
         };
         coordinator_for_hosts = checker.string(
             table,
@@ -1013,7 +1089,7 @@ impl Project {
             outputs: Outputs::default(),
             coordinator: None,
             hosting: Hosting::Run,
-            compression: Compression::default(),
+            compression: Compress::default(),
             coordinator_for_hosts: None,
             sign: None,
             assets: PathBuf::from(DEFAULT_ASSETS),
@@ -1161,7 +1237,7 @@ impl Project {
             ("attach", o.attach, d.attach),
         ];
         let hosted = self.hosting != Hosting::Run || self.coordinator_for_hosts.is_some();
-        let compressed = self.compression != Compression::default();
+        let compressed = self.compression != Compress::default();
         if root.contains_key("outputs") || o != d || hosted || compressed {
             let outputs = root.entry("outputs").or_insert_with(toml_edit::table);
             if let Some(outputs) = outputs.as_table_like_mut() {
@@ -1174,8 +1250,22 @@ impl Project {
                 put(outputs, "hosting", default, hosting.text().into());
                 let for_hosts = self.coordinator_for_hosts.as_deref();
                 put_text(outputs, "coordinator-for-hosts", for_hosts);
-                let compression = self.compression.text();
-                put(outputs, "compression", !compressed, compression.into());
+                // One line where the kinds agree, and else a line for each.
+                let each = self.compression.each();
+                match self.compression.same() {
+                    Some(all) => {
+                        put(outputs, "compression", !compressed, all.text().into());
+                        for field in Compress::FIELDS {
+                            outputs.remove(field);
+                        }
+                    }
+                    None => {
+                        outputs.remove("compression");
+                        for (field, level) in Compress::FIELDS.into_iter().zip(each) {
+                            put(outputs, field, false, level.text().into());
+                        }
+                    }
+                }
             }
         }
         let assets = path_text(&self.assets);

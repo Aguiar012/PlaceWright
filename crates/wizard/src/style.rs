@@ -432,6 +432,64 @@ pub fn fold(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     egui::CollapsingHeader::new(title).show(ui, add);
 }
 
+/// A part of a page that opens when its arrow or its title is clicked, with more on the
+/// title's line: `head` adds it, and says with `true` that the part is to open now.
+pub fn fold_with(
+    ui: &mut Ui,
+    title: &str,
+    title_width: f32,
+    head: impl FnOnce(&mut Ui) -> bool,
+    add: impl FnOnce(&mut Ui),
+) {
+    use egui::collapsing_header::{paint_default_icon, CollapsingState};
+
+    let id = ui.make_persistent_id(("fold", title));
+    let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    let line = ui.horizontal(|ui| {
+        let left = ui.cursor().left();
+        state.show_toggle_button(ui, paint_default_icon);
+        let name = egui::Label::new(title).sense(egui::Sense::click());
+        if ui.add(name).clicked() {
+            state.toggle(ui);
+        }
+        ui.add_space((left + title_width - ui.cursor().left()).max(0.0));
+        if head(ui) {
+            state.set_open(true);
+        }
+    });
+    state.show_body_indented(&line.response, ui, add);
+}
+
+/// A box that opens a list to pick one of `choices` from, showing the one `chosen`. Gives
+/// the one picked, if one was. `name` says what it chooses to a reader of the screen.
+pub fn select(
+    ui: &mut Ui,
+    name: &str,
+    enabled: bool,
+    chosen: usize,
+    choices: &[&str],
+) -> Option<usize> {
+    let mut picked = None;
+    let shown = choices.get(chosen).copied().unwrap_or_default();
+    ui.add_enabled_ui(enabled, |ui| {
+        let list = egui::ComboBox::from_id_salt(("select", name))
+            .selected_text(shown)
+            .width(120.0)
+            .show_ui(ui, |ui| {
+                for (at, choice) in choices.iter().enumerate() {
+                    if ui.selectable_label(at == chosen, *choice).clicked() {
+                        picked = Some(at);
+                    }
+                }
+            });
+        list.response.widget_info(|| {
+            let says = format!("{name}: {shown}");
+            egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, says)
+        });
+    });
+    picked.filter(|at| *at != chosen)
+}
+
 /// A step's tab: the step shown is marked, one that cannot be reached yet is off.
 pub fn step_tab(ui: &mut Ui, text: &str, selected: bool, enabled: bool) -> Response {
     ui.add_enabled(enabled, egui::Button::selectable(selected, text))

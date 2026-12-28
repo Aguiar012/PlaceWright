@@ -304,6 +304,11 @@ fn a_build_for_players_is_a_quick_bake_made_smaller_and_ready() {
             if asset.kind == Kind::Image {
                 let decode = |bytes: &[u8]| placewright_pack::image::decode(bytes).unwrap();
                 assert!(decode(small) == decode(quick), "{id}");
+            } else if asset.kind == Kind::Sound {
+                // One that had lost nothing is written again, and is as long.
+                let seconds = |bytes: &[u8]| placewright_sound::seconds(bytes).unwrap();
+                assert!((seconds(small) - seconds(quick)).abs() < 0.05, "{id}");
+                assert!(small.len() <= quick.len(), "{id}");
             } else {
                 assert!(small == quick, "{id}");
             }
@@ -335,10 +340,32 @@ fn a_build_for_players_is_a_quick_bake_made_smaller_and_ready() {
             }
         }
         assert!(left_out > 10, "{left_out}");
+        // Nor the file of a mesh they have ready to draw, unless it is wanted as its
+        // file; what it collides as is still found by its name.
+        let meshes = files
+            .assets
+            .iter()
+            .filter(|(_, asset)| asset.kind == Kind::Mesh);
+        for (id, _) in meshes {
+            let held = index.assets.get(id).map(|asset| asset.kind);
+            let given = index.resolve(id).map(|(_, asset)| asset.kind);
+            match held {
+                Some(_) => assert_eq!(given, Some(Kind::Mesh), "{id}"),
+                None => {
+                    assert!(in_blocks(id), "{id}");
+                    assert_eq!(given, Some(Kind::DrawnMesh), "{id}");
+                }
+            }
+            let hulls = index
+                .resolve(&Form::Hulls.of(id))
+                .map(|(_, asset)| asset.kind);
+            assert_eq!(hulls, Some(Kind::Hulls), "{id}");
+        }
         for (name, id) in &files.aliases {
             let given = index.resolve(name).map(|(_, asset)| asset.kind);
             let wanted = match files.assets[id].kind {
                 Kind::Image if in_blocks(id) => Kind::Texture,
+                Kind::Mesh if !index.assets.contains_key(id) => Kind::DrawnMesh,
                 kind => kind,
             };
             assert_eq!(given, Some(wanted), "{name}");

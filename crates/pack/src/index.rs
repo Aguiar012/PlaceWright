@@ -575,7 +575,9 @@ impl Index {
     pub fn resolve<'a>(&'a self, id: &'a str) -> Option<(&'a str, &'a Asset)> {
         if let (of, Some(form)) = Form::split(id) {
             let own = self.resolve(of)?;
-            return self.named(&form.of(own.0)).or(Some(own));
+            // What is held ready alone is named by its form already.
+            let (file, _) = Form::split(own.0);
+            return self.named(&form.of(file)).or(Some(own));
         }
         self.image(id).or_else(|| {
             let thumbnail = Thumbnail::read(id)?;
@@ -587,24 +589,30 @@ impl Index {
         })
     }
 
-    /// The asset of this name, or the blocks of an image of this name that has no file.
+    /// The asset of this name, or what is held ready to draw of an image or a mesh of
+    /// this name that has no file.
     fn image(&self, id: &str) -> Option<(&str, &Asset)> {
         self.named(id).or_else(|| {
             let drawn = self.assets.get_key_value(&Form::Drawn.of(id))?;
-            (drawn.1.kind == Kind::Texture).then_some((drawn.0.as_str(), drawn.1))
+            Some((drawn.0.as_str(), drawn.1))
         })
     }
 
-    /// The index without the file of each image it also holds in blocks, which every
-    /// reader of the file is then given: for a pack whose device reads the blocks. What
-    /// stood for such an image stands for its blocks.
-    pub fn images_in_blocks_alone(&self) -> Index {
-        let in_blocks = |id: &str, asset: &Asset| {
-            let drawn = self.assets.get(&Form::Drawn.of(id));
-            asset.kind == Kind::Image && drawn.is_some_and(|drawn| drawn.kind == Kind::Texture)
+    /// The index without the file of each mesh it also holds ready to draw, which every
+    /// reader of the file is then given and reads the mesh from. A mesh `keep` names by
+    /// its content id keeps its file.
+    pub fn meshes_ready_alone(&self, keep: &BTreeSet<String>) -> Index {
+        self.ready_alone(&|id, asset| asset.kind == Kind::Mesh && !keep.contains(id))
+    }
+
+    /// The index without each file `of` says that it also holds ready to draw. What
+    /// stood for such a file stands for what is ready.
+    fn ready_alone(&self, of: &dyn Fn(&str, &Asset) -> bool) -> Index {
+        let ready = |id: &str, asset: &Asset| {
+            of(id, asset) && self.assets.contains_key(&Form::Drawn.of(id))
         };
         let mut index = self.clone();
-        index.assets.retain(|id, asset| !in_blocks(id, asset));
+        index.assets.retain(|id, asset| !ready(id, asset));
         for id in index.aliases.values_mut() {
             if !index.assets.contains_key(id) {
                 *id = Form::Drawn.of(id);
@@ -613,6 +621,13 @@ impl Index {
         let named: BTreeSet<Hash> = index.assets.values().map(|asset| asset.piece).collect();
         index.pieces.retain(|hash, _| named.contains(hash));
         index
+    }
+
+    /// The index without the file of each image it also holds in blocks, which every
+    /// reader of the file is then given: for a pack whose device reads the blocks. What
+    /// stood for such an image stands for its blocks.
+    pub fn images_in_blocks_alone(&self) -> Index {
+        self.ready_alone(&|_, asset| asset.kind == Kind::Image)
     }
 
     fn named(&self, id: &str) -> Option<(&str, &Asset)> {

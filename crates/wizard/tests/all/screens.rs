@@ -601,25 +601,40 @@ fn wait_until(harness: &mut Harness<'_, State>, there: impl Fn(&Wizard) -> bool)
     harness.run_steps(3);
 }
 
-/// How small the images are made is folded shut on the Build step, and holds three choices,
-/// each with what it does and what it costs a build in its hover text.
+/// How small the game is made is one box on the Build step, with a box for each kind of
+/// content folded shut under it. The one for all sets each; one set apart makes it Custom.
+/// The mark beside a box says what the level it shows does, and what it costs a build.
 #[test]
-fn the_build_step_folds_the_compression_and_takes_a_choice() {
+fn the_build_step_takes_a_compression_for_all_and_for_each_kind() {
     use eframe::egui::accesskit::Role;
-    use placewright_packager::Compression;
+    use placewright_packager::{Compress, Compression};
 
     let folder = common::folder("screens-compression");
     let wizard = at_build(&folder);
     let mut harness = harness((wizard, TestDialogs::default()), eframe::egui::Theme::Dark);
     harness.run();
-    let names = ["No compression", "Minimal compression", "High compression"];
-    for name in names {
-        assert!(harness.query_by_label(name).is_none(), "{name}");
+    let level = |harness: &Harness<'_, State>| harness.state().0.project().compression;
+    // Picks `choice` from the box that says `shows`.
+    let pick = |harness: &mut Harness<'_, State>, shows: &str, choice: &str| {
+        labelled(harness, Role::ComboBox, shows).click();
+        harness.run_steps(4);
+        harness.get_by_label(choice).click();
+        harness.run_steps(6);
+    };
+    assert_eq!(level(&harness), Compress::all(Compression::Minimal));
+    labelled(&harness, Role::ComboBox, "Compression: Minimal");
+    for kind in ["Images", "Sound", "Meshes"] {
+        assert!(harness
+            .query_by_label_contains(&format!("{kind}: "))
+            .is_none());
     }
-    assert_eq!(
-        harness.state().0.project().compression,
-        Compression::Minimal
-    );
+    // The one box sets every kind.
+    pick(&mut harness, "Compression: Minimal", "High");
+    assert_eq!(level(&harness), Compress::all(Compression::High));
+    assert!(harness.state().0.changed());
+    let text = harness.state().0.project().to_toml();
+    assert!(text.contains("compression = \"high\""), "{text}");
+
     harness.get_by_label("Compression").click();
     harness.run_steps(30);
     // The page still fits the window with it open.
@@ -628,23 +643,36 @@ fn the_build_step_folds_the_compression_and_takes_a_choice() {
         0.0,
         "taller than the window"
     );
-    let choices = [Compression::None, Compression::Minimal, Compression::High];
-    for (name, choice) in names.into_iter().zip(choices) {
-        labelled(&harness, Role::RadioButton, name).click();
-        harness.run_steps(2);
-        assert_eq!(harness.state().0.project().compression, choice);
-        assert!(harness.state().0.changed());
+    for kind in ["Images", "Sound", "Meshes"] {
+        labelled(&harness, Role::ComboBox, &format!("{kind}: High"));
     }
-    // Each says what it does to the game and to the time a build takes.
-    labelled(&harness, Role::RadioButton, "High compression").hover();
-    harness.run_steps(30);
-    harness.get_by_label_contains("Images look softer up close");
-    harness.get_by_label_contains("Build time:");
-    picture(&mut harness, "7-build-compression");
-    // It is a field of the project file, written when it is not what a file without it
-    // means.
+    // A kind set apart makes the one for all Custom, and each has a line in the file.
+    pick(&mut harness, "Sound: High", "None");
+    let custom = Compress {
+        sound: Compression::None,
+        ..Compress::all(Compression::High)
+    };
+    assert_eq!(level(&harness), custom);
+    labelled(&harness, Role::ComboBox, "Compression: Custom");
     let text = harness.state().0.project().to_toml();
-    assert!(text.contains("compression = \"high\""), "{text}");
+    assert!(text.contains("sound-compression = \"none\""), "{text}");
+    assert!(text.contains("image-compression = \"high\""), "{text}");
+    picture(&mut harness, "7-build-compression");
+    // Set back, they are at one level again; and the one for all sets them all.
+    pick(&mut harness, "Sound: None", "High");
+    labelled(&harness, Role::ComboBox, "Compression: High");
+    pick(&mut harness, "Meshes: High", "Medium");
+    pick(&mut harness, "Compression: Custom", "None");
+    assert_eq!(level(&harness), Compress::all(Compression::None));
+    for kind in ["Images", "Sound", "Meshes"] {
+        labelled(&harness, Role::ComboBox, &format!("{kind}: None"));
+    }
+    // Each box's mark says what the level it shows does, and what it adds to a build.
+    pick(&mut harness, "Images: None", "High");
+    harness.get_by_label("Images").hover();
+    harness.run_steps(30);
+    harness.get_by_label_contains("softer up close");
+    harness.get_by_label_contains("Added build time:");
 }
 
 /// Each state of the Build step fits the window: while cargo builds the runtimes, in the
