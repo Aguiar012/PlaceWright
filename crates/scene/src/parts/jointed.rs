@@ -129,8 +129,14 @@ impl Jointed {
     }
 
     /// How each part that bends this one has moved from its rest, in this one's space, by
-    /// the name of the bone it is. Nothing while all are at rest.
-    pub fn moved(&self, model: &DataModel, part: InstanceId) -> Vec<(Arc<str>, Transform)> {
+    /// the name of the bone it is. Nothing while all are at rest, unless `Bone`s bend it too:
+    /// its limbs then hang from those in its file, and would go with them if none were named.
+    pub fn moved(
+        &self,
+        model: &DataModel,
+        part: InstanceId,
+        has_bones: bool,
+    ) -> Vec<(Arc<str>, Transform)> {
         let state = self.state.borrow();
         let Some(limbs) = state.limbs.get(&part) else {
             return Vec::new();
@@ -148,7 +154,7 @@ impl Jointed {
             still &= is_still(&step);
             moved.push((limb.name.clone(), placed(step)));
         }
-        if still {
+        if still && !has_bones {
             return Vec::new();
         }
         // It goes with itself, whatever bone its own hangs from.

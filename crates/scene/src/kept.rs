@@ -319,7 +319,7 @@ impl Kept {
             return;
         };
         let lies = &self.lies[*at];
-        let limbs = lies.bends.then(|| jointed.moved(model, id));
+        let limbs = lies.bends.then(|| jointed.moved(model, id, lies.has_bones));
         let skeletons = &mut self.skeletons;
         // Those in a part are read once for a picture, however many they bend.
         let mut skeleton = |id: InstanceId| {
