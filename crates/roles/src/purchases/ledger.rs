@@ -1,10 +1,10 @@
 //! The orders of a game's players and what they own, as they are kept in the game's data
-//! store, where the game server that makes an order and the coordinator that hears of its
-//! payment both reach them.
+//! store, where every game server that may have the player next reaches them.
 //!
-//! An order is written before its payment begins. Whoever hears from the provider marks it
-//! paid; the game server gives what it is for and then removes it. So what was paid for
-//! and not given is there, whatever stops in between.
+//! An order is written before its payment begins, and again with the provider's name for
+//! the payment before the player is shown where to pay. Once it is paid it is marked so,
+//! and once what it is for is given it is removed. So a payment that was begun is found
+//! again, and so is what was paid for and not given, whatever stops in between.
 
 use std::fmt;
 
@@ -18,8 +18,9 @@ pub const LEDGER: &str = "placewright: what the players of this game have ordere
 const ORDERS: &str = "orders";
 const PASSES: &str = "passes";
 
-/// How long an order nobody has paid for is kept: 30 days, in milliseconds.
-pub const UNPAID_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+/// How long an order nobody has paid for is kept: 4 days, in milliseconds. No provider
+/// lets a player agree to one so old.
+pub const UNPAID_MS: u64 = 4 * 24 * 60 * 60 * 1000;
 
 /// Names an order among all those of every game: `game/user/unique`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -94,7 +95,9 @@ pub struct Order {
     /// The place it was ordered in.
     pub place: u64,
     pub made_ms: u64,
-    /// The provider's name for the payment, once it has come.
+    /// The provider's name for the payment, once it has begun.
+    pub begun: Option<String>,
+    /// The provider's name for the money it took, once it has.
     pub paid: Option<String>,
 }
 
@@ -105,28 +108,28 @@ impl Order {
             Goods::Product => "product",
             Goods::Pass => "pass",
         };
-        let paid = self.paid.as_ref();
-        let paid = paid.map(|payment| payment.replace(char::is_control, " "));
-        let mut text = format!(
-            "1\t{goods}\t{}\t{}\t{}\t{}\t{}\t{}",
+        let plain = |name: &Option<String>| {
+            let name = name.as_deref().unwrap_or_default();
+            name.replace(char::is_control, " ")
+        };
+        let text = format!(
+            "2\t{goods}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             self.item,
             self.robux,
             self.amount.parts,
             self.amount.currency(),
             self.place,
             self.made_ms,
+            plain(&self.begun),
+            plain(&self.paid),
         );
-        if let Some(paid) = paid {
-            text += "\t";
-            text += &paid;
-        }
         text.into_bytes()
     }
 
     /// Reads one that is kept.
     pub fn read(bytes: &[u8]) -> Option<Order> {
         let mut parts = std::str::from_utf8(bytes).ok()?.split('\t');
-        if parts.next()? != "1" {
+        if parts.next()? != "2" {
             return None;
         }
         let goods = match parts.next()? {
@@ -137,6 +140,10 @@ impl Order {
         let item = parts.next()?.parse().ok()?;
         let robux = parts.next()?.parse().ok()?;
         let amount = parts.next()?.parse().ok()?;
+        let named = |name: Option<&str>| {
+            let name = name.filter(|name| !name.is_empty());
+            name.map(str::to_owned)
+        };
         Some(Order {
             goods,
             item,
@@ -144,7 +151,8 @@ impl Order {
             amount: Money::new(amount, parts.next()?)?,
             place: parts.next()?.parse().ok()?,
             made_ms: parts.next()?.parse().ok()?,
-            paid: parts.next().map(str::to_owned),
+            begun: named(parts.next()),
+            paid: named(parts.next()),
         })
     }
 }
@@ -162,14 +170,17 @@ mod tests {
             amount: Money::new(300, "USD").unwrap(),
             place: 1,
             made_ms: 5,
+            begun: None,
             paid: None,
         };
         assert_eq!(Order::read(&order.write()), Some(order.clone()));
         order.goods = Goods::Pass;
+        order.begun = Some("5O1".to_owned());
         order.paid = Some("9AB\t1".to_owned());
         let read = Order::read(&order.write()).unwrap();
+        assert_eq!(read.begun.as_deref(), Some("5O1"));
         assert_eq!(read.paid.as_deref(), Some("9AB 1"));
-        assert_eq!(Order::read(b"2\tpass"), None);
+        assert_eq!(Order::read(b"3\tpass"), None);
         assert_eq!(Order::read(b""), None);
     }
 

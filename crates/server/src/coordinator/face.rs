@@ -28,7 +28,6 @@ use placewright_roles::ServerRecord;
 use tokio::sync::oneshot;
 
 use crate::coordinator::agents::Agents;
-use crate::coordinator::payments::Payments;
 
 /// How long a client has to finish its TLS handshake.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -56,13 +55,12 @@ impl Face {
         asks: mpsc::Sender<Asked>,
         web_root: Option<PathBuf>,
     ) -> Result<Face, String> {
-        Face::serve(listener, tls, asks, web_root, Vec::new(), None, None)
+        Face::serve(listener, tls, asks, web_root, Vec::new(), None)
     }
 
     /// As [`start`](Face::start), and pages served from each of `origins`, as
     /// [`cors::origin`] gives them, may use the API. With `agents`, agents on host
-    /// machines may join through it too, and are answered on this thread. With `payments`,
-    /// the payment provider may tell of payments.
+    /// machines may join through it too, and are answered on this thread.
     pub fn serve(
         listener: std::net::TcpListener,
         tls: Option<Arc<rustls::ServerConfig>>,
@@ -70,7 +68,6 @@ impl Face {
         web_root: Option<PathBuf>,
         origins: Vec<String>,
         agents: Option<Arc<Agents>>,
-        payments: Option<Payments>,
     ) -> Result<Face, String> {
         listener
             .set_nonblocking(true)
@@ -85,9 +82,6 @@ impl Face {
             .route(api::HEALTH, get(health));
         if let Some(agents) = &agents {
             router = router.merge(agents.routes());
-        }
-        if let Some(payments) = &payments {
-            router = router.merge(payments.routes());
         }
         let router = router
             .fallback(file)
@@ -455,7 +449,7 @@ mod tests {
             }
         });
         let origins = vec![cors::origin("https://store.example").unwrap()];
-        let face = Face::serve(listener, None, ask, None, origins, None, None).unwrap();
+        let face = Face::serve(listener, None, ask, None, origins, None).unwrap();
         (address, face)
     }
 

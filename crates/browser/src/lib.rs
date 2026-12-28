@@ -524,6 +524,7 @@ impl BrowserClient {
             // The player's own scripts run once the server has said which player is
             // the client's, as in the native player.
             client.start_scripts(Wanted::ALL).map_err(error)?;
+            client.runtime.set_shop_back(shop_back());
         }
         let shot = Shot {
             camera: placewright_view::camera(client).unwrap_or_default(),
@@ -779,4 +780,13 @@ impl BrowserClient {
         self.travelled = true;
         Ok(())
     }
+}
+
+/// The page of the client's own files that a provider sends a player back to once they are
+/// done on the page they pay on.
+fn shop_back() -> Option<String> {
+    let location = web_sys::window()?.location();
+    let (origin, path) = (location.origin().ok()?, location.pathname().ok()?);
+    let (folder, _) = path.rsplit_once('/')?;
+    Some(format!("{origin}{folder}/back.html"))
 }

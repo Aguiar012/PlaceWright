@@ -1,14 +1,14 @@
 //! The place in `fixtures/places/18-purchases`, played by a player who buys what it sells:
-//! with the fake provider, whose notification comes as a coordinator takes it, and as a
-//! place played from its file has it, where nothing is charged.
+//! through PayPal, whose servers are played by a stand-in, and as a place played from its
+//! file has it, where nothing is charged.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use placewright_pack::image::Effort;
 use placewright_pack::{ids, Kind, Loader, Location, MemoryFetch, Sides};
-use placewright_payments::fake::{notification, Fake, FakeServer};
-use placewright_payments::{settle, Practice, Sales, Settings, Settled, Till};
+use placewright_payments::stand_in::{self, StandIn};
+use placewright_payments::{Practice, Sales, Till};
 use placewright_roles::{Checkout, DataRequest, DataResult, DataStore, RequestId};
 use placewright_simulation::details::DetailFeed;
 
@@ -19,8 +19,7 @@ const PLACE_FILE: &str = "18-purchases/Purchases.rbxlx";
 const SCREEN: &str = "Players.Ada.PlayerGui.Purchases";
 const PANEL: &str = "CoreGui.Purchase.Panel";
 
-/// One data store with a handle for each who uses it, as the game server and the
-/// coordinator each have.
+/// One data store with a handle for each who uses it, as the servers of a game each have.
 #[derive(Clone)]
 struct Shared {
     store: Rc<RefCell<MemoryDataStore>>,
@@ -114,45 +113,66 @@ fn press(pair: &mut Pair, button: &str) {
     pair.fed_frames(20);
 }
 
-/// The order a page the player is sent to is for.
-fn order_of(page: &str) -> String {
-    let (_, order) = page.split_once("order=").expect("the page names an order");
-    let order = order.split('&').next().unwrap();
-    order.replace("%2F", "/")
+/// The game's own way to `paypal`, as every server of it opens one.
+fn till(paypal: &StandIn) -> Box<dyn Checkout> {
+    let provider = placewright_payments::provider("paypal").unwrap();
+    let till = Till::new(provider, stand_in::settings());
+    Box::new(till.open(Box::new(paypal.clone())).unwrap())
 }
 
-fn till() -> Box<dyn Checkout> {
-    let address = "https://play.example.com";
-    Box::new(Till::new(&Fake, Settings::new(), address))
+/// Plays on until something is so. The provider is asked on a thread of its own, so it is
+/// given time to answer.
+fn until(pair: &mut Pair, what: &str, so: impl Fn(&Pair) -> bool) {
+    for _ in 0..3000 {
+        if so(pair) {
+            return;
+        }
+        pair.fed_frames(5);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("never: {what}");
 }
 
-/// What the coordinator does with a notification.
-fn notify(store: &Shared, body: &str) -> Settled {
-    let mut own = store.clone();
-    settle(&Fake, &Settings::new(), body, &FakeServer, &mut own, NOW)
+/// Presses Buy, and gives PayPal's name for the order on the page that opens.
+fn go_to_pay(pair: &mut Pair) -> String {
+    press(pair, "Buy");
+    until(pair, "the page to pay on is there", |pair| {
+        message(pair).contains("Pay on the page")
+    });
+    let page = pair.client.take_shop_page().expect("a page to pay on");
+    let start = "https://www.sandbox.paypal.com/checkoutnow?token=";
+    page.strip_prefix(start).expect(&page).to_owned()
+}
+
+fn message(pair: &Pair) -> String {
+    text(pair, &format!("{PANEL}.Message"))
+}
+
+fn has_coins(coins: u32) -> impl Fn(&Pair) -> bool {
+    move |pair| label(pair, "Coins") == format!("Coins: {coins}")
 }
 
 /// Long enough for the server to look at its orders again.
-const A_WHILE: usize = 200;
+const A_WHILE: usize = 400;
 
 #[test]
-fn a_product_is_given_once_the_provider_says_it_is_paid() {
-    let (pack, store) = (pack(), Shared::new());
-    let mut pair = playing(&pack, &store, till());
+fn a_product_is_given_once_the_player_agreed_and_the_money_is_taken() {
+    let (pack, store, paypal) = (pack(), Shared::new(), StandIn::default());
+    let mut pair = playing(&pack, &store, till(&paypal));
+    pair.client
+        .runtime
+        .set_shop_back(Some("http://127.0.0.1:5000/signed-in".to_owned()));
     assert_eq!(label(&pair, "Coins"), "Coins: 0");
 
-    let [item, price, message] = prompt(&mut pair, "BuyCoins");
+    let [item, price, says] = prompt(&mut pair, "BuyCoins");
     assert_eq!((&*item, &*price), ("100 coins", "$3.00"));
-    assert!(!message.contains("test purchase"), "{message}");
-    assert!(
-        pair.client.take_shop_page().is_none(),
-        "nothing is bought yet"
-    );
+    assert!(!says.contains("test purchase"), "{says}");
+    assert!(paypal.asked().is_empty(), "nothing is bought yet");
 
     // Closed without buying.
     press(&mut pair, "Close");
     assert!(!is_open(&pair));
-    let finished = "client: PromptProductPurchaseFinished 42 1810000001";
+    let finished = "client: PromptProductPurchaseFinished 42 3754210372";
     assert_eq!(
         lines_of(&pair.printed(), &["client:"]),
         [format!("{finished} false")]
@@ -160,100 +180,187 @@ fn a_product_is_given_once_the_provider_says_it_is_paid() {
     pair.output.borrow_mut().clear();
 
     prompt(&mut pair, "BuyCoins");
-    press(&mut pair, "Buy");
-    let page = pair.client.take_shop_page().expect("a page to pay on");
-    assert!(page.starts_with("https://fake.invalid/pay?"), "{page}");
-    assert!(page.contains("amount=3.00"), "{page}");
+    let order = go_to_pay(&mut pair);
+    let asked = paypal.asked();
+    let made = asked
+        .iter()
+        .find(|one| one.address.ends_with("/v2/checkout/orders"));
+    let made = &made.unwrap().body;
+    assert!(
+        made.contains("3.00") && made.contains("http://127.0.0.1:5000/signed-in"),
+        "{made}"
+    );
     pair.fed_frames(A_WHILE);
     assert_eq!(label(&pair, "Coins"), "Coins: 0", "nobody has paid");
+    assert_eq!(paypal.captures(), 0);
 
-    // Too little, and what the provider does not own to, give nothing.
-    let order = order_of(&page);
-    let good = notification(&order, "3.00", "USD");
-    for wrong in [
-        notification(&order, "0.01", "USD"),
-        good.replace("signed=fake", "signed=me"),
-    ] {
-        assert!(matches!(notify(&store, &wrong), Settled::Ignored(_)));
-    }
-    pair.fed_frames(A_WHILE);
-    assert_eq!(label(&pair, "Coins"), "Coins: 0");
-
-    assert_eq!(notify(&store, &good), Settled::Paid);
-    pair.fed_frames(A_WHILE);
-    assert_eq!(label(&pair, "Coins"), "Coins: 100");
+    paypal.approve(&order);
+    until(&mut pair, "the coins are given", has_coins(100));
+    assert_eq!(paypal.captures(), 1);
     press(&mut pair, "Close");
     assert_eq!(
         lines_of(&pair.printed(), &["client:"]),
         [format!("{finished} true")]
     );
-    // The same notification again gives nothing more.
-    notify(&store, &good);
+    // Nothing more comes of it, here or on the next server.
     pair.fed_frames(A_WHILE);
     assert_eq!(label(&pair, "Coins"), "Coins: 100");
+    drop(pair);
+    let asked = paypal.asked().len();
+    let mut pair = playing(&pack, &store, till(&paypal));
+    pair.fed_frames(A_WHILE);
+    assert_eq!(label(&pair, "Coins"), "Coins: 100");
+    assert_eq!(paypal.asked().len(), asked, "a given order is asked after");
+}
+
+#[test]
+fn a_server_that_stops_before_the_money_is_taken_leaves_it_to_the_next() {
+    let (pack, store, paypal) = (pack(), Shared::new(), StandIn::default());
+    let mut pair = playing(&pack, &store, till(&paypal));
+    prompt(&mut pair, "BuyCoins");
+    let order = go_to_pay(&mut pair);
+    // The player agrees as the server stops.
+    drop(pair);
+    paypal.approve(&order);
+    assert_eq!(paypal.captures(), 0);
+
+    // The next takes the money, and stops before it has heard so.
+    paypal.lose_next_capture();
+    let mut pair = playing(&pack, &store, till(&paypal));
+    until(&mut pair, "the money is taken", |_| paypal.captures() == 1);
+    assert_eq!(label(&pair, "Coins"), "Coins: 0");
+    drop(pair);
+
+    let mut pair = playing(&pack, &store, till(&paypal));
+    until(&mut pair, "the coins are given", has_coins(100));
+    pair.fed_frames(A_WHILE);
+    drop(pair);
+    let mut pair = playing(&pack, &store, till(&paypal));
+    pair.fed_frames(A_WHILE);
+    assert_eq!(label(&pair, "Coins"), "Coins: 100");
+    assert_eq!(paypal.captures(), 1);
+}
+
+#[test]
+fn a_payment_that_is_declined_gives_nothing_and_ends_the_prompt() {
+    for says in ["INSTRUMENT_DECLINED", "DECLINED"] {
+        let (pack, store, paypal) = (pack(), Shared::new(), StandIn::default());
+        paypal.answer_captures(says);
+        let mut pair = playing(&pack, &store, till(&paypal));
+        prompt(&mut pair, "BuyCoins");
+        let order = go_to_pay(&mut pair);
+        paypal.approve(&order);
+        until(&mut pair, "the player is told", |pair| {
+            message(pair).contains("did not go through")
+        });
+        let finished = "client: PromptProductPurchaseFinished 42 3754210372 false";
+        assert_eq!(lines_of(&pair.printed(), &["client:"]), [finished]);
+        press(&mut pair, "Close");
+        assert!(!is_open(&pair));
+        // It is not kept, so nothing asks after it again.
+        let asked = paypal.asked().len();
+        pair.fed_frames(3 * A_WHILE);
+        assert_eq!(paypal.asked().len(), asked);
+        assert_eq!(label(&pair, "Coins"), "Coins: 0");
+    }
+}
+
+#[test]
+fn a_payment_nobody_agrees_to_ends_the_prompt_and_is_asked_after_ever_less() {
+    let (pack, store, paypal) = (pack(), Shared::new(), StandIn::default());
+    let mut pair = playing(&pack, &store, till(&paypal));
+    prompt(&mut pair, "BuyCoins");
+    let order = go_to_pay(&mut pair);
+    let before = paypal.asked().len();
+    // Twenty minutes, of the server's steps.
+    let mut minutes = 0;
+    while !message(&pair).contains("You have not paid yet") {
+        assert!(minutes < 25, "the prompt never ends");
+        for _ in 0..12 {
+            pair.server.pump_steps(300);
+            pair.fed_frames(2);
+        }
+        minutes += 1;
+    }
+    assert!(minutes >= 19, "it ended after {minutes} minutes");
+    let finished = "client: PromptProductPurchaseFinished 42 3754210372 false";
+    assert_eq!(lines_of(&pair.printed(), &["client:"]), [finished]);
+    let asked = paypal.asked().len() - before;
+    assert!((5..=150).contains(&asked), "asked {asked} times");
+    press(&mut pair, "Close");
+    assert!(!is_open(&pair));
+    assert_eq!(paypal.captures(), 0);
+
+    // PayPal forgets it, and so does the game.
+    paypal.forget(&order);
+    drop(pair);
+    let mut pair = playing(&pack, &store, till(&paypal));
+    pair.fed_frames(A_WHILE);
+    let asked = paypal.asked().len();
+    drop(pair);
+    let mut pair = playing(&pack, &store, till(&paypal));
+    pair.fed_frames(A_WHILE);
+    assert_eq!(paypal.asked().len(), asked);
+    assert_eq!(label(&pair, "Coins"), "Coins: 0");
 }
 
 #[test]
 fn a_receipt_put_off_comes_again() {
-    let (pack, store) = (pack(), Shared::new());
-    let mut pair = playing(&pack, &store, till());
+    let (pack, store, paypal) = (pack(), Shared::new(), StandIn::default());
+    let mut pair = playing(&pack, &store, till(&paypal));
     assert_eq!(prompt(&mut pair, "BuyChest")[1], "$1.50");
-    press(&mut pair, "Buy");
-    let page = pair.client.take_shop_page().unwrap();
-    // Closed while the payment is on its way: it is still theirs.
+    let order = go_to_pay(&mut pair);
+    // Closed while the player pays: it is still theirs.
     press(&mut pair, "Close");
-    let paid = notification(&order_of(&page), "1.50", "USD");
-    assert_eq!(notify(&store, &paid), Settled::Paid);
-    pair.fed_frames(20 * 60 + A_WHILE);
-    let chest = label(&pair, "Chest");
-    assert!(chest.contains("not given yet"), "{chest}");
+    paypal.approve(&order);
+    let put_off = |pair: &Pair| label(pair, "Chest").contains("not given yet");
+    until(&mut pair, "the receipt is put off", put_off);
     assert_eq!(label(&pair, "Coins"), "Coins: 0");
 
     // The player joins again, in another server of the game. That one has not put the
     // receipt off yet, and does; the one after gives it at the next purchase.
     drop(pair);
-    let mut pair = playing(&pack, &store, till());
-    pair.fed_frames(A_WHILE);
-    assert!(label(&pair, "Chest").contains("not given yet"));
+    let mut pair = playing(&pack, &store, till(&paypal));
+    until(&mut pair, "the receipt is put off again", put_off);
     prompt(&mut pair, "BuyCoins");
-    press(&mut pair, "Buy");
-    let page = pair.client.take_shop_page().unwrap();
-    notify(&store, &notification(&order_of(&page), "3.00", "USD"));
-    pair.fed_frames(A_WHILE);
+    let order = go_to_pay(&mut pair);
+    paypal.approve(&order);
+    until(&mut pair, "both are given", has_coins(125));
     assert!(label(&pair, "Chest").contains("second try"));
-    assert_eq!(label(&pair, "Coins"), "Coins: 125");
+    assert_eq!(paypal.captures(), 2);
 }
 
 #[test]
 fn a_pass_is_owned_from_then_on() {
-    let (pack, store) = (pack(), Shared::new());
-    let mut pair = playing(&pack, &store, till());
+    let (pack, store, paypal) = (pack(), Shared::new(), StandIn::default());
+    let mut pair = playing(&pack, &store, till(&paypal));
     assert_eq!(label(&pair, "Passes"), "Gold: not owned, Vip: not owned");
     let [item, price, _] = prompt(&mut pair, "BuyVip");
     assert_eq!((&*item, &*price), ("VIP", "$12.50"));
-    press(&mut pair, "Buy");
-    let page = pair.client.take_shop_page().unwrap();
-    notify(&store, &notification(&order_of(&page), "12.50", "USD"));
-    pair.fed_frames(A_WHILE);
-    assert_eq!(label(&pair, "Passes"), "Gold: not owned, Vip: owned");
+    let order = go_to_pay(&mut pair);
+    paypal.approve(&order);
+    let owned = "Gold: not owned, Vip: owned";
+    until(&mut pair, "it is owned", |pair| {
+        label(pair, "Passes") == owned
+    });
     drop(pair);
 
-    let mut pair = playing(&pack, &store, till());
-    assert_eq!(label(&pair, "Passes"), "Gold: not owned, Vip: owned");
-    let [_, _, message] = prompt(&mut pair, "BuyVip");
-    assert!(message.contains("already own"), "{message}");
+    let mut pair = playing(&pack, &store, till(&paypal));
+    assert_eq!(label(&pair, "Passes"), owned);
+    let [_, _, says] = prompt(&mut pair, "BuyVip");
+    assert!(says.contains("already own"), "{says}");
 }
 
 #[test]
 fn a_client_cannot_give_itself_anything() {
     let (pack, store) = (pack(), Shared::new());
-    let mut pair = playing(&pack, &store, till());
+    let mut pair = playing(&pack, &store, till(&StandIn::default()));
     // The most a client's scripts can do is to say it is bought.
     pair.on_client(
         "local Market = game:GetService('MarketplaceService')\n\
          local me = game.Players.LocalPlayer\n\
-         pcall(function() Market:SignalPromptProductPurchaseFinished(me.UserId, 1810000001, true) end)\n\
-         pcall(function() Market:SignalPromptGamePassPurchaseFinished(me, 1820000001, true) end)",
+         pcall(function() Market:SignalPromptProductPurchaseFinished(me.UserId, 3754210372, true) end)\n\
+         pcall(function() Market:SignalPromptGamePassPurchaseFinished(me, 2134157908, true) end)",
     );
     pair.fed_frames(A_WHILE);
     assert_eq!(label(&pair, "Coins"), "Coins: 0");
@@ -265,7 +372,7 @@ fn a_client_cannot_give_itself_anything() {
 #[test]
 fn what_it_costs_is_told_and_what_has_no_price_is_not_sold() {
     let (pack, store) = (pack(), Shared::new());
-    let mut pair = playing(&pack, &store, till());
+    let mut pair = playing(&pack, &store, till(&StandIn::default()));
     pair.click(&format!("{SCREEN}.List.Cost"));
     pair.fed_frames(20);
     assert_eq!(
@@ -280,7 +387,7 @@ fn what_it_costs_is_told_and_what_has_no_price_is_not_sold() {
 #[test]
 fn a_place_played_from_its_file_charges_nobody() {
     let (pack, store) = (pack(), Shared::new());
-    let mut pair = playing(&pack, &store, Box::new(Practice));
+    let mut pair = playing(&pack, &store, Box::<Practice>::default());
     let [_, price, message] = prompt(&mut pair, "BuyCoins");
     assert_eq!(price, "$3.00");
     assert!(message.contains("You will not be charged"), "{message}");

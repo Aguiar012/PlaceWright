@@ -1,14 +1,15 @@
-//! What the game sells and how its players pay, as the Game step asks: the products and
+//! What the game sells and how its players pay, as the Purchases step asks: the products and
 //! passes the scripts name, what the service that keeps them says of each, and what the
 //! developer says in its stead. The list is the project file's own.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use placewright_download::{look_up, why_not, Answer, Details, Fetching, Lookup};
+use placewright_download::{look_up, why_not, Answer, Details, Fetching, Lookup, NamedKey};
+use placewright_pack::Hash;
 use placewright_packager::place_ids::check_id;
 use placewright_packager::project::{check_currency, check_worth, Purchases, MOST_SALE_NAME};
 use placewright_packager::purchases::{self, Evidence};
-use placewright_payments::{Item, Provider};
+use placewright_payments::{Field, Item, Provider};
 use placewright_roles::Goods;
 
 use super::{capitalise, Notice, Wizard};
@@ -25,7 +26,7 @@ pub enum LookUp {
     Failed(String),
 }
 
-/// The section's state, beside the project.
+/// The step's state, beside the project.
 #[derive(Default)]
 pub(super) struct Shop {
     found: Evidence,
@@ -37,6 +38,8 @@ pub(super) struct Shop {
     run: (usize, usize),
     /// The id being typed, and what it is of.
     typed: Option<(Goods, String)>,
+    /// The keys of the secrets typed since the project was opened or saved.
+    typed_secrets: BTreeSet<String>,
 }
 
 /// Whether nothing at all is known of an item.
@@ -66,7 +69,7 @@ impl Wizard {
         self.sells() && purchases::list(&mut self.project.purchases, &self.shop.found)
     }
 
-    /// The section for another project.
+    /// The step for another project.
     pub(super) fn close_shop(&mut self) {
         self.shop = Shop::default();
     }
@@ -83,10 +86,12 @@ impl Wizard {
     /// Who takes the players' money.
     pub fn set_provider(&mut self, provider: &'static dyn Provider) {
         self.set_purchases(|purchases| purchases.set_provider(provider));
+        self.recall_secrets();
     }
 
     /// What the provider is told, by its field's key; empty for nothing. What will not do
-    /// is kept, and stops the step with the provider's words.
+    /// is kept, and stops the step with the provider's words. Another client id or the like
+    /// brings back the secret remembered for it.
     pub fn set_provider_field(&mut self, key: &str, given: &str) {
         let given = given.trim();
         self.set_purchases(|purchases| {
@@ -96,6 +101,96 @@ impl Wizard {
                 purchases.settings.insert(key.to_owned(), given.to_owned());
             }
         });
+        let fields = self.project.purchases.provider().fields();
+        if fields.iter().any(|field| field.key == key && field.secret) {
+            self.shop.typed_secrets.insert(key.to_owned());
+        } else {
+            self.recall_secrets();
+        }
+    }
+
+    /// The name a secret is remembered under: what else the provider is told is part of
+    /// it, as each app of a developer's has a secret of its own. `None` while some of that
+    /// is still to be given.
+    fn secret_name(&self, secret: &Field) -> Option<String> {
+        let purchases = &self.project.purchases;
+        let provider = purchases.provider();
+        let mut told = String::new();
+        for field in provider.fields().iter().filter(|field| !field.secret) {
+            told.push_str(field.given(&purchases.settings)?);
+            told.push('\n');
+        }
+        let hash = Hash::of(told.as_bytes()).to_string();
+        Some(format!(
+            "{} {} {}",
+            provider.name(),
+            secret.key,
+            &hash[..16]
+        ))
+    }
+
+    /// The provider's secrets, each with its name if it can have one.
+    fn secrets(&self) -> Vec<(&'static Field, Option<String>)> {
+        let fields = self.project.purchases.provider().fields().iter();
+        let secrets = fields.filter(|field| field.secret);
+        secrets
+            .map(|field| (field, self.secret_name(field)))
+            .collect()
+    }
+
+    /// Takes the secrets remembered for what the provider is told now, but for one the
+    /// developer typed.
+    pub(super) fn recall_secrets(&mut self) {
+        for (field, name) in self.secrets() {
+            if self.shop.typed_secrets.contains(field.key) {
+                continue;
+            }
+            let kept = self.assets.secrets.iter();
+            let mut kept = kept.filter(|kept| Some(&kept.name) == name.as_ref());
+            let settings = &mut self.project.purchases.settings;
+            match kept.next() {
+                Some(kept) => settings.insert(field.key.to_owned(), kept.key.expose().to_owned()),
+                None => settings.remove(field.key),
+            };
+        }
+    }
+
+    /// Remembers the secrets typed, as the project is saved: its file has none.
+    pub(super) fn remember_secrets(&mut self) {
+        for (field, name) in self.secrets() {
+            // One typed before the client id waits for it.
+            let Some(name) = name else {
+                continue;
+            };
+            let is_typed = self.shop.typed_secrets.remove(field.key);
+            let store = self.assets.services.as_ref().map(|all| &all.secrets);
+            let kept = &mut self.assets.secrets;
+            let given = self.project.purchases.settings.get(field.key);
+            let result = match given.map(|given| NamedKey::new(&name, given)) {
+                Some(Ok(key)) if !kept.contains(&key) => {
+                    crate::keys::put(kept, &key);
+                    store.map_or(Ok(()), |store| store.save(&key))
+                }
+                None if is_typed => {
+                    kept.retain(|kept| kept.name != name);
+                    store.map_or(Ok(()), |store| store.remove(&name))
+                }
+                _ => Ok(()),
+            };
+            if let Err(why) = result {
+                self.notice = Some(Notice::Refused(format!(
+                    "The project is saved, but the {} is not remembered: {why}.",
+                    field.label
+                )));
+            }
+        }
+    }
+
+    /// Where the provider's secrets are remembered, in words.
+    pub fn secret_place(&self) -> String {
+        let services = self.assets.services.as_ref();
+        let place = services.map(|services| services.secrets.place());
+        place.unwrap_or_else(|| "until this window closes".to_owned())
     }
 
     /// The currency players pay in, by its code, and what one Robux is worth in it.
@@ -313,15 +408,18 @@ impl Wizard {
         });
     }
 
-    /// What stops the step: what is wrong in what was given. What is not given yet stops
-    /// nothing, and the section says what it is.
+    /// What stops the step: what one of the outputs needs of the provider that is not given,
+    /// and what is wrong in what was given. A price not given stops nothing.
     pub(super) fn purchases_problem(&self) -> Option<String> {
         let purchases = &self.project.purchases;
         let provider = purchases.provider();
-        let wrong = provider.fields().iter().find_map(|field| {
-            let given = purchases.settings.get(field.key)?;
-            let why = (field.check)(given).err()?;
-            Some(format!("The {} {why}.", field.label))
+        let uses = self.project.outputs.uses();
+        let wrong = purchases.missing_fields(&uses).first().map(|field| {
+            let given = field.given(&purchases.settings);
+            match given.and_then(|given| (field.check)(given).err()) {
+                Some(why) => format!("The {} {why}.", field.label),
+                None => format!("Give the {}: no one can pay without it.", field.label),
+            }
         });
         wrong
             .or_else(|| {

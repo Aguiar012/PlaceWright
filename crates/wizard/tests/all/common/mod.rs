@@ -253,6 +253,7 @@ impl Fake {
             catalog: self.clone(),
             cache: Cache::at(cache.to_owned()),
             keys: Box::new(placewright_wizard::keys::Held::default()),
+            secrets: Box::new(placewright_wizard::keys::Held::default()),
             pace: Pace::default(),
         }
     }

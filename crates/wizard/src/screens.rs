@@ -68,10 +68,10 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         ui.horizontal(|ui| {
             style::app_title(ui, "PlaceWright");
             ui.add_space(16.0);
-            for step in Step::ALL {
+            for (at, step) in wizard.steps().into_iter().enumerate() {
                 let tab = style::step_tab(
                     ui,
-                    &format!("{}. {}", step.index() + 1, step.title()),
+                    &format!("{}. {}", at + 1, step.title()),
                     wizard.step() == step,
                     wizard.can_reach(step),
                 );
@@ -156,6 +156,7 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
             Step::Assets => assets(ui, wizard, dialogs),
             Step::Outputs => outputs(ui, wizard),
             Step::Game => game(ui, wizard, dialogs),
+            Step::Purchases => purchases::show(ui, wizard),
             Step::Build => build::show(ui, wizard, dialogs, room),
         });
     });
@@ -968,10 +969,6 @@ fn game(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     style::space_group(ui);
     style::card(ui, |ui| login(ui, wizard));
     style::space_group(ui);
-    if wizard.sells() {
-        style::card(ui, |ui| purchases::show(ui, wizard));
-        style::space_group(ui);
-    }
     style::card(ui, |ui| {
         style::card_title(ui, "Saves");
         player_saves(ui, wizard);

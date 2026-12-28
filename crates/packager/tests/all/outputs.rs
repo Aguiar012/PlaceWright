@@ -37,7 +37,7 @@ fn folder(name: &str) -> PathBuf {
 }
 
 /// Runtimes made up of a few bytes each: which ones are there is what matters.
-fn runtimes(dir: &Path, programs: &[(&str, &str)], web: bool) -> Runtimes {
+pub(crate) fn runtimes(dir: &Path, programs: &[(&str, &str)], web: bool) -> Runtimes {
     let folder = dir.join("runtimes");
     for (platform, file) in programs {
         std::fs::create_dir_all(folder.join(platform)).unwrap();
@@ -58,7 +58,7 @@ fn runtimes(dir: &Path, programs: &[(&str, &str)], web: bool) -> Runtimes {
     Runtimes { folder }
 }
 
-const ALL: [(&str, &str); 4] = [
+pub(crate) const ALL: [(&str, &str); 4] = [
     (outputs::WINDOWS, "placewright-player.exe"),
     (outputs::WINDOWS, "placewright-server.exe"),
     (outputs::LINUX, "placewright-player"),

@@ -765,7 +765,7 @@ fn start_server(
     // costs nothing. A game played alone from its pack sells nothing, as the player's own
     // machine is all there is to say what they own.
     if let PlaceFrom::File(_) = &setup.place {
-        let practice = Box::new(placewright_payments::Practice);
+        let practice = Box::<placewright_payments::Practice>::default();
         served.server.runtime().set_checkout(practice);
     }
     if let Some(meshes) = loader()? {

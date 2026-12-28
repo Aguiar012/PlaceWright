@@ -9,8 +9,8 @@ use mlua::Lua;
 use placewright_core::word::Word;
 use placewright_core::InstanceId;
 use placewright_roles::{
-    orders_of, pass_key, Begun, Bill, Checkout, DataReply, DataRequest, DataResult, Goods,
-    ListKeys, Order, OrderId, Version, Write, LEDGER, UNPAID_MS,
+    orders_of, pass_key, Begun, Bill, Checkout, DataReply, DataRequest, DataResult, Goods, Heard,
+    ListKeys, Looked, Order, OrderId, Version, Write, LEDGER, UNPAID_MS,
 };
 
 use super::{finished, receipts, say, word, words, Kind};
@@ -19,9 +19,20 @@ use crate::remote::session::is_here;
 use crate::runtime::{OutputLevel, Shared};
 use crate::stores::{ask_data, has_data};
 
-/// Seconds between looks at an order whose player waits for it, and at any other.
-const LOOK_SOON: f64 = 2.0;
-const LOOK_LATER: f64 = 20.0;
+/// Seconds between questions about an order that a player waits for, and about any other:
+/// a twentieth of how long it has been watched, within these. The provider is not asked
+/// more often than that, and never twice at once.
+const WAITED: [f64; 2] = [3.0, 15.0];
+const UNWAITED: [f64; 2] = [15.0, 600.0];
+
+/// Seconds until something is tried again that the data store could not do.
+const AGAIN: f64 = 20.0;
+
+/// Seconds a prompt waits for its player to pay.
+const PATIENCE: f64 = 20.0 * 60.0;
+
+/// The longest address a client may name for its player to come back to.
+const LONGEST_BACK: usize = 300;
 
 /// The most orders a player may have that are not paid. More are refused until some are
 /// paid or are as old as [`UNPAID_MS`].
@@ -50,7 +61,20 @@ pub(super) struct Open {
     pub(super) busy: bool,
     /// Whether it has been given, and is only to be removed.
     pub(super) given: bool,
+    /// The version it was last read or written at.
+    version: Version,
+    /// Whether the player has paid and the money is on its way.
+    coming: bool,
+    since: f64,
     look_at: f64,
+}
+
+/// An order whose payment the provider was asked to begin.
+struct Beginning {
+    order: Order,
+    player: InstanceId,
+    number: u64,
+    version: Version,
 }
 
 #[derive(Default)]
@@ -58,6 +82,7 @@ pub(super) struct ServerState {
     checkout: RefCell<Option<Box<dyn Checkout>>>,
     prompts: RefCell<HashMap<InstanceId, Prompt>>,
     pub(super) orders: RefCell<Vec<Open>>,
+    beginning: RefCell<HashMap<OrderId, Beginning>>,
     /// When each player's orders of before are to be asked for: never again, once they are.
     known: RefCell<HashMap<InstanceId, f64>>,
     asked: RefCell<HashMap<InstanceId, usize>>,
@@ -187,6 +212,9 @@ pub(super) fn prompt(shared: &Rc<Shared>, player: InstanceId, kind: Kind, id: i6
 }
 
 const SORRY: &str = "Something went wrong. You have not been charged.";
+const NOT_PAID: &str = "The payment did not go through. You have not been charged.";
+const TOO_LATE: &str = "You have not paid yet. If you still do, what you pay for is yours.";
+const COMING: &str = "Your payment is on its way. What you bought is given to you when it arrives.";
 
 /// Offers what is sold, if it can be bought.
 fn offer(shared: &Shared, player: InstanceId, number: u64, found: Option<Sold>) {
@@ -229,14 +257,36 @@ fn show(shared: &Shared, player: InstanceId, number: u64, found: Option<Sold>, m
 
 /// Tells the scripts of both sides how a prompt ended.
 fn end(shared: &Shared, player: InstanceId, kind: Kind, id: i64, bought: bool) {
-    end_as(shared, player, 0, kind, id, bought);
+    end_as(shared, player, (0, kind, id), bought, "");
 }
 
-fn end_as(shared: &Shared, player: InstanceId, number: u64, kind: Kind, id: i64, bought: bool) {
-    let texts = [number.to_string(), kind.text().to_owned(), id.to_string()];
+/// The same, with what its player is told of a prompt that did not end well.
+fn end_as(shared: &Shared, player: InstanceId, of: (u64, Kind, i64), bought: bool, why: &str) {
+    let (number, kind, id) = of;
+    let texts = [
+        number.to_string(),
+        kind.text().to_owned(),
+        id.to_string(),
+        why.to_owned(),
+    ];
     let numbers = vec![f32::from(u8::from(bought))];
     say(shared, player, word(words::DONE, texts, numbers));
     finished(shared, player, kind, id, bought);
+}
+
+/// Ends the prompt an order was made for, if it is still open.
+fn end_of(shared: &Shared, player: InstanceId, id: &OrderId, bought: bool, why: &str) {
+    let prompt = {
+        let mut prompts = shared.market.server.prompts.borrow_mut();
+        match prompts.get(&player) {
+            Some(prompt) if prompt.order.as_ref() == Some(id) => prompts.remove(&player),
+            _ => None,
+        }
+    };
+    if let Some(prompt) = prompt {
+        let of = (prompt.number, prompt.kind, prompt.id);
+        end_as(shared, player, of, bought, why);
+    }
 }
 
 /// Hears a player's client.
@@ -257,7 +307,7 @@ pub(super) fn hear(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, said: &Wo
                 prompt(shared, player, kind, id);
             }
         }
-        words::BUY if is_open() => buy(shared, lua, player, number),
+        words::BUY if is_open() => buy(shared, lua, player, number, said.details.text(1)),
         words::CLOSE if is_open() => {
             // An order that was made stays, and is given if it is paid after all.
             if let Some(closed) = state.prompts.borrow_mut().remove(&player) {
@@ -278,8 +328,14 @@ fn refuse(shared: &Shared, player: InstanceId, number: u64, why: &str) {
 }
 
 /// The player wants what it was offered: writes the order, then begins its payment.
-fn buy(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, number: u64) {
+/// `back` is where the player's browser goes once they are done on the provider's page.
+fn buy(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, number: u64, back: &str) {
     let state = &shared.market.server;
+    // It is only ever opened by the player's own browser: a page of the game's, or a port
+    // of their own machine.
+    let ours = back.starts_with("https://") || back.starts_with("http://127.0.0.1:");
+    let plain = back.len() <= LONGEST_BACK && back.bytes().all(|byte| byte.is_ascii_graphic());
+    let back = (ours && plain).then(|| back.to_owned());
     let unpaid = {
         let orders = state.orders.borrow();
         let own = orders.iter().filter(|open| open.player == player);
@@ -318,18 +374,20 @@ fn buy(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, number: u64) {
             amount,
             place: u64::try_from(place).unwrap_or(0),
             made_ms: shared.stores.unix_ms(),
+            begun: None,
             paid: None,
         };
         let bill = Bill {
             order: id,
             name,
             amount,
+            back,
         };
         (bill, order)
     };
     let (bill, order) = bill;
     let write = write_order(shared, &bill.order, &order, None);
-    ask_data(shared, lua, write, move |shared, lua, reply| {
+    ask_data(shared, lua, write, move |shared, _, reply| {
         let version = match reply {
             Ok(DataReply::Stored(version, _)) => version,
             other => {
@@ -338,24 +396,74 @@ fn buy(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, number: u64) {
                 return refuse(shared, player, number, SORRY);
             }
         };
-        let begun = {
-            let mut checkout = shared.market.server.checkout.borrow_mut();
-            checkout.as_mut().map(|checkout| checkout.begin(&bill))
+        let state = &shared.market.server;
+        let begins = Beginning {
+            order,
+            player,
+            number,
+            version,
         };
-        let id = bill.order;
-        match begun {
-            Some(Ok(Begun::Page(page))) => {
-                watch(shared, player, id, order, LOOK_SOON);
+        let mut beginning = state.beginning.borrow_mut();
+        beginning.insert(bill.order.clone(), begins);
+        if let Some(checkout) = state.checkout.borrow_mut().as_mut() {
+            checkout.begin(&bill);
+        }
+    });
+}
+
+/// The provider has begun a payment, or not. Its name for the payment is written down
+/// before the player is shown where to pay, so a payment that can be made is always found
+/// again.
+fn begun(shared: &Rc<Shared>, lua: &Lua, id: OrderId, said: Result<Begun, String>) {
+    let state = &shared.market.server;
+    let Some(begins) = state.beginning.borrow_mut().remove(&id) else {
+        return;
+    };
+    let Beginning {
+        mut order,
+        player,
+        number,
+        version,
+    } = begins;
+    // Closed meanwhile: the player was never shown where to pay.
+    let is_wanted = {
+        let prompts = state.prompts.borrow();
+        prompts.get(&player).is_some_and(|one| one.number == number)
+    };
+    let page = match said {
+        Ok(_) if !is_wanted => return remove(shared, lua, &id),
+        Ok(Begun::Page { address, payment }) => {
+            order.begun = Some(payment);
+            Some(address)
+        }
+        Ok(Begun::Paid) => {
+            order.paid = Some("test".to_owned());
+            None
+        }
+        Err(why) => {
+            warn(shared, "a player's payment could not begin", why);
+            remove(shared, lua, &id);
+            return refuse(shared, player, number, SORRY);
+        }
+    };
+    let write = write_order(shared, &id, &order, Some(version));
+    ask_data(shared, lua, write, move |shared, lua, reply| {
+        let version = match reply {
+            Ok(DataReply::Stored(version, _)) => version,
+            // It stays as it was written, and is of no harm: nobody was shown where to pay.
+            other => {
+                let why = failure(other);
+                warn(shared, "a player's order could not be written", why);
+                return refuse(shared, player, number, SORRY);
+            }
+        };
+        watch(shared, player, &id, order, version);
+        match page {
+            Some(page) => {
                 let texts = [number.to_string(), page];
                 say(shared, player, word(words::PAY, texts, Vec::new()));
             }
-            Some(Ok(Begun::Paid)) => pay_at_once(shared, lua, player, id, order, version),
-            Some(Err(why)) => {
-                warn(shared, "a player's payment could not begin", why);
-                remove(shared, lua, &id);
-                refuse(shared, player, number, SORRY);
-            }
-            None => {}
+            None => paid(shared, lua, &id),
         }
     });
 }
@@ -384,40 +492,27 @@ fn write_order(
     }
 }
 
-/// An order there is nothing to pay for.
-fn pay_at_once(
-    shared: &Rc<Shared>,
-    lua: &Lua,
-    player: InstanceId,
-    id: OrderId,
-    mut order: Order,
-    version: Version,
-) {
-    order.paid = Some("test".to_owned());
-    let write = write_order(shared, &id, &order, Some(version));
-    ask_data(shared, lua, write, move |shared, lua, reply| match reply {
-        Ok(_) => {
-            watch(shared, player, id.clone(), order, LOOK_LATER);
-            paid(shared, lua, &id);
-        }
-        // It stays as it was written, and is of no harm: nobody pays for it.
-        Err(error) => warn(shared, "a player's order could not be written", error),
-    });
-}
-
-/// Keeps an order of a player who is here, to look at it from now on.
-fn watch(shared: &Shared, player: InstanceId, id: OrderId, order: Order, seconds: f64) {
+/// Keeps an order of a player who is here as it was last read or written, to look at it
+/// from now on.
+fn watch(shared: &Shared, player: InstanceId, id: &OrderId, order: Order, version: Version) {
     let mut orders = shared.market.server.orders.borrow_mut();
-    if orders.iter().all(|open| open.id != id) {
-        orders.push(Open {
-            id,
-            order,
-            player,
-            busy: false,
-            given: false,
-            look_at: now(shared) + seconds,
-        });
+    if let Some(open) = orders.iter_mut().find(|open| open.id == *id) {
+        open.order = order;
+        open.version = version;
+        return;
     }
+    let now = now(shared);
+    orders.push(Open {
+        id: id.clone(),
+        order,
+        player,
+        busy: false,
+        given: false,
+        version,
+        coming: false,
+        since: now,
+        look_at: now + WAITED[0],
+    });
 }
 
 /// Changes an order that is watched.
@@ -472,7 +567,7 @@ fn paid(shared: &Rc<Shared>, lua: &Lua, id: &OrderId) {
     };
     match goods {
         Goods::Product => {
-            bought(shared, player, id);
+            end_of(shared, player, id, true, "");
             // Those that were not taken before are offered again with it.
             receipts::give(shared, lua, id.user);
         }
@@ -491,7 +586,7 @@ fn paid(shared: &Rc<Shared>, lua: &Lua, id: &OrderId) {
                 request,
                 move |shared, lua, reply| match reply {
                     Ok(_) => {
-                        bought(shared, player, &id);
+                        end_of(shared, player, &id, true, "");
                         given(shared, lua, &id);
                     }
                     Err(error) => {
@@ -501,20 +596,6 @@ fn paid(shared: &Rc<Shared>, lua: &Lua, id: &OrderId) {
                 },
             );
         }
-    }
-}
-
-/// Ends the prompt an order was made for, if it is still open.
-fn bought(shared: &Shared, player: InstanceId, id: &OrderId) {
-    let prompt = {
-        let mut prompts = shared.market.server.prompts.borrow_mut();
-        match prompts.get(&player) {
-            Some(prompt) if prompt.order.as_ref() == Some(id) => prompts.remove(&player),
-            _ => None,
-        }
-    };
-    if let Some(prompt) = prompt {
-        end_as(shared, player, prompt.number, prompt.kind, prompt.id, true);
     }
 }
 
@@ -534,6 +615,17 @@ pub(super) fn step(shared: &Rc<Shared>, lua: &Lua) {
     state.prompts.borrow_mut().retain(|player, _| here(player));
     state.asked.borrow_mut().retain(|player, _| here(player));
     state.orders.borrow_mut().retain(|open| here(&open.player));
+    // Taken out first: what is heard may ask again.
+    let heard = {
+        let mut checkout = state.checkout.borrow_mut();
+        checkout.as_mut().map(|checkout| checkout.poll())
+    };
+    for one in heard.unwrap_or_default() {
+        match one {
+            Heard::Begun(id, said) => begun(shared, lua, id, said),
+            Heard::Looked(id, said) => looked(shared, lua, id, said),
+        }
+    }
     let now = now(shared);
     for player in &players {
         let asked = state.known.borrow().get(player).copied();
@@ -557,13 +649,26 @@ pub(super) fn step(shared: &Rc<Shared>, lua: &Lua) {
             !open.busy && waits && open.look_at <= now
         });
         due.map(|open| {
-            let soon = waited.contains(&open.id);
-            open.look_at = now + if soon { LOOK_SOON } else { LOOK_LATER };
+            let [least, most] = match waited.contains(&open.id) && !open.coming {
+                true => WAITED,
+                false => UNWAITED,
+            };
+            open.look_at = now + ((now - open.since) / 20.0).clamp(least, most);
             open.busy = true;
             (open.id.clone(), open.player, open.given)
         })
         .collect()
     };
+    let late: Vec<_> = {
+        let orders = state.orders.borrow();
+        let late = orders.iter().filter(|open| {
+            open.order.paid.is_none() && !open.coming && now - open.since > PATIENCE
+        });
+        late.map(|open| (open.player, open.id.clone())).collect()
+    };
+    for (player, id) in late {
+        end_of(shared, player, &id, false, TOO_LATE);
+    }
     for (id, player, is_given) in due {
         if is_given {
             remove(shared, lua, &id);
@@ -601,14 +706,15 @@ fn ask_orders(shared: &Rc<Shared>, lua: &Lua, player: InstanceId) {
         other => {
             let why = failure(other);
             warn(shared, "a player's orders could not be read", why);
-            let again = now(shared) + LOOK_LATER;
+            let again = now(shared) + AGAIN;
             let mut known = shared.market.server.known.borrow_mut();
             known.insert(player, again);
         }
     });
 }
 
-/// Reads an order, and gives what it is for if it is paid.
+/// Reads an order, gives what it is for if it is paid, and otherwise asks the provider how
+/// its payment stands.
 fn look(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, id: OrderId) {
     ask_data(
         shared,
@@ -628,16 +734,84 @@ fn look(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, id: OrderId) {
             let Some(order) = Order::read(&entry.value).filter(|_| is_here(shared, player)) else {
                 return;
             };
-            let is_paid = order.paid.is_some();
-            let age = shared.stores.unix_ms().saturating_sub(order.made_ms);
-            watch(shared, player, id.clone(), order.clone(), LOOK_LATER);
-            with_order(shared, &id, |open| open.order = order);
-            if is_paid {
-                paid(shared, lua, &id);
-            } else if age > UNPAID_MS {
-                with_order(shared, &id, |open| open.busy = true);
-                remove(shared, lua, &id);
+            watch(shared, player, &id, order.clone(), entry.version);
+            if order.paid.is_some() {
+                return paid(shared, lua, &id);
+            }
+            with_order(shared, &id, |open| open.busy = true);
+            let Some(payment) = order.begun else {
+                // Its server stopped before the player was shown where to pay.
+                return remove(shared, lua, &id);
+            };
+            let mut checkout = shared.market.server.checkout.borrow_mut();
+            if let Some(checkout) = checkout.as_mut() {
+                checkout.look(&id, &payment);
             }
         },
     );
+}
+
+/// The provider has said how an order's payment stands. One whose player has left is read
+/// again, and asked after again, when they next join.
+fn looked(shared: &Rc<Shared>, lua: &Lua, id: OrderId, said: Looked) {
+    let found = {
+        let orders = shared.market.server.orders.borrow();
+        let open = orders.iter().find(|open| open.id == id);
+        open.map(|open| (open.player, open.order.clone(), open.version))
+    };
+    let Some((player, mut order, version)) = found else {
+        return;
+    };
+    let rest = || with_order(shared, &id, |open| open.busy = false);
+    let over = |why: &str| {
+        warn(shared, &format!("the order {id} is not paid"), why);
+        remove(shared, lua, &id);
+        end_of(shared, player, &id, false, NOT_PAID);
+    };
+    match said {
+        Looked::Waiting => {
+            let age = shared.stores.unix_ms().saturating_sub(order.made_ms);
+            if age > UNPAID_MS {
+                return over("nobody paid it in time");
+            }
+            rest();
+        }
+        Looked::Coming => {
+            with_order(shared, &id, |open| {
+                open.busy = false;
+                open.coming = true;
+            });
+            end_of(shared, player, &id, false, COMING);
+        }
+        Looked::Unknown(why) => {
+            warn(
+                shared,
+                &format!("the order {id} cannot be asked after"),
+                why,
+            );
+            rest();
+        }
+        Looked::Over(why) => over(&why),
+        Looked::Paid { amount, receipt } => {
+            let owed = order.amount;
+            if amount.currency() != owed.currency() || amount.parts < owed.parts {
+                return over(&format!("{amount} was paid of {owed}"));
+            }
+            order.paid = Some(receipt);
+            let write = write_order(shared, &id, &order, Some(version));
+            ask_data(shared, lua, write, move |shared, lua, reply| match reply {
+                Ok(DataReply::Stored(version, _)) => {
+                    watch(shared, player, &id, order, version);
+                    with_order(shared, &id, |open| open.busy = false);
+                    paid(shared, lua, &id);
+                }
+                // The provider says the same when it is asked again.
+                other => {
+                    let why = failure(other);
+                    warn(shared, "an order that is paid could not be marked so", why);
+                    with_order(shared, &id, |open| open.busy = false);
+                }
+            });
+        }
+    }
 }

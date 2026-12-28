@@ -21,6 +21,8 @@ pub struct Services {
     pub catalog: Arc<dyn Catalog>,
     pub cache: Cache,
     pub keys: Box<dyn KeyStore>,
+    /// Where the secrets of the payment provider are remembered.
+    pub secrets: Box<dyn KeyStore>,
     pub pace: Pace,
 }
 
@@ -33,7 +35,8 @@ impl Services {
             catalog: service,
             cache: Cache::of_user()
                 .unwrap_or_else(|| Cache::at(std::env::temp_dir().join("PlaceWright/assets"))),
-            keys: keys::of_user(),
+            keys: keys::of_user(keys::API_KEYS),
+            secrets: keys::of_user(keys::PAYMENT_SECRETS),
             pace: Pace::default(),
         }
     }
@@ -104,6 +107,8 @@ pub struct Assets {
     running: Option<Fetching>,
     pub(crate) services: Option<Services>,
     keys: Vec<NamedKey>,
+    /// The payment provider's secrets that are remembered, for every project.
+    pub(crate) secrets: Vec<NamedKey>,
     /// The names of the keys the service refused when they were last asked with.
     refused: BTreeSet<String>,
     /// The key being typed and its name, until it is kept.
@@ -118,14 +123,16 @@ impl Assets {
         let old = std::mem::take(self);
         self.services = old.services;
         self.keys = old.keys;
+        self.secrets = old.secrets;
         self.refused = old.refused;
     }
 
     /// Takes what the machine gives, and the keys it remembers.
     pub(crate) fn set_services(&mut self, services: Services) -> Result<(), String> {
-        let keys = services.keys.load();
+        let (keys, secrets) = (services.keys.load(), services.secrets.load());
         self.services = Some(services);
         self.keys = keys?;
+        self.secrets = secrets?;
         Ok(())
     }
 

@@ -54,7 +54,7 @@ pub const PAYMENTS_VAR: &str = "PLACEWRIGHT_PAYMENTS";
 
 /// Reads the file of how players pay.
 pub fn read_till(file: &str) -> Result<Till, String> {
-    Till::read(&files::read_text(file)?).map_err(|why| format!("`{file}`: {why}"))
+    Till::read(&files::read_text(file)?, from_env).map_err(|why| format!("`{file}`: {why}"))
 }
 
 /// A URL kept out of the command line, where others on the machine see it.
@@ -379,7 +379,8 @@ pub fn run(options: &Options) -> Result<(), String> {
         failed.set(true)
     })?;
     if let Some(till) = till {
-        served.server.runtime().set_checkout(Box::new(till));
+        let cashier = till.open(Box::<placewright_payments::Internet>::default())?;
+        served.server.runtime().set_checkout(Box::new(cashier));
     }
     let cuts = placewright_native::work::runner("collision hulls");
     (served.server).set_meshes(MeshFeed::new(loader()).with_runner(cuts));

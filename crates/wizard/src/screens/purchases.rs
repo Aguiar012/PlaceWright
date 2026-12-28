@@ -1,9 +1,9 @@
-//! The Game step's Purchases section, for a game whose scripts sell something: who takes
-//! the players' money, what a Robux is worth, and the list of what is sold.
+//! The Purchases step, for a game whose scripts sell something: who takes the players'
+//! money, what a Robux is worth, and the list of what is sold.
 
 use eframe::egui::{self, Ui};
 use placewright_packager::project::{MOST_ROBUX, MOST_SALE_NAME};
-use placewright_payments::providers;
+use placewright_payments::{providers, Use};
 use placewright_roles::{Goods, Money};
 
 use crate::state::{plural, LookUp, Wizard};
@@ -17,32 +17,47 @@ const FIELD: f32 = 320.0;
 const SHOWN: usize = 100;
 
 pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard) {
-    style::card_title(ui, "Purchases");
+    style::page_title(ui, "Purchases");
     style::muted(
         ui,
-        "This game's scripts sell things for Robux. Its players pay in real money instead, and \
-         see every price in it.",
+        "What your game sells for Robux. Its players see every price in real money, and pay in it.",
     );
-    if wizard.project().logins.guest {
-        style::warning_text(
-            ui,
-            "Guest Key is on, so purchases can be lost. A guest is known only by a key on their \
-             computer: if they lose it, or play on another computer, what they paid for is gone. \
-             Turn Guest Key off under Login and choose another way in to prevent this.",
-        );
+    style::space_group(ui);
+    let sales = &wizard.project().purchases.sales;
+    let (products, passes) = (sales.products.len(), sales.passes.len());
+    let all = sales.products.iter().chain(&sales.passes);
+    let priced = all.filter(|item| item.robux.is_some()).count();
+    let unpriced = products + passes - priced;
+    ui.horizontal(|ui| {
+        style::stat(ui, products, plural(products, "product", "products"), None);
+        style::stat(ui, passes, plural(passes, "pass", "passes"), None);
+        style::stat(ui, priced, "priced", (priced > 0).then_some(true));
+        let bad = (unpriced > 0).then_some(false);
+        style::stat(ui, unpriced, "without a price", bad);
+    });
+    let uses = wizard.project().outputs.uses();
+    for how in &uses {
+        if let Err(why) = wizard.project().purchases.provider().serves(*how) {
+            style::warning_text(ui, why);
+        }
     }
-    let outputs = wizard.project().outputs;
-    if !outputs.server {
+    if wizard.project().logins.guest && uses.contains(&Use::Hosted) {
         style::warning_text(
             ui,
-            "Only a hosted game can take payments: choose a server in the Outputs step.",
+            "Guest Key is on, so purchases can be lost: a guest who loses the key on their \
+             computer, or plays on another, loses what they paid for. Turn it off under Login in \
+             the Game step to prevent this.",
         );
-    } else if outputs.standalone {
-        style::muted(ui, "Nothing can be bought in the single-player game.");
     }
     style::space_group(ui);
-    provider(ui, wizard);
-    worth(ui, wizard);
+    style::card(ui, |ui| {
+        style::card_title(ui, "Payment");
+        provider(ui, wizard, &uses);
+        worth(ui, wizard);
+        if wizard.project().purchases.fields(&uses).next().is_some() {
+            guide(ui, wizard);
+        }
+    });
     style::space_group(ui);
     look_up(ui, wizard);
     for (goods, title) in [
@@ -51,18 +66,18 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard) {
     ] {
         list(ui, wizard, goods, title);
     }
-    style::space_group(ui);
-    add(ui, wizard);
+    style::card(ui, |ui| add(ui, wizard));
 }
 
-/// Who takes the money, and what they need to be told: each field as the provider itself
-/// declares it.
-fn provider(ui: &mut Ui, wizard: &mut Wizard) {
+/// Who takes the money, and what they need to be told for the outputs chosen: each field
+/// as the provider itself declares it. What was typed for an output no longer chosen is
+/// kept, and not shown.
+fn provider(ui: &mut Ui, wizard: &mut Wizard, uses: &[Use]) {
     let chosen = wizard.project().purchases.provider();
     let help = "Who takes your players' money and passes it on to you.";
     style::setting(ui, "Paid through", NAMES, help, |ui, label| {
-        if let [only] = providers() {
-            ui.label(only.title());
+        if providers().len() == 1 {
+            ui.label(chosen.title());
             return;
         }
         let mut name = chosen.name();
@@ -79,12 +94,32 @@ fn provider(ui: &mut Ui, wizard: &mut Wizard) {
             wizard.set_provider(*one);
         }
     });
-    let chosen = wizard.project().purchases.provider();
-    for field in chosen.fields() {
+    let fields: Vec<_> = wizard.project().purchases.fields(uses).collect();
+    for field in fields {
         style::setting(ui, field.label, NAMES, field.help, |ui, label| {
             let settings = &wizard.project().purchases.settings;
             let mut given = settings.get(field.key).cloned().unwrap_or_default();
+            if !field.choices.is_empty() {
+                let mut picked = field.given(settings).unwrap_or_default();
+                let before = picked;
+                let shown = field.choices.iter().find(|(value, _)| *value == picked);
+                egui::ComboBox::from_id_salt(field.key)
+                    .selected_text(shown.map_or("", |(_, title)| title))
+                    .show_ui(ui, |ui| {
+                        for (value, title) in field.choices {
+                            ui.selectable_value(&mut picked, *value, *title);
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+                if picked != before {
+                    let picked = picked.to_owned();
+                    wizard.set_provider_field(field.key, &picked);
+                }
+                return;
+            }
             let edit = egui::TextEdit::singleline(&mut given)
+                .password(field.secret)
                 .hint_text(field.hint)
                 .desired_width(FIELD);
             let edit = ui.add(edit).labelled_by(label.id);
@@ -96,6 +131,27 @@ fn provider(ui: &mut Ui, wizard: &mut Wizard) {
             }
         });
     }
+}
+
+/// How to get what the provider needs, in its own words.
+fn guide(ui: &mut Ui, wizard: &Wizard) {
+    let provider = wizard.project().purchases.provider();
+    let title = format!("How to get these from {}", provider.title());
+    style::fold(ui, &title, |ui| {
+        for (at, step) in provider.guide().iter().enumerate() {
+            ui.label(format!("{}. {step}", at + 1));
+        }
+        if provider.fields().iter().any(|field| field.secret) {
+            let place = wizard.secret_place();
+            style::muted(
+                ui,
+                &format!(
+                    "A secret is kept {place}, never in the project file. A build puts it in \
+                     the game servers' folder alone, and in nothing a player is given."
+                ),
+            );
+        }
+    });
 }
 
 /// What one Robux is worth, and in what.
@@ -130,67 +186,62 @@ fn worth(ui: &mut Ui, wizard: &mut Wizard) {
 
 /// Fetching what each is called and costs, with how far that is.
 fn look_up(ui: &mut Ui, wizard: &mut Wizard) {
-    if let Some((done, of)) = wizard.looking_up() {
-        ui.horizontal(|ui| {
-            if style::secondary_button(ui, "Stop", true).clicked() {
-                wizard.stop_looking_up();
-            }
-            let text = format!("Fetching product details: {done} of {of}");
-            style::progress(ui, done, of, &text);
-        });
-        return;
-    }
     let (new, all) = (wizard.sold_to_look_up(false), wizard.sold_to_look_up(true));
-    if all.is_empty() {
+    let running = wizard.looking_up();
+    if all.is_empty() && running.is_none() {
         return;
     }
-    egui::CollapsingHeader::new("Fetch names and prices from Roblox")
-        .default_open(!new.is_empty())
-        .show(ui, |ui| {
-            super::keys(ui, wizard, false);
-            style::muted(
-                ui,
-                &format!(
-                    "For this the key needs {} and {}, for this experience.",
-                    placewright_download::PRODUCT_SCOPE,
-                    placewright_download::PASS_SCOPE
-                ),
-            );
-            let help = "The number of the experience itself, and not of its start place: at \
-                        create.roblox.com, open the experience's menu and choose Copy Universe \
-                        ID.";
-            style::setting(ui, "Experience id", NAMES, help, |ui, label| {
-                let id = wizard.project().purchases.experience;
-                let mut text = id.map(|id| id.to_string()).unwrap_or_default();
-                let edit = egui::TextEdit::singleline(&mut text)
-                    .hint_text("1234567890")
-                    .desired_width(160.0);
-                if ui.add(edit).labelled_by(label.id).changed() {
-                    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
-                    let id = placewright_packager::place_ids::check_id(&digits).ok();
-                    wizard.set_experience(id);
-                }
-            });
-            let able = wizard.project().purchases.experience.is_some();
-            ui.horizontal(|ui| {
-                if !new.is_empty() {
-                    let text =
-                        format!("Fetch {} {}", new.len(), plural(new.len(), "item", "items"));
-                    if style::primary_button(ui, &text, able).clicked() {
-                        // A refusal is shown by the notice it sets.
-                        let _ = wizard.look_up_sold(new.clone());
-                    }
-                }
-                if all.len() > new.len() {
-                    let again = style::secondary_button(ui, "Fetch all again", able);
-                    let help = "Those you changed by hand stay as they are.";
-                    if again.on_hover_text(help).clicked() {
-                        // A refusal is shown by the notice it sets.
-                        let _ = wizard.look_up_sold(all.clone());
-                    }
-                }
-            });
+    style::card(ui, |ui| {
+        style::card_title(ui, "Names and prices from Roblox");
+        super::keys(ui, wizard, running.is_some());
+        let help = "The number of the experience itself, and not of its start place.";
+        style::setting(ui, "Experience id", NAMES, help, |ui, label| {
+            let id = wizard.project().purchases.experience;
+            let mut text = id.map(|id| id.to_string()).unwrap_or_default();
+            let edit = egui::TextEdit::singleline(&mut text)
+                .hint_text("1234567890")
+                .desired_width(160.0);
+            if ui.add(edit).labelled_by(label.id).changed() {
+                let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+                let id = placewright_packager::place_ids::check_id(&digits).ok();
+                wizard.set_experience(id);
+            }
         });
+        style::fold(ui, "How to find the experience id", |ui| {
+            ui.label("1. Open create.roblox.com and find the experience.");
+            ui.label("2. Open its menu and choose Copy Universe ID.");
+        });
+        style::space_group(ui);
+        if let Some((done, of)) = running {
+            ui.horizontal(|ui| {
+                if style::secondary_button(ui, "Stop", true).clicked() {
+                    wizard.stop_looking_up();
+                }
+                let text = format!("Fetching product details: {done} of {of}");
+                style::progress(ui, done, of, &text);
+            });
+            return;
+        }
+        let able = wizard.project().purchases.experience.is_some();
+        ui.horizontal(|ui| {
+            if !new.is_empty() {
+                let text = format!("Fetch {} {}", new.len(), plural(new.len(), "item", "items"));
+                if style::primary_button(ui, &text, able).clicked() {
+                    // A refusal is shown by the notice it sets.
+                    let _ = wizard.look_up_sold(new.clone());
+                }
+            }
+            if all.len() > new.len() {
+                let again = style::secondary_button(ui, "Fetch all again", able);
+                let help = "Those you changed by hand stay as they are.";
+                if again.on_hover_text(help).clicked() {
+                    // A refusal is shown by the notice it sets.
+                    let _ = wizard.look_up_sold(all.clone());
+                }
+            }
+        });
+    });
+    style::space_group(ui);
 }
 
 /// What is sold of one kind, a row for each.
@@ -199,19 +250,22 @@ fn list(ui: &mut Ui, wizard: &mut Wizard, goods: Goods, title: &str) {
     if count == 0 {
         return;
     }
+    style::card(ui, |ui| {
+        style::card_title(ui, &format!("{title}: {count}"));
+        let all = ui.scope_id().with(("all", title));
+        let show_all = ui.data(|data| data.get_temp(all).unwrap_or(false));
+        let shown = if show_all { count } else { SHOWN };
+        let items = wizard.project().purchases.items(goods);
+        for item in items.iter().take(shown).cloned().collect::<Vec<_>>() {
+            ui.separator();
+            ui.push_id((title, item.id), |ui| row(ui, wizard, goods, item));
+        }
+        let more = format!("Show all {count}");
+        if count > shown && style::secondary_button(ui, &more, true).clicked() {
+            ui.data_mut(|data| data.insert_temp(all, true));
+        }
+    });
     style::space_group(ui);
-    ui.strong(format!("{title}: {count}"));
-    let all = ui.scope_id().with(("all", title));
-    let show_all = ui.data(|data| data.get_temp(all).unwrap_or(false));
-    let shown = if show_all { count } else { SHOWN };
-    let items = wizard.project().purchases.items(goods);
-    for item in items.iter().take(shown).cloned().collect::<Vec<_>>() {
-        ui.separator();
-        ui.push_id((title, item.id), |ui| row(ui, wizard, goods, item));
-    }
-    if count > shown && style::secondary_button(ui, &format!("Show all {count}"), true).clicked() {
-        ui.data_mut(|data| data.insert_temp(all, true));
-    }
 }
 
 fn row(ui: &mut Ui, wizard: &mut Wizard, goods: Goods, mut item: placewright_payments::Item) {

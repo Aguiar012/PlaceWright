@@ -1,49 +1,34 @@
-//! The provider a game chose, with its settings, as a running game has it: read from a
-//! file beside the server's own settings, which no client is ever given.
+//! The provider a game chose, with its settings, as a hosted game has it: read from a file
+//! beside the server's own settings, which no client is ever given.
 
-use placewright_roles::{hex, Begun, Bill, Checkout};
-use toml_edit::{DocumentMut, Item, Table};
+use std::collections::VecDeque;
+use std::fmt::Write as _;
+use std::sync::mpsc::{channel, Receiver, Sender};
 
-use crate::{provider, Provider, Settings};
+use placewright_roles::{hex, Begun, Bill, Checkout, Heard, OrderId};
+use toml_edit::{DocumentMut, Item};
 
-/// The paths of the coordinator's that providers send their notifications to, each ending
-/// in the provider's name.
-pub const NOTIFY: &str = "/v1/payments/";
+use crate::{env_var, provider, Asks, Provider, Settings, Use};
 
-/// The path one provider sends its notifications to.
-pub fn notify_path(provider: &str) -> String {
-    format!("{NOTIFY}{provider}")
-}
-
-/// The provider, its settings, and the address its notifications reach the coordinator at.
+/// The provider and its settings.
 #[derive(Clone)]
 pub struct Till {
     provider: &'static dyn Provider,
     settings: Settings,
-    /// As `https://play.example.com`, with no slash at its end.
-    address: String,
 }
 
 impl Till {
-    pub fn new(provider: &'static dyn Provider, settings: Settings, address: &str) -> Till {
-        Till {
-            provider,
-            settings,
-            address: address.trim_end_matches('/').to_owned(),
-        }
+    pub fn new(provider: &'static dyn Provider, settings: Settings) -> Till {
+        Till { provider, settings }
     }
 
     pub fn provider(&self) -> &'static dyn Provider {
         self.provider
     }
 
-    pub fn settings(&self) -> &Settings {
-        &self.settings
-    }
-
-    /// Reads a file: the provider's name, `address`, and a table of the provider's name
-    /// with its settings.
-    pub fn read(text: &str) -> Result<Till, String> {
+    /// Reads a file: the provider's name, and a table of that name with its settings. A
+    /// secret that is not in it is looked for with `var`, by the name [`env_var`] gives.
+    pub fn read(text: &str, var: impl Fn(&str) -> Option<String>) -> Result<Till, String> {
         let document: DocumentMut = text.parse().map_err(|error: toml_edit::TomlError| {
             format!("it is not TOML: {}", error.message())
         })?;
@@ -51,39 +36,95 @@ impl Till {
         let name = text(document.get("provider")).ok_or("it names no `provider`")?;
         let provider =
             provider(&name).ok_or_else(|| format!("there is no payment provider `{name}`"))?;
-        let address = text(document.get("address")).unwrap_or_default();
-        let is_reached = address
-            .split_once("://")
-            .is_some_and(|(scheme, host)| matches!(scheme, "http" | "https") && !host.is_empty());
-        if !is_reached {
-            return Err(format!(
-                "`address` must be where {} reaches the coordinator, as \
-                 https://play.example.com",
-                provider.title()
-            ));
-        }
         let mut settings = Settings::new();
-        for field in provider.fields() {
+        for field in provider
+            .fields()
+            .iter()
+            .filter(|f| f.is_for(&[Use::Hosted]))
+        {
             let given = document.get(&name).and_then(|table| table.get(field.key));
-            let given = text(given).unwrap_or_default();
-            (field.check)(&given).map_err(|why| format!("`{name}.{}` {why}", field.key))?;
-            settings.insert(field.key.to_owned(), given);
+            let given = text(given).filter(|given| !given.is_empty());
+            let given = match field.secret {
+                true => given.or_else(|| var(&env_var(provider, field))),
+                false => given,
+            };
+            if let Some(given) = given {
+                settings.insert(field.key.to_owned(), given);
+            }
+            let Some(given) = field.given(&settings) else {
+                let or = match field.secret {
+                    true => format!(", and nor does {}", env_var(provider, field)),
+                    false => String::new(),
+                };
+                return Err(format!("`{name}.{}` says nothing{or}", field.key));
+            };
+            (field.check)(given).map_err(|why| format!("`{name}.{}` {why}", field.key))?;
         }
-        Ok(Till::new(provider, settings, &address))
+        Ok(Till::new(provider, settings))
     }
 
-    /// The file [`read`](Self::read) reads.
+    /// The file [`read`](Self::read) reads. A secret that is not given is a line to fill in.
     pub fn write(&self) -> String {
-        let mut document = DocumentMut::new();
-        document["provider"] = toml_edit::value(self.provider.name());
-        document["address"] = toml_edit::value(&self.address);
-        let mut table = Table::new();
-        for (key, value) in &self.settings {
-            table[key.as_str()] = toml_edit::value(value);
+        let name = self.provider.name();
+        let quoted = |text: &str| toml_edit::Value::from(text).to_string();
+        let mut text = format!("provider = {}\n\n[{name}]\n", quoted(name));
+        for field in self.provider.fields() {
+            if !field.is_for(&[Use::Hosted]) {
+                continue;
+            }
+            let _ = match field.given(&self.settings) {
+                Some(given) => writeln!(text, "{} = {}", field.key, quoted(given)),
+                None => writeln!(
+                    text,
+                    "# {} = \"\"   # fill in, or give it in {}",
+                    field.key,
+                    env_var(self.provider, field)
+                ),
+            };
         }
-        document[self.provider.name()] = Item::Table(table);
-        document.to_string()
+        text
     }
+
+    /// Goes to work, on a thread of its own that waits for the provider. The thread ends
+    /// with what is returned.
+    pub fn open(&self, asks: Box<dyn Asks>) -> Result<Cashier, String> {
+        let mut teller = self.provider.open(&self.settings, asks);
+        let (asked, work) = channel::<Work>();
+        let (said, heard) = channel();
+        let run = move || {
+            while let Ok(work) = work.recv() {
+                let answer = match work {
+                    Work::Begin(bill) => {
+                        let begun = teller.begin(&bill);
+                        Heard::Begun(bill.order, begun)
+                    }
+                    Work::Look(order, payment) => {
+                        let looked = teller.look(&order, &payment);
+                        Heard::Looked(order, looked)
+                    }
+                };
+                if said.send(answer).is_err() {
+                    return;
+                }
+            }
+        };
+        std::thread::Builder::new()
+            .name("payments".to_owned())
+            .spawn(run)
+            .map_err(|error| format!("cannot start the payments' thread: {error}"))?;
+        Ok(Cashier { asked, heard })
+    }
+}
+
+enum Work {
+    Begin(Bill),
+    Look(OrderId, String),
+}
+
+/// A provider at work for a game server.
+pub struct Cashier {
+    asked: Sender<Work>,
+    heard: Receiver<Heard>,
 }
 
 /// A part of an order's id: 128 random bits.
@@ -94,27 +135,46 @@ fn unique() -> String {
     hex::encode(&bytes)
 }
 
-impl Checkout for Till {
+impl Checkout for Cashier {
     fn unique(&mut self) -> String {
         unique()
     }
 
-    fn begin(&mut self, bill: &Bill) -> Result<Begun, String> {
-        let notify = format!("{}{}", self.address, notify_path(self.provider.name()));
-        self.provider.begin(&self.settings, bill, &notify)
+    fn begin(&mut self, bill: &Bill) {
+        let _ = self.asked.send(Work::Begin(bill.clone()));
+    }
+
+    fn look(&mut self, order: &OrderId, payment: &str) {
+        let work = Work::Look(order.clone(), payment.to_owned());
+        let _ = self.asked.send(work);
+    }
+
+    fn poll(&mut self) -> Vec<Heard> {
+        self.heard.try_iter().collect()
     }
 }
 
 /// Purchases nobody is charged for, for a place played from its file, as Studio has them.
-pub struct Practice;
+#[derive(Default)]
+pub struct Practice(VecDeque<Heard>);
 
 impl Checkout for Practice {
     fn unique(&mut self) -> String {
         unique()
     }
 
-    fn begin(&mut self, _: &Bill) -> Result<Begun, String> {
-        Ok(Begun::Paid)
+    fn begin(&mut self, bill: &Bill) {
+        let begun = Heard::Begun(bill.order.clone(), Ok(Begun::Paid));
+        self.0.push_back(begun);
+    }
+
+    fn look(&mut self, order: &OrderId, _: &str) {
+        let looked = placewright_roles::Looked::Waiting;
+        self.0.push_back(Heard::Looked(order.clone(), looked));
+    }
+
+    fn poll(&mut self) -> Vec<Heard> {
+        self.0.drain(..).collect()
     }
 
     fn is_test(&self) -> bool {
@@ -125,26 +185,28 @@ impl Checkout for Practice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stand_in::settings;
 
     #[test]
-    fn a_till_is_read_as_it_was_written() {
-        let settings = Settings::from([("email".to_owned(), "a@b.example".to_owned())]);
-        let provider = provider("paypal").unwrap();
-        let till = Till::new(provider, settings, "https://play.example.com/");
-        let read = Till::read(&till.write()).unwrap();
-        assert_eq!(read.provider().name(), "paypal");
-        assert_eq!(read.settings(), till.settings());
-        assert_eq!(read.address, "https://play.example.com");
-        for (from, to, says) in [
-            ("paypal", "other", "no payment provider `other`"),
-            ("a@b.example", "a", "`paypal.email` must be an email"),
-            ("https://play.example.com", "", "`address` must be"),
-            ("provider", "it", "names no `provider`"),
-        ] {
-            let why = Till::read(&till.write().replace(from, to)).err().unwrap();
-            assert!(why.contains(says), "{why}");
-        }
-        assert_ne!(unique(), unique());
-        assert_eq!(unique().len(), 32);
+    fn a_till_is_read_as_it_was_written_and_a_secret_may_be_elsewhere() {
+        let paypal = provider("paypal").unwrap();
+        let none = |_: &str| None;
+        let till = Till::new(paypal, settings());
+        let read = Till::read(&till.write(), none).unwrap();
+        assert_eq!(read.settings, settings());
+
+        let mut open = settings();
+        let secret = open.remove("secret").unwrap();
+        let text = Till::new(paypal, open).write();
+        assert!(!text.contains(&secret), "{text}");
+        let why = Till::read(&text, none).err().unwrap();
+        assert!(why.contains("PLACEWRIGHT_PAYPAL_SECRET"), "{why}");
+        let var = |name: &str| (name == "PLACEWRIGHT_PAYPAL_SECRET").then(|| secret.clone());
+        assert_eq!(Till::read(&text, var).unwrap().settings, settings());
+
+        let odd = till.write().replace("sandbox", "moon");
+        let why = Till::read(&odd, none).err().unwrap();
+        assert!(why.contains("must be live or sandbox"), "{why}");
+        assert!(Till::read("provider = \"pigeon\"", none).is_err());
     }
 }

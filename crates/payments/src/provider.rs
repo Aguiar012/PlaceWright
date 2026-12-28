@@ -2,8 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use placewright_roles::{Begun, Bill, Money, OrderId};
+use placewright_roles::{Begun, Bill, Looked, OrderId};
 
+use crate::asks::Asks;
 use crate::paypal::PayPal;
 
 /// The provider of a game that names none.
@@ -11,6 +12,15 @@ pub const DEFAULT_PROVIDER: &str = "paypal";
 
 /// What the developer gave a provider, by [`Field::key`].
 pub type Settings = BTreeMap<String, String>;
+
+/// A way a built game is played, which decides who can ask a provider for the money.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Use {
+    /// On the developer's servers, which keep a secret and are believed.
+    Hosted,
+    /// On the player's own machine alone.
+    Alone,
+}
 
 /// One thing a provider needs of the developer: a text in the project file, and a box in
 /// the wizard.
@@ -23,34 +33,31 @@ pub struct Field {
     pub hint: &'static str,
     /// What it is for.
     pub help: &'static str,
+    /// What there is to choose from, each with what the wizard calls it, the first being
+    /// what a game that says nothing has; empty for a text of the developer's own.
+    pub choices: &'static [(&'static str, &'static str)],
+    /// The ways of playing it is needed for.
+    pub needed: &'static [Use],
+    /// Whether nobody but the developer may see it. It is kept out of the project file and
+    /// of everything a player is given.
+    pub secret: bool,
     /// Whether a text will do, and if not why, as the end of `it ...`.
     pub check: fn(&str) -> Result<(), String>,
 }
 
-/// Asks a provider's own servers. Each call waits for its answer, on a thread that may.
-pub trait Asks: Send + Sync {
-    /// The answer to a form.
-    fn post(&self, address: &str, form: &str) -> Result<String, String>;
-}
+impl Field {
+    /// What is given for it, or its first choice; `None` for what is still to be given.
+    pub fn given<'a>(&self, settings: &'a Settings) -> Option<&'a str> {
+        let given = settings.get(self.key).map(String::as_str);
+        let given = given.filter(|given| !given.is_empty());
+        given.or_else(|| self.choices.first().map(|(value, _)| *value))
+    }
 
-/// What a provider's notification comes to, once the provider itself has said it is its
-/// own.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Confirmed {
-    /// The money came to the developer.
-    Paid {
-        order: OrderId,
-        amount: Money,
-        /// The provider's name for the payment.
-        payment: String,
-    },
-    /// It is true or it is false, but it says of no money that came: why, for the log.
-    Nothing(String),
+    /// Whether it is needed for one of these.
+    pub fn is_for(&self, uses: &[Use]) -> bool {
+        self.needed.iter().any(|one| uses.contains(one))
+    }
 }
-
-/// The provider could not be asked now, so it is to send its notification again.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Unsure(pub String);
 
 /// A service that takes players' money.
 pub trait Provider: Send + Sync {
@@ -62,24 +69,28 @@ pub trait Provider: Send + Sync {
 
     fn fields(&self) -> &'static [Field];
 
+    /// How a developer gets what the fields ask for, a step each.
+    fn guide(&self) -> &'static [&'static str];
+
+    /// Whether players can pay through it in a game played so: why not, as a sentence, if
+    /// they cannot.
+    fn serves(&self, how: Use) -> Result<(), &'static str>;
+
     /// Whether it takes a currency, by its code.
     fn takes(&self, currency: &str) -> bool;
 
-    /// Begins the payment of an order. The provider is to tell of it at `notify`.
-    fn begin(&self, settings: &Settings, bill: &Bill, notify: &str) -> Result<Begun, String>;
+    /// Goes to work with a developer's settings.
+    fn open(&self, settings: &Settings, asks: Box<dyn Asks>) -> Box<dyn Teller>;
+}
 
-    /// The order a notification says it is about, before anyone has checked that it is
-    /// the provider's. One that names no order waiting for its money is not looked into.
-    fn names(&self, body: &str) -> Option<OrderId>;
+/// A provider at work for one developer, on a thread that may wait for it.
+pub trait Teller: Send {
+    /// Begins the payment of an order. The same order begun twice is one payment.
+    fn begin(&mut self, bill: &Bill) -> Result<Begun, String>;
 
-    /// Checks with the provider that a notification is its own and is for this developer,
-    /// and says what it means.
-    fn confirm(
-        &self,
-        settings: &Settings,
-        body: &str,
-        asks: &dyn Asks,
-    ) -> Result<Confirmed, Unsure>;
+    /// Says how an order's payment stands, and takes the money if the player has agreed to
+    /// pay. It is taken once, however often this is called.
+    fn look(&mut self, order: &OrderId, payment: &str) -> Looked;
 }
 
 /// The providers a game may choose.
@@ -91,6 +102,12 @@ pub fn providers() -> &'static [&'static dyn Provider] {
 pub fn provider(name: &str) -> Option<&'static dyn Provider> {
     let mut all = providers().iter().copied();
     all.find(|provider| provider.name() == name)
+}
+
+/// The environment variable a secret may be given in, as `PLACEWRIGHT_PAYPAL_SECRET`.
+pub fn env_var(provider: &dyn Provider, field: &Field) -> String {
+    let name = format!("PLACEWRIGHT_{}_{}", provider.name(), field.key);
+    name.to_ascii_uppercase().replace('-', "_")
 }
 
 #[cfg(test)]
@@ -107,6 +124,15 @@ mod tests {
             assert!(one.takes(placewright_roles::DEFAULT_CURRENCY));
             for field in one.fields() {
                 assert!((field.check)(field.hint).is_ok(), "{}", field.hint);
+                for (value, _) in field.choices {
+                    assert!((field.check)(value).is_ok(), "{value}");
+                }
+                // A player's machine keeps no secret.
+                assert!(!(field.secret && field.is_for(&[Use::Alone])));
+                // Nothing is asked for that is of no use.
+                for how in field.needed {
+                    assert!(one.serves(*how).is_ok());
+                }
             }
         }
     }

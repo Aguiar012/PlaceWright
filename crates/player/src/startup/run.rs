@@ -303,6 +303,7 @@ pub fn run(options: &Options) -> Result<(), Failure> {
         menu_drawn: None,
         over_time: 0.0,
         content: Coming::Thread(Some(content)),
+        shop_pages: None,
         gamepads: if options.hidden {
             None
         } else {

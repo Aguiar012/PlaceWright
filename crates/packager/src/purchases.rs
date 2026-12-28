@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use placewright_core::{InstanceId, Value};
+use placewright_payments::env_var;
 use placewright_roles::Goods;
 
 use crate::asset_refs::ids;
@@ -146,15 +147,26 @@ pub fn missing(project: &Project, found: &Evidence) -> Vec<String> {
     }
     let purchases = &project.purchases;
     let mut missing = Vec::new();
-    if let Some(field) = purchases.missing_field() {
-        let provider = purchases.provider();
-        missing.push(format!(
-            "nothing can be bought until [purchases.{}] has {} = \"{}\"",
-            provider.name(),
-            field.key,
-            field.hint
-        ));
+    let provider = purchases.provider();
+    let uses = project.outputs.uses();
+    for field in purchases.missing_fields(&uses) {
+        missing.push(if field.secret {
+            format!(
+                "nothing can be bought until the {} is given, in the wizard or as {}",
+                field.label,
+                env_var(provider, field)
+            )
+        } else {
+            format!(
+                "nothing can be bought until [purchases.{}] has {} = \"{}\"",
+                provider.name(),
+                field.key,
+                field.hint
+            )
+        });
     }
+    let refused = uses.iter().filter_map(|how| provider.serves(*how).err());
+    missing.extend(refused.map(|why| why.trim_end_matches('.').to_owned()));
     let sales = &purchases.sales;
     for (goods, items, what, list) in [
         (Goods::Product, &sales.products, "product", "products"),

@@ -3,4 +3,3 @@
 pub mod agents;
 pub mod face;
 pub mod hearing;
-pub mod payments;

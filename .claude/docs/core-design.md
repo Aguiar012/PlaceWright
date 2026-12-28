@@ -95,7 +95,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | `placewright-pack` | `sha2`, `miniz_oxide`, `png`, `zune-jpeg` | Yes |
 | `placewright-assets` | core, classdata, mesh, render, scene, rig, replication, pack, sound, text, http1, native | No |
 | `placewright-roles` | Nothing | Yes |
-| `placewright-payments` | roles, `toml_edit`, `serde_json`, `url`, `getrandom` | No |
+| `placewright-payments` | roles, `toml_edit`, `serde_json`, `base64`, `getrandom`, `rustls`, `ureq` | No |
 | `placewright-native` | core, classdata, roles, payments, pack, place, players, sound, `serde_json`, `toml_edit` | No |
 | `placewright-datasql` | roles | No |
 | `placewright-store` | datasql, native, roles, login, `sqlx` with SQLite, `tokio`, `getrandom`; on Windows, `windows-sys` | No |

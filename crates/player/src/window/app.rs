@@ -25,6 +25,7 @@ use crate::dev::replay::Replay;
 use crate::dev::timings::{self, Timings};
 use crate::machine::gamepads::Gamepads;
 use crate::machine::graphics;
+use crate::machine::pages::SystemPages;
 use crate::machine::typing::TextEntry;
 use crate::screens::login::Pictures;
 use crate::screens::menu::{self, Menu};
@@ -132,6 +133,8 @@ pub struct App {
     pub over_time: f64,
     /// The game's client content, made on a thread of its own as the window opens.
     pub content: Coming,
+    /// What the page a player pays on sends them back to, once there was one.
+    pub shop_pages: Option<SystemPages>,
     /// The gamepads, but in a hidden run, which takes only recorded input.
     pub gamepads: Option<Gamepads>,
     /// The language and country the player has.
@@ -344,6 +347,7 @@ impl App {
     /// Goes with a teleported player to the server its own names: the game is closed,
     /// whose server hears the player leave, and the next one joined.
     pub fn depart(&mut self, game: Game, departure: Departure) -> Phase {
+        self.shop_pages = None;
         self.timings.mark("left for another place");
         self.close_menu();
         let user = game.user;

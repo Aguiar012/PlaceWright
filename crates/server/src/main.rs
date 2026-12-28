@@ -40,6 +40,7 @@ commands:
         [--server-bind <ip>] [--server-ports <first>-<last>]
         [--server-host <host>] [--save <folder>] [--server-script <file.luau>]...
         [--data-url <url>] [--redis-url <url>] [--users-url <url>]
+        [--payments <file>]
         [--secrets <file>] [--text-filter <url | file>] [--http-allow-private]
         [--web-root <folder>] [--page-origin <origin>]...
         [--google-client-secret <secret>]
@@ -52,8 +53,7 @@ commands:
         [--allow-plain-http-on-network]] [--certificate <file.pem> --private-key
         <file.pem>] [--game-id N] [--place-id N] [--max-players N]
         [--keep-empty-servers] [--ready-server] [--allow-origin <origin>]...
-        [--save <folder>] [--users-url <url>] [--data-url <url>]
-        [--payments <file>] [--web-root <folder>]
+        [--save <folder>] [--users-url <url>] [--web-root <folder>]
         [--page-origin <origin>]... [--google-client-secret <secret>]
                        the coordinator alone: clients join it, and their game
                        servers run on the agents that join it, until stopped
@@ -187,20 +187,14 @@ run:
   --users-url <url>    keep players' user records in this Postgres database,
                        shared with coordinators on other machines, instead of
                        the save folder; or PLACEWRIGHT_USERS_URL
-  --payments <file>    how players pay, as for place: this program hears from the
-                       payment provider at /v1/payments/<provider>, so the
-                       provider must reach it at the file's address, by a
-                       certificate it trusts
-  --secrets <file>, --text-filter <url | file>, --http-allow-private
+  --payments <file>, --secrets <file>, --text-filter <url | file>,
+  --http-allow-private
                        as for place, for every game server, handed to them in
                        the environment
   --server-script <file>
                        run this script on every game server
 
 coordinator:
-  --data-url <url>, --payments <file>
-                       as for run: a coordinator takes payments only with the
-                       database its agents' game servers share
   <place>              a place file or a server pack's folder, for the game's
                        build; the config file is read without one if there is
                        one, and none is needed
