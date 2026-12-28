@@ -238,6 +238,7 @@ fn block(
     if is("MeshPart") {
         custom = models::of_mesh_part(model, id);
         if let Some(custom) = &mut custom {
+            jointed.lent.read(model, id, &mut custom.pose);
             custom.limbs = jointed.moved(model, id);
             lies.bends = true;
         }

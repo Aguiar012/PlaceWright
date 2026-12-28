@@ -6,7 +6,7 @@ use placewright_core::value::CFrame;
 use placewright_core::{DataModel, InstanceId, Value};
 use placewright_render::{AlphaMode, Color, Face, Finish, Fit, Material, Shape, Tiling, Transform};
 use placewright_scene::{
-    blocks, camera, death_vignette, face_of, finish_named, lighting, sun_direction,
+    blocks, camera, death_vignette, face_of, finish_named, kept_blocks, lighting, sun_direction,
     FORCE_FIELD_SIZE,
 };
 use placewright_testkit::tree::{self, child};
@@ -486,6 +486,87 @@ fn the_bones_in_a_mesh_part_are_its_pose() {
             .all(|(a, b)| (a - b).abs() < 1e-5),
         "{at:?}"
     );
+}
+
+/// A creature of several meshes has one skeleton, in a part of its own that they are all
+/// welded to, straight or one to the next.
+#[test]
+fn the_bones_in_a_part_bend_every_mesh_of_its_model_that_is_joined_to_it() {
+    let (mut model, workspace) = model();
+    let creature = child(&mut model, "Model", workspace);
+    let at = |x: f32, y: f32| CFrame::from_position([x, y, 0.0]);
+    let root = child(&mut model, "Part", creature);
+    model
+        .set(root, "CFrame", Value::CFrame(at(10.0, 1.0)))
+        .unwrap();
+    let hips = child(&mut model, "Bone", root);
+    let neck = child(&mut model, "Bone", hips);
+    for (bone, name, y) in [(hips, "hips", 3.0), (neck, "neck", 2.0)] {
+        model.set(bone, "Name", Value::string(name)).unwrap();
+        model
+            .set(bone, "CFrame", Value::CFrame(at(0.0, y)))
+            .unwrap();
+    }
+    let rider = child(&mut model, "Model", creature);
+    // Its body, the mane on that, one that nothing holds, and one of a model of its own.
+    let holders = [creature, creature, creature, rider];
+    let [body, mane, loose, other] = holders.map(|holder| {
+        let part = child(&mut model, "MeshPart", holder);
+        let mesh = content("mesh");
+        model.set_unchecked(part, "MeshContent", mesh).unwrap();
+        model
+            .set(part, "CFrame", Value::CFrame(at(10.0, 4.0)))
+            .unwrap();
+        part
+    });
+    let mut weld = |one, two| {
+        let weld = child(&mut model, "WeldConstraint", root);
+        for (end, part) in [("Part0", one), ("Part1", two)] {
+            model.set(weld, end, Value::Instance(Some(part))).unwrap();
+        }
+        weld
+    };
+    weld(root, body);
+    weld(root, other);
+    let last = weld(body, mane);
+    model
+        .set(loose, "Transparency", Value::Number(0.5))
+        .unwrap();
+    model
+        .set(other, "Transparency", Value::Number(0.25))
+        .unwrap();
+    model.set(mane, "CanCollide", Value::Bool(false)).unwrap();
+    model
+        .set(mane, "CFrame", Value::CFrame(at(10.0, 6.0)))
+        .unwrap();
+
+    // Where each mesh has the neck, whether it is read anew or goes on from the last time.
+    let necks = |model: &DataModel| {
+        let list = blocks(model);
+        let kept = kept_blocks(model).0;
+        assert!(list.iter().all(|block| kept.iter().any(|one| one == block)));
+        let mut necks: Vec<(f32, f32)> = Vec::new();
+        for block in &list {
+            let Some(shown) = &block.model else { continue };
+            let neck = shown.pose.iter().find(|(name, _)| &**name == "neck");
+            if let Some((_, neck)) = neck {
+                assert_eq!(block.transparency, 0.0);
+                necks.push((block.transform.position[1], neck.position[1]));
+            }
+        }
+        necks.sort_by(|a, b| a.0.total_cmp(&b.0));
+        necks
+    };
+    assert_eq!(necks(&model), [(4.0, 2.0), (6.0, 0.0)]);
+    // An animation moves the bones, and then a script the part they are in.
+    let up = Value::CFrame(at(0.0, 0.5));
+    model.set_quietly(hips, "Transform", up).unwrap();
+    assert_eq!(necks(&model), [(4.0, 2.5), (6.0, 0.5)]);
+    let lower = Value::CFrame(at(10.0, 0.0));
+    model.set_quietly(root, "CFrame", lower).unwrap();
+    assert_eq!(necks(&model), [(4.0, 1.5), (6.0, -0.5)]);
+    model.destroy(last).unwrap();
+    assert_eq!(necks(&model), [(4.0, 1.5)]);
 }
 
 #[test]

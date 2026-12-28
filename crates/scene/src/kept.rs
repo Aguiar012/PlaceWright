@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use placewright_core::humanoid::ROOT_VELOCITY;
 use placewright_core::streaming::Distant;
@@ -14,7 +15,7 @@ use rustc_hash::FxHashMap;
 use crate::parts::highlights::Highlights;
 use crate::parts::jointed::Jointed;
 use crate::parts::look::{self, Variants};
-use crate::parts::models::Skeleton;
+use crate::parts::models::{Bones, Skeleton};
 use crate::parts::worn::Worn;
 use crate::parts::{clothing, constraints};
 use crate::{block, force_field, stand_in, transform, Lies};
@@ -63,6 +64,9 @@ pub(crate) struct Kept {
     /// The parts that others bend, and the revision of the joints they are of.
     jointed: BTreeSet<InstanceId>,
     joints: Option<u64>,
+    /// The parts that the bones in others bend, and the revision of the loans they are of.
+    borrowers: BTreeSet<InstanceId>,
+    loans: Option<u64>,
     /// The bones of the parts that theirs have bent.
     skeletons: FxHashMap<InstanceId, Skeleton>,
 }
@@ -218,13 +222,30 @@ impl Kept {
             self.jointed = jointed.parts().into_iter().collect();
             dirty.parts.extend(&self.jointed);
         }
+        if self.loans != Some(jointed.lent.revision()) {
+            self.loans = Some(jointed.lent.revision());
+            dirty.parts.append(&mut self.borrowers);
+            self.borrowers = jointed.lent.parts().into_iter().collect();
+            dirty.parts.extend(&self.borrowers);
+        }
+        if !self.borrowers.is_empty() {
+            // Bones bend whatever they are lent to, by where that is from the part they are in.
+            let to = |parts: &BTreeSet<InstanceId>| -> Vec<InstanceId> {
+                parts.iter().flat_map(|id| jointed.lent.to(*id)).collect()
+            };
+            let [read, bent, moved] = [&dirty.parts, &dirty.bent, &dirty.moved].map(to);
+            dirty.parts.extend(read);
+            let own = dirty.moved.intersection(&self.borrowers).copied();
+            dirty.bent.extend(bent.into_iter().chain(moved).chain(own));
+        }
+        let mut poses = FxHashMap::default();
         for id in dirty.moved.union(&dirty.bent) {
             // A pin goes where its part does.
             if dirty.parts.contains(id) || self.pins.contains_key(id) {
                 dirty.parts.insert(*id);
             } else if known && !dirty.all {
                 let bent = dirty.bent.contains(id);
-                self.bend(model, *id, bent, &jointed, all);
+                self.bend(model, *id, bent, &jointed, &mut poses, all);
             }
         }
         parts.extend(dirty.parts);
@@ -291,6 +312,7 @@ impl Kept {
         id: InstanceId,
         bent: bool,
         jointed: &Jointed,
+        poses: &mut FxHashMap<InstanceId, Rc<Bones>>,
         all: &mut Blocks,
     ) {
         let (Some(at), Some(part)) = (self.at.get(&id), transform(model, id)) else {
@@ -298,10 +320,20 @@ impl Kept {
         };
         let lies = &self.lies[*at];
         let limbs = lies.bends.then(|| jointed.moved(model, id));
+        let skeletons = &mut self.skeletons;
+        // Those in a part are read once for a picture, however many they bend.
+        let mut skeleton = |id: InstanceId| {
+            let read = || {
+                let skeleton = Skeleton::of(model, id, skeletons.remove(&id));
+                let pose = skeleton.pose(model);
+                skeletons.insert(id, skeleton);
+                Rc::new(pose)
+            };
+            Rc::clone(poses.entry(id).or_insert_with(read))
+        };
         let pose = (bent && lies.bends).then(|| {
-            let skeleton = Skeleton::of(model, id, self.skeletons.remove(&id));
-            let pose = skeleton.pose(model);
-            self.skeletons.insert(id, skeleton);
+            let mut pose = Bones::clone(&skeleton(id));
+            jointed.lent.add(model, id, &mut pose, &mut skeleton);
             pose
         });
         all.bend(*at, lies.on(part), pose, limbs);

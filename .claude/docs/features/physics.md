@@ -100,7 +100,7 @@ Held to Studio's record of the 32 [physics places](../physics-places.md#where-we
 | `WeldConstraint` | Built | `Part0`, `Part1`, `Enabled`, `Active` |
 | `RigidConstraint` | Built | |
 | `Attachment` | Built | Its frame, axes and world properties, read and set; nested ones too |
-| `Bone` | Built | An attachment that [bends the mesh](../design/meshes.md) it is in, by its `CFrame` and `Transform` |
+| `Bone` | Built | An attachment that [bends the mesh](../design/meshes.md) it is in, and those joined to that in its `Model`, by its `CFrame` and `Transform` |
 | `HingeConstraint` | Built | Free, motor and servo, limits, `Restitution`, `CurrentAngle` |
 | `BallSocketConstraint` | Built | Cone and twist limits, `Restitution`, `MaxFrictionTorque` |
 | `PrismaticConstraint` | Built | Free, motor and servo, limits, `CurrentPosition` |

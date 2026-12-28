@@ -15,6 +15,7 @@ use placewright_core::value::CFrame;
 use placewright_core::{DataModel, Follower, InstanceId, TreeChange};
 use placewright_render::Transform;
 
+use super::lent::Lent;
 use super::wearer::joined;
 use crate::names::shared;
 use crate::placed;
@@ -66,6 +67,8 @@ struct State {
 #[derive(Default)]
 pub(crate) struct Jointed {
     state: RefCell<State>,
+    /// The bones that parts so held lend each other.
+    pub lent: Lent,
     /// Another number each time parts are held otherwise.
     revision: Cell<u64>,
 }
@@ -93,6 +96,7 @@ impl Jointed {
 
     /// Reads what has changed since it was last called.
     pub fn refresh(&self, model: &DataModel) {
+        self.lent.refresh(model);
         let state = &mut *self.state.borrow_mut();
         let changes = state
             .follower
