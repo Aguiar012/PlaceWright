@@ -122,10 +122,12 @@ fn till(paypal: &StandIn) -> Box<dyn Checkout> {
 }
 
 /// Plays on until something is so. The provider is asked on a thread of its own, so it is
-/// given time to answer.
+/// given time to answer. What is shown by then is laid out, so that it can be pressed.
 fn until(pair: &mut Pair, what: &str, so: impl Fn(&Pair) -> bool) {
     for _ in 0..3000 {
         if so(pair) {
+            // A panel is laid out in the frame after the one that puts it there.
+            pair.fed_frames(1);
             return;
         }
         pair.fed_frames(5);
