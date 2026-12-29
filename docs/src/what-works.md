@@ -1,0 +1,34 @@
+# What works
+
+Most of what games use of Roblox's engine is built. The best way to know about your game is to try it: `placewright-cli check` reads your place and says what it could not make sense of.
+
+## Built
+
+| Area | What is there |
+|---|---|
+| Scripts | `Script`, `LocalScript`, `ModuleScript`, `task`, remotes and bindables, attributes, tags, Actors |
+| World | Parts, meshes, unions, terrain with water, materials and variants, lighting, sky, post effects, streaming |
+| Physics | Welds, constraints and movers, collision groups, touch events, ray casts and overlaps, pathfinding |
+| Characters | R6 and R15, `Humanoid`, animation, tools, seats and vehicles, clothing and accessories |
+| Players | Spawns, teams, `leaderstats`, chat, teleports between your places |
+| Interface | `ScreenGui`, `SurfaceGui`, `BillboardGui`, layouts, viewports, click detectors, prompts, highlights |
+| Input and camera | Keyboard, mouse, touch and gamepads, every camera type |
+| Sound and effects | `Sound` and its effects, the newer audio instances, particles, beams, trails, explosions |
+| Services | Data stores, memory stores, messaging, tweens, `HttpService`, localisation, purchases |
+
+## Missing or different
+
+- **Roblox's platform is not there.** Friends, groups, badges, policies and analytics answer as for a player who has none. Nor are there private servers of players' own, parties or teleports to other people's experiences.
+- **Looks differ.** Materials, the default character, the sky and the default sounds are PlaceWright's own.
+- **Physics is close to Studio's, not the same.** A machine that depends on exact friction or on long chains may behave otherwise.
+- **`IKControl`, voice chat and VR** are not built.
+- **Actors run one after another.** Parallel Luau works, and brings no speed.
+- **Union and mesh modelling at run time** holds up the game while it works, and very detailed results are refused.
+- **macOS and phones** have no player of their own.
+- **An asset must be in the build.** Nothing is fetched by id as the game runs.
+
+[The feature list](https://github.com/PlaceWright/PlaceWright/blob/main/.claude/docs/features/index.md) and [the known gaps](https://github.com/PlaceWright/PlaceWright/blob/main/.claude/docs/design/known-gaps.md) in the repository have every detail.
+
+## Only open places you trust
+
+A place file made to do harm may crash PlaceWright, and its scripts run when you play it. Build only from places you trust.

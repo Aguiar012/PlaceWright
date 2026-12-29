@@ -24,6 +24,10 @@
 //! <out>/<Game> server.zip        that folder, zipped, as <Game> server/
 //! ```
 //!
+//! Every folder with one of our programs in it, and `web`, also holds
+//! `THIRD-PARTY-NOTICES.txt`: the licences of what the programs are made with, which ask
+//! to go wherever the programs do.
+//!
 //! A server for many machines is two folders in place of `server/`'s files: what
 //! the coordinator's machine is given and what each host machine is.
 //!
@@ -60,6 +64,9 @@ pub const LINUX: &str = "linux-x86_64";
 pub const WEB: &str = "web";
 /// The file in the runtimes folder that holds the build id they were built as.
 pub const BUILD_FILE: &str = "build";
+/// The licences of what the runtimes are made with, in the runtimes folder and beside
+/// each program in the outputs: what `scripts/notices.py` writes.
+pub const NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
 /// The player's runtime, the server's, without `.exe`.
 pub const PLAYER: &str = "placewright-player";
 pub const SERVER: &str = "placewright-server";
@@ -198,6 +205,16 @@ impl Runtimes {
         path.join("index.html").is_file().then_some(path)
     }
 
+    /// Puts the licences of what the runtimes are made with in an output's folder, if
+    /// the runtimes have them.
+    fn notices(&self, folder: &Path) -> Result<(), String> {
+        let from = self.folder.join(NOTICES);
+        if from.is_file() {
+            copy(&from, &folder.join(NOTICES))?;
+        }
+        Ok(())
+    }
+
     /// Fails if the runtimes say they are of another build than `build`, the
     /// packager's own: a pack's bytecode is only for the Luau it was compiled with.
     pub fn check(&self, build: &str) -> Result<(), String> {
@@ -280,6 +297,24 @@ pub fn write_with(
     out: &Path,
     say: &mut dyn FnMut(Writing<'_>),
 ) -> Result<Written, String> {
+    let mut written = write_outputs(project, built, runtimes, out, say)?;
+    if !written.made.is_empty() && !runtimes.folder.join(NOTICES).is_file() {
+        written.skipped.push(format!(
+            "{NOTICES}: there is none in `{}`, and a game given to others must have it. Fill \
+             the folder again with scripts/fill-runtimes.sh",
+            runtimes.folder.display()
+        ));
+    }
+    Ok(written)
+}
+
+fn write_outputs(
+    project: &Project,
+    built: &Built,
+    runtimes: &Runtimes,
+    out: &Path,
+    say: &mut dyn FnMut(Writing<'_>),
+) -> Result<Written, String> {
     let mut written = Written::default();
     let sold = crate::purchases::of_project(&built.places);
     let cannot = crate::purchases::missing(project, &sold).into_iter();
@@ -303,7 +338,7 @@ pub fn write_with(
         );
         if runtimes.any(&players, PLAYER, what, &mut written.skipped) {
             say.say(&format!("making {what}"), 0.0);
-            standalone(project, built, &players, out, &mut written, say)?;
+            standalone(project, built, runtimes, &players, out, &mut written, say)?;
         }
     }
 
@@ -332,6 +367,7 @@ pub fn write_with(
             say.say("making the client", 0.0);
             let folder = out.join("client");
             fresh_folder(&folder)?;
+            runtimes.notices(&folder)?;
             for (platform, player) in &players {
                 if let Some(player) = player {
                     game_program(
@@ -415,12 +451,14 @@ fn asked<'a>(
 /// the game key's halves named.
 fn server_folder(
     folder: &Path,
+    runtimes: &Runtimes,
     programs: &Programs,
     built: &Built,
     key: Option<&Path>,
     halves: &[&str],
 ) -> Result<(), String> {
     fresh_folder(folder)?;
+    runtimes.notices(folder)?;
     for (platform, program) in programs {
         if let Some(program) = program {
             let file = program.file_name().unwrap_or_default().to_string_lossy();
@@ -475,6 +513,7 @@ fn browser_files(
     };
     let to = folder.join(WEB_FOLDER);
     copy_folder(&web, &to)?;
+    runtimes.notices(&to)?;
     placewright_assets::write_folder(built.browser(), &to.join(WEB_PACK))?;
     written.made.push((
         to,
@@ -501,7 +540,14 @@ fn run_folder(
 ) -> Result<(), String> {
     let name = &project.name;
     let folder = out.join("server");
-    server_folder(&folder, programs, built, key, &[PRIVATE_FILE, PUBLIC_FILE])?;
+    server_folder(
+        &folder,
+        runtimes,
+        programs,
+        built,
+        key,
+        &[PRIVATE_FILE, PUBLIC_FILE],
+    )?;
     let browser = browser_files(project, built, runtimes, &folder, written)?;
     let config = server_config(project, &built.server, browser);
     let build = &built.server.index.build;
@@ -543,7 +589,14 @@ fn agents_folders(
     fresh_folder(&root)?;
 
     let folder = root.join(COORDINATOR_FOLDER);
-    server_folder(&folder, programs, built, key, &[PRIVATE_FILE, PUBLIC_FILE])?;
+    server_folder(
+        &folder,
+        runtimes,
+        programs,
+        built,
+        key,
+        &[PRIVATE_FILE, PUBLIC_FILE],
+    )?;
     let browser = browser_files(project, built, runtimes, &folder, written)?;
     let config = coordinator_config(project, &built.server, browser);
     let readme = coordinator_readme(project, build, programs);
@@ -558,7 +611,7 @@ fn agents_folders(
     zip_folder(&folder, &prefix, zip, what, built.effort, written, say)?;
 
     let folder = root.join(HOST_FOLDER);
-    server_folder(&folder, programs, built, key, &[PUBLIC_FILE])?;
+    server_folder(&folder, runtimes, programs, built, key, &[PUBLIC_FILE])?;
     let config = host_config(project, &built.server);
     let readme = host_readme(project, build, programs);
     settings_and_readme(&folder, &config, &readme)?;
@@ -579,6 +632,7 @@ fn agents_folders(
 fn standalone(
     project: &Project,
     built: &Built,
+    runtimes: &Runtimes,
     players: &Programs,
     out: &Path,
     written: &mut Written,
@@ -597,6 +651,7 @@ fn standalone(
         };
         let folder = root.join(short);
         disk::make_folder(&folder)?;
+        runtimes.notices(&folder)?;
         let program = game_program(
             project,
             built,

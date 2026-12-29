@@ -38,6 +38,8 @@ PlaceWright is a Roblox-compatible game engine. It runs a Roblox game's places a
 
 New docs go in `.claude/docs/`. Add a row here for each one.
 
+`docs/` is the [documentation site](.claude/docs/release.md#the-documentation-site) for developers who use PlaceWright, and `README.md` is its short front door. When a change alters what they see or do, such as a project file field, a wizard step or a server flag, change the site in the same commit.
+
 Do not read `.claude/history/` unless the task is about past decisions. It is a log, not guidance.
 
 ## Rules for every task

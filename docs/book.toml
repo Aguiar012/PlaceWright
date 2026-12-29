@@ -1,0 +1,17 @@
+# The documentation site. `mdbook serve docs` shows it on this machine; the workflow
+# .github/workflows/docs.yml puts it on GitHub Pages.
+[book]
+title = "PlaceWright"
+description = "PlaceWright, a Roblox-compatible game engine: how to build and host your game."
+authors = ["The PlaceWright contributors"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "../target/docs-site"
+create-missing = false
+
+[output.html]
+site-url = "/PlaceWright/"
+git-repository-url = "https://github.com/PlaceWright/PlaceWright"
+edit-url-template = "https://github.com/PlaceWright/PlaceWright/edit/main/docs/{path}"

@@ -55,6 +55,7 @@ pub(crate) fn runtimes(dir: &Path, programs: &[(&str, &str)], web: bool) -> Runt
         std::fs::write(folder.join("web/pkg/module.wasm"), b"\0asm").unwrap();
     }
     std::fs::write(folder.join(outputs::BUILD_FILE), format!("{BUILD}\n")).unwrap();
+    std::fs::write(folder.join(outputs::NOTICES), "Licences").unwrap();
     Runtimes { folder }
 }
 
@@ -125,6 +126,11 @@ fn every_output_is_laid_out_as_players_and_hosts_are_given_it() {
         "server/web/index.html",
         "server/web/pkg/module.wasm",
         "server/web/pack/index",
+        "single-player/windows/THIRD-PARTY-NOTICES.txt",
+        "single-player/linux/THIRD-PARTY-NOTICES.txt",
+        "client/THIRD-PARTY-NOTICES.txt",
+        "server/THIRD-PARTY-NOTICES.txt",
+        "server/web/THIRD-PARTY-NOTICES.txt",
     ] {
         assert!(out.join(file).is_file(), "{file} is missing");
     }
@@ -138,6 +144,7 @@ fn every_output_is_laid_out_as_players_and_hosts_are_given_it() {
     assert!(zip.starts_with(b"PK\x03\x04"));
     assert!(zip.windows(13).any(|name| name == b"Game/Game.exe"));
     assert_eq!(mode(&zip, "Game/Game-linux"), None);
+    assert!(mode(&zip, "Game/THIRD-PARTY-NOTICES.txt").is_some());
     let linux_zip = std::fs::read(out.join("Game linux.zip")).unwrap();
     assert_eq!(mode(&linux_zip, "Game/Game.exe"), None);
     // The Linux player carries its pack, and is runnable where the zip is unpacked.
@@ -409,6 +416,19 @@ fn the_client_and_the_server_are_made_for_the_platforms_the_project_asks_for() {
 }
 
 #[test]
+fn runtimes_with_no_licences_are_told_of() {
+    let dir = folder("no-notices");
+    let project = project(&dir, "standalone = true", "4288914085");
+    let runtimes = runtimes(&dir, &ALL, false);
+    std::fs::remove_file(runtimes.folder.join(outputs::NOTICES)).unwrap();
+    let out = dir.join("build");
+    let written = outputs::write(&project, &bake(&project), &runtimes, &out).unwrap();
+    assert_eq!(written.skipped.len(), 1, "{:?}", written.skipped);
+    assert!(written.skipped[0].starts_with("THIRD-PARTY-NOTICES.txt: there is none in"));
+    assert!(out.join("single-player/windows/Game.exe").is_file());
+}
+
+#[test]
 fn runtimes_of_another_build_are_refused() {
     let dir = folder("other-build");
     let runtimes = runtimes(&dir, &ALL, false);
@@ -538,6 +558,7 @@ fn the_games_exe_carries_its_name_and_icon() {
         b"\x7fELF a runtime",
     )
     .unwrap();
+    std::fs::write(runtimes.join(outputs::NOTICES), "Licences").unwrap();
     let runtimes = Runtimes { folder: runtimes };
 
     for attach in [false, true] {
@@ -769,6 +790,9 @@ fn a_server_for_many_machines_is_a_coordinator_folder_and_a_host_folder() {
         "server/coordinator/game-key/game-key.pub",
         "server/coordinator/web/index.html",
         "server/coordinator/web/pack/index",
+        "server/coordinator/THIRD-PARTY-NOTICES.txt",
+        "server/coordinator/web/THIRD-PARTY-NOTICES.txt",
+        "server/host/THIRD-PARTY-NOTICES.txt",
         "server/host/placewright-server.exe",
         "server/host/placewright-server-linux",
         "server/host/server.toml",

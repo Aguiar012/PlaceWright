@@ -126,7 +126,9 @@ def main():
     wizard = folder / "PlaceWright.exe"
     cli = folder / "placewright-cli.exe"
     for path in [wizard, cli, folder / "runtimes" / "build",
-                 folder / "runtimes" / "windows-x86_64" / "placewright-player.exe"]:
+                 folder / "runtimes" / "windows-x86_64" / "placewright-player.exe",
+                 folder / "LICENSE-MIT", folder / "LICENSE-APACHE",
+                 folder / "THIRD-PARTY-NOTICES.txt"]:
         if not path.is_file():
             fail(f"the release has no {path.relative_to(folder)}")
 
@@ -174,6 +176,9 @@ def main():
     if done.returncode != 0:
         fail(f"build:\n{done.stdout}{done.stderr}")
     say("build: " + "; ".join(l for l in done.stdout.splitlines() if l.startswith("made")))
+
+    if not (out / "single-player" / "windows" / "THIRD-PARTY-NOTICES.txt").is_file():
+        fail("the single-player game has no THIRD-PARTY-NOTICES.txt")
 
     # 3. The single-player game, hidden.
     games = [out / "single-player" / "windows" / f"{GAME}.exe"]

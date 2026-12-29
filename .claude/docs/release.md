@@ -1,6 +1,6 @@
 # Releasing PlaceWright
 
-How PlaceWright itself is shipped to developers: the two programs, the release folder, its zip and installer, and the workflow that makes them on GitHub. What a developer does with it is in the [README](../../README.md).
+How PlaceWright itself is shipped to developers: the two programs, the release folder, its zip and installer, and the workflow that makes them on GitHub. What a developer does with it is on the [documentation site](#the-documentation-site).
 
 **Proposed:** everything in this doc but the two programs and shipping both a zip and an installer.
 
@@ -24,14 +24,21 @@ PlaceWright-<version>-windows-x86_64/
     PlaceWright.exe
     placewright-cli.exe
     runtimes/            fill-runtimes.sh's folder: build, windows-x86_64/, web/, linux-x86_64/
-    README.txt
+    README.txt, LICENSE-MIT, LICENSE-APACHE
+    THIRD-PARTY-NOTICES.txt
 PlaceWright-<version>-windows-x86_64.zip    that folder, under its name
 PlaceWright-<version>-setup.exe              the installer, when Inno Setup is found
 ```
 
-`<version>` is the workspace's version in `Cargo.toml`. The runtimes come from [`fill-runtimes.sh --dist`](packager.md#the-runtimes), with `--web` unless `--no-web` or `--web-from` gives the browser client built elsewhere; `--linux` builds the Linux server and player in WSL, and `--linux-server` and `--linux-player` each take one built elsewhere from the same commit. All the release's programs link the C runtime in (`+crt-static`). A licence file, when the repo has one, is copied in beside the programs.
+`<version>` is the workspace's version in `Cargo.toml`. The runtimes come from [`fill-runtimes.sh --dist`](packager.md#the-runtimes), with `--web` unless `--no-web` or `--web-from` gives the browser client built elsewhere; `--linux` builds the Linux server and player in WSL, and `--linux-server` and `--linux-player` each take one built elsewhere from the same commit. All the release's programs link the C runtime in (`+crt-static`).
 
 `python scripts/release-check.py [<folder>]` checks a laid-out folder as a developer would use it: `PlaceWright.exe` read by its headers alone, never started (the window subsystem, an icon, version information naming PlaceWright at the version), `placewright-cli.exe` a console program; then that folder's `placewright-cli --version`, `check` on the Baseplate, `check` and `build` of a single-player project with no `--runtimes`, and the game it made played hidden for 150 frames with a bare environment. It writes only under `<target>/release-check`.
+
+## The notices
+
+`python scripts/notices.py <file>` writes `THIRD-PARTY-NOTICES.txt`: PlaceWright's own licence, then those of every crate `Cargo.lock` has for the shipped programs on Windows, on Linux and in the browser, of Rust's own library, of the C and C++ libraries linked in, and of the fonts. Each text is there once, with all it is the licence of. `fill-runtimes.sh` puts it in the runtimes folder, `release.sh` copies it beside the programs too, and the packager puts it [in every output](packager.md#the-outputs), since a game holds our programs and so all that is in them.
+
+A crate's licence is read from its source. One that ships none has its text in `installer/licences`, from its project's repository, and a line in the script; a crate with neither stops the release. What is linked in and is no crate is listed in the script's `OTHERS` by hand, so a new C library there, or a new Rust version's `rust-library.txt`, is for whoever adds it.
 
 ## The programs a game ships with
 
@@ -130,9 +137,18 @@ A test of exact pixels allows for the least a software adapter may differ by, st
 
 ## The workflow
 
-`.github/workflows/release.yml` runs on a tag `v*` or by hand. A Linux job builds the browser client, and the Linux server and player with [`dist.sh`](#the-programs-a-game-ships-with) under `xvfb-run`, with what the player needs to build and to draw in software as `LINUX_PACKAGES` and the WASI SDK and `wasm-bindgen` downloaded from their GitHub releases at pinned versions and checked against SHA-256 sums recorded from the first download; a Windows job takes them, runs `release.sh`, which plays its places in software too, with `--web-from`, `--linux-server` and `--linux-player`, and attaches the zip and the installer to a draft prerelease. Publishing the draft is left to the owner. It has not been run. It runs no tests: CI does.
+`.github/workflows/release.yml` runs on a tag `v*` or by hand. A Linux job builds the browser client, and the Linux server and player with [`dist.sh`](#the-programs-a-game-ships-with) under `xvfb-run`, with what the player needs to build and to draw in software as `LINUX_PACKAGES` and the WASI SDK and `wasm-bindgen` downloaded from their GitHub releases at pinned versions and checked against SHA-256 sums recorded from the first download; a Windows job takes them, runs `release.sh`, which plays its places in software too, with `--web-from`, `--linux-server` and `--linux-player`, and attaches the zip and the installer to a draft prerelease. Publishing the draft is left to the owner. It runs no tests: CI does.
+
+The job first runs `scripts/release-notes.py`, which fails unless the tag is `v` and the version in `Cargo.toml`, and [the release notes](../../docs/src/release-notes.md) have a section for it. That section is the draft's text.
+
+To release: set the version in `Cargo.toml`, run any cargo command so that `Cargo.lock` follows, write the version's section, push, and push the tag `v<version>` once CI passes.
+
+## The documentation site
+
+`docs/` is the site for developers who use PlaceWright, at `https://placewright.github.io/PlaceWright/`: how to install it, make a game, host it, and what works. It is made with [mdBook](https://rust-lang.github.io/mdBook/); `mdbook serve docs` shows it on this machine. `.github/workflows/docs.yml` builds it on a change to `docs/` and puts it on GitHub Pages from `main`, for which the repository's Pages settings must have GitHub Actions as their source. mdBook was chosen as one program with nothing else to install, over plain Markdown.
+
+The README is a short description and a quick start, and what is longer goes on the site. A change to what a developer sees, such as a field of the project file, a step of the wizard or a flag of the server, changes the site in the same commit. The design of the engine stays in `.claude/docs/`.
 
 ## Open decisions
 
 - **The SignPath account.** The owner applies at [signpath.org](https://signpath.org/apply) and sets the repository's variables and secret; until then releases are unsigned.
-- **The version.** The workspace's version is `0.0.0`; a first release needs one, and tags `v<version>` to match.

@@ -1,0 +1,37 @@
+# What you get
+
+`build/`, beside your project file, holds a folder for each output, and a zip of each to hand out.
+
+| Folder | What to do with it |
+|---|---|
+| `single-player/windows/`, `single-player/linux/` | Give players the zip for their system, `<Game> windows.zip` or `<Game> linux.zip` |
+| `client/` | Give players of your hosted game `<Game> client.zip`. Opening the program for their system joins your server |
+| `server/` | Copy it to your server machine and [start it there](hosting.md). **Keep it and its zip to yourself:** it holds the private half of your game key |
+
+`build-report.txt`, written by the wizard, lists what was made, what was skipped and which assets are missing.
+
+## The single-player game
+
+On Windows it is `<Game>.exe` with its pack, `<Game>.pwpack`, which must stay beside it. With `attach = true` in the project file, or the choice in the wizard's Outputs step, the pack goes inside the exe, and no zip is made. On Linux the pack is always inside `<Game>-linux`; players run `./<Game>-linux`.
+
+A player's saves are kept in their own application data, in a folder named for your game, unless you choose [somewhere else](project-file.md#game).
+
+## The client
+
+It holds a program for each platform you chose, the Windows pack, and `join.toml`, which says where to join. Players type nothing.
+
+The client and server must come from the same build. A player with an older client is told to get the current one, so hand out a new client whenever you update the server.
+
+## The server
+
+It holds the server for Windows and for Linux, the server's pack, `server.toml` with its settings, `README.txt`, the game key and, if you asked for the browser client, `web/`.
+
+With `hosting = "agents"` it is two folders instead, `server/coordinator` and `server/host`, for a [game spread over several machines](hosting.md#several-machines).
+
+## The game key
+
+The first build of a client or a server makes a key, in `game-key` beside your project. It ties your client to your server, so a player's client joins no other server. Keep that folder, and back it up: with a new key, every player needs a new client. Never put it in a public repository.
+
+## The notices file
+
+Every folder has a `THIRD-PARTY-NOTICES.txt`. It holds the licences of the open-source software inside the engine, which ask to be passed on with it. Leave it in what you give to others, and if you hand out an exe alone, put the file with it.

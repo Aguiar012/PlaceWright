@@ -4060,7 +4060,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "placewright-assets"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-classdata",
  "placewright-core",
@@ -4081,7 +4081,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-browser"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",
@@ -4107,7 +4107,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-character"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-core",
  "placewright-physics",
@@ -4116,7 +4116,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-chat"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-classdata",
  "placewright-core",
@@ -4126,7 +4126,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-classdata"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "getrandom 0.4.4",
  "placewright-core",
@@ -4138,7 +4138,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-cli"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-assets",
  "placewright-classdata",
@@ -4155,7 +4155,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-client"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-character",
  "placewright-chat",
@@ -4177,25 +4177,25 @@ dependencies = [
 
 [[package]]
 name = "placewright-core"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "rustc-hash 2.1.5",
 ]
 
 [[package]]
 name = "placewright-datasql"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-roles",
 ]
 
 [[package]]
 name = "placewright-dev"
-version = "0.0.0"
+version = "0.0.1"
 
 [[package]]
 name = "placewright-download"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "flate2",
  "placewright-native",
@@ -4209,7 +4209,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-gui"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-classdata",
  "placewright-core",
@@ -4220,7 +4220,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-http"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-http1",
  "placewright-login",
@@ -4237,11 +4237,11 @@ dependencies = [
 
 [[package]]
 name = "placewright-http1"
-version = "0.0.0"
+version = "0.0.1"
 
 [[package]]
 name = "placewright-identity"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -4263,7 +4263,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-interact"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-classdata",
  "placewright-core",
@@ -4273,7 +4273,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-login"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
@@ -4289,7 +4289,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-mesh"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "miniz_oxide 0.8.9",
  "placewright-testkit",
@@ -4298,7 +4298,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-native"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-classdata",
  "placewright-core",
@@ -4314,7 +4314,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-netstore"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "futures-util",
  "placewright-datasql",
@@ -4327,7 +4327,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-pack"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "bcdec_rs",
  "miniz_oxide 0.8.9",
@@ -4338,7 +4338,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-packager"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "bcdec_rs",
  "crc32fast",
@@ -4371,11 +4371,11 @@ dependencies = [
 
 [[package]]
 name = "placewright-path"
-version = "0.0.0"
+version = "0.0.1"
 
 [[package]]
 name = "placewright-payments"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -4390,7 +4390,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-physics"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-classdata",
  "placewright-core",
@@ -4403,7 +4403,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-place"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "claxon",
  "image",
@@ -4427,7 +4427,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-player"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "arboard",
  "cpal",
@@ -4478,7 +4478,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-players"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-classdata",
  "placewright-core",
@@ -4495,7 +4495,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-quic"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "bytes",
  "placewright-transport",
@@ -4510,7 +4510,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-render"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "intel_tex_2",
  "js-sys",
@@ -4524,7 +4524,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-replication"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "crc32fast",
  "placewright-classdata",
@@ -4537,7 +4537,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-rig"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-classdata",
  "placewright-core",
@@ -4545,11 +4545,11 @@ dependencies = [
 
 [[package]]
 name = "placewright-roles"
-version = "0.0.0"
+version = "0.0.1"
 
 [[package]]
 name = "placewright-scene"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-classdata",
  "placewright-core",
@@ -4566,7 +4566,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-script"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
  "blake2",
@@ -4601,7 +4601,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-server"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "axum",
  "ctrlc",
@@ -4639,7 +4639,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-simulation"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-character",
  "placewright-chat",
@@ -4660,7 +4660,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-solid"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-classdata",
  "placewright-core",
@@ -4669,7 +4669,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-sound"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "lewton",
  "nanomp3",
@@ -4677,7 +4677,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-starter"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-core",
  "placewright-gui",
@@ -4689,7 +4689,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-store"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "getrandom 0.4.4",
  "placewright-datasql",
@@ -4703,7 +4703,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-terrain"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-core",
  "placewright-testkit",
@@ -4711,7 +4711,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-testkit"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-character",
  "placewright-classdata",
@@ -4729,7 +4729,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-text"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "ab_glyph_rasterizer",
  "harfrust",
@@ -4742,7 +4742,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-ticket"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.4",
@@ -4752,7 +4752,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-transport"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "crc32fast",
  "js-sys",
@@ -4763,7 +4763,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-video"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-sound",
  "vp8-decoder",
@@ -4771,7 +4771,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-view"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "placewright-client",
  "placewright-gui",
@@ -4785,7 +4785,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-web"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "flate2",
  "placewright-roles",
@@ -4798,7 +4798,7 @@ dependencies = [
 
 [[package]]
 name = "placewright-wizard"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "eframe",
  "egui",

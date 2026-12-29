@@ -1,0 +1,107 @@
+# The project file
+
+`placewright.toml` says what your game is and what to make of it. The [wizard](wizard.md) writes it for you. Paths in it start from the file's own folder. A field PlaceWright does not know is kept, and `placewright-cli check` points it out.
+
+The smallest one:
+
+```toml
+[game]
+name = "My Game"
+
+[[places]]
+file = "My Game.rbxl"
+```
+
+## `[game]`
+
+| Field | Default | What it is |
+|---|---|---|
+| `name` | Required | Names the game and its files |
+| `id` | `0` | The game id that saved data is kept under |
+| `version` | `"1.0"` | One to four numbers with dots, shown on the exe |
+| `icon` | None | A square PNG, best at 256 by 256 |
+| `key` | `"game-key"` | The folder of the [game key](outputs.md#the-game-key) |
+| `translations` | None | A CSV file of translations, as Roblox's localisation page exports it |
+| `player-saves` | The game's name | Where the single-player game and the client keep saves: a folder in the player's application data, or, starting `./`, beside the exe |
+| `saves` | `"save"` | Where the server keeps saved data, in its folder |
+
+## `[[places]]`
+
+One for each place.
+
+| Field | Default | What it is |
+|---|---|---|
+| `file` | Required | The `.rbxl` or `.rbxlx` |
+| `id` | `1`, for a game of one place | The id that teleports use. Needed when there are several places |
+| `start` | | `true` for the place players start in. Needed when there are several places |
+| `max-players` | `50` | The most players in one server, up to 700 |
+
+## `[outputs]`
+
+| Field | Default | What it is |
+|---|---|---|
+| `standalone` | `true` | The single-player game |
+| `client` | `false` | The client of a hosted game. Needs `coordinator` |
+| `server` | `false` | The server |
+| `browser` | `false` | The browser client. Needs `server` |
+| `standalone-windows`, `standalone-linux`, `client-windows`, `client-linux`, `server-windows`, `server-linux` | `true` | Which systems each is made for |
+| `coordinator` | None | Where players join, as `https://host:port` |
+| `hosting` | `"run"` | `"agents"` for [several machines](hosting.md#several-machines) |
+| `coordinator-for-hosts` | `coordinator` | Where the host machines join, if that is another address |
+| `attach` | `false` | Puts the pack inside the single-player Windows exe |
+| `sign` | None | With `attach`, a command that signs that exe, as `["signtool", "sign", "/a", "{file}"]` |
+| `compression` | `"minimal"` | `"none"`, `"minimal"`, `"medium"` or `"high"`: smaller games at a loss of quality |
+| `image-compression`, `sound-compression`, `mesh-compression` | `compression` | The same, for one kind |
+
+## `[assets]`
+
+See [Images, sounds and other assets](assets.md).
+
+| Field | Default | What it is |
+|---|---|---|
+| `folder` | `"assets"` | Where the files are |
+| `extra-ids` | None | Ids to add that were not found |
+| `skipped-ids` | None | Numbers that are not assets after all |
+| `ffmpeg` | The one on the `PATH` | What converts videos |
+
+## `[options]`
+
+These are for the single-player game and the clients.
+
+| Field | Default | What it is |
+|---|---|---|
+| `fullscreen` | `true` | Starts filling the screen |
+| `hide-core-menu` | `false` | Leaves out the menu at the top left |
+| `chat` | `true` | The chat |
+| `player-list` | `true` | The list of players |
+
+## `[login]`
+
+See [How players log in](login.md). At least one must be on.
+
+| Field | Default |
+|---|---|
+| `guest` | `true` |
+| `steam`, `google`, `email` | `false` |
+| `google-client`, `google-client-secret`, `google-web-client` | None |
+
+## `[avatar]`
+
+What players may choose of how they look.
+
+| Field | Default | What it is |
+|---|---|---|
+| `choose` | `true` | Whether players choose at all |
+| `originals`, `colors`, `size` | `true` | Among PlaceWright's own hair, faces and clothes; a skin colour; a height and width |
+| `hair`, `faces`, `shirts`, `pants`, `accessories` | None | Asset ids of your own to choose from |
+| `everyone` | None | An outfit that everyone wears |
+
+## `[purchases]`
+
+See [Selling things](purchases.md). Let the wizard write this part: it also deploys the relay that the single-player game needs. A payment secret in this file is an error.
+
+| Field | Default | What it is |
+|---|---|---|
+| `currency` | `"USD"` | What players pay in |
+| `robux` | `0.01` | What one Robux is worth in it |
+| `standalone` | `true` | Whether the single-player game sells anything |

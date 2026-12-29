@@ -9,6 +9,8 @@
 #                                    on Windows, --linux builds them in WSL
 #   web/                             with --web, the browser client's files (build-web.sh)
 #   build                            the build id they are, which the packager checks
+#   THIRD-PARTY-NOTICES.txt          the licences of what they are made with, which the
+#                                    packager puts in each game (notices.py; needs Python 3)
 #
 # On Windows the C runtime is linked into each program (+crt-static), so a player needs
 # no Visual C++ runtime installed. Release builds use their own settings, so this build
@@ -61,6 +63,11 @@ else
     cargo build --release -p placewright-player -p placewright-server -p placewright-cli
 fi
 mkdir -p "$out"
+rm -f "$out/THIRD-PARTY-NOTICES.txt"
+python="$(command -v python3 || true)"
+# On Windows `python3` can be a stub that only opens the store.
+"${python:-python3}" -c '' 2>/dev/null || python=python
+"$python" scripts/notices.py "$out/THIRD-PARTY-NOTICES.txt"
 id="$("$target/release/placewright-cli" build-id)"
 if [[ -f "$out/build" && "$(cat "$out/build")" != "$id" ]]; then
     # What was built elsewhere, or with an option not given now, is of another build,

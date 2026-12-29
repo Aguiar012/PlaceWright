@@ -29,6 +29,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      # Before the long builds: the tag is the version's, and the version has notes.
+      - name: Check the version and its notes
+        run: |
+          tag=()
+          [[ "$GITHUB_REF_TYPE" == tag ]] && tag=("$GITHUB_REF_NAME")
+          python3 scripts/release-notes.py "${tag[@]}"
       - run: rustup show active-toolchain || rustup toolchain install
       - name: Install the player's build packages
         run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES
@@ -165,6 +171,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" != tag ]]; then
             tag="v$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)"
           fi
+          python scripts/release-notes.py > "$RUNNER_TEMP/notes.md"
           gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" \
-            --title "PlaceWright ${tag#v}" --notes "Development build." \
+            --title "PlaceWright ${tag#v}" --notes-file "$RUNNER_TEMP/notes.md" \
             target/release/dist/*.zip target/release/dist/*-setup.exe

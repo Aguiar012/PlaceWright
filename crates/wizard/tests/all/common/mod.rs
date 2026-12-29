@@ -50,7 +50,7 @@ pub fn place_with_script(folder: &Path, name: &str, source: &str) -> PathBuf {
 /// there is what matters. The players are a few bytes too, or, with `real_player` on
 /// Windows, the Windows one is a small real executable the game's icon can be put on.
 pub fn runtimes(folder: &Path, real_player: bool) -> PathBuf {
-    use placewright_packager::outputs::{BUILD_FILE, LINUX, WINDOWS};
+    use placewright_packager::outputs::{BUILD_FILE, LINUX, NOTICES, WINDOWS};
     let runtimes = folder.join("runtimes");
     std::fs::create_dir_all(runtimes.join(WINDOWS)).unwrap();
     std::fs::create_dir_all(runtimes.join(LINUX)).unwrap();
@@ -82,6 +82,7 @@ pub fn runtimes(folder: &Path, real_player: bool) -> PathBuf {
     .unwrap();
     std::fs::write(runtimes.join("web/index.html"), "<!doctype html>").unwrap();
     std::fs::write(runtimes.join("web/pkg/module.wasm"), b"\0asm").unwrap();
+    std::fs::write(runtimes.join(NOTICES), "Licences").unwrap();
     std::fs::write(
         runtimes.join(BUILD_FILE),
         format!("{}\n", placewright_wizard::build::BUILD_ID),

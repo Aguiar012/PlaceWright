@@ -10,7 +10,7 @@
 #       PlaceWright.exe                          the wizard, a window program
 #       placewright-cli.exe                      the command
 #       runtimes/                                what fill-runtimes.sh made, with build
-#       README.txt
+#       README.txt, LICENSE-MIT, LICENSE-APACHE, THIRD-PARTY-NOTICES.txt
 #   PlaceWright-<version>-windows-x86_64.zip     that folder, zipped
 #   PlaceWright-<version>-setup.exe              the installer, when ISCC is found
 #
@@ -99,9 +99,7 @@ fi
 "$target/release/examples/stamp.exe" "$version" \
     "$folder/PlaceWright.exe" "$folder/placewright-cli.exe" --ico "$dist/placewright.ico"
 
-for licence in LICENSE LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.txt; do
-    [[ -f "$licence" ]] && cp "$licence" "$folder/"
-done
+cp LICENSE-MIT LICENSE-APACHE "$folder/runtimes/THIRD-PARTY-NOTICES.txt" "$folder/"
 
 cat > "$folder/README.txt" <<EOF
 PlaceWright $version
