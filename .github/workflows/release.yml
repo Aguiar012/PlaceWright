@@ -76,7 +76,7 @@ jobs:
       - name: Build the Linux server and player
         run: |
           rustup component add llvm-tools
-          xvfb-run -a bash scripts/dist.sh $DIST_ARGS
+          xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash scripts/dist.sh $DIST_ARGS
       - name: Gather
         shell: bash
         run: |

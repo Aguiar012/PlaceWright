@@ -53,4 +53,6 @@ jobs:
         shell: bash
       - name: Check, on a virtual display
         if: runner.os == 'Linux'
-        run: xvfb-run -a bash scripts/check.sh --ci
+        # Left to itself the display starts afresh whenever its last window closes, and
+        # refuses a program that opens one just then.
+        run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash scripts/check.sh --ci

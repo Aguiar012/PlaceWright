@@ -116,7 +116,7 @@ What the foundation asks of a project, from its [terms](https://signpath.org/ter
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs `scripts/check.sh --ci` on every push, on `ubuntu-latest` and `windows-latest`. Neither runner has a graphics card. Windows draws in software with its own WARP adapter. The Linux job installs a virtual display (`xvfb`), the X libraries a window needs and Mesa's software Vulkan driver, lavapipe, as `LINUX_PACKAGES`, and runs the check under `xvfb-run`, so a hidden player opens its window there as it does anywhere.
+`.github/workflows/ci.yml` runs `scripts/check.sh --ci` on every push, on `ubuntu-latest` and `windows-latest`. Neither runner has a graphics card. Windows draws in software with its own WARP adapter. The Linux job installs a virtual display (`xvfb`), the X libraries a window needs and Mesa's software Vulkan driver, lavapipe, as `LINUX_PACKAGES`, and runs the check under `xvfb-run`, so a hidden player opens its window there as it does anywhere. The display is started with `-noreset`: without it, it starts afresh whenever its last window closes, and refuses a player that starts just then.
 
 `PLACEWRIGHT_REQUIRE_GRAPHICS`, set in CI, makes a test that finds no window or graphics adapter fail; without it such a test says `SKIPPED` and why.
 

@@ -46,7 +46,7 @@ GIT_INDEX_FILE="$index" git add --all
 tree=$(GIT_INDEX_FILE="$index" git write-tree)
 
 command=("$@")
-[[ $# -gt 0 ]] || command=(xvfb-run -a bash scripts/check.sh --ci)
+[[ $# -gt 0 ]] || command=(xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash scripts/check.sh --ci)
 # Files that have not changed keep their time, so cargo builds only what has. --init,
 # since xvfb-run waits for ever for its display when it is the first process.
 git -c core.autocrlf=false -c core.eol=lf archive "$tree" |
