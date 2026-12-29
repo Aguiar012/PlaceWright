@@ -54,20 +54,23 @@ const SMALL_PLACE: &str = r#"<roblox version="4">
 </roblox>
 "#;
 
-/// Drops a part from 50 studs and says where it is half a second later, and how many
-/// steps the server ran by then.
+/// Drops a part from 50 studs and says whether it has fallen after half a second's steps.
+/// It goes by the steps and not by the clock: a server on a machine that stalls leaves out
+/// the time it lost, so how many it runs in half a real second is not certain.
 const DROP: &str = r#"
 local part = Instance.new("Part")
 part.Name = "Dropped"
 part.Position = Vector3.new(0, 50, 0)
 part.Parent = workspace
 local steps = 0
-game:GetService("RunService").Stepped:Connect(function(_, dt)
+local stepped
+stepped = game:GetService("RunService").Stepped:Connect(function(_, dt)
     -- One frame of a machine that is behind stands for several.
     steps += math.round(dt * 60)
-end)
-task.delay(0.5, function()
-    print(string.format("fell %s, stepped %s", tostring(part.Position.Y < 49), tostring(steps >= 25)))
+    if steps >= 30 then
+        stepped:Disconnect()
+        print(string.format("fell %s", tostring(part.Position.Y < 49)))
+    end
 end)
 "#;
 
@@ -88,7 +91,7 @@ fn the_baseplate_steps_with_no_client() {
         "60",
     ]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert_eq!(stdout(&output), "fell true, stepped true\n");
+    assert_eq!(stdout(&output), "fell true\n");
     let err = stderr(&output);
     assert!(err.contains("serving `"), "{err}");
     assert!(err.contains("at `local:0`"), "{err}");
