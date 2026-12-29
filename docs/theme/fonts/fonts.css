@@ -1,0 +1,14 @@
+/* Both are cut to the Latin letters from assets/fonts, whose README says where each is
+   from; their licences are beside them. */
+@font-face {
+    font-family: "Wix Madefor Text";
+    font-weight: 400 800;
+    font-display: swap;
+    src: url('{{ resource "fonts/WixMadeforText.woff2" }}') format("woff2");
+}
+@font-face {
+    font-family: "Roboto Mono";
+    font-weight: 100 700;
+    font-display: swap;
+    src: url('{{ resource "fonts/RobotoMono.woff2" }}') format("woff2");
+}

@@ -39,6 +39,7 @@ To try it on your own machine with no certificate, set `plain-http = true` and o
 
 ## Several machines
 
+> [!WARNING]
 > This has been tested with every part on one computer, and not yet on separate machines.
 
 One machine, the **coordinator**, lets players in. The others, the **hosts**, run the game servers. Choose many machines in the Outputs step, or set `hosting = "agents"`.

@@ -1,12 +1,12 @@
 # Summary
 
-[PlaceWright](index.md)
+[Overview](index.md)
 
 # Start here
 
 - [Install](install.md)
-- [Make a game with the wizard](wizard.md)
-- [Make a game from the command line](command-line.md)
+- [Use the wizard](wizard.md)
+- [Use the command line](command-line.md)
 
 # Your game
 

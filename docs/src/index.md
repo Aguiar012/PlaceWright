@@ -1,27 +1,44 @@
-# PlaceWright
+# Your place files, as games you own
 
-PlaceWright is a Roblox-compatible game engine. It loads your place files (`.rbxl` or `.rbxlx`) and runs their Luau scripts unchanged on an engine of its own, written in Rust. What comes out is a standalone game that you own and host.
+<div class="pw-lead">
 
-From one project you can make:
+PlaceWright is a Roblox-compatible game engine. It runs your places and their Luau scripts unchanged, and makes them into standalone games that you host and hand out yourself.
 
-- **a single-player game** for Windows and Linux;
-- **a client and a server**: a client for players on Windows or Linux, and a server you run on your own Windows or Linux machines;
-- **a browser client**, which your server gives to players at a web address.
+</div>
+<div class="pw-actions">
 
-Keep the tools you already use: Studio, Rojo, roblox-ts or your own editor. If it saves a place file, PlaceWright can load it.
+[Get started](install.md) [What works](what-works.md)
 
-> **PlaceWright is an early development release.** Expect bugs, and expect things to change between versions. [What works](what-works.md) lists what is there and what is missing.
+</div>
+
+![The wizard's Outputs step, with the systems a game can be made for](images/wizard-outputs.png)
+
+> [!NOTE]
+> PlaceWright is an early development release. Expect bugs, and expect things to change between versions.
+
+## What you can make
+
+From one project, any of these:
+
+- **A single-player game** for Windows and Linux.
+- **A client and a server.** Players get a client for Windows or Linux, and you run the server on your own machines.
+- **A browser client**, which your server gives to players at a web address.
+
+Keep the tools you already use: Studio, Rojo, roblox-ts or your own editor. If it saves a `.rbxl` or `.rbxlx`, PlaceWright can load it.
 
 ## Where to go
 
-| You want to | Read |
-|---|---|
-| Try it | [Install](install.md), then [Make a game with the wizard](wizard.md) |
-| Build from a script or a terminal | [Make a game from the command line](command-line.md) |
-| Know which file to give to whom | [What you get](outputs.md) |
-| Put a server on the internet | [Hosting a server](hosting.md) |
-| Know whether your game will run | [What works](what-works.md) |
+<div class="pw-cards">
 
-Found a bug? [Open an issue](https://github.com/PlaceWright/PlaceWright/issues) with the place's part that fails, if you can share it, and what you saw.
+- [**Use the wizard**<br>Make a game in a window, with nothing to type.](wizard.md)
+- [**Use the command line**<br>Build from a terminal or a script.](command-line.md)
+- [**Bring your assets**<br>Get your images, sounds and meshes into the game.](assets.md)
+- [**Hand it out**<br>Which file goes to whom.](outputs.md)
+- [**Host a server**<br>Ports, updates and several machines.](hosting.md)
+- [**The project file**<br>Every field and its default.](project-file.md)
+
+</div>
+
+Found a bug? [Open an issue](https://github.com/PlaceWright/PlaceWright/issues) and say what you did and what you saw.
 
 Not affiliated with Roblox Corporation.

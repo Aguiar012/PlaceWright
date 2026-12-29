@@ -2,6 +2,7 @@
 
 What your game sells for Robux on Roblox, it can sell for real money here. Your scripts stay the same: `MarketplaceService`'s prompts, `ProcessReceipt`, `UserOwnsGamePassAsync` and `GetProductInfo` work for developer products and game passes. Players pay through PayPal, on PayPal's own page, and the money goes to your account.
 
+> [!WARNING]
 > **Payments have not been tried with PayPal's real service yet.** Test in PayPal's sandbox, then with a payment of your own, before any player pays.
 
 A price is its price in Robux times what you say one Robux is worth: at the default, 0.01 USD, 300 Robux is $3.00.

@@ -14,6 +14,7 @@ Choose one or more ways, in the wizard's Game step or under [`[login]`](project-
 - No email is ever sent, so addresses are not checked and a forgotten password cannot be reset.
 - With Steam, Google or email, your server holds players' personal data. Look after it, and follow the laws on it where you and your players are.
 
+> [!WARNING]
 > Steam and Google Login have been tested only against stand-ins for their services. Try them yourself before you rely on them.
 
 ## Setting up Google Login

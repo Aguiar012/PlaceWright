@@ -13,5 +13,16 @@ create-missing = false
 
 [output.html]
 site-url = "/PlaceWright/"
+theme = "theme"
+default-theme = "light"
+preferred-dark-theme = "navy"
+additional-css = ["theme/css/placewright.css"]
+additional-js = ["theme/placewright.js"]
+# With hashed names mdBook 0.5.4 does not find the fonts of a theme.
+hash-files = false
+no-section-label = true
 git-repository-url = "https://github.com/PlaceWright/PlaceWright"
 edit-url-template = "https://github.com/PlaceWright/PlaceWright/edit/main/docs/{path}"
+
+[output.html.print]
+enable = false
