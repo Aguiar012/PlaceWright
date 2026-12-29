@@ -22,7 +22,7 @@ env:
   # For scripts/dist.sh. A tag's programs are built twice, the second time for what the
   # first ran most, drawing in software as no runner has a graphics card; a trial by hand
   # builds them once, unless it asks for the same.
-  DIST_ARGS: ${{ (github.ref_type == 'tag' || inputs.profile) && '--gpu software --locked' || '--no-profile --locked' }}
+  DIST_ARGS: ${{ (github.ref_type == 'tag' || inputs.profile) && '--gpu software --need-profile --locked' || '--no-profile --locked' }}
   # What the player builds with, the ALSA and udev headers; and, for the play the programs
   # are made faster by, a display with nothing behind it, the libraries a window needs
   # there, and Mesa's Vulkan driver that draws in software, as in ci.yml.
@@ -199,10 +199,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
+          target=()
           if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            # Refused if main's workflows have changed since the trial began.
+            target=(--target "$GITHUB_SHA")
             tag="v$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)"
           fi
           python scripts/release-notes.py > "$RUNNER_TEMP/notes.md"
-          gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" \
+          gh release create "$tag" --draft --prerelease "${target[@]}" \
             --title "PlaceWright ${tag#v}" --notes-file "$RUNNER_TEMP/notes.md" \
             target/release/dist/*.zip target/release/dist/*-setup.exe

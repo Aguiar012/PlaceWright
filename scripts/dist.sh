@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the programs a game ships with, as fast as the compiler makes them:
 #   bash scripts/dist.sh [--no-profile | --profile <file>] [--gpu low|software]
-#       [--offline] [--locked]
+#       [--need-profile] [--offline] [--locked]
 #
 # Writes placewright-player and placewright-server to <target>/dist-programs, where
 # <target> is CARGO_TARGET_DIR or target. They are built with the `dist` profile of
@@ -14,6 +14,7 @@
 #   - llvm-profdata, from `rustup component add llvm-tools`
 #   - Python 3
 #   - a window system and something to draw with; --gpu software draws with none
+# --need-profile fails there instead, as a release should.
 # --no-profile leaves the first build out; --profile takes the counts of an earlier run,
 # <target>/train/placewright.profdata, which only fit the source they were made from.
 set -euo pipefail
@@ -23,12 +24,14 @@ mkdir -p "$target"
 target="$(cd "$target" && { pwd -W 2>/dev/null || pwd; })"
 
 train=1
+need=0
 profile=""
 gpu=()
 cargo_args=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --no-profile) train=0 ;;
+        --need-profile) need=1 ;;
         --profile) shift; train=0; profile="${1:?--profile needs a file}" ;;
         --gpu) shift; gpu=(--gpu "${1:?--gpu needs an adapter}") ;;
         --offline | --locked) cargo_args+=("$1") ;;
@@ -88,6 +91,10 @@ if [[ "$train" == 1 ]]; then
         fi
     fi
     [[ -n "$without" ]] && echo "dist: NO PROFILE, so slower programs: $without" >&2
+fi
+if [[ "$need" == 1 && -z "$profile" ]]; then
+    echo "dist: stopped, as --need-profile asks" >&2
+    exit 1
 fi
 
 used=()

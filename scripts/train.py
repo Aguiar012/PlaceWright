@@ -33,8 +33,9 @@ RUNS = [
 ]
 # The place joined over the network, for the transport and the server's program.
 JOINED = "04-terrain/Terrain.rbxlx"
-# Seconds a run may take: programs that count are slow, and slower with no graphics card.
-MOST = 900
+# Seconds a run may take, for one that hangs to end: programs that count are slow, and with
+# no graphics card a place takes a quarter of an hour and more on GitHub's runners.
+MOST = 2700
 
 
 def played(player, saves, name, options):
@@ -54,6 +55,9 @@ def main():
     player, server = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:3])
     folder = pathlib.Path(sys.argv[3]).resolve()
     gpu = sys.argv[4:]
+    if "software" in gpu:
+        # Most of the time then goes on the pixels, which none of our code draws.
+        gpu += ["--resolution", "0.5"]
     os.environ["LLVM_PROFILE_FILE"] = str(folder / "%m-%p.profraw")
     saves = folder / "saves"
     client = ["--script", str(TRAINING / "client.luau")]
