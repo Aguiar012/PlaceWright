@@ -2,18 +2,27 @@ name: Release
 
 # On a tag v*, or by hand: builds PlaceWright's release for Windows, its zip and its
 # installer, and attaches both to a draft GitHub release for the owner to look over
-# and publish. The Linux job builds the Linux server and player and the browser
-# client, which the Windows job puts in the release's runtimes folder.
+# and publish. The Linux job builds the Linux server and player and the browser client
+# while the Windows job builds the rest; the package job puts them together.
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      profile:
+        description: "Build the programs twice, for what runs most, as a tag does (much slower)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 env:
+  # For scripts/dist.sh. A tag's programs are built twice, the second time for what the
+  # first ran most, drawing in software as no runner has a graphics card; a trial by hand
+  # builds them once, unless it asks for the same.
+  DIST_ARGS: ${{ (github.ref_type == 'tag' || inputs.profile) && '--gpu software --locked' || '--no-profile --locked' }}
   # What the player builds with, the ALSA and udev headers; and, for the play the programs
   # are made faster by, a display with nothing behind it, the libraries a window needs
   # there, and Mesa's Vulkan driver that draws in software, as in ci.yml.
@@ -25,16 +34,22 @@ env:
   WASM_BINDGEN_SHA256: "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f"
 
 jobs:
-  linux:
+  # Before the long builds: the tag is the version's, and the version has notes.
+  version:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      # Before the long builds: the tag is the version's, and the version has notes.
       - name: Check the version and its notes
         run: |
           tag=()
           [[ "$GITHUB_REF_TYPE" == tag ]] && tag=("$GITHUB_REF_NAME")
           python3 scripts/release-notes.py "${tag[@]}"
+
+  linux:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
       - run: rustup show active-toolchain || rustup toolchain install
       - name: Install the player's build packages
         run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES
@@ -58,12 +73,10 @@ jobs:
           echo "$RUNNER_TEMP/${archive}" >> "$GITHUB_PATH"
       - name: Build the browser client
         run: bash scripts/build-web.sh
-      # Built twice, the second time for what the first ran most; no runner has a
-      # graphics card. See scripts/dist.sh.
       - name: Build the Linux server and player
         run: |
           rustup component add llvm-tools
-          xvfb-run -a bash scripts/dist.sh --gpu software --locked
+          xvfb-run -a bash scripts/dist.sh $DIST_ARGS
       - name: Gather
         shell: bash
         run: |
@@ -77,28 +90,46 @@ jobs:
           if-no-files-found: error
 
   windows:
-    needs: linux
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show active-toolchain || rustup toolchain install
+        shell: bash
+      - name: Lay out the release, but for what Linux builds
+        shell: bash
+        run: |
+          rustup component add llvm-tools
+          bash scripts/release.sh --folder-only --no-web
+      # The folder, and the installer's icon beside it.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: target/release/dist
+          if-no-files-found: error
+
+  package:
+    needs: [linux, windows]
     runs-on: windows-latest
     permissions:
       contents: write
       actions: read
     steps:
       - uses: actions/checkout@v5
-      - run: rustup show active-toolchain || rustup toolchain install
-        shell: bash
       - uses: actions/download-artifact@v4
         with:
           name: linux-runtimes
           path: linux-runtimes
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: target/release/dist
       # Inno Setup 6 is on the windows-latest image; release.sh finds its ISCC.
-      - name: Lay out the release, its zip and its installer
+      - name: Make the zip and the installer
         id: layout
         shell: bash
-        env:
-          DIST_ARGS: "--gpu software --locked"
         run: |
-          rustup component add llvm-tools
-          bash scripts/release.sh --web-from linux-runtimes/web \
+          bash scripts/release.sh --package-only --web-from linux-runtimes/web \
             --linux-server linux-runtimes/placewright-server \
             --linux-player linux-runtimes/placewright-player
           ls target/release/dist/*-setup.exe
