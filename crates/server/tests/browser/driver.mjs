@@ -11,6 +11,7 @@ export const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 function launch(chrome, profile) {
   const args = [
     "--headless=new",
+    "--mute-audio",
     `--user-data-dir=${profile}`,
     "--remote-debugging-port=0",
     "--no-first-run",

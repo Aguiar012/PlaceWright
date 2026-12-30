@@ -143,7 +143,7 @@ To run what CI runs on one machine:
 - **Linux**: `bash scripts/ci-linux.sh`, with Docker, builds an image as the runner is, from what `ci.yml` installs, and runs the check there on the working tree. A command after it is run in place of the check, such as `xvfb-run -a cargo nextest run --workspace --no-fail-fast`. The build is kept in the volume `placewright-ci`.
 - **Windows with no graphics card**: `PLACEWRIGHT_SOFTWARE_GRAPHICS=1` has the tests that draw, and the players that tests start, use the software adapter.
 
-`--ci` adds three steps to the check a developer runs:
+`--ci` runs every test though one fails, and adds three steps to the check a developer runs:
 
 - `cargo build --workspace`, which builds each program without the features its tests turn on. The tests build the programs they start themselves.
 - The browser crates' WebAssembly build, which generates and links the code that the check otherwise only lints.

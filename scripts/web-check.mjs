@@ -67,6 +67,7 @@ function serve(root, pack) {
 function launch(profile) {
   const args = [
     "--headless=new",
+    "--mute-audio",
     `--user-data-dir=${profile}`,
     "--remote-debugging-port=0",
     "--no-first-run",
