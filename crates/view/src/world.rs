@@ -413,8 +413,9 @@ impl WorldView {
             interval,
             work,
             device: renderer.device_time(),
+            done_within: renderer.done_within(),
         })?;
-        let detail = change.to.detail();
+        let detail = automatic.detail();
         renderer.set_detail(detail);
         self.set_detail(&detail);
         let words = format!(

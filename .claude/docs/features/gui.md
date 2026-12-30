@@ -244,7 +244,7 @@ Each line is Built, Partial or Not built, as in the feature list. The lists hold
 | `StarterGui.VirtualCursorMode` | Built | [The gamepad's pointer](input.md#gamepadservice). A script may not set it, as in Roblox |
 | `StarterGui.ProcessUserInput` | Platform | Refused to scripts, as Roblox does |
 | `PlayerGui:GetGuiObjectsAtPosition` | Built | |
-| `PlayerGui.ScreenOrientation` | Built | A phone's browser is held that way while the page fills the screen, where the browser can |
+| `PlayerGui.ScreenOrientation` | Built | A phone's browser is held that way while the page fills the screen, where the browser can. `Sensor` is landscape unless the [project](../packager.md#the-project-file) turns that off |
 | `PlayerGui`: `CurrentScreenOrientation`, `SelectionImageObject` | Built | |
 | `PlayerGui`: `SetTopbarTransparency`, `GetTopbarTransparency`, `TopbarTransparencyChangedSignal` | Built | Kept and told. The bar is always clear |
 | `GuiService:GetGuiInset` | Built | 58 pixels at the top |

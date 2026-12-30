@@ -991,6 +991,15 @@ fn game(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
                 );
                 option(
                     &mut sides[0],
+                    &mut options.landscape,
+                    "Landscape on phones",
+                    "While the game fills the screen of a phone or a tablet it is held in \
+                 landscape, however the player holds it. A game that sets \
+                 StarterGui.ScreenOrientation to Portrait has portrait. Turned off, the \
+                 picture turns with the phone. An iPhone's browser holds neither.",
+                );
+                option(
+                    &mut sides[0],
                     &mut options.hide_core_menu,
                     "Hide Core Menu",
                     "The core menu opens from the button at the top left of the game, or with \
@@ -1013,15 +1022,15 @@ fn game(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
                  button in the top bar open it. Turned off, the game has no list and no button, \
                  and scripts cannot bring it back.",
                 );
-            });
-            option(
-                ui,
-                &mut choose,
-                "Players choose their look",
-                "The first time a player is in the game it asks how they want to look: hair, \
+                option(
+                    &mut sides[1],
+                    &mut choose,
+                    "Players choose their look",
+                    "The first time a player is in the game it asks how they want to look: hair, \
                  face, clothes, skin, height and width. They can change it in the core menu. \
                  A place with a StarterCharacter of its own does not ask.",
-            );
+                );
+            });
         },
     );
     wizard.set_options(options);

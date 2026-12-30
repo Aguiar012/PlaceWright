@@ -15,16 +15,18 @@ use crate::device::images::{
     fits_live, hold, hold_blocks, hold_live, write_patches, BoundSky, Held,
 };
 use crate::device::later::{Away, Later};
+use crate::device::setup::GlobalsParts;
 use crate::device::targets::Targets;
 use crate::device::viewports::Viewports;
 use crate::effects::EffectPainter;
+use crate::frame::done_watch::{Clock, DoneWatch};
 use crate::frame::frame_timer::FrameTimer;
 use crate::frame::stamps::Stamps;
 use crate::gui::gui_painter::GuiPainter;
 use crate::gui::overlay::OverlayPainter;
 use crate::highlight::HighlightPainter;
 use crate::lighting::local_lights::LocalLights;
-use crate::lighting::shadow::{Cascade, Drawn, CASCADES, MAPS};
+use crate::lighting::shadow::{Cascade, Drawn, Restless, CASCADES, MAPS};
 use crate::lighting::shadow_maps::{ShadowMap, ShadowPipelines, Still};
 use crate::models::model_painter::ModelPainter;
 use crate::parts::block_pipelines::Blocks;
@@ -89,8 +91,12 @@ pub struct WgpuRenderer {
     pub(super) local_lights: LocalLights,
     pub(super) globals: wgpu::Buffer,
     pub(super) globals_group: wgpu::BindGroup,
+    /// What the group is made of beside the shadow maps, which may come in another size.
+    pub(super) globals_parts: GlobalsParts,
     /// The sun's shadow maps.
     pub(super) shadow_maps: Vec<ShadowMap>,
+    /// How many texels wide and high each is.
+    pub(super) shadow_maps_size: u32,
     pub(super) image_layout: wgpu::BindGroupLayout,
     pub(super) sky_layout: wgpu::BindGroupLayout,
     pub(super) sampler: wgpu::Sampler,
@@ -120,6 +126,8 @@ pub struct WgpuRenderer {
     pub(super) stamps: Option<Stamps>,
     /// How long the device takes over a whole frame, once the host has asked.
     pub(super) timer: Option<FrameTimer>,
+    /// When the device is done with each frame, where the host asked to watch it.
+    pub(super) watch: Option<DoneWatch>,
     /// How much detail is drawn.
     pub(super) detail: Detail,
     /// What each shadow map was last drawn from, if it holds a drawing.
@@ -127,6 +135,8 @@ pub struct WgpuRenderer {
     /// What stands still of each, once it has been drawn again in part for so many frames.
     pub(super) stills: [Option<Still>; MAPS],
     pub(super) steady: [u32; MAPS],
+    /// Whether blocks move, so that what stands still is without them.
+    pub(super) blocks_move: Restless,
     /// The sun's maps the last frame looked in, which the next may look in again.
     pub(super) kept_maps: [Option<Cascade>; CASCADES],
     /// And the roofs' map.
@@ -207,6 +217,13 @@ impl WgpuRenderer {
         self.whole
     }
 
+    /// From now on watches when the device is done with each frame, by the host's `clock`, to
+    /// tell [`Renderer::done_within`] and [`Renderer::not_done`]. For a host whose device may
+    /// not tell how long it took.
+    pub fn watch(&mut self, clock: Clock) {
+        self.watch = Some(DoneWatch::new(clock));
+    }
+
     /// Waits for the window's next picture, if there is one.
     fn next_picture(&self) -> Option<wgpu::SurfaceTexture> {
         match self.surface.as_ref()?.get_current_texture() {
@@ -274,6 +291,17 @@ impl Renderer for WgpuRenderer {
 
     fn set_detail(&mut self, detail: Detail) {
         self.detail = detail;
+        if self.shadow_maps_size != detail.shadow_size {
+            self.size_shadow_maps(detail.shadow_size);
+        }
+    }
+
+    fn done_within(&mut self) -> Option<f64> {
+        self.watch.as_ref()?.told().0
+    }
+
+    fn not_done(&self) -> usize {
+        self.watch.as_ref().map_or(0, |watch| watch.told().1)
     }
 
     fn device_time(&mut self) -> Option<f64> {

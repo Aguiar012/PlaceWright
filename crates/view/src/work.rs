@@ -7,12 +7,20 @@ pub struct Budget<'a> {
     until: f64,
 }
 
-impl Budget<'_> {
+impl<'a> Budget<'a> {
     /// `length` seconds from now, by `clock`.
-    pub fn of(clock: &dyn Fn() -> f64, length: f64) -> Budget<'_> {
+    pub fn of(clock: &'a dyn Fn() -> f64, length: f64) -> Budget<'a> {
         Budget {
             clock,
             until: clock() + length,
+        }
+    }
+
+    /// The same, but with `least` seconds from now whatever the frame's own work has taken.
+    pub fn at_least(&self, least: f64) -> Budget<'a> {
+        Budget {
+            clock: self.clock,
+            until: self.until.max((self.clock)() + least),
         }
     }
 
@@ -146,5 +154,11 @@ mod tests {
         assert_eq!([mine(), mine()], [true, false]);
         let mut other = budget.in_turn(false);
         assert!(!other());
+        // Where there is more time than the least, that is not cut short.
+        assert!(budget.at_least(0.001).more());
+        now.set(5.001);
+        let longer = budget.at_least(0.001);
+        now.set(5.003);
+        assert!(longer.more());
     }
 }

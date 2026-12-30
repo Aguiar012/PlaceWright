@@ -39,6 +39,18 @@ A browser needs a certificate from a public authority for your host name, such a
 
 To try it on your own machine with no certificate, set `plain-http = true` and open `http://localhost:<port>/`.
 
+### When it runs slowly in a browser
+
+The game picks its own graphics quality, and starts low on a phone or a tablet. To see how it runs on a device, add `?stats` to the page's address: it shows the frames a second, the time the processor and the graphics take, the quality level and the graphics card in use.
+
+**On a laptop with two graphics cards,** Chrome and Edge on Windows usually use the slower one built into the processor, and [a page cannot change that](https://developer.chrome.com/docs/web-platform/webgpu/troubleshooting-tips). A player can:
+
+1. Open Windows **Settings**, then **System**, **Display**, **Graphics**.
+2. Add the browser, such as `chrome.exe`, or choose it in the list.
+3. Set it to **High performance**, then close every window of the browser and open it again.
+
+`?stats` then names the other card. The client that players download asks for the faster card itself.
+
 ## Behind Cloudflare
 
 You can put your server behind Cloudflare, or any proxy that carries HTTPS and WebSocket. It gives you the certificate that browsers need, and players do not see your server's address. Players then all come by WebSocket, as Cloudflare carries no UDP, so the game is less smooth than with the UDP ports open.

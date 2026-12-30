@@ -278,7 +278,40 @@ pub(crate) struct Drawn {
     casts: Vec<Cast>,
 }
 
+/// For how many frames in turn blocks must have moved to be held to go on moving, and for how
+/// many none must have moved to be held to stand still again.
+const MOVES: u32 = 8;
+const STANDS: u32 = 120;
+
+/// Whether the blocks that cast shadows keep moving.
+#[derive(Debug, Default)]
+pub(crate) struct Restless {
+    key: u64,
+    /// How many frames in turn were unlike what is held.
+    other: u32,
+    is: bool,
+}
+
+impl Restless {
+    /// Takes in a frame's key of the blocks, and says whether what is held changed.
+    pub(crate) fn follow(&mut self, key: u64) -> bool {
+        let moved = std::mem::replace(&mut self.key, key) != key;
+        self.other = if moved == self.is { 0 } else { self.other + 1 };
+        let turned = self.other >= if self.is { STANDS } else { MOVES };
+        if turned {
+            self.is = !self.is;
+            self.other = 0;
+        }
+        turned
+    }
+
+    pub(crate) fn is(&self) -> bool {
+        self.is
+    }
+}
+
 /// What casts shadows in a frame.
+#[derive(Clone, Copy)]
 pub(crate) struct Casters<'a> {
     /// The changes of the ground's shadows, where there is ground.
     pub ground: Option<&'a Moves>,
@@ -607,6 +640,20 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn blocks_that_move_in_every_frame_are_restless_until_they_stand_for_a_while() {
+        let mut blocks = Restless::default();
+        let turned: Vec<u64> = (1..=20).filter(|key| blocks.follow(*key)).collect();
+        assert_eq!((turned, blocks.is()), (vec![8], true));
+        // Now and then one stands for a moment.
+        assert!((0..100).all(|_| !blocks.follow(20)));
+        assert!(!blocks.follow(21));
+        let stood = (0..200).filter(|_| blocks.follow(21)).count();
+        assert_eq!((stood, blocks.is()), (1, false));
+        // One that moves once is not.
+        assert!(!blocks.follow(22) && !blocks.follow(22) && !blocks.is());
     }
 
     #[test]

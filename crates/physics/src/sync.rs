@@ -413,7 +413,14 @@ impl<W: PhysicsWorld> Physics<W> {
                 let limb = |weld: &assembly::Weld| {
                     weld.motor && weld.parts.iter().any(|part| last.led.contains(part))
                 };
-                let turned = turned.iter().filter(|weld| !limb(weld));
+                // One of a part another side simulates holds nothing here, unless the part goes
+                // where a claimed one does.
+                let idle = |weld: &assembly::Weld| {
+                    leaves_the_rest
+                        && weld.parts.iter().any(|part| self.follows.has(*part))
+                        && !weld.parts.iter().any(|part| last.led.contains(part))
+                };
+                let turned = turned.iter().filter(|weld| !limb(weld) && !idle(weld));
                 unsure.extend(turned.flat_map(|weld| weld.parts));
                 last
             }

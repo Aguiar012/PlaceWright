@@ -2,7 +2,6 @@
 
 use crate::lighting::light::Lit;
 use crate::lighting::shadow::{self, CASCADES};
-use crate::lighting::shadow_maps::SHADOW_SIZE;
 use crate::math;
 use crate::{Detail, Frame};
 
@@ -121,7 +120,7 @@ pub(crate) fn globals(
         SHADOW_EDGE_PER_SOFTNESS * softness
     });
     out.extend(maps.map(|map| map.texel));
-    out.push(SHADOW_SIZE as f32);
+    out.push(detail.shadow_size as f32);
     out.extend([
         flag(detail.shadow_edges),
         detail.relief[0],

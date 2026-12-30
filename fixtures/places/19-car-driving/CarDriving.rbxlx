@@ -23149,6 +23149,12 @@ end)
 <string name="Name">Coins</string>
 <UDim2 name="Position"><XS>0.5</XS><XO>0</XO><YS>0</YS><YO>14</YO></UDim2><UDim2 name="Size"><XS>0</XS><XO>190</XO><YS>0</YS><YO>62</YO></UDim2><Vector2 name="AnchorPoint"><X>0.5</X><Y>0</Y></Vector2><Color3 name="BackgroundColor3"><R>0.07059</R><G>0.08627</G><B>0.1255</B></Color3><float name="BackgroundTransparency">0.25</float><int name="BorderSizePixel">0</int>
 </Properties>
+<Item class="UIScale" referent="RBX190000000000000000000000000005EE">
+<Properties>
+<string name="Name">UIScale</string>
+<float name="Scale">1</float>
+</Properties>
+</Item>
 <Item class="UICorner" referent="RBX190000000000000000000000000005C5">
 <Properties>
 <string name="Name">UICorner</string>
@@ -23171,8 +23177,14 @@ end)
 <Item class="TextLabel" referent="RBX190000000000000000000000000005C9">
 <Properties>
 <string name="Name">Hint</string>
-<string name="Text">Walk to a car and press E to get in. Collect 10 coins to win.</string><UDim2 name="Position"><XS>0.5</XS><XO>0</XO><YS>1</YS><YO>-128</YO></UDim2><UDim2 name="Size"><XS>0</XS><XO>560</XO><YS>0</YS><YO>28</YO></UDim2><Vector2 name="AnchorPoint"><X>0.5</X><Y>1</Y></Vector2><float name="TextSize">20</float><Font name="FontFace"><Family><url>rbxasset://fonts/families/BuilderSans.json</url></Family><Weight>600</Weight><Style>Normal</Style></Font><Color3 name="BackgroundColor3"><R>0</R><G>0</G><B>0</B></Color3><float name="BackgroundTransparency">1</float><Color3 name="TextColor3"><R>1</R><G>1</G><B>1</B></Color3><int name="BorderSizePixel">0</int><bool name="Visible">true</bool><int name="ZIndex">1</int>
+<string name="Text">Walk to a car and press E to get in. Collect 10 coins to win.</string><UDim2 name="Position"><XS>0.5</XS><XO>0</XO><YS>1</YS><YO>-128</YO></UDim2><UDim2 name="Size"><XS>1</XS><XO>-24</XO><YS>0</YS><YO>28</YO></UDim2><token name="AutomaticSize">2</token><bool name="TextWrapped">true</bool><Vector2 name="AnchorPoint"><X>0.5</X><Y>1</Y></Vector2><float name="TextSize">20</float><Font name="FontFace"><Family><url>rbxasset://fonts/families/BuilderSans.json</url></Family><Weight>600</Weight><Style>Normal</Style></Font><Color3 name="BackgroundColor3"><R>0</R><G>0</G><B>0</B></Color3><float name="BackgroundTransparency">1</float><Color3 name="TextColor3"><R>1</R><G>1</G><B>1</B></Color3><int name="BorderSizePixel">0</int><bool name="Visible">true</bool><int name="ZIndex">1</int>
 </Properties>
+<Item class="UISizeConstraint" referent="RBX190000000000000000000000000005EF">
+<Properties>
+<string name="Name">UISizeConstraint</string>
+<Vector2 name="MaxSize"><X>560</X><Y>10000</Y></Vector2><Vector2 name="MinSize"><X>0</X><Y>0</Y></Vector2>
+</Properties>
+</Item>
 <Item class="UIStroke" referent="RBX190000000000000000000000000005C8">
 <Properties>
 <string name="Name">UIStroke</string>
@@ -23195,8 +23207,20 @@ end)
 <Item class="TextLabel" referent="RBX190000000000000000000000000005CD">
 <Properties>
 <string name="Name">Win</string>
-<string name="Text">You win</string><UDim2 name="Position"><XS>0.5</XS><XO>0</XO><YS>0.36</YS><YO>0</YO></UDim2><UDim2 name="Size"><XS>0.9</XS><XO>0</XO><YS>0</YS><YO>140</YO></UDim2><Vector2 name="AnchorPoint"><X>0.5</X><Y>0.5</Y></Vector2><float name="TextSize">110</float><Font name="FontFace"><Family><url>rbxasset://fonts/families/BuilderSans.json</url></Family><Weight>900</Weight><Style>Normal</Style></Font><Color3 name="BackgroundColor3"><R>0</R><G>0</G><B>0</B></Color3><float name="BackgroundTransparency">1</float><Color3 name="TextColor3"><R>1</R><G>0.8392</G><B>0.251</B></Color3><int name="BorderSizePixel">0</int><bool name="Visible">false</bool><int name="ZIndex">5</int>
+<string name="Text">You win</string><UDim2 name="Position"><XS>0.5</XS><XO>0</XO><YS>0.36</YS><YO>0</YO></UDim2><UDim2 name="Size"><XS>0.9</XS><XO>0</XO><YS>0</YS><YO>140</YO></UDim2><Vector2 name="AnchorPoint"><X>0.5</X><Y>0.5</Y></Vector2><float name="TextSize">110</float><bool name="TextScaled">true</bool><bool name="TextWrapped">true</bool><Font name="FontFace"><Family><url>rbxasset://fonts/families/BuilderSans.json</url></Family><Weight>900</Weight><Style>Normal</Style></Font><Color3 name="BackgroundColor3"><R>0</R><G>0</G><B>0</B></Color3><float name="BackgroundTransparency">1</float><Color3 name="TextColor3"><R>1</R><G>0.8392</G><B>0.251</B></Color3><int name="BorderSizePixel">0</int><bool name="Visible">false</bool><int name="ZIndex">5</int>
 </Properties>
+<Item class="UIScale" referent="RBX190000000000000000000000000005F0">
+<Properties>
+<string name="Name">UIScale</string>
+<float name="Scale">1</float>
+</Properties>
+</Item>
+<Item class="UITextSizeConstraint" referent="RBX190000000000000000000000000005F1">
+<Properties>
+<string name="Name">UITextSizeConstraint</string>
+<int name="MaxTextSize">100</int><int name="MinTextSize">1</int>
+</Properties>
+</Item>
 <Item class="UIStroke" referent="RBX190000000000000000000000000005CC">
 <Properties>
 <string name="Name">UIStroke</string>
@@ -23212,12 +23236,33 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+-- The shorter side of a screen from which on everything has its full size, and the least
+-- share of that which it has on a phone.
+local FULL_SIZE = 640
+local LEAST = 0.6
+local HINT_SIZE, LEAST_HINT = 20, 16
 
 local gui = script.Parent
 local count = gui:WaitForChild("Coins"):WaitForChild("Count") :: TextLabel
 local hint = gui:WaitForChild("Hint") :: TextLabel
 local back = gui:WaitForChild("Reset") :: TextButton
 local banner = gui:WaitForChild("Win") :: TextLabel
+
+-- Smaller on a phone, whose screen is as many pixels as a small window's.
+local camera = workspace.CurrentCamera
+local function fit()
+	local screen = camera.ViewportSize
+	local share = math.clamp(math.min(screen.X, screen.Y) / FULL_SIZE, LEAST, 1)
+	count.Parent.UIScale.Scale = share
+	count.Parent.Position = UDim2.new(0.5, 0, 0, 14 * share)
+	banner.UIScale.Scale = share
+	banner.Size = UDim2.new(0.9 / share, 0, 0, 140)
+	hint.TextSize = math.max(HINT_SIZE * share, LEAST_HINT)
+end
+local fitting = camera:GetPropertyChangedSignal("ViewportSize"):Connect(fit)
+fit()
 
 local player = Players.LocalPlayer
 local goal = ReplicatedStorage:GetAttribute("CoinsToWin")
@@ -23243,11 +23288,23 @@ local function follow(character: Model)
 		local seat = humanoid.SeatPart
 		local driving = seat ~= nil and seat:IsA("VehicleSeat")
 		back.Visible = driving
-		hint.Text = if driving
-			then "Drive with W A S D. Press Space to get out."
-			else "Walk to a car and press E to get in. Collect 10 coins to win."
+		if UserInputService.PreferredInput == Enum.PreferredInput.Touch then
+			back.Text = "Reset car"
+			hint.Text = if driving
+				then "Drive with the thumbstick. Tap the jump button to get out."
+				else "Walk to a car and tap Drive. Collect 10 coins to win."
+		else
+			back.Text = "Reset car (R)"
+			hint.Text = if driving
+				then "Drive with W A S D. Press Space to get out."
+				else "Walk to a car and press E to get in. Collect 10 coins to win."
+		end
 	end
 	humanoid:GetPropertyChangedSignal("SeatPart"):Connect(showHint)
+	local played = UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(showHint)
+	humanoid.Destroying:Once(function()
+		played:Disconnect()
+	end)
 	showHint()
 end
 player.CharacterAdded:Connect(follow)
@@ -23262,6 +23319,7 @@ touch.UIButton = back
 touch.Parent = reset
 script.Destroying:Connect(function()
 	touch:Destroy()
+	fitting:Disconnect()
 end)
 reset.Pressed:Connect(function()
 	if back.Visible then

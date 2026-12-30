@@ -19,6 +19,7 @@ use crate::{login, BrowserClient};
 pub(crate) const NO_GAME: GameOptions = GameOptions {
     hide_core_menu: false,
     fullscreen: false,
+    landscape: true,
     chat: true,
     player_list: true,
 };
@@ -176,10 +177,12 @@ impl BrowserClient {
         self.quality()
     }
 
-    /// The number of the `ScreenOrientation` item the game wants the screen held in.
+    /// The number of the `ScreenOrientation` item the screen is to be held in while the
+    /// page fills it.
     pub fn orientation(&self) -> u32 {
         const SENSOR: u32 = 4;
-        self.runtime().map_or(SENSOR, Runtime::screen_orientation)
+        let asked = self.runtime().map_or(SENSOR, Runtime::screen_orientation);
+        self.window.options.orientation(asked)
     }
 
     /// The page fills the screen from now on, or no longer does.

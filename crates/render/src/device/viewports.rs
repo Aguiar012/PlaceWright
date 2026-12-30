@@ -12,7 +12,6 @@ use crate::frame::globals::globals;
 use crate::frame::plan;
 use crate::lighting::light::Lit;
 use crate::lighting::shadow::{self, CASCADES};
-use crate::lighting::shadow_maps::SHADOW_SIZE;
 use crate::models::level::Sight;
 use crate::{math, Frame, Lighting, PlainLight, Viewport};
 
@@ -172,7 +171,7 @@ impl WgpuRenderer {
             &frame.camera,
             aspect,
             lit.towards_light,
-            SHADOW_SIZE,
+            self.shadow_maps_size,
             self.detail.shadow_reach,
         );
         debug_assert_eq!(maps.len(), CASCADES);

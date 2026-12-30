@@ -722,6 +722,7 @@ fn the_games_options_go_in_the_packs_and_its_window_not_in_the_servers() {
     assert_eq!(bake(&project).client.index.options, default);
     project.options.hide_core_menu = true;
     project.options.fullscreen = false;
+    project.options.landscape = false;
     let built = bake(&project);
     assert_eq!(built.game.index.options, project.options);
     assert_eq!(built.client.index.options, project.options);
@@ -732,7 +733,7 @@ fn the_games_options_go_in_the_packs_and_its_window_not_in_the_servers() {
     assert_eq!(built.game.index.options, project.options);
     assert_eq!(built.client.index.options, project.options);
     let server = built.server.index.options;
-    assert!(!server.chat && !server.player_list && server.fullscreen);
+    assert!(!server.chat && !server.player_list && server.fullscreen && server.landscape);
 }
 
 #[test]

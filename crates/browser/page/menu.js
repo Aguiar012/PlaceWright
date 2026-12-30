@@ -17,13 +17,17 @@ export function fillScreen(heard) {
     askedAt = performance.now();
   };
   let was = is();
-  // How the game wants a hand-held screen held, as a number of `Enum.ScreenOrientation`.
-  // Only a page that fills the screen may ask for it, and not every browser does as asked.
+  // How a hand-held screen is to be held, as a number of `Enum.ScreenOrientation`. Only a
+  // page that fills the screen already may ask for it. A computer, and a browser that holds
+  // no screen, refuse or have nothing to ask, and the page is played as it is.
   let way = 4;
+  let isHeld = false;
   const hold = () => {
-    const held = window.screen.orientation;
-    if (way === 4) held?.unlock?.();
-    else if (is()) held?.lock?.(way === 3 ? "portrait" : "landscape").catch(() => {});
+    const turned = window.screen.orientation;
+    const wants = way !== 4 && is();
+    if (wants) turned?.lock?.(way === 3 ? "portrait" : "landscape").catch(() => {});
+    else if (isHeld) turned?.unlock?.();
+    isHeld = wants;
   };
   const enter = async () => {
     asked = true;
@@ -48,7 +52,7 @@ export function fillScreen(heard) {
     const now = is();
     if (now === was) return;
     was = now;
-    if (now) hold();
+    hold();
     heard(now, screen.changing());
   };
   document.addEventListener("fullscreenchange", changed);
@@ -68,7 +72,7 @@ export function fillScreen(heard) {
       screen.firstPress = null;
       if (document.fullscreenElement) leave();
     },
-    /** The game wants the screen held this way from now on. */
+    /** The screen is to be held this way from now on, while the page fills it. */
     hold(wanted) {
       if (wanted === way) return;
       way = wanted;
@@ -174,7 +178,6 @@ export function coreMenu(canvas, client, screen, { playing, leave, logOff }) {
     client.choose_look();
   });
   for (const over of [button, box]) {
-    over.addEventListener("contextmenu", (event) => event.preventDefault());
     // The page is not zoomed under the game.
     over.addEventListener("wheel", (event) => event.preventDefault(), { passive: false });
   }

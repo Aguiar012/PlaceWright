@@ -184,17 +184,20 @@ fn shadows_kept_while_some_move_are_as_if_all_were_drawn_anew(
             put(-2.0, -1.5);
         }
         if (50..180).contains(&turn) {
-            blocks.push(plain([0.6; 3], [0.0, -2.0, -6.0]));
+            // A block that moves in every frame for a time, over what stands still, and stops.
+            let x = turn.clamp(60, 110) as f32 * 0.03 - 2.5;
+            blocks.push(plain([0.6; 3], [x, -1.7, -6.0]));
         }
         let mut frame = frame(blocks, Vec::new());
         frame.lighting.global_shadows = true;
         frame.lighting.sun_direction = [-0.41, 0.41, 0.82];
         frame
     };
-    for turn in 0..210 {
+    for turn in 0..300 {
         let picture = draw(kept, &shown(turn));
         let told = [
-            5, 12, 20, 21, 30, 40, 41, 45, 50, 51, 100, 160, 161, 170, 180, 200,
+            5, 12, 20, 21, 30, 40, 41, 45, 50, 51, 62, 69, 70, 100, 111, 160, 161, 170, 180, 200,
+            299,
         ];
         if told.contains(&turn) {
             // With the sun elsewhere between, each map is drawn whole.

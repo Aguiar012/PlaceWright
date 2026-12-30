@@ -1,6 +1,8 @@
 //! The data that describes one picture.
 
+pub mod automatic;
 pub(crate) mod blocks;
+pub(crate) mod done_watch;
 pub(crate) mod frame_timer;
 pub(crate) mod globals;
 pub(crate) mod plan;

@@ -54,7 +54,8 @@ use placewright_transport::web_socket::WebSocketConnector;
 use placewright_transport::{Connection, Connector, Listener};
 use placewright_view::join::{AnswerWait, Step, Target};
 use placewright_view::work::Budget;
-use placewright_view::{Display, Loading, Mouse, Shot, WorldView};
+use placewright_view::{Display, Loading, Mouse, Shot, Tally, WorldView};
+use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -97,8 +98,21 @@ pub struct BrowserClient {
     /// What is kept between frames to run and draw them, with the images the picture
     /// names, from the client pack.
     world: WorldView,
+    /// The page's clock when it last called for a frame that was not too soon, in seconds.
+    last_turn: f64,
+    /// The page's clock when it last called for a frame at all, and how long it was then held.
+    called: f64,
+    spent: f64,
+    /// Whether that was most of the time since: the page's own work is what frames wait for.
+    busy: bool,
     /// The page's clock at the last frame, in seconds.
     last_frame: Option<f64>,
+    /// The same when a picture was last drawn, and how long the page has worked since in
+    /// frames that drew none.
+    last_shown: Option<f64>,
+    worked: f64,
+    /// Whether the last frame has yet to be drawn, as its scripts were cut short.
+    owes_picture: bool,
     frames: u32,
     /// With no coordinator, the far end of the client's connection, held so that it
     /// stays open, and what a static scene is sent from.
@@ -112,6 +126,7 @@ pub struct BrowserClient {
     playing: bool,
     /// Picks how much detail is drawn, by how long frames take.
     quality: Automatic,
+    tally: Tally,
     /// Whether a picture has been whole, from when frames are told to what picks it:
     /// until then what is slow is readying the picture.
     ready: bool,
@@ -167,6 +182,10 @@ fn give_page_time(runtime: &Runtime) -> Result<(), JsError> {
 /// and the rest waits for the next frame.
 const LOADING_WORK: f64 = 0.030;
 
+/// How much of that is left for the picture's part of it at the least, whatever the frame's
+/// steps have taken: on a phone they take all of it.
+const LOADING_LEAST: f64 = 0.020;
+
 /// The same, once the world is shown, for what still comes.
 const PLAYING_WORK: f64 = 0.008;
 
@@ -175,9 +194,13 @@ const PLAYING_WORK: f64 = 0.008;
 /// locked up.
 const LOADING_TURN: f64 = 0.050;
 
-/// The same, once the world is shown. It leaves time to draw a frame that scripts were just
-/// in time for.
-const PLAYING_TURN: f64 = 0.025;
+/// The same, once the world is shown. A frame cut short takes two calls of the page, so a phone,
+/// whose scripts take most of a thirtieth of a second, draws half as many with a shorter one.
+const PLAYING_TURN: f64 = 0.045;
+
+/// How many pictures the graphics may be behind before no other is handed to them, where that
+/// is watched.
+const MOST_AHEAD: usize = 2;
 
 /// Where the client's output goes: the console. A script's error is a console error.
 fn console(level: OutputLevel, text: &str) {
@@ -282,7 +305,25 @@ fn connect(
 /// How many of the canvas's pixels one of the page's is.
 pub(crate) fn page_display() -> Display {
     let scale = web_sys::window().map_or(1.0, |window| window.device_pixel_ratio());
-    Display::new(scale)
+    if IN_HAND.with(|in_hand| *in_hand) {
+        Display::in_hand(scale)
+    } else {
+        Display::new(scale)
+    }
+}
+
+thread_local! {
+    /// Whether the page is on a device held in the hand, as a phone or a tablet, by what it is
+    /// pointed at with first: a finger. Found out once.
+    static IN_HAND: bool = web_sys::window()
+        .and_then(|window| window.match_media("(pointer: coarse)").ok()?)
+        .is_some_and(|coarse| coarse.matches());
+}
+
+/// How many of the canvas's pixels the page is to give one of its own, across and down.
+#[wasm_bindgen]
+pub fn picture_scale() -> f64 {
+    f64::from(page_display().scale())
 }
 
 /// A client on a connection, its content from the client pack at `pack` and its sounds,
@@ -342,7 +383,19 @@ pub async fn start(
     // The renderer first: in a browser it starts compiling the block shader away from
     // the page, which goes on while the game is joined.
     let (width, height) = (canvas.width().max(1), canvas.height().max(1));
-    let renderer = WgpuRenderer::new(wgpu::SurfaceTarget::Canvas(canvas), width, height).await?;
+    let mut renderer =
+        WgpuRenderer::new(wgpu::SurfaceTarget::Canvas(canvas), width, height).await?;
+    // Not every browser tells how long the graphics took.
+    renderer.watch(Arc::new(|| {
+        let page = web_sys::window().and_then(|window| window.performance());
+        page.map_or(0.0, |clock| clock.now() / 1000.0)
+    }));
+    let quality = if IN_HAND.with(|in_hand| *in_hand) {
+        Automatic::in_hand()
+    } else {
+        Automatic::new()
+    };
+    renderer.set_detail(quality.detail());
     // They start while the game is joined.
     let helpers = helpers::PageHelpers::start();
     // What it asked the browser to compile is sent on its way before the rest is done.
@@ -467,6 +520,7 @@ pub async fn start(
         return Err(JsError::new("the greeting script failed"));
     }
     let window = menu::PageWindow::new(options, joining);
+    let detail = quality.detail();
     window.tell(&mut client);
     let (scene, images) = match (joining, pack.as_deref()) {
         (true, Some(pack)) => {
@@ -476,6 +530,8 @@ pub async fn start(
         (false, Some(pack)) => (Some(PackScene::open(pack)), None),
         (_, None) => (None, None),
     };
+    let mut world = WorldView::new(images);
+    world.set_detail(&detail);
     Ok(BrowserClient {
         client: Some(client),
         connector,
@@ -483,14 +539,22 @@ pub async fn start(
         travelled: false,
         scripts_started: false,
         renderer,
-        world: WorldView::new(images),
+        world,
+        last_turn: f64::NEG_INFINITY,
+        called: f64::NEG_INFINITY,
+        spent: 0.0,
+        busy: false,
         last_frame: None,
+        last_shown: None,
+        worked: 0.0,
+        owes_picture: false,
         frames: 0,
         far_end,
         scene,
         loading: None,
         playing: false,
-        quality: Automatic::new(),
+        quality,
+        tally: Tally::default(),
         ready: false,
         user: user_id,
         size: [width, height],
@@ -510,120 +574,13 @@ impl BrowserClient {
     /// One frame, at `now`, the time `requestAnimationFrame` gave, in milliseconds:
     /// the client's frame, then the picture of its tree.
     pub fn frame(&mut self, now: f64) -> Result<(), JsError> {
-        let now = now / 1000.0;
         let clock = page_clock()?;
         let began = clock();
-        let turn = if self.playing {
-            PLAYING_TURN
-        } else {
-            LOADING_TURN
-        };
-        // What scripts had no time for in the last frame is done before anything else is.
-        let caught_up = |client: &Client| client.runtime.begin_turn(turn);
-        if !self.client.as_ref().is_none_or(caught_up) {
-            return Ok(());
-        }
-        let interval = now - self.last_frame.replace(now).unwrap_or(now);
-        let error = |error: String| JsError::new(&error);
-        let Some(client) = &mut self.client else {
-            return Ok(());
-        };
-        let far = self
-            .far_end
-            .as_mut()
-            .and_then(|(_, far)| far.as_deref_mut());
-        if let (Some(scene), Some(far)) = (self.scene.as_mut(), far) {
-            for line in scene
-                .before(now, client, &mut self.world, far)
-                .map_err(error)?
-            {
-                log(&line);
-            }
-        }
-        let length = if self.playing {
-            PLAYING_WORK
-        } else {
-            LOADING_WORK
-        };
-        let budget = Budget::of(&clock, length);
-        client.set_low_memory(is_short_of_memory());
-        self.world
-            .step(client, now, &budget, &mut ())
-            .map_err(error)?;
-        if let Some(departure) = client.take_departure() {
-            return self.depart(departure);
-        }
-        self.hold_pointer();
-        let Some(client) = &mut self.client else {
-            return Ok(());
-        };
-        if let Some(Err(error)) = client.take_look().map(|look| storage::keep_look(&look)) {
-            console(OutputLevel::Warn, &format!("placewright-browser: {error}"));
-        }
-        if let Some(page) = client.take_shop_page() {
-            // One a browser will not open by itself is opened by the button on the panel.
-            let window = web_sys::window();
-            let opened = window.map(|window| window.open_with_url_and_target(&page, "_blank"));
-            if !matches!(opened, Some(Ok(Some(_)))) {
-                log("placewright-browser: the page to pay on was not opened");
-            }
-        }
-        if !self.scripts_started && client.local_player().is_some() {
-            self.scripts_started = true;
-            self.loading = Some(Loading::new(now));
-            log(&format!(
-                "placewright-browser: joined the game server, {} instances replicated",
-                client.replicated()
-            ));
-            // The player's own scripts run once the server has said which player is
-            // the client's, as in the native player.
-            client.start_scripts(Wanted::ALL).map_err(error)?;
-            client.runtime.set_shop_back(shop_back());
-        }
-        if client.runtime.is_behind() {
-            // Scripts are in the middle of something, which no picture shows half done.
-            return Ok(());
-        }
-        let shot = Shot {
-            camera: placewright_view::camera(client).unwrap_or_default(),
-            // Where no mouse was seen there is no pointer to draw.
-            pointer: self
-                .pointer_seen
-                .or(self.mouse.held_at())
-                .filter(|_| !self.window.menu_open)
-                .and_then(|_| self.world.pointer(client, &self.mouse, page_display())),
-        };
-        self.pointer_drawn = shot.pointer.is_some();
-        let picture = self
-            .world
-            .picture(client, &mut self.renderer, shot, &budget, &mut ())
-            .map_err(error)?;
-        for line in picture.warnings {
-            console(OutputLevel::Warn, &format!("placewright-browser: {line}"));
-        }
-        if let Some(line) = self
-            .scene
-            .as_mut()
-            .and_then(|scene| scene.after(&self.world))
-        {
-            log(&line);
-        }
-        let presented = self.renderer.render(&picture.frame);
-        self.frames += 1;
-        let work = clock() - began;
-        self.ready |= self.renderer.whole()
-            && self.world.graphics_left() == 0
-            && self.world.terrain_left(client) == 0;
-        self.playing |= self.ready && self.scene.as_ref().is_some_and(PackScene::complete);
-        if self.ready && presented == Presented::Yes {
-            let picked =
-                self.world
-                    .pick_detail(&mut self.quality, &mut self.renderer, interval, work);
-            if let Some((_, words)) = picked {
-                log(&format!("placewright-browser: {words}"));
-            }
-        }
-        Ok(())
+        self.busy = self.spent > (began - self.called) / 2.0;
+        self.called = began;
+        let done = self.turn(now / 1000.0);
+        self.spent = clock() - began;
+        done
     }
 
     /// Whether the player has been teleported to another game server since this was last
@@ -792,6 +749,13 @@ impl BrowserClient {
         self.frames
     }
 
+    /// How the game has run since this was last asked, at `now` in milliseconds: some lines of
+    /// words to show over it.
+    pub fn stats(&mut self, now: f64) -> String {
+        let (quality, renderer) = (&self.quality, &mut self.renderer);
+        self.tally.tell(now / 1000.0, quality, renderer, self.size)
+    }
+
     /// The device the picture is drawn with.
     pub fn renderer(&self) -> String {
         self.renderer.description()
@@ -810,6 +774,158 @@ fn is_short_of_memory() -> bool {
 }
 
 impl BrowserClient {
+    /// One frame, at `now` in seconds.
+    fn turn(&mut self, now: f64) -> Result<(), JsError> {
+        self.tally.turn(now);
+        if self.playing && self.quality.too_soon(now - self.last_turn) {
+            return Ok(());
+        }
+        self.last_turn = now;
+        let clock = page_clock()?;
+        let began = clock();
+        let turn = if self.playing {
+            PLAYING_TURN
+        } else {
+            LOADING_TURN
+        };
+        // What scripts had no time for in the last frame is done before anything else is.
+        let caught_up = |client: &Client| client.runtime.begin_turn(turn);
+        if !self.client.as_ref().is_none_or(caught_up) {
+            self.worked += clock() - began;
+            return Ok(());
+        }
+        let length = if self.playing {
+            PLAYING_WORK
+        } else {
+            LOADING_WORK
+        };
+        if std::mem::take(&mut self.owes_picture) {
+            // Shown before the next frame is begun: where scripts are cut short in every
+            // frame, there would else never be a picture.
+            let budget = Budget::of(&clock, length);
+            return self.show(now, began, &budget);
+        }
+        self.last_frame = Some(now);
+        let error = |error: String| JsError::new(&error);
+        let Some(client) = &mut self.client else {
+            return Ok(());
+        };
+        let far = self
+            .far_end
+            .as_mut()
+            .and_then(|(_, far)| far.as_deref_mut());
+        if let (Some(scene), Some(far)) = (self.scene.as_mut(), far) {
+            for line in scene
+                .before(now, client, &mut self.world, far)
+                .map_err(error)?
+            {
+                log(&line);
+            }
+        }
+        let budget = Budget::of(&clock, length);
+        client.set_low_memory(is_short_of_memory());
+        self.world
+            .step(client, now, &budget, &mut ())
+            .map_err(error)?;
+        if let Some(departure) = client.take_departure() {
+            return self.depart(departure);
+        }
+        self.hold_pointer();
+        let Some(client) = &mut self.client else {
+            return Ok(());
+        };
+        if let Some(Err(error)) = client.take_look().map(|look| storage::keep_look(&look)) {
+            console(OutputLevel::Warn, &format!("placewright-browser: {error}"));
+        }
+        if let Some(page) = client.take_shop_page() {
+            // One a browser will not open by itself is opened by the button on the panel.
+            let window = web_sys::window();
+            let opened = window.map(|window| window.open_with_url_and_target(&page, "_blank"));
+            if !matches!(opened, Some(Ok(Some(_)))) {
+                log("placewright-browser: the page to pay on was not opened");
+            }
+        }
+        if !self.scripts_started && client.local_player().is_some() {
+            self.scripts_started = true;
+            self.loading = Some(Loading::new(now));
+            log(&format!(
+                "placewright-browser: joined the game server, {} instances replicated",
+                client.replicated()
+            ));
+            // The player's own scripts run once the server has said which player is
+            // the client's, as in the native player.
+            client.start_scripts(Wanted::ALL).map_err(error)?;
+            client.runtime.set_shop_back(shop_back());
+        }
+        if client.runtime.is_behind() {
+            // Scripts are in the middle of something, which no picture shows half done.
+            self.owes_picture = true;
+            self.worked += clock() - began;
+            return Ok(());
+        }
+        self.show(now, began, &budget)
+    }
+
+    /// Draws the picture of the client's tree in a frame that began at `began` on the
+    /// page's clock, with `budget` for the work spread over frames.
+    fn show(&mut self, now: f64, began: f64, budget: &Budget) -> Result<(), JsError> {
+        let clock = page_clock()?;
+        let Some(client) = &mut self.client else {
+            return Ok(());
+        };
+        if self.playing && !self.busy && self.renderer.not_done() >= MOST_AHEAD {
+            // One more would only be shown later, and hold up all else the device draws.
+            // A page that is itself busy hears late of what is done, and is not told by this.
+            self.worked += clock() - began;
+            return Ok(());
+        }
+        let least = if self.playing { 0.0 } else { LOADING_LEAST };
+        let budget = &budget.at_least(least);
+        let shot = Shot {
+            camera: placewright_view::camera(client).unwrap_or_default(),
+            // Where no mouse was seen there is no pointer to draw.
+            pointer: self
+                .pointer_seen
+                .or(self.mouse.held_at())
+                .filter(|_| !self.window.menu_open)
+                .and_then(|_| self.world.pointer(client, &self.mouse, page_display())),
+        };
+        self.pointer_drawn = shot.pointer.is_some();
+        let picture = self
+            .world
+            .picture(client, &mut self.renderer, shot, budget, &mut ())
+            .map_err(|error| JsError::new(&error))?;
+        for line in picture.warnings {
+            console(OutputLevel::Warn, &format!("placewright-browser: {line}"));
+        }
+        if let Some(line) = self
+            .scene
+            .as_mut()
+            .and_then(|scene| scene.after(&self.world))
+        {
+            log(&line);
+        }
+        let presented = self.renderer.render(&picture.frame);
+        self.frames += 1;
+        let work = std::mem::take(&mut self.worked) + clock() - began;
+        self.ready |= self.renderer.whole()
+            && self.world.graphics_left() == 0
+            && self.world.terrain_left(client) == 0;
+        let interval = now - self.last_shown.replace(now).unwrap_or(now);
+        self.playing |= self.ready && self.scene.as_ref().is_some_and(PackScene::complete);
+        self.tally.picture(work);
+        self.quality.set_display(self.tally.display());
+        if self.ready && presented == Presented::Yes {
+            let picked =
+                self.world
+                    .pick_detail(&mut self.quality, &mut self.renderer, interval, work);
+            if let Some((_, words)) = picked {
+                log(&format!("placewright-browser: {words}"));
+            }
+        }
+        Ok(())
+    }
+
     /// Goes with a teleported player to the server its own names: the client is closed,
     /// whose server hears the player leave, and another made that joins the next.
     fn depart(&mut self, departure: Departure) -> Result<(), JsError> {
@@ -835,6 +951,7 @@ impl BrowserClient {
         self.loading = None;
         self.playing = false;
         self.ready = false;
+        self.owes_picture = false;
         self.travelled = true;
         Ok(())
     }

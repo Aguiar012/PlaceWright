@@ -30,6 +30,12 @@ local PITCH = SLOT + GAP
 local EDGE = 6
 local PANEL_TALL, PANEL_TOP = 320, 40
 local SEARCH = Vector2.new(190, 30)
+-- What the touch controls take of the screen, on a phone and on a larger one: from either
+-- side, and from the bottom. The row is between them where so many places fit, and else
+-- over them.
+local SMALL_SCREEN = 500
+local BESIDE_SMALL, BESIDE_LARGE = 108, 212
+local BETWEEN = 5
 -- How far the mouse goes with a tool before it is dragged and not clicked.
 local DRAG = 5
 -- How long a finger rests on a tool in the panel, in seconds, before it drags it and does
@@ -79,17 +85,29 @@ local function toggle(tool)
 	end
 end
 
--- How many places the row has: as many of the ten as the screen has room for.
-local function places()
-	local camera = workspace.CurrentCamera
-	local wide = if camera then camera.ViewportSize.X else 1280
-	-- With room for the button that opens the panel.
-	local other = if UserInputService.PreferredInput == Enum.PreferredInput.Touch then PITCH else 0
-	return math.clamp(math.floor((wide + GAP - other) / PITCH), 1, #KEYS)
-end
-
 local function isTouch()
 	return UserInputService.PreferredInput == Enum.PreferredInput.Touch
+end
+
+-- How many places the row has, as many of the ten as the screen has room for, and how far
+-- the row is from the bottom.
+local function places()
+	local camera = workspace.CurrentCamera
+	local screen = if camera then camera.ViewportSize else Vector2.new(1280, 720)
+	local function fit(wide)
+		return math.clamp(math.floor((wide + GAP) / PITCH), 1, #KEYS)
+	end
+	if not isTouch() then
+		return fit(screen.X), GAP
+	end
+	-- With room for the button that opens the panel.
+	local wide = screen.X - PITCH
+	local beside = if math.min(screen.X, screen.Y) <= SMALL_SCREEN then BESIDE_SMALL else BESIDE_LARGE
+	local between = fit(wide - beside * 2)
+	if between >= BETWEEN then
+		return between, GAP
+	end
+	return fit(wide), beside
 end
 
 local function words(class, name, parent, size)
@@ -196,7 +214,6 @@ local function makePanel()
 	panel = Instance.new("Frame")
 	panel.Name = "Panel"
 	panel.AnchorPoint = Vector2.new(0.5, 1)
-	panel.Position = UDim2.new(0.5, 0, 1, -(SLOT + GAP * 2))
 	panel.BackgroundColor3 = DARK
 	panel.BackgroundTransparency = 0.5
 	panel.BorderSizePixel = 0
@@ -251,7 +268,6 @@ local function make()
 	bar.Name = "Bar"
 	bar.BackgroundTransparency = 1
 	bar.AnchorPoint = Vector2.new(0.5, 1)
-	bar.Position = UDim2.new(0.5, 0, 1, -GAP)
 	bar.Parent = gui
 	for index = 1, #KEYS do
 		slots[index] = makeSlot(tostring(index), bar, tostring(index % 10))
@@ -298,8 +314,10 @@ function draw()
 		return
 	end
 	local held = heldTool()
-	local count = places()
+	local count, raised = places()
 	local touch = isTouch()
+	bar.Position = UDim2.new(0.5, 0, 1, -raised)
+	panel.Position = UDim2.new(0.5, 0, 1, -(raised + SLOT + GAP))
 	-- The row closes up over an empty place, unless the panel is open.
 	local shown = 0
 	for index, slot in slots do
@@ -327,7 +345,7 @@ function draw()
 	local wanted = string.lower(search.Text)
 	clear.Visible = wanted ~= ""
 	local camera = workspace.CurrentCamera
-	local room = if camera then camera.ViewportSize.Y - 58 - SLOT - GAP * 2 else PANEL_TALL
+	local room = if camera then camera.ViewportSize.Y - 58 - SLOT - GAP - raised else PANEL_TALL
 	panel.Size = UDim2.fromOffset(count * PITCH + GAP, math.min(PANEL_TALL, room))
 	local found = 0
 	for _, tool in rest do
@@ -353,7 +371,7 @@ end
 
 -- Gives a tool a place: the first free one in the row, or else in the panel.
 local function add(tool)
-	for index = 1, places() do
+	for index = 1, (places()) do
 		if not row[index] then
 			row[index] = tool
 			return

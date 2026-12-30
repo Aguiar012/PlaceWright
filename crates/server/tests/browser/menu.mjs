@@ -15,6 +15,15 @@ const [url, chrome, workDir, which] = process.argv.slice(2);
 const SIZE = { width: 800, height: 450, deviceScaleFactor: 1.25, mobile: false };
 const AT = [600, 300];
 
+// A computer has no screen to turn, so the page's own calls are kept in its place, each with
+// whether the page filled the screen by then.
+const TURNING = `(() => {
+  window.turned = [];
+  const kept = (what) => window.turned.push(what + (document.fullscreenElement ? " full" : ""));
+  ScreenOrientation.prototype.lock = async (to) => kept(to);
+  ScreenOrientation.prototype.unlock = () => kept("free");
+})()`;
+
 async function play({ page, evaluate, waitFor, key, mouse, screenshot, printed, errors, say, result }) {
   await page("Emulation.setDeviceMetricsOverride", SIZE);
   const loaded = () =>
@@ -61,6 +70,9 @@ async function play({ page, evaluate, waitFor, key, mouse, screenshot, printed, 
   const escape = () => tap("Escape", "Escape", 27);
   const filled = "document.fullscreenElement";
 
+  const turned = (what, calls) =>
+    expect(what, `window.turned.splice(0).join() === ${JSON.stringify(calls)}`);
+  await page("Page.addScriptToEvaluateOnNewDocument", { source: TURNING });
   await page("Page.navigate", { url: `${url}/?join` });
   await loaded();
   const has = async (what) => {
@@ -91,8 +103,13 @@ async function play({ page, evaluate, waitFor, key, mouse, screenshot, printed, 
     await said("up Escape");
     await tap("F11", "F11", 122);
     await said("fullscreen true true");
+    await turned("a phone is held as its player holds it", "");
+    await tap("KeyP", "p", 80);
+    await said("up P");
+    await turned("unless the game asks", "portrait full");
     await evaluate("document.exitFullscreen()");
     await said("fullscreen false false");
+    await turned("and is let go", "free");
     await none("fullscreen left");
     // The server puts the player out: the game stays in sight behind the words for it.
     await tap("KeyK", "k", 75);
@@ -119,6 +136,7 @@ async function play({ page, evaluate, waitFor, key, mouse, screenshot, printed, 
   await expect("what was chosen is kept", `${look} !== null`);
   await said("fullscreen true true");
   await expect("the first press fills the screen", filled);
+  await turned("a phone is held in landscape once it does", "landscape full");
 
   // A key held as the menu opens is let go of, and one pressed under it is not heard.
   await key("keyDown", "KeyW", "w", 87);
@@ -133,6 +151,7 @@ async function play({ page, evaluate, waitFor, key, mouse, screenshot, printed, 
   await screenshot("open.png");
   await press("core-menu-fullscreen");
   await said("fullscreen false false");
+  await turned("and let go in a window", "free");
   await expect("the row says so", "document.getElementById('core-menu-state').textContent === 'Off'");
   // The quality is stepped up and down, which the game may read and not hear as a press.
   const quality = async (words) =>

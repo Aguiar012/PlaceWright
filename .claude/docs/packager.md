@@ -85,6 +85,7 @@ everyone = 123463      # the outfit everyone wears, under what is chosen; no def
 [options]              # the single-player game and both clients; the defaults are these
 hide-core-menu = false # leave the core menu and its button out; default false
 fullscreen = true      # start filling the screen; default true
+landscape = true       # hold a phone in landscape in fullscreen; default true
 chat = true            # the chat system; false leaves all of it out
 player-list = true     # the list of players; false leaves it out
 
@@ -148,7 +149,7 @@ The single-player output's key is `standalone` because names that say single pla
 
 `assets.folder` is where [the game's own assets](#the-games-own-assets) are. `assets.ffmpeg` is the developer's `ffmpeg`, from the project file's folder, which [converts videos](design/video.md#converting). `extra-ids` and `skipped-ids` are [the developer's own word](#ids-added-by-hand) on which ids are assets; what is in either that [cannot be an id](#which-numbers-can-be-ids) is an error naming it. **Proposed:** the two fields and their names.
 
-`options` is how the window of the single-player game, the Windows client and the browser client is: whether the [core menu](design/core-menu.md) is hidden, and whether the game starts fullscreen, which in a browser is [at the first press](design/core-menu.md#in-a-browser). `chat` and `player-list` say whether the game has the engine's [chat](design/chat.md#a-game-without-a-chat) and [list of players](design/client-scripts.md#the-list-of-players): without one there is nothing of it, its button in the top bar included, and no script brings it back. The pack index carries it in its [`options` line](packs.md#the-index). `chat` is written in the server's `server.toml` too, where the host may change it with no new build.
+`options` is how the window of the single-player game, the Windows client and the browser client is: whether the [core menu](design/core-menu.md) is hidden, and whether the game starts fullscreen, which in a browser is [at the first press](design/core-menu.md#in-a-browser). `landscape` holds a phone in landscape while the game fills its screen, unless the game sets [`ScreenOrientation`](design/core-menu.md#in-a-browser). `chat` and `player-list` say whether the game has the engine's [chat](design/chat.md#a-game-without-a-chat) and [list of players](design/client-scripts.md#the-list-of-players): without one there is nothing of it, its button in the top bar included, and no script brings it back. The pack index carries it in its [`options` line](packs.md#the-index). `chat` is written in the server's `server.toml` too, where the host may change it with no new build.
 
 `login` is the [ways to log in](design/login-screen.md) the game has. A file with none is refused, as is Google Login with no `google-client`, or as the only way of a game with a browser client and no `google-web-client`. All of it is written in the server's `server.toml`, where [the host may change it](design/login-screen.md#the-ways) with no new build, and in the single-player game's pack. The secret is never in a client's, the page's or the server's pack; [what each is and where to get it](design/login-screen.md#what-a-developer-sets-up). **Proposed:** the names of the fields.
 

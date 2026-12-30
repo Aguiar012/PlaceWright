@@ -12,7 +12,6 @@ use crate::frame::plan::{self, Plan, INSTANCE_FLOATS};
 use crate::gui::gui_painter;
 use crate::lighting::light::Lit;
 use crate::lighting::shadow::{self, CASCADES};
-use crate::lighting::shadow_maps::SHADOW_SIZE;
 use crate::math;
 use crate::models::level::Sight;
 use crate::parts::block_pipelines::instance_buffer;
@@ -156,14 +155,15 @@ impl WgpuRenderer {
             .collect();
         let sky_light = self.sky_group.as_ref().map_or([[0.0; 3]; 6], |sky| sky.2);
 
+        let size = self.shadow_maps_size;
         let maps = shadow::cascades(
             &frame.camera,
             aspect,
             lit.towards_light,
-            SHADOW_SIZE,
+            size,
             self.detail.shadow_reach,
         );
-        let maps = shadow::keep(&self.kept_maps, maps, SHADOW_SIZE);
+        let maps = shadow::keep(&self.kept_maps, maps, size);
         self.kept_maps = maps.map(Some);
         let shadows = lit.shadow > 0.0
             && (!self.planned.plan.casters.is_empty()
@@ -173,7 +173,7 @@ impl WgpuRenderer {
         // What stands under a roof is told apart only where it is lit otherwise.
         let roofs = lit
             .indoors
-            .map(|_| shadow::keep_roofs(self.kept_roofs.as_ref(), &frame.camera, SHADOW_SIZE));
+            .map(|_| shadow::keep_roofs(self.kept_roofs.as_ref(), &frame.camera, size));
         self.kept_roofs = roofs;
         whole &= !(shadows || roofs.is_some()) || self.shadow.get().is_some();
         let shadows = shadows && self.shadow.get().is_some();
@@ -295,29 +295,25 @@ impl WgpuRenderer {
             format: Some(self.flat),
             ..Default::default()
         });
-        if let (Some((_, group)), Some(stretch)) = (&small, self.stretch.get()) {
-            let mut pass = picture_pass(
-                &mut encoder,
-                "stretch",
-                &flat,
-                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                timed(!over && !pointer_last),
-            );
-            pass.set_pipeline(stretch);
-            pass.set_bind_group(0, group, &[]);
-            pass.draw(0..3, 0..1);
-        }
-        if over {
-            let mut pass = picture_pass(
-                &mut encoder,
-                "gui",
-                &flat,
-                wgpu::LoadOp::Load,
-                timed(!pointer_last),
-            );
-            mark(&mut pass, "between passes");
-            self.gui.draw_screen(&mut pass, &frame.gui);
-            mark(&mut pass, "gui");
+        // Both in one pass, as each more has a device that draws in tiles read the whole
+        // picture back and write it out again.
+        let stretched = small.as_ref().zip(self.stretch.get());
+        if stretched.is_some() || over {
+            let (label, load) = match stretched {
+                Some(_) => ("stretch", wgpu::LoadOp::Clear(wgpu::Color::BLACK)),
+                None => ("gui", wgpu::LoadOp::Load),
+            };
+            let mut pass = picture_pass(&mut encoder, label, &flat, load, timed(!pointer_last));
+            if let Some(((_, group), stretch)) = stretched {
+                pass.set_pipeline(stretch);
+                pass.set_bind_group(0, group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            if over {
+                mark(&mut pass, "between passes");
+                self.gui.draw_screen(&mut pass, &frame.gui);
+                mark(&mut pass, "gui");
+            }
         }
         if pointer_last {
             let mut pass = picture_pass(
@@ -351,6 +347,9 @@ impl WgpuRenderer {
             timer.end(&mut encoder);
         }
         self.queue.submit([encoder.finish()]);
+        if let Some(watch) = &self.watch {
+            watch.sent(&self.queue);
+        }
         if let Some(stamps) = &mut stamps {
             stamps.sent();
         }
