@@ -26,7 +26,7 @@ use crate::gui::gui_painter::GuiPainter;
 use crate::gui::overlay::OverlayPainter;
 use crate::highlight::HighlightPainter;
 use crate::lighting::local_lights::LocalLights;
-use crate::lighting::shadow::{Cascade, Drawn, CASCADES, MAPS};
+use crate::lighting::shadow::{Cascade, Drawn, Restless, CASCADES, MAPS};
 use crate::lighting::shadow_maps::{ShadowMap, ShadowPipelines, Still};
 use crate::models::model_painter::ModelPainter;
 use crate::parts::block_pipelines::Blocks;
@@ -135,6 +135,8 @@ pub struct WgpuRenderer {
     /// What stands still of each, once it has been drawn again in part for so many frames.
     pub(super) stills: [Option<Still>; MAPS],
     pub(super) steady: [u32; MAPS],
+    /// Whether blocks move, so that what stands still is without them.
+    pub(super) blocks_move: Restless,
     /// The sun's maps the last frame looked in, which the next may look in again.
     pub(super) kept_maps: [Option<Cascade>; CASCADES],
     /// And the roofs' map.

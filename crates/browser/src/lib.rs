@@ -177,6 +177,10 @@ fn give_page_time(runtime: &Runtime) -> Result<(), JsError> {
 /// and the rest waits for the next frame.
 const LOADING_WORK: f64 = 0.030;
 
+/// How much of that is left for the picture's part of it at the least, whatever the frame's
+/// steps have taken: on a phone they take all of it.
+const LOADING_LEAST: f64 = 0.020;
+
 /// The same, once the world is shown, for what still comes.
 const PLAYING_WORK: f64 = 0.008;
 
@@ -185,9 +189,9 @@ const PLAYING_WORK: f64 = 0.008;
 /// locked up.
 const LOADING_TURN: f64 = 0.050;
 
-/// The same, once the world is shown. It leaves time to draw a frame that scripts were just
-/// in time for.
-const PLAYING_TURN: f64 = 0.025;
+/// The same, once the world is shown. A frame cut short takes two calls of the page, so a phone,
+/// whose scripts take most of a thirtieth of a second, draws half as many with a shorter one.
+const PLAYING_TURN: f64 = 0.045;
 
 /// How many pictures the graphics may be behind before no other is handed to them, where that
 /// is watched.
@@ -856,6 +860,8 @@ impl BrowserClient {
             self.worked += clock() - began;
             return Ok(());
         }
+        let least = if self.playing { 0.0 } else { LOADING_LEAST };
+        let budget = &budget.at_least(least);
         let shot = Shot {
             camera: placewright_view::camera(client).unwrap_or_default(),
             // Where no mouse was seen there is no pointer to draw.

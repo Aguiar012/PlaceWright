@@ -68,6 +68,20 @@ impl WgpuRenderer {
             all: self.planned.casters_key,
             blocks: &blocks,
         };
+        // Where blocks move in every frame, as a character of blocks does, a map of what stands
+        // still with them in it would be drawn anew each time.
+        if self.blocks_move.follow(self.planned.casters_key) {
+            self.stills = Default::default();
+        }
+        let blocks_move = self.blocks_move.is();
+        let still_casters = match blocks_move {
+            true => Casters {
+                all: 0,
+                blocks: &|_| Vec::new(),
+                ..casters
+            },
+            false => casters,
+        };
         for (at, map) in maps.iter().enumerate().map(|(at, map)| (first + at, map)) {
             let held = &self.shadow_maps[at];
             // A map is drawn again only where what it would show has changed.
@@ -95,7 +109,7 @@ impl WgpuRenderer {
             if self.steady[at] >= STEADY {
                 let still = &mut self.stills[at];
                 let was = still.as_ref().map(|still| &still.drawn);
-                let (redraw, now) = Drawn::follow(was, map, &casters, size, Those::Still);
+                let (redraw, now) = Drawn::follow(was, map, &still_casters, size, Those::Still);
                 let still = match still {
                     Some(still) => {
                         still.drawn = now;
@@ -123,7 +137,9 @@ impl WgpuRenderer {
                                 pass.set_pipeline(&pipelines.clear);
                                 pass.draw(0..3, 0..1);
                             }
-                            blocks_into(pass);
+                            if !blocks_move {
+                                blocks_into(pass);
+                            }
                             self.models.cast(pass, reach, map.texel / 2.0, Those::Still);
                             self.terrain.cast(pass, reach);
                         },
@@ -144,6 +160,9 @@ impl WgpuRenderer {
                         pass.set_pipeline(&pipelines.copy);
                         pass.set_bind_group(1, &still.group, &[]);
                         pass.draw(0..3, 0..1);
+                        if blocks_move {
+                            blocks_into(pass);
+                        }
                         let moving = Those::Restless;
                         self.models.cast(pass, reach, map.texel / 2.0, moving);
                         mark(pass, "shadow: moving");
