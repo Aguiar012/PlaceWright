@@ -194,6 +194,7 @@ fn open(dir: &Path, page: &str, gpu: bool) -> Said {
     let mut command = Command::new(chrome());
     command.args([
         "--headless=new",
+        "--mute-audio",
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-extensions",

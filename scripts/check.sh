@@ -98,5 +98,8 @@ if [[ "$MODE" == --ci ]]; then
     cargo test --workspace --doc
 fi
 
-# Builds the programs that tests start, too. .config/nextest.toml has the order.
-cargo nextest run --workspace
+# Builds the programs that tests start, too. .config/nextest.toml has the order. With --ci
+# a failure stops no other test, as a run there is long and is to say all that is wrong.
+ALL=()
+if [[ "$MODE" == --ci ]]; then ALL=(--no-fail-fast); fi
+cargo nextest run --workspace ${ALL[@]+"${ALL[@]}"}
