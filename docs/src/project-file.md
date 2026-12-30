@@ -71,7 +71,8 @@ These are for the single-player game and the clients.
 
 | Field | Default | What it is |
 |---|---|---|
-| `fullscreen` | `true` | Starts filling the screen |
+| `fullscreen` | `true` | Starts filling the screen. In a browser that is at the first click, tap or key |
+| `landscape` | `true` | Holds a phone in landscape while the game fills its screen. A game that sets `StarterGui.ScreenOrientation` to other than `Sensor` is held as it asks. An iPhone's browser can do neither, so there the game is played as the phone is held |
 | `hide-core-menu` | `false` | Leaves out the menu at the top left |
 | `chat` | `true` | The chat. A server's can be [changed later](hosting.md#chat) without a new build |
 | `player-list` | `true` | The list of players |

@@ -455,6 +455,7 @@ fn check_prints_the_game_and_hosting_fields() {
         "server saves: data in the server's folder\n",
         "core menu: hidden\n",
         "starts: fullscreen\n",
+        "a phone in fullscreen: held in landscape\n",
         "chat: yes\n",
         "player list: no\n",
         "login: guest, email\n",

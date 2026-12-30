@@ -50,7 +50,8 @@
 //!
 //! - In the eleventh, `tests/browser/menu.mjs` opens the core menu of a packaged game, goes
 //!   in and out of fullscreen, leaves and joins again; then plays the game with the menu
-//!   hidden and a window to start in, as its developer may choose.
+//!   hidden, a window to start in and a phone's screen left alone, as its developer may
+//!   choose.
 //!
 //! - In the twelfth, `tests/browser/login.mjs` logs in to a packaged game with every way to
 //!   log in, stays logged in over a reload and logs off; the providers' pages are its own.
@@ -863,6 +864,7 @@ out.OnServerEvent:Connect(function(player) player:Kick("Enough") end)"#;
         built.game.index.options = GameOptions {
             hide_core_menu: which == "hidden",
             fullscreen: which == "shown",
+            landscape: which != "hidden",
             chat: which != "bare",
             player_list: which != "bare",
         };

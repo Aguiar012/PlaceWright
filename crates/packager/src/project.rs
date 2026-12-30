@@ -468,9 +468,10 @@ const ASSET_FIELDS: [(&str, bool); 4] = [
     ("extra-ids", true),
     ("skipped-ids", true),
 ];
-const OPTION_FIELDS: [(&str, bool); 4] = [
+const OPTION_FIELDS: [(&str, bool); 5] = [
     ("hide-core-menu", true),
     ("fullscreen", true),
+    ("landscape", true),
     ("chat", true),
     ("player-list", true),
 ];
@@ -813,6 +814,7 @@ fn parse_with(path: &Path, text: &str, needs_ids: bool) -> Result<Project, Proje
         for (field, on) in [
             ("hide-core-menu", &mut options.hide_core_menu),
             ("fullscreen", &mut options.fullscreen),
+            ("landscape", &mut options.landscape),
             ("chat", &mut options.chat),
             ("player-list", &mut options.player_list),
         ] {
@@ -1390,6 +1392,7 @@ impl Project {
                 for (field, on, default) in [
                     ("hide-core-menu", o.hide_core_menu, d.hide_core_menu),
                     ("fullscreen", o.fullscreen, d.fullscreen),
+                    ("landscape", o.landscape, d.landscape),
                     ("chat", o.chat, d.chat),
                     ("player-list", o.player_list, d.player_list),
                 ] {

@@ -261,6 +261,15 @@ fn describe(project: &Project) -> String {
             "in a window"
         }
     );
+    let _ = writeln!(
+        text,
+        "a phone in fullscreen: {}",
+        if project.options.landscape {
+            "held in landscape"
+        } else {
+            "as it is held"
+        }
+    );
     let has = |on: bool| if on { "yes" } else { "no" };
     let _ = writeln!(text, "chat: {}", has(project.options.chat));
     let _ = writeln!(text, "player list: {}", has(project.options.player_list));

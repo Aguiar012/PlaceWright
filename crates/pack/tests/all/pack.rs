@@ -555,6 +555,27 @@ fn a_games_options_are_carried_to_the_client_and_its_window_not_to_the_server() 
         assert_eq!(read.subset(Side::Client).options, options);
         assert_eq!(read.subset(Side::Server).options, default);
     }
+    // How a phone is held is of the window too.
+    let turns = GameOptions {
+        landscape: false,
+        ..default
+    };
+    let mut chosen = builder();
+    chosen.set_options(turns);
+    let text = chosen.build(BUILD, Sides::BOTH).unwrap().index.write();
+    assert!(text.contains("\noptions no-landscape\n"), "{text}");
+    let read = Index::parse(text.as_bytes()).unwrap();
+    assert_eq!(read.options, turns);
+    assert_eq!(read.subset(Side::Server).options, default);
+    // `Sensor` alone is the option's to turn into landscape.
+    assert_eq!(
+        [0, 1, 2, 3, 4].map(|way| default.orientation(way)),
+        [0, 1, 2, 3, 2]
+    );
+    assert_eq!(
+        [0, 1, 2, 3, 4].map(|way| turns.orientation(way)),
+        [0, 1, 2, 3, 4]
+    );
     // What the game has of the engine's own interface is told to both sides.
     let bare = GameOptions {
         chat: false,

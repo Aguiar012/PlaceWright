@@ -199,7 +199,7 @@ No service here has an ad to give. An `AdGui` in `Workspace` shows its `Fallback
 
 ## The way a screen is held
 
-`PlayerGui.ScreenOrientation` follows `StarterGui`'s until a script sets it. The browser page asks for portrait or landscape of a phone while it fills the screen, the only time a browser allows it, and lets go for `Sensor`. **Proposed:** the three landscape items ask for the same.
+`PlayerGui.ScreenOrientation` follows `StarterGui`'s until a script sets it. The browser page asks for portrait or landscape of a phone while it fills the screen, the only time a browser allows it, and for `Sensor` does as [the project's `landscape`](core-menu.md#in-a-browser) says. **Proposed:** the three landscape items ask for the same.
 
 ## Typing
 
