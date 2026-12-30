@@ -4,7 +4,7 @@
 
 PlaceWright loads your place files (`.rbxl` or `.rbxlx`, saved from Studio or built with Rojo) and runs their Luau scripts unchanged on an engine of its own, written in Rust. What comes out is a standalone game that you own and host: a single-player game for Windows and Linux, or a client for players with a server you run on your own machines, and a browser client that the server gives out.
 
-**[Documentation](https://placewright.github.io/PlaceWright/)** · [Download](https://github.com/PlaceWright/PlaceWright/releases) · [What works](https://placewright.github.io/PlaceWright/what-works.html)
+**[Documentation](https://placewright.dev/)** · [Download](https://github.com/PlaceWright/PlaceWright/releases) · [What works](https://placewright.dev/what-works.html)
 
 Not affiliated with Roblox Corporation.
 
@@ -19,7 +19,7 @@ Not affiliated with Roblox Corporation.
 
 ![The wizard's Outputs step](docs/src/images/wizard-outputs.png)
 
-From a terminal, `placewright-cli build placewright.toml` [does the same](https://placewright.github.io/PlaceWright/command-line.html). To let players join each other, see [Hosting a server](https://placewright.github.io/PlaceWright/hosting.html).
+From a terminal, `placewright-cli build placewright.toml` [does the same](https://placewright.dev/command-line.html). To let players join each other, see [Hosting a server](https://placewright.dev/hosting.html).
 
 ## Building from source
 
@@ -30,7 +30,7 @@ cargo run -p placewright-wizard              # the wizard
 cargo run -p placewright-cli -- help         # the command
 ```
 
-[Building from source](https://placewright.github.io/PlaceWright/building.html) has the rest.
+[Building from source](https://placewright.dev/building.html) has the rest.
 
 ## Licence
 
@@ -46,4 +46,4 @@ The builds are not signed yet. Once they are: free code signing provided by [Sig
 - **Approvers:** its [owners](https://github.com/orgs/PlaceWright/people?query=role%3Aowner).
 - Every signed release is built by the [release workflow](.github/workflows/release.yml) on GitHub's own runners from a tagged commit of this repository, and each signing is approved by a person.
 
-**Privacy policy:** This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. [What PlaceWright sends](https://placewright.github.io/PlaceWright/licence.html#what-placewright-sends) lists what it and the games made with it reach, and when.
+**Privacy policy:** This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. [What PlaceWright sends](https://placewright.dev/licence.html#what-placewright-sends) lists what it and the games made with it reach, and when.

@@ -12,7 +12,7 @@ build-dir = "../target/docs-site"
 create-missing = false
 
 [output.html]
-site-url = "/PlaceWright/"
+site-url = "/"
 theme = "theme"
 default-theme = "light"
 preferred-dark-theme = "navy"
