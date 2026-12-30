@@ -10,7 +10,8 @@ const EDITS = new Set(["a", "y", "z", "backspace", "delete", "enter"]);
 const TURN_MS = 5000;
 const AGAIN_MS = 4000;
 
-const scale = () => window.devicePixelRatio || 1;
+// How many of the canvas's pixels one of the page's is, as the page made it.
+const scale = () => window.placewright?.scale ?? (window.devicePixelRatio || 1);
 
 /** Listens to every device for as long as the page is open. Returns what is to be done
  * before and after each frame. The core `menu` has first say of a key. */

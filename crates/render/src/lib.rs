@@ -33,13 +33,15 @@ pub use adorn::{Adorn, AdornCorner, AdornDepth};
 pub use device::graphics::{Attached, Gpu, Graphics, Instance, Present, WindowSurface};
 pub use device::later::{Job, Runner};
 #[cfg(not(target_arch = "wasm32"))]
-pub use device::threaded::{Clock, Threaded};
+pub use device::threaded::Threaded;
 pub use device::wgpu_renderer::WgpuRenderer;
 pub use effects::{
     EffectBatch, EffectKind, Effects, LightShape, LocalLight, Ribbon, RibbonEnd, Sprite,
 };
+pub use frame::automatic::{Automatic, FrameTimes};
+pub use frame::done_watch::Clock;
 pub use frame::plan::uv_rows;
-pub use frame::quality::{Automatic, Detail, FrameTimes, Level, Quality};
+pub use frame::quality::{Detail, Level, Quality};
 pub use frame::{
     AlphaMode, Atmosphere, Block, Blocks, Camera, Color, Face, Fidelity, Finish, Fit, Fog, Frame,
     Highlight, Lay, Lighting, Maps, Material, Model, Placing, PlainLight, Pointer, Shade, Shape,
@@ -269,6 +271,19 @@ pub trait Renderer {
     /// call. `None` until one has been, and for ever where the device cannot measure.
     fn device_time(&mut self) -> Option<f64> {
         None
+    }
+
+    /// Within how long the device was done with the last frame known to be done, in seconds: the
+    /// most it can have taken, where it does not tell its own
+    /// [time](Self::device_time). `None` where nobody watches.
+    fn done_within(&mut self) -> Option<f64> {
+        None
+    }
+
+    /// How many frames were handed to the device that it is not known to be done with. 0 where
+    /// nobody watches.
+    fn not_done(&self) -> usize {
+        0
     }
 
     /// Waits until the device has done all the drawing handed to it, so a host can

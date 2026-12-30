@@ -31,7 +31,7 @@ use crate::gui::overlay::OverlayPainter;
 use crate::highlight::{self, HighlightPainter};
 use crate::lighting::local_lights::{self, LocalLights};
 use crate::lighting::shadow::MAPS;
-use crate::lighting::shadow_maps::{shadow_maps, shadow_pipeline, SHADOW_SIZE};
+use crate::lighting::shadow_maps::{shadow_maps, shadow_pipeline};
 use crate::models::model_painter::{self, ModelPainter};
 use crate::parts::block_pipelines::{instance_buffer, BlockMaker, Blocks};
 use crate::parts::material;
@@ -39,6 +39,36 @@ use crate::parts::mesh::meshes;
 use crate::post::{self, PostPainter};
 use crate::terrain::terrain_painter::{self, TerrainPainter};
 use crate::{Detail, Image};
+
+/// What the group every pass binds is made of, beside the numbers, the sun's shadow maps and the
+/// lights'.
+pub(super) struct GlobalsParts {
+    layout: wgpu::BindGroupLayout,
+    shadow_layout: wgpu::BindGroupLayout,
+    shadow_sampler: wgpu::Sampler,
+    materials: wgpu::Buffer,
+}
+
+impl GlobalsParts {
+    fn bind(
+        &self,
+        device: &wgpu::Device,
+        globals: &wgpu::Buffer,
+        shadow_maps: &wgpu::TextureView,
+        local_lights: &LocalLights,
+    ) -> wgpu::BindGroup {
+        let [light_numbers, light_maps] = local_lights.bound();
+        let resources = [
+            globals.as_entire_binding(),
+            wgpu::BindingResource::TextureView(shadow_maps),
+            wgpu::BindingResource::Sampler(&self.shadow_sampler),
+            light_numbers,
+            light_maps,
+            self.materials.as_entire_binding(),
+        ];
+        bind(device, "globals", &self.layout, resources)
+    }
+}
 
 impl WgpuRenderer {
     /// Sets up drawing to a window or canvas the device has been attached to. Makes
@@ -83,7 +113,7 @@ impl WgpuRenderer {
         let (all_shadow_maps, shadow_maps) = shadow_maps(
             &device,
             "shadow maps",
-            [SHADOW_SIZE, MAPS as u32],
+            [Detail::FULL.shadow_size, MAPS as u32],
             &shadow_layout,
         );
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -95,21 +125,18 @@ impl WgpuRenderer {
             ..Default::default()
         });
         let local_lights = LocalLights::new(&device, &shadow_layout);
-        let [light_numbers, light_maps] = local_lights.bound();
         let materials = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("materials"),
             contents: &bytes(&material::told()),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let resources = [
-            globals.as_entire_binding(),
-            wgpu::BindingResource::TextureView(&all_shadow_maps),
-            wgpu::BindingResource::Sampler(&shadow_sampler),
-            light_numbers,
-            light_maps,
-            materials.as_entire_binding(),
-        ];
-        let globals_group = bind(&device, "globals", &globals_layout, resources);
+        let globals_parts = GlobalsParts {
+            layout: globals_layout.clone(),
+            shadow_layout: shadow_layout.clone(),
+            shadow_sampler,
+            materials,
+        };
+        let globals_group = globals_parts.bind(&device, &globals, &all_shadow_maps, &local_lights);
 
         let image_entries = [image_entry(0), sampler_entry(1)];
         let image_layout = group_layout(&device, "image", &image_entries);
@@ -363,7 +390,9 @@ impl WgpuRenderer {
             shadow,
             globals,
             globals_group,
+            globals_parts,
             shadow_maps,
+            shadow_maps_size: Detail::FULL.shadow_size,
             image_layout,
             sky_layout,
             sampler,
@@ -381,6 +410,7 @@ impl WgpuRenderer {
             faults,
             stamps,
             timer: None,
+            watch: None,
             detail: Detail::FULL,
             drawn_maps: Default::default(),
             stills: Default::default(),
@@ -397,5 +427,20 @@ impl WgpuRenderer {
             renderer.start_pipelines(false);
         }
         renderer
+    }
+
+    /// Makes the sun's shadow maps anew, of `size` texels each way. The next frame draws them.
+    pub(super) fn size_shadow_maps(&mut self, size: u32) {
+        let (parts, device) = (&self.globals_parts, &self.device);
+        let sides = [size, MAPS as u32];
+        let (all, maps) = shadow_maps(device, "shadow maps", sides, &parts.shadow_layout);
+        self.globals_group = parts.bind(device, &self.globals, &all, &self.local_lights);
+        self.shadow_maps = maps;
+        self.shadow_maps_size = size;
+        self.drawn_maps = Default::default();
+        self.stills = Default::default();
+        self.steady = Default::default();
+        self.kept_maps = Default::default();
+        self.kept_roofs = None;
     }
 }

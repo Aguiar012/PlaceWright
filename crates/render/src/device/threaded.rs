@@ -13,8 +13,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::{
-    Beside, BlockTexture, Detail, Frame, Image, Left, LiveImage, MapKind, ModelMap, ModelMesh,
-    Overlay, PassTimes, Patch, Presented, RenderError, Renderer, Runner,
+    Beside, BlockTexture, Clock, Detail, Frame, Image, Left, LiveImage, MapKind, ModelMap,
+    ModelMesh, Overlay, PassTimes, Patch, Presented, RenderError, Renderer, Runner,
 };
 
 /// The most images and meshes given that wait to be taken in before a host is told that
@@ -36,9 +36,6 @@ const ROOM: f64 = 0.8;
 
 /// How much of a time that was long is forgotten each frame.
 const FORGOTTEN: f64 = 0.05;
-
-/// The host's clock, in seconds: this crate keeps none.
-pub type Clock = Arc<dyn Fn() -> f64 + Send + Sync>;
 
 /// Something for the renderer to do.
 type Task = Box<dyn FnOnce(&mut dyn Renderer, &mut Spent) + Send>;

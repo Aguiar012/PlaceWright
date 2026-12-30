@@ -4,7 +4,7 @@ use crate::device::draw::{Mark, Timed};
 use crate::device::wgpu_renderer::WgpuRenderer;
 use crate::frame::plan::INSTANCE_FLOATS;
 use crate::lighting::shadow::{self, Cascade, Casters, Drawn, Moves, Redraw, Those};
-use crate::lighting::shadow_maps::{shadow_pass, Still, SHADOW_SIZE};
+use crate::lighting::shadow_maps::{shadow_pass, Still};
 use crate::lighting::{keys, local_lights};
 use crate::math::Mat4;
 
@@ -16,7 +16,7 @@ const STEADY: u32 = 8;
 /// whether it is a part, to which the pass is then held.
 fn draw_parts(
     pass: &mut wgpu::RenderPass<'_>,
-    map: &Cascade,
+    (map, size): (&Cascade, u32),
     parts: Option<&[[u32; 4]]>,
     draw: &mut dyn FnMut(&mut wgpu::RenderPass<'_>, &Mat4, bool),
 ) {
@@ -26,7 +26,7 @@ fn draw_parts(
     for part in parts {
         let [x, y, width, height] = *part;
         pass.set_scissor_rect(x, y, width, height);
-        let reach = shadow::part_matrix(&map.matrix, SHADOW_SIZE, *part);
+        let reach = shadow::part_matrix(&map.matrix, size, *part);
         draw(pass, &reach, true);
     }
 }
@@ -45,9 +45,10 @@ impl WgpuRenderer {
             return;
         };
         let (instances, shadow_draws) = (&self.planned.plan.instances, &self.planned.shadow_draws);
+        let size = self.shadow_maps_size;
         let blocks = |map: &shadow::Cascade| {
             let maps = std::slice::from_ref(map);
-            let found = shadow::casts(instances, INSTANCE_FLOATS, shadow_draws, maps, SHADOW_SIZE);
+            let found = shadow::casts(instances, INSTANCE_FLOATS, shadow_draws, maps, size);
             found.into_iter().flatten().collect()
         };
         let blocks_into = |pass: &mut wgpu::RenderPass<'_>| {
@@ -71,7 +72,7 @@ impl WgpuRenderer {
             let held = &self.shadow_maps[at];
             // A map is drawn again only where what it would show has changed.
             let was = self.drawn_maps[at].take();
-            let (redraw, now) = Drawn::follow(was.as_ref(), map, &casters, SHADOW_SIZE, Those::All);
+            let (redraw, now) = Drawn::follow(was.as_ref(), map, &casters, size, Those::All);
             self.drawn_maps[at] = Some(now);
             let parts = match redraw {
                 Redraw::Nothing => continue,
@@ -94,13 +95,13 @@ impl WgpuRenderer {
             if self.steady[at] >= STEADY {
                 let still = &mut self.stills[at];
                 let was = still.as_ref().map(|still| &still.drawn);
-                let (redraw, now) = Drawn::follow(was, map, &casters, SHADOW_SIZE, Those::Still);
+                let (redraw, now) = Drawn::follow(was, map, &casters, size, Those::Still);
                 let still = match still {
                     Some(still) => {
                         still.drawn = now;
                         still
                     }
-                    None => still.insert(Still::new(&self.device, &pipelines.still, now)),
+                    None => still.insert(Still::new(&self.device, &pipelines.still, size, now)),
                 };
                 let parts = match redraw {
                     Redraw::Nothing => None,
@@ -115,7 +116,7 @@ impl WgpuRenderer {
                     pass.set_bind_group(0, &held.group, &[]);
                     draw_parts(
                         &mut pass,
-                        map,
+                        (map, size),
                         parts.as_deref(),
                         &mut |pass, reach, part| {
                             if part {
@@ -136,7 +137,7 @@ impl WgpuRenderer {
             pass.set_bind_group(0, &held.group, &[]);
             draw_parts(
                 &mut pass,
-                map,
+                (map, size),
                 parts.as_deref(),
                 &mut |pass, reach, part| {
                     if let Some(still) = still {

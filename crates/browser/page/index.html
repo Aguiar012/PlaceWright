@@ -15,6 +15,11 @@
     position: fixed; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0;
     opacity: 0; font-size: 16px; pointer-events: none;
   }
+  #stats {
+    position: fixed; left: 50%; top: 4px; transform: translateX(-50%); margin: 0; padding: 4px 8px;
+    font: 11px/1.3 ui-monospace, monospace; color: #fff; background: rgba(0, 0, 0, 0.6);
+    border-radius: 4px; pointer-events: none; z-index: 1;
+  }
   /* The loading screen: over the canvas until the game can be seen. */
   #loading {
     position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
@@ -301,7 +306,7 @@
     return bytes;
   };
   try {
-    const { default: init, start } = await import("./pkg/placewright_browser.js");
+    const { default: init, start, picture_scale } = await import("./pkg/placewright_browser.js");
     const { bind } = await import("./wasi-shim.js");
     const { listen } = await import("./input.js");
     const { coreMenu, fillScreen } = await import("./menu.js");
@@ -313,7 +318,7 @@
     });
     const canvas = document.getElementById("canvas");
     const fit = () => {
-      const scale = window.devicePixelRatio || 1;
+      const scale = (status.scale = picture_scale());
       const width = Math.max(1, Math.round(canvas.clientWidth * scale));
       const height = Math.max(1, Math.round(canvas.clientHeight * scale));
       const changed = canvas.width !== width || canvas.height !== height;
@@ -321,13 +326,13 @@
       canvas.height = height;
       return changed;
     };
-    fit();
     loading.say("Downloading the game…");
     const module = await fetchModule(new URL("./pkg/placewright_browser_bg.wasm", import.meta.url));
     mark("downloaded");
     loading.say("Starting…");
     const wasm = await init({ module_or_path: module });
     bind(wasm.memory);
+    fit();
     status.moduleMs = performance.now();
     mark("compiled");
     loading.say(coordinator === undefined ? "Starting…" : "Joining the game…");
@@ -363,6 +368,21 @@
     status.started = true;
     status.startedMs = performance.now();
     status.renderer = client.renderer();
+    // With `?stats` in the address, how the game runs is shown over it.
+    if (params.has("stats")) {
+      const box = document.createElement("pre");
+      box.id = "stats";
+      document.body.append(box);
+      // Which of a computer's graphics the browser gave: on Windows a page has no say in it.
+      let graphics = "graphics not told";
+      navigator.gpu.requestAdapter({ powerPreference: "high-performance" }).then((adapter) => {
+        const { vendor, architecture, description } = adapter?.info ?? {};
+        graphics = [vendor, architecture, description].filter(Boolean).join(" ") || graphics;
+      });
+      setInterval(() => {
+        box.textContent = `${client.stats(performance.now())}\n${graphics}`;
+      }, 1000);
+    }
     const tick = (now) => {
       try {
         if (fit()) client.resize(canvas.width, canvas.height);

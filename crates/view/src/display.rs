@@ -11,6 +11,11 @@ pub struct Display {
     scale: f32,
 }
 
+/// The most of the picture's pixels one of the game's is on a device held in the hand, where
+/// displays have three and more. The interface is drawn at the picture's full size whatever
+/// the quality, so this is what holds down its cost.
+const IN_HAND_MOST: f32 = 2.0;
+
 impl Default for Display {
     fn default() -> Self {
         Display { scale: 1.0 }
@@ -23,6 +28,16 @@ impl Display {
         let scale = if scale.is_finite() { scale } else { 1.0 };
         Display {
             scale: scale.clamp(0.5, 8.0) as f32,
+        }
+    }
+
+    /// One of a device held in the hand, of this scale. Its pixels are smaller than is seen from
+    /// where it is held, so the picture has fewer: no more than [`IN_HAND_MOST`] to one of
+    /// the game's, and whoever shows it stretches it.
+    pub fn in_hand(scale: f64) -> Display {
+        let whole = Display::new(scale);
+        Display {
+            scale: whole.scale.min(IN_HAND_MOST),
         }
     }
 
@@ -66,5 +81,16 @@ mod tests {
         assert_eq!(large.to_game([175.0, 350.0]), [100.0, 200.0]);
         assert_eq!(large.to_picture([100.0, 200.0]), [175.0, 350.0]);
         assert_eq!(Display::new(f64::NAN), Display::default());
+    }
+
+    #[test]
+    fn in_the_hand_the_picture_has_fewer_pixels_than_the_display() {
+        assert_eq!(Display::in_hand(2.625), Display::new(2.0));
+        assert_eq!(Display::in_hand(1.5), Display::new(1.5));
+        // The game's own pixels are as many as ever.
+        assert_eq!(
+            Display::in_hand(2.625).viewport([1830, 824]),
+            [915.0, 412.0]
+        );
     }
 }

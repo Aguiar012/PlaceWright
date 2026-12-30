@@ -13,9 +13,6 @@ use crate::lighting::shadow::Drawn;
 use crate::math::Mat4;
 use crate::parts::block_pipelines::block_buffers;
 
-/// The side of each of the sun's shadow maps, in texels.
-pub(crate) const SHADOW_SIZE: u32 = 2048;
-
 /// One shadow map: what is drawn into, and what tells the shadow pass where it lies.
 pub(crate) struct ShadowMap {
     pub view: wgpu::TextureView,
@@ -110,9 +107,14 @@ pub(crate) struct Still {
 }
 
 impl Still {
-    pub fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, drawn: Drawn) -> Still {
+    pub fn new(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        size: u32,
+        drawn: Drawn,
+    ) -> Still {
         let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
-        let side = [SHADOW_SIZE; 2];
+        let side = [size; 2];
         let texture = texture_of(device, "still shadows", side, DEPTH_FORMAT, usage);
         let view = texture.create_view(&Default::default());
         let resource = wgpu::BindingResource::TextureView(&view);
