@@ -1,5 +1,46 @@
 # Release notes
 
+## 0.1.1
+
+**[Try a demo](https://placewright.dev/demos.html):** two games made with PlaceWright, to play in your browser or download.
+
+**New**
+
+- **Players whose network blocks UDP can now join.** The client and the browser each fall back to a WebSocket by themselves. The server warns you when most players come that way, and names the ports to open.
+- **You can host [behind Cloudflare](https://placewright.dev/hosting.html#behind-cloudflare)** or another proxy. The client now also accepts an ordinary certificate for your domain name. To accept only your game's key, as before, turn on **Locked Down** in the wizard.
+- **Linux games and servers run on far more systems:** Ubuntu 20.04, Debian 10, RHEL 8 and anything newer.
+- **How players log in is a setting of the server.** Change it in `server.toml` with no new build.
+
+**Better**
+
+- A browser's page keeps answering while a game loads and plays.
+- A new outfit, and a tree cut by a script, show whole at once.
+- A browser's tab, loading screen and login screen show your game's name.
+- The files a build makes have clearer names, with no spaces.
+
+**Fixed**
+
+- The loading screen could stay for ever on a slow graphics card.
+- A character turned by a script while it moved could lose its shape, and one shown in a `ViewportFrame` could lose its eyes.
+- A player who logged in with Steam could be left without their Steam name.
+- The wizard and the server now warn of an address on your own machine that Steam Login refuses.
+
+**When you update,** build your game again, then replace the server and hand out the new client together. Keep the server's `save` folder and your `game-key`.
+
+**Known gaps**
+
+- The builds are not signed. Windows SmartScreen may warn on the first run: choose **More info**, then **Run anyway**.
+- A game that a player hosts for friends still needs UDP.
+- Payments have not been tried with PayPal's real service, nor Google Login with Google's. Try Steam Login yourself too before players use it.
+- A game spread over several server machines has been tested only with every part on one computer.
+- The browser client has been tested in Chrome only.
+- What players write is not filtered unless you give the server a text filter.
+- `IKControl`, voice chat, VR and macOS are not supported, and Roblox's platform services, such as friends, groups and badges, answer as if the player has none.
+- Physics, materials and the default character are close to Studio's, not the same.
+- Open only place files you trust.
+
+Not affiliated with Roblox Corporation.
+
 ## 0.0.1
 
 The first release of PlaceWright, a Roblox-compatible game engine. It is an early development build for trying out: expect bugs, and expect things to change.
@@ -15,7 +56,7 @@ Use the wizard, `PlaceWright.exe`, or the command, `placewright-cli`. It runs on
 **Known gaps**
 
 - The builds are not signed. Windows SmartScreen may warn on the first run: choose **More info**, then **Run anyway**.
-- The Linux games and servers it makes start only on the newest systems, such as Ubuntu 26.04. The next release's run on older ones too.
+- The Linux games and servers it makes start only on the newest systems, such as Ubuntu 26.04. Those of 0.1.1 run on older ones too.
 - Payments have not been tried with PayPal's real service, nor Steam and Google Login with theirs. Test them yourself before players use them.
 - A game spread over several server machines has been tested only with every part on one computer.
 - What players write is not filtered unless you give the server a text filter.
