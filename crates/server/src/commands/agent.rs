@@ -132,6 +132,11 @@ pub fn serve(
         events.extend(exits.borrow_mut().drain(..).map(Event::exited));
         while let Ok(notice) = notices.try_recv() {
             match notice {
+                ServerNotice::Joined { game, server, user } => events.push(Event::Joined {
+                    game: game.0,
+                    server: server.0,
+                    user: user.0,
+                }),
                 ServerNotice::Left { game, server, user } => {
                     eprintln!(
                         "placewright-server: user {} left game server {server}",

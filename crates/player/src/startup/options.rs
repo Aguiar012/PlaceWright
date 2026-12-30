@@ -1,6 +1,7 @@
 //! The command line: what it may say, and what it asked for.
 
 use placewright_render::{Gpu, Level, Quality};
+use placewright_transport::routes::RouteChoice;
 
 pub const USAGE: &str = "usage: placewright-player <place> [--script <file.luau>]...
                           [--server-script <file.luau>]... [--frames N]
@@ -35,6 +36,15 @@ pub const USAGE: &str = "usage: placewright-player <place> [--script <file.luau>
   --game-key <key>     the game key's public half, as hex or a file holding it,
                        which the coordinator must hold. Joining, the player logs
                        in as a guest whose key is kept in the save folder
+  --locked-down        join only a coordinator that holds the game key, though it has
+                       a domain name with a certificate of its own. One behind a
+                       proxy such as Cloudflare is then refused
+  --route auto|quic|websocket
+                       how to reach the game server: straight to it over QUIC, or
+                       over a WebSocket through the coordinator, where a network
+                       or a proxy carries no UDP. `auto`, the default, takes QUIC
+                       if it gets through; the others are for finding what is
+                       wrong
   --script <file>      run this script on the client once its scripts have started
   --server-script <file>
                        run this script on the game server once the place's own
@@ -125,6 +135,10 @@ pub struct Options {
     /// The coordinator to join.
     pub join: Option<String>,
     pub game_key: Option<String>,
+    /// Whether the coordinator is trusted by the game key alone.
+    pub locked_down: bool,
+    /// Which routes to a game server are tried.
+    pub route: RouteChoice,
     pub scripts: Vec<String>,
     pub server_scripts: Vec<String>,
     /// What the game server's scripts may reach outside the game.
@@ -178,6 +192,8 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
     let mut host_address = None;
     let mut join = None;
     let mut game_key = None;
+    let mut locked_down = false;
+    let mut route = RouteChoice::Automatic;
     let mut frames = None;
     let mut scripts = Vec::new();
     let mut server_scripts = Vec::new();
@@ -288,6 +304,12 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
             "--game-key" => {
                 game_key = Some(rest.next().ok_or("`--game-key` needs a key")?.clone());
             }
+            "--locked-down" => locked_down = true,
+            "--route" => {
+                const WORDS: &str = "`--route` needs `auto`, `quic` or `websocket`";
+                let given = rest.next().map(String::as_str);
+                route = given.and_then(RouteChoice::parse).ok_or(WORDS)?;
+            }
             "--save" => save = Some(rest.next().ok_or("`--save` needs a folder")?.clone()),
             "--pack" => pack = Some(rest.next().ok_or("`--pack` needs a pack")?.clone()),
             "--frames" => {
@@ -321,6 +343,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
         (Some(_), Some(_)) => {
             return Err("give a place file to play alone or `--join`, not both".to_owned())
         }
+        (_, None) if locked_down => return Err("`--locked-down` goes with `--join`".to_owned()),
         (_, None) if game_key.is_some() => return Err("`--game-key` goes with `--join`".to_owned()),
         (None, Some(_)) if !server_scripts.is_empty() => {
             return Err(
@@ -338,6 +361,8 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
         host_address,
         join,
         game_key,
+        locked_down,
+        route,
         scripts,
         server_scripts,
         outside,

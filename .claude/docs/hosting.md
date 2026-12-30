@@ -18,7 +18,7 @@ The packager's [server output](packager.md#the-outputs) is a folder holding the 
 
 With no arguments it does what `server.toml`'s `command` says, here `run`, and says where players join once it serves; on Windows a double-click on `placewright-server.exe` does the same in a console window, which stays open on an error until Enter is pressed. `./placewright-server-linux run` is the same with flags allowed.
 
-`server.toml` holds the settings below as fields, made from the project's `coordinator` address: the port, every interface, and the host players use. Fill in `server-ports` for a firewall, and `certificate` and `private-key` for browser players. A flag given to `run` replaces its field. The client output's `join.toml` names the same address and the game key's public half, so a player opens the client and joins with nothing typed. A client or a browser of another build of the game is refused with words that tell the player to get the current version.
+`server.toml` holds the settings below as fields, made from the project's `coordinator` address: the port, every interface, and the host players use. Fill in `server-ports` for a firewall, and `certificate` and `private-key` for browser players, or put the server [behind a proxy](#behind-a-proxy-such-as-cloudflare). A flag given to `run` replaces its field. The client output's `join.toml` names the same address and the game key's public half, so a player opens the client and joins with nothing typed. A client or a browser of another build of the game is refused with words that tell the player to get the current version.
 
 ## Starting the server by hand
 
@@ -37,7 +37,7 @@ placewright-server run <place.rbxl> \
 - `--server-host` is the host put in each game server's `quic://` address, which the coordinator hands to clients with their ticket. It must be the name or address players reach the machine by. Without it the address carries the bound address, which a client elsewhere cannot use.
 - `--save` holds the game's SQLite file, the user records and the game key. Keep it between runs: the same folder keeps every player the same user, with their passwords' hashes and their logins, and the game key the same.
 
-The log, on standard error, has a line for each game server started and stopped, each ticket given (`user <id> given a ticket to game server <id>`) and each user who leaves. Ctrl+C or a line `stop` on standard input stops it cleanly.
+The log, on standard error, has a line for each game server started and stopped, each ticket given (`user <id> given a ticket to game server <id>`), each user let in and [which way they came](#players-whose-udp-does-not-get-through), and each user who leaves. Ctrl+C or a line `stop` on standard input stops it cleanly.
 
 ## Many machines
 
@@ -106,13 +106,13 @@ The packager makes the game key once, keeps it with the project, puts both halve
 placewright-player --join https://<host>:<coordinator port> --game-key <game-key.pub>
 ```
 
-A client checks that the coordinator's certificate holds exactly that key, whatever host name or address it used, so no domain name and no bought certificate is needed. A client given another key is refused with `its certificate does not hold this game's key`, an `https://` address with no key is refused before anything is sent, and `http://` is refused for any host but this machine.
+A client accepts a coordinator that holds that key, whatever host name or address it used, so no domain name and no bought certificate is needed. At a domain name it also accepts a certificate from a public authority for that name, unless the game is [locked down](design/http-api.md#whom-a-client-trusts). Any other coordinator is refused with `its certificate does not hold this game's key`, an `https://` address with no key is refused before anything is sent, and `http://` is refused for any host but this machine.
 
 ## Ports and protocols
 
 | What | Protocol | Port |
 |---|---|---|
-| The coordinator's API | TCP, HTTPS (TLS 1.3) | The `--listen` port, fixed by the host |
+| The coordinator's API, and the WebSockets of players whose UDP does not get through | TCP, HTTPS (TLS 1.3) | The `--listen` port, fixed by the host |
 | Each game server | UDP, QUIC for native clients and WebTransport (HTTP/3) for browsers, on the same port | One port of the `--server-ports` range; without the flag, one the system chooses |
 
 A player's machine needs only to reach out; nothing comes in to it. The server machine must let in TCP to the coordinator's port and UDP to the whole `--server-ports` range. With `--listen 0.0.0.0:<coordinator port> --server-ports <first port>-<last port>`, open TCP `<coordinator port>` and UDP `<first port>` to `<last port>`, and forward the same on a router in front.
@@ -121,13 +121,31 @@ A player's machine needs only to reach out; nothing comes in to it. The server m
 
 QUIC needs a path that carries UDP packets of 1200 bytes, and a game datagram is at most 1100, so a path whose MTU is smaller than the usual 1500 still carries everything (a WSL2 network's 1360 does).
 
+## Players whose UDP does not get through
+
+A client that cannot reach a game server over UDP within a second plays [over a WebSocket](design/websocket.md) through the coordinator's port instead, by itself. The game is less smooth so, since what is late holds up what is new, so open the UDP ports wherever you can. The coordinator says of each player `joined game server <id> over QUIC` or `over WebSocket`, and warns when most come by WebSocket, naming the ports to open; `--no-quic-warning` turns the warning off. The coordinator's machine carries those players' traffic, both ways, so it needs the bandwidth for it, and must itself reach each game server's UDP port.
+
+To find what is wrong, hold a client to one route: `placewright-player --join ... --route quic` or `--route websocket`, or `?route=` in the page's address.
+
+## Behind a proxy such as Cloudflare
+
+A proxy that carries HTTPS and WebSocket is enough. This has not been tried behind Cloudflare itself.
+
+- **The port.** Cloudflare's proxy takes HTTPS on ports 443, 2053, 2083, 2087, 2096 and 8443 alone, so the coordinator's `--listen` port, and the one in the project's `coordinator`, must be one of them.
+- **The certificate** players see is the proxy's. Between the proxy and the coordinator, the game key's own certificate does for Cloudflare's "Full" mode; "Full (strict)" needs one the proxy trusts, by `--certificate`.
+- **A tunnel or a proxy on the same machine:** `--plain-http --listen 127.0.0.1:<port>`, and the tunnel's public name in the project's `coordinator` as `https://<name>`. It must pass on the `Host` of the request or an `X-Forwarded-Host`; otherwise give the public address as `--page-origin`, or a browser's WebSocket is refused.
+- **UDP** does not come through it, so every player comes by WebSocket and `--server-host` with the proxied name leads nowhere; that costs a player a second at their first join. Give `--no-quic-warning`. To have QUIC too, set `--server-host` to a name that is not proxied, which shows the machine's address.
+- **Not locked down:** the client must accept the proxy's certificate.
+- **Agents** join the coordinator past the proxy if they can (`--coordinator` with its own address), and need a `--server-host` or an address that the coordinator reaches their UDP ports at.
+- What asks a visitor to prove they are human must be off for this name: the client is not a browser.
+
 ## Browser players
 
 A browser player loads the browser client's page and joins through the same coordinator and the same game server ports as a native client; nothing else needs opening.
 
-- **The page.** `--web-root <folder>` makes the coordinator serve the browser client's files beside its API, so the page and the API share one origin: the folder `scripts/build-web.sh` writes, `<target>/web`. Players open `https://<host>:<coordinator port>/`. The client pack goes in that folder as `pack`, where the page looks for images by default; `?pack=<url>` names another. A browser loads it only from a secure origin: over HTTPS with a certificate from a public authority for the host name players use, given with `--certificate` and `--private-key`, since the game key's own certificate is trusted only by native clients; or, for development on one machine, over `--plain-http` at `http://localhost:<port>/` or `http://127.0.0.1:<port>/`.
+- **The page.** `--web-root <folder>` makes the coordinator serve the browser client's files beside its API, so the page and the API share one origin: the folder `scripts/build-web.sh` writes, `<target>/web`. Players open `https://<host>:<coordinator port>/`. The client pack goes in that folder as `pack`, where the page looks for images by default; `?pack=<url>` names another. A browser loads it only from a secure origin: over HTTPS with a certificate from a public authority for the host name players use, given with `--certificate` and `--private-key` or by a proxy in front, since the game key's own certificate is trusted only by native clients. The same certificate serves both kinds of player, unless the game is locked down; or, for development on one machine, over `--plain-http` at `http://localhost:<port>/` or `http://127.0.0.1:<port>/`.
 - **The game servers.** A browser reaches a game server at the same address a native client does, over WebTransport, and trusts it by the certificate hash in that address. Its certificate lives 10 days and is renewed every 7; the coordinator always hands out the current address, and players already in a game keep their connection.
-- **UDP.** WebTransport runs over UDP. A network that lets no UDP out leaves a browser player unable to join, as it does a native one.
+- **UDP.** WebTransport runs over UDP. A browser player whose network lets none out, or whose browser has no WebTransport, plays over a [WebSocket](#players-whose-udp-does-not-get-through), as a native one does.
 
 ## Running the server under WSL2
 

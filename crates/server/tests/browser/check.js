@@ -140,9 +140,9 @@ async function join() {
 
 // --- The transport: what a browser client does over WebTransport.
 
-// quic://host:port/sha256:<64 hex> gives the session's URL and the certificate's hash.
+// quic://host:port/sha256:<64 hex>, and perhaps a relay after it, gives the session's URL and the certificate's hash.
 function webAddress(address) {
-  const match = /^quic:\/\/(\[[^\]]+\]|[^:/]+):(\d+)\/sha256:([0-9a-fA-F]{64})$/.exec(address);
+  const match = /^quic:\/\/(\[[^\]]+\]|[^:/]+):(\d+)\/sha256:([0-9a-fA-F]{64})(?:\?.*)?$/.exec(address);
   if (!match) fail("not an address: " + address);
   const hash = new Uint8Array(32);
   for (let i = 0; i < 32; i++) hash[i] = parseInt(match[3].slice(2 * i, 2 * i + 2), 16);

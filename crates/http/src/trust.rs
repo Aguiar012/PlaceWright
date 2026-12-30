@@ -1,12 +1,14 @@
 //! How each end of the coordinator's HTTPS is set up: the client trusts the game key,
-//! and the server serves a certificate.
+//! and for a coordinator with a domain name a public authority's certificate too unless
+//! the game is locked down; and the server serves a certificate.
 
 use std::sync::Arc;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::client::WebPkiServerVerifier;
 use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
-use rustls::{CertificateError, DigitallySignedStruct, SignatureScheme};
+use rustls::{CertificateError, DigitallySignedStruct, RootCertStore, SignatureScheme};
 
 use crate::{GamePublicKey, KeyPin};
 
@@ -22,39 +24,59 @@ pub fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-/// Accepts a coordinator whose certificate holds the game's public key, whatever
-/// name and dates it carries, and checks the handshake's signature with that key, so
-/// only the holder of the game key's private half can answer. Nothing else is
-/// trusted.
+/// Accepts a coordinator whose certificate holds the key pinned, whatever name and dates
+/// it carries. If it is given public authorities it also accepts, for a coordinator
+/// reached by a domain name, a certificate that one of them issued for that name and that
+/// is valid now. Either way it checks the handshake's signature with the certificate's
+/// key, so only the holder of its private half can answer.
 #[derive(Debug)]
-pub struct GameKeyVerifier {
+pub struct CoordinatorVerifier {
     pin: KeyPin,
+    public: Option<Arc<WebPkiServerVerifier>>,
     provider: Arc<CryptoProvider>,
 }
 
-impl GameKeyVerifier {
-    pub fn new(key: GamePublicKey) -> GameKeyVerifier {
-        GameKeyVerifier::pinned(KeyPin::Key(key))
-    }
-
-    /// Accepts a coordinator whose key is the one pinned: the whole key, or a key
-    /// with that fingerprint.
-    pub fn pinned(pin: KeyPin) -> GameKeyVerifier {
-        GameKeyVerifier {
+impl CoordinatorVerifier {
+    /// Accepts the key pinned and nothing else.
+    pub fn pinned(pin: KeyPin) -> CoordinatorVerifier {
+        CoordinatorVerifier {
             pin,
+            public: None,
             provider: provider(),
         }
     }
+
+    /// Accepts the game key, or what one of `authorities` vouches for.
+    pub fn key_or_public(
+        key: GamePublicKey,
+        authorities: RootCertStore,
+    ) -> Result<CoordinatorVerifier, String> {
+        let provider = provider();
+        let public =
+            WebPkiServerVerifier::builder_with_provider(Arc::new(authorities), provider.clone())
+                .build()
+                .map_err(|error| format!("cannot use the public authorities: {error}"))?;
+        Ok(CoordinatorVerifier {
+            pin: KeyPin::Key(key),
+            public: Some(public),
+            provider,
+        })
+    }
 }
 
-impl ServerCertVerifier for GameKeyVerifier {
+/// The public authorities browsers trust, as Mozilla lists them.
+pub fn public_authorities() -> RootCertStore {
+    RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
+}
+
+impl ServerCertVerifier for CoordinatorVerifier {
     fn verify_server_cert(
         &self,
         end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: UnixTime,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
         let certificate = webpki::EndEntityCert::try_from(end_entity)
             .map_err(|_| rustls::Error::InvalidCertificate(CertificateError::BadEncoding))?;
@@ -62,12 +84,30 @@ impl ServerCertVerifier for GameKeyVerifier {
             .pin
             .holds(certificate.subject_public_key_info().as_ref())
         {
-            Ok(ServerCertVerified::assertion())
-        } else {
-            Err(rustls::Error::InvalidCertificate(CertificateError::Other(
-                rustls::OtherError(Arc::new(NotTheGameKey)),
-            )))
+            return Ok(ServerCertVerified::assertion());
         }
+        // An address without a name is proved by the game key alone.
+        let refusal = match (&self.public, server_name) {
+            (Some(public), ServerName::DnsName(name)) => {
+                let checked = public.verify_server_cert(
+                    end_entity,
+                    intermediates,
+                    server_name,
+                    ocsp_response,
+                    now,
+                );
+                match checked {
+                    Ok(verified) => return Ok(verified),
+                    Err(error) => NotTheGame {
+                        public: Some(why_not_public(name.as_ref(), &error)),
+                    },
+                }
+            }
+            _ => NotTheGame { public: None },
+        };
+        Err(rustls::Error::InvalidCertificate(CertificateError::Other(
+            rustls::OtherError(Arc::new(refusal)),
+        )))
     }
 
     fn verify_tls12_signature(
@@ -97,33 +137,65 @@ impl ServerCertVerifier for GameKeyVerifier {
     }
 }
 
-/// Why a coordinator is refused: its certificate holds another key than the game's.
-#[derive(Debug)]
-pub struct NotTheGameKey;
-
-impl std::fmt::Display for NotTheGameKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(
-            "its certificate does not hold this game's key: it is not this game's server, \
-             or the game key given is not the one this server keeps",
-        )
+/// Words for what a certificate lacks to be a public one for `name`.
+fn why_not_public(name: &str, error: &rustls::Error) -> String {
+    use CertificateError as E;
+    let rustls::Error::InvalidCertificate(error) = error else {
+        return error.to_string();
+    };
+    match error {
+        E::Expired | E::ExpiredContext { .. } => "it has expired".to_owned(),
+        E::NotValidYet | E::NotValidYetContext { .. } => {
+            "it is not valid yet, or this computer's clock is wrong".to_owned()
+        }
+        E::NotValidForName | E::NotValidForNameContext { .. } => {
+            format!("it is for another name than {name}")
+        }
+        // The other is of one that only bears an authority's name.
+        E::UnknownIssuer | E::BadSignature => "no public authority issued it".to_owned(),
+        E::Revoked => "it has been revoked".to_owned(),
+        other => format!("it is not a good one ({other})"),
     }
 }
 
-impl std::error::Error for NotTheGameKey {}
-
-/// A client's TLS set-up that trusts the game key and nothing else.
-pub fn client_config(key: GamePublicKey) -> Result<Arc<rustls::ClientConfig>, String> {
-    pinned_client_config(KeyPin::Key(key))
+/// Why a coordinator is refused: its certificate holds another key than the game's, and
+/// is not one that would do instead.
+#[derive(Debug)]
+pub struct NotTheGame {
+    /// Why it is no public certificate for the coordinator's name, where one would do.
+    public: Option<String>,
 }
+
+impl std::fmt::Display for NotTheGame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("its certificate does not hold this game's key")?;
+        match &self.public {
+            None => f.write_str(
+                ": it is not this game's server, or the game key given is not the one this \
+                 server keeps",
+            ),
+            Some(why) => write!(
+                f,
+                ", and is not a public authority's for this server either: {why}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for NotTheGame {}
 
 /// A client's TLS set-up that trusts the key pinned and nothing else.
 pub fn pinned_client_config(pin: KeyPin) -> Result<Arc<rustls::ClientConfig>, String> {
+    client_config(CoordinatorVerifier::pinned(pin))
+}
+
+/// A client's TLS set-up that trusts what `verifier` accepts.
+pub fn client_config(verifier: CoordinatorVerifier) -> Result<Arc<rustls::ClientConfig>, String> {
     let mut config = rustls::ClientConfig::builder_with_provider(provider())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|error| error.to_string())?
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(GameKeyVerifier::pinned(pin)))
+        .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
     config.alpn_protocols = vec![HTTP1.to_vec()];
     Ok(Arc::new(config))

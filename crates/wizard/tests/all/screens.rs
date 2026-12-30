@@ -342,12 +342,27 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
         harness.state().0.project().coordinator_for_hosts.as_deref(),
         Some("https://10.0.0.2:50000")
     );
+    // Locked Down is off until it is ticked, and its hover text says what it costs.
+    assert!(!harness.state().0.project().locked_down);
+    labelled(&harness, Role::CheckBox, "Locked Down").click();
+    harness.run();
+    assert!(harness.state().0.project().locked_down);
+    assert!(harness
+        .query_by_label_contains("does not cover players in a browser")
+        .is_some());
+    labelled(&harness, Role::CheckBox, "Locked Down").hover();
+    harness.run_steps(30);
+    assert!(harness
+        .query_by_label_contains("Leave it off if unsure")
+        .is_some());
     assert_eq!(harness.state().0.problem(Step::Outputs), None);
     picture(&mut harness, "5-outputs-many-machines");
     // Every choice and both addresses fit the window: the wheel moves nothing.
     assert_eq!(scrolled(&mut harness, "Outputs"), 0.0);
+    labelled(&harness, Role::CheckBox, "Locked Down").click();
     labelled(&harness, Role::RadioButton, "One machine").click();
     harness.run();
+    assert!(!harness.state().0.project().locked_down);
     assert_eq!(harness.state().0.project().hosting, Hosting::Run);
     let outputs = harness.state().0.project().outputs;
     assert!(outputs.standalone && outputs.client && outputs.server && outputs.browser);

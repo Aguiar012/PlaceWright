@@ -185,6 +185,7 @@ fn every_output_is_laid_out_as_players_and_hosts_are_given_it() {
         join.contains(&format!("game-key = \"{}\"", public.trim())),
         "{join}"
     );
+    assert!(!join.contains("locked-down"), "{join}");
     assert_eq!(
         std::fs::read(out.join("server/game-key/game-key.pem")).unwrap(),
         std::fs::read(dir.join("game-key/game-key.pem")).unwrap()
@@ -781,7 +782,7 @@ fn a_server_for_many_machines_is_a_coordinator_folder_and_a_host_folder() {
         &dir,
         "client = true\nserver = true\nbrowser = true\nhosting = \"agents\"\n\
          coordinator = \"https://play.example.com:50000\"\n\
-         coordinator-for-hosts = \"https://10.0.0.2:50000\"",
+         coordinator-for-hosts = \"https://10.0.0.2:50000\"\nlocked-down = true",
         "4288914085",
     );
     let built = bake(&project);
@@ -850,10 +851,16 @@ fn a_server_for_many_machines_is_a_coordinator_folder_and_a_host_folder() {
             "`{line}` is not in:\n{coordinator}"
         );
     }
+    // Locked down, the client and the hosts trust the game key alone.
+    let read = |file: &str| std::fs::read_to_string(out.join(file)).unwrap();
+    assert!(read("client/join.toml").contains("\nlocked-down = true\n"));
+    assert!(read("server/host/server.toml").contains("\nlocked-down = true "));
+    assert!(coordinator.contains("make it for the game key"));
     // Only fields `coordinator` takes, so it does not leave them out unread.
     for field in [
         "server-bind =",
         "server-host =",
+        "locked-down =",
         "coordinator =",
         "agent-secret =",
     ] {

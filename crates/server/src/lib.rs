@@ -10,12 +10,13 @@
 //! [`face`] is the coordinator's API on the network, which the server executable's
 //! `run` and `coordinator` commands serve, and the player too when it takes in
 //! friends. [`agents`] is the coordinator's side of the agents that host its game
-//! servers on other machines.
+//! servers on other machines, [`relays`] what carries players who come by WebSocket to
+//! them, and [`routes`] what watches which way players come.
 
 mod coordinator;
 mod game;
 
-pub use coordinator::{agents, face, hearing};
+pub use coordinator::{agents, face, hearing, relays, routes};
 pub use game::{host, server, teleports};
 
 // What a game server and a client both step, from the crate they share, under the

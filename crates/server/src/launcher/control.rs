@@ -7,6 +7,8 @@
 //!   whenever that changes, as a QUIC server's does with each new certificate.
 //! - `taken <address>` in its place, when another program holds the address it was
 //!   told to listen on; it then exits, and its launcher may try another port.
+//! - `joined <game> <server> <user>` when it has let a user in:
+//!   [`ServerNotice::Joined`].
 //! - `left <game> <server> <user>` when a user's connection has closed, the
 //!   coordinator's [`ServerNotice::Left`].
 //! - `asked <game> <server> <number> <question>` when it asks something of the
@@ -26,6 +28,7 @@ use placewright_roles::{GameId, ServerId, ServerNotice, ServerReply, UserId};
 /// The words of each line.
 pub const ADDRESS: &str = "address";
 pub const TAKEN: &str = "taken";
+pub const JOINED: &str = "joined";
 pub const LEFT: &str = "left";
 pub const ASKED: &str = "asked";
 pub const ANSWER: &str = "answer";
@@ -43,6 +46,9 @@ pub enum Said {
 /// The line that tells a notice, or `None` for one this protocol does not carry.
 pub fn notice_line(notice: &ServerNotice) -> Option<String> {
     match notice {
+        ServerNotice::Joined { game, server, user } => {
+            Some(format!("{JOINED} {game} {server} {user}"))
+        }
         ServerNotice::Left { game, server, user } => Some(format!("{LEFT} {game} {server} {user}")),
         ServerNotice::Asked {
             game,
@@ -78,18 +84,17 @@ pub fn parse(line: &str) -> Option<Said> {
     match word {
         ADDRESS if !rest.is_empty() && !rest.contains(' ') => Some(Said::Address(rest.to_owned())),
         TAKEN if !rest.is_empty() && !rest.contains(' ') => Some(Said::Taken(rest.to_owned())),
-        LEFT => {
+        JOINED | LEFT => {
             let mut parts = rest.split(' ');
-            let game = parts.next()?.parse().ok()?;
-            let server = parts.next()?.parse().ok()?;
-            let user = parts.next()?.parse().ok()?;
+            let game = GameId(parts.next()?.parse().ok()?);
+            let server = ServerId(parts.next()?.parse().ok()?);
+            let user = UserId(parts.next()?.parse().ok()?);
             if parts.next().is_some() {
                 return None;
             }
-            Some(Said::Notice(ServerNotice::Left {
-                game: GameId(game),
-                server: ServerId(server),
-                user: UserId(user),
+            Some(Said::Notice(match word {
+                JOINED => ServerNotice::Joined { game, server, user },
+                _ => ServerNotice::Left { game, server, user },
             }))
         }
         ASKED => {
@@ -131,6 +136,13 @@ mod tests {
             parse("address quic://127.0.0.1:5/sha256:ab"),
             Some(Said::Address("quic://127.0.0.1:5/sha256:ab".to_owned()))
         );
+        let notice = ServerNotice::Joined {
+            game: GameId(1),
+            server: ServerId(2),
+            user: UserId(3),
+        };
+        assert_eq!(notice_line(&notice).as_deref(), Some("joined 1 2 3"));
+        assert_eq!(parse("joined 1 2 3"), Some(Said::Notice(notice)));
         assert_eq!(parse("left 1 2"), None);
         assert_eq!(parse("left 1 2 3 4"), None);
         assert_eq!(parse("address "), None);

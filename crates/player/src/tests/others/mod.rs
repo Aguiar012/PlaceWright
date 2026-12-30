@@ -4,6 +4,8 @@
 use std::cell::Cell;
 
 use placewright_roles::ServerNotice;
+
+use super::join::next_left;
 use placewright_testkit::links::{CountReceived, Vanishing};
 
 use super::*;

@@ -27,15 +27,25 @@ pub fn keep_look(folder: &Path, look: &str) -> Result<(), String> {
 /// it is known by, so that none is ever sent the login of another.
 pub fn login_file(folder: &Path, coordinator: Option<&str>) -> PathBuf {
     folder.join(match coordinator {
-        // A friend's game is known by the fingerprint in its join code, wherever it is.
-        Some(given) => {
-            let known_by = match given.split_once("://") {
-                Some((_, address)) => address.trim_end_matches('/'),
-                None => given.split_once('/').map_or(given, |(_, print)| print),
-            };
-            format!("login-{}.key", plain(known_by))
-        }
+        Some(given) => format!("login-{}.key", known_by(given)),
         None => "login.key".to_owned(),
+    })
+}
+
+/// Where the route that last reached a coordinator's game servers is kept, beside the
+/// login.
+pub fn route_file(folder: &Path, coordinator: &str) -> PathBuf {
+    folder.join(format!("route-{}", known_by(coordinator)))
+}
+
+/// What a coordinator is known by, as a file's name may have it. A friend's game is known
+/// by the fingerprint in its join code, wherever it is.
+fn known_by(coordinator: &str) -> String {
+    plain(match coordinator.split_once("://") {
+        Some((_, address)) => address.trim_end_matches('/'),
+        None => coordinator
+            .split_once('/')
+            .map_or(coordinator, |(_, print)| print),
     })
 }
 

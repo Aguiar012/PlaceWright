@@ -9,6 +9,7 @@
 
 use placewright_login::{from_text, to_text, KeyStore, LoginStore, SEED_LEN};
 use placewright_roles::{hex, EnterAs};
+use placewright_transport::routes::{Route, RouteMemory};
 use web_sys::Storage;
 
 /// The item's name in the origin's storage.
@@ -69,6 +70,54 @@ impl LoginStore for LocalLoginStore {
     fn forget(&mut self) {
         if let Ok(store) = LocalKeyStore::open() {
             let _ = store.storage.remove_item(&self.item);
+        }
+    }
+}
+
+/// The item that keeps which route reached a game server last, followed by the
+/// coordinator's address where it is not the page's own.
+const ROUTE: &str = "placewright.route";
+
+/// The route that reached one coordinator's game servers last, in the page's storage, or
+/// for as long as the page is open where it may use none.
+pub struct LocalRoute {
+    item: String,
+    last: Option<Route>,
+}
+
+impl LocalRoute {
+    /// For the coordinator at `base`, or, for the empty string, the page's own.
+    pub fn new(base: &str) -> LocalRoute {
+        let item = format!("{ROUTE} {}", base.trim_end_matches('/'));
+        let item = item.trim_end().to_owned();
+        let kept = LocalKeyStore::open().ok();
+        let kept = kept.and_then(|store| store.storage.get_item(&item).ok()?);
+        LocalRoute {
+            item,
+            last: kept.and_then(|name| Route::named(&name)),
+        }
+    }
+}
+
+impl RouteMemory for LocalRoute {
+    fn last(&self) -> Option<Route> {
+        self.last
+    }
+
+    fn won(&mut self, route: Route) {
+        crate::log(&format!(
+            "placewright-browser: connected to the game server over {}",
+            if route == Route::WebSocket {
+                "WebSocket, through the coordinator"
+            } else {
+                "WebTransport"
+            }
+        ));
+        if self.last.replace(route) != Some(route) {
+            // One that cannot be kept costs a later join a second.
+            if let Ok(store) = LocalKeyStore::open() {
+                let _ = store.storage.set_item(&self.item, route.name());
+            }
         }
     }
 }

@@ -55,6 +55,59 @@ fn the_displays_scale_can_be_given() {
     }
 }
 
+/// What a join is held to is taken from the command line, and only with a join.
+#[test]
+fn the_route_and_locked_down_can_be_given() {
+    use placewright_transport::routes::{Route, RouteChoice};
+
+    let read = |list: &[&str]| {
+        let args: Vec<String> = list.iter().map(|arg| arg.to_string()).collect();
+        parse(&args).map(|options| (options.route, options.locked_down))
+    };
+    let join = ["--join", "https://a.example:1", "--game-key", "00"];
+    let with = |more: &[&str]| read(&[&join[..], more].concat());
+    assert_eq!(with(&[]), Ok((RouteChoice::Automatic, false)));
+    assert_eq!(
+        with(&["--route", "websocket", "--locked-down"]),
+        Ok((RouteChoice::Only(Route::WebSocket), true))
+    );
+    assert_eq!(
+        with(&["--route", "quic"]),
+        Ok((RouteChoice::Only(Route::Quic), false))
+    );
+    assert!(with(&["--route", "tcp"]).is_err());
+    assert!(with(&["--route"]).is_err());
+    assert!(read(&["place.rbxlx", "--locked-down"]).is_err());
+}
+
+/// The client's join file, as the packager writes it, says whether it is locked down.
+#[test]
+fn a_join_file_says_whether_the_client_is_locked_down() {
+    use crate::session::pack::{join_file, JOIN_FILE};
+    use placewright_packager::outputs;
+
+    let folder = placewright_testkit::process::folder(
+        placewright_testkit::process::build_folder(),
+        "test-files/options",
+        "join-file",
+    );
+    let program = folder.join("Game.exe");
+    assert_eq!(join_file(&program), Ok(None));
+    for locked_down in [false, true] {
+        let text = outputs::join_file("https://a.example:1", "00ff", locked_down);
+        std::fs::write(folder.join(JOIN_FILE), text).unwrap();
+        let file = join_file(&program).unwrap().unwrap();
+        assert_eq!(file.coordinator, "https://a.example:1");
+        assert_eq!(file.game_key, "00ff");
+        assert_eq!(file.locked_down, locked_down);
+    }
+    // One that does not read is not taken for a client that trusts more.
+    let text = outputs::join_file("https://a.example:1", "00ff", true);
+    let text = text.replace("= true", "= \"yes\"");
+    std::fs::write(folder.join(JOIN_FILE), text).unwrap();
+    assert!(join_file(&program).unwrap_err().contains("locked-down"));
+}
+
 /// `--resolution` has the world drawn at a share of the window's size, whatever the
 /// quality.
 #[test]

@@ -11,7 +11,7 @@ use placewright_testkit::process::{build_folder, folder, PATIENCE};
 
 use super::*;
 use crate::server::SHUT_DOWN_REASON;
-use crate::session::roles::{self, Hosting, PlaceFrom, Roles, ServerSetup};
+use crate::session::roles::{self, Hosting, JoinWays, PlaceFrom, Roles, ServerSetup};
 
 /// A fresh save folder for one test and one player.
 pub(super) fn save(test: &str, player: &str) -> std::path::PathBuf {
@@ -96,8 +96,12 @@ fn a_friend_joins_by_the_hosts_code_each_sees_the_other_and_the_host_quitting_en
     let mut host_client = enter(&mut host_roles, &answer);
 
     // A friend has only the code.
-    let mut friend_roles =
-        Roles::joining_code(&JoinCode::parse(&code).unwrap(), &save("play", "friend")).unwrap();
+    let mut friend_roles = Roles::joining_code(
+        &JoinCode::parse(&code).unwrap(),
+        &save("play", "friend"),
+        JoinWays::default(),
+    )
+    .unwrap();
     let (friend_answer, friend_user) = ask(&mut friend_roles).unwrap();
     assert_eq!(friend_answer.server, answer.server, "one server for both");
     assert_ne!(friend_user.user, host_user.user);
@@ -131,7 +135,8 @@ fn a_wrong_code_and_another_build_are_refused() {
         url: hosting.code.url.clone(),
         fingerprint: GameKey::generate().unwrap().public().fingerprint(),
     };
-    let mut roles = Roles::joining_code(&wrong, &save("refused", "friend")).unwrap();
+    let mut roles =
+        Roles::joining_code(&wrong, &save("refused", "friend"), JoinWays::default()).unwrap();
     let why = ask(&mut roles).expect_err("a coordinator with another key was trusted");
     assert!(why.contains("does not hold this game's key"), "{why}");
     // Nor is a code that does not read.

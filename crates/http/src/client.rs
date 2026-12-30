@@ -1,5 +1,5 @@
 //! A client's end of the coordinator's API: a small HTTP/1.1 client over `rustls`
-//! that trusts the game key, and the [`CoordinatorLink`] that asks through it on a
+//! that trusts what [`trust`] says, and the [`CoordinatorLink`] that asks through it on a
 //! thread of its own.
 //!
 //! It speaks only what the coordinator answers with, through `placewright_http1`: one
@@ -114,21 +114,48 @@ pub struct HttpsClient {
 }
 
 impl HttpsClient {
-    /// A client of the coordinator at `url`, which trusts the coordinator only if it
-    /// holds the game key `key`. A plain `http://` address needs no key.
+    /// A client of the coordinator at `url`, which trusts the coordinator if it holds the
+    /// game key `key`, or, where `url` names it by a domain name, if it has a public
+    /// authority's certificate for that name. A plain `http://` address needs no key.
     pub fn new(url: CoordinatorUrl, key: Option<GamePublicKey>) -> Result<HttpsClient, String> {
-        HttpsClient::pinned(url, key.map(KeyPin::Key))
+        HttpsClient::with_authorities(url, key, trust::public_authorities())
+    }
+
+    /// As [`new`](Self::new), with `authorities` in place of the public ones, for tests.
+    pub fn with_authorities(
+        url: CoordinatorUrl,
+        key: Option<GamePublicKey>,
+        authorities: rustls::RootCertStore,
+    ) -> Result<HttpsClient, String> {
+        HttpsClient::trusting(url, key, |key| {
+            trust::CoordinatorVerifier::key_or_public(key, authorities)
+        })
     }
 
     /// A client of the coordinator at `url`, which trusts the coordinator only if it
-    /// holds the key pinned: the game key, or the key a join code's fingerprint names.
+    /// holds the key pinned, whatever its address and its certificate: the key of a game
+    /// that is locked down, or the key a join code's fingerprint names.
     pub fn pinned(url: CoordinatorUrl, pin: Option<KeyPin>) -> Result<HttpsClient, String> {
-        let tls = match (url.secure, pin) {
-            (true, Some(pin)) => Some(trust::pinned_client_config(pin)?),
+        HttpsClient::trusting(url, pin, |pin| Ok(trust::CoordinatorVerifier::pinned(pin)))
+    }
+
+    fn trusting<K>(
+        url: CoordinatorUrl,
+        key: Option<K>,
+        verifier: impl FnOnce(K) -> Result<trust::CoordinatorVerifier, String>,
+    ) -> Result<HttpsClient, String> {
+        let tls = match (url.secure, key) {
+            (true, Some(key)) => Some(trust::client_config(verifier(key)?)?),
             (true, None) => return Err("an https:// coordinator needs the game key".to_owned()),
             (false, _) => None,
         };
         Ok(HttpsClient { url, tls })
+    }
+
+    /// The TLS set-up its requests are made with, for a WebSocket to the same
+    /// coordinator. `None` for plain HTTP.
+    pub fn tls(&self) -> Option<Arc<rustls::ClientConfig>> {
+        self.tls.clone()
     }
 
     pub fn url(&self) -> &CoordinatorUrl {

@@ -140,7 +140,7 @@ fn two_clients_see_each_other_walk_jump_and_leave() {
 
     // She leaves: gone from Bob's tree, after `PlayerRemoving` there and on the
     // server, and the coordinator is told.
-    assert!(game.notices.try_recv().is_err());
+    assert_eq!(next_left(&game.notices), None);
     let gone = game.clients.remove(ada);
     drop(gone);
     let bob = bob - 1;
@@ -153,8 +153,8 @@ fn two_clients_see_each_other_walk_jump_and_leave() {
         "removing Ada"
     );
     assert!(matches!(
-        game.notices.try_recv(),
-        Ok(ServerNotice::Left { user, .. }) if user == UserId(named("Ada").user_id)
+        next_left(&game.notices),
+        Some(ServerNotice::Left { user, .. }) if user == UserId(named("Ada").user_id)
     ));
     // Bob plays on.
     game.push_input(bob, InputEvent::KeyDown(Key::W));

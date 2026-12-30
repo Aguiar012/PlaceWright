@@ -891,9 +891,39 @@ fn hosting(ui: &mut Ui, wizard: &mut Wizard) {
             }
         },
     );
-    if hosting != Hosting::Agents {
-        return;
+    if hosting == Hosting::Agents {
+        hosts_join(ui, wizard);
     }
+    let outputs = wizard.project().outputs;
+    if outputs.client || (outputs.server && hosting == Hosting::Agents) {
+        locked_down(ui, wizard);
+    }
+}
+
+/// Whether the client trusts the game key alone, for the outputs that check it.
+fn locked_down(ui: &mut Ui, wizard: &mut Wizard) {
+    ui.horizontal(|ui| {
+        let mut on = wizard.project().locked_down;
+        ui.checkbox(&mut on, "Locked Down")
+            .on_hover_text(LOCKED_DOWN);
+        style::help_mark(ui, LOCKED_DOWN);
+        wizard.set_locked_down(on);
+        if let Some(limit) = wizard.project().locked_down_limits().first() {
+            let limit = limit.replacen("locked-down", "It", 1);
+            style::muted(ui, &limit);
+        }
+    });
+}
+
+/// What the Locked Down option says it does.
+pub const LOCKED_DOWN: &str = "On: the client joins only a server that proves it holds this \
+     game's key. A proxy such as Cloudflare in front of the server then does not work for \
+     players with the client. Off: a server at a domain name may prove itself with an ordinary \
+     certificate for that name instead, as a website does. Players in a browser are not covered \
+     either way, since a browser cannot check the game's key. Leave it off if unsure.";
+
+/// Where the host machines join, for a server of many.
+fn hosts_join(ui: &mut Ui, wizard: &mut Wizard) {
     let help = "Empty if the host machines join where players do; otherwise the address they \
                 reach the coordinator by, as https://10.0.0.2:50000 on a network of their own.";
     style::setting(ui, "Where hosts join", HOSTING_NAMES, help, |ui, label| {

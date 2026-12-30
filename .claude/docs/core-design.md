@@ -43,6 +43,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | [highlight.md](design/highlight.md) | Working on `Highlight`: what it marks, how its fill and outline are drawn, the limit and what it costs |
 | [transport.md](design/transport.md) | Working on the transport interface, the message frame, the loopback or the transport conformance checks |
 | [quic-and-webtransport.md](design/quic-and-webtransport.md) | Working on QUIC, WebTransport, certificates and server addresses, or the browser's transport and its checks |
+| [websocket.md](design/websocket.md) | Working on the WebSocket route, the coordinator's relays, how a client chooses its route, or what the host is told of it |
 | [roles.md](design/roles.md) | Working on the role traits, ids, the coordinator, its link, the launcher or how the player wires the roles |
 | [teleports.md](design/teleports.md) | Working on `TeleportService`, reserved servers, teleport data, or how a player goes from one game server to another |
 | [tickets-and-build-id.md](design/tickets-and-build-id.md) | Working on join tickets or the build id |
@@ -92,6 +93,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | `placewright-chat` | core, classdata, gui, `rbx_types` | Yes |
 | `placewright-transport` | `crc32fast`; for `wasm32` only, `wasm-bindgen`, `wasm-bindgen-futures` and `js-sys` | Yes |
 | `placewright-quic` | transport, `quinn`, `wtransport`, `rustls`, `rcgen`, `ring`, `tokio`, `bytes`, `time` | No |
+| `placewright-websocket` | transport, quic, http1, `tokio-tungstenite`, `tokio`, `tokio-rustls`, `futures-util`, `rustls` | No |
 | `placewright-replication` | core, terrain, transport | Yes |
 | `placewright-pack` | roles, `sha2`, `miniz_oxide`, `png`, `zune-jpeg` | Yes |
 | `placewright-assets` | core, classdata, mesh, render, scene, rig, replication, pack, sound, text, http1, native | No |
@@ -110,13 +112,13 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | `placewright-wizard` | packager, pack, download, native, roles, payments, `eframe`, `egui`, `rfd`, `modern-egui`; on Windows and macOS, `keyring` | No |
 | `placewright-cli` | core, classdata, script, place, simulation, roles, pack, assets, native, packager | No |
 | `placewright-http1` | Nothing | No |
-| `placewright-http` | http1, native, roles, login, `rustls`, `rustls-webpki`, `rcgen`, `ring`, `sha2`, `serde`, `serde_json` | No |
+| `placewright-http` | http1, native, roles, login, `rustls`, `rustls-webpki`, `webpki-roots`, `rcgen`, `ring`, `sha2`, `serde`, `serde_json` | No |
 | `placewright-simulation` | core, classdata, script, interact, chat, physics, character, rig, replication, pack, mesh, sound | Yes |
 | `placewright-client` | core, classdata, script, interact, chat, gui, character, players, starter, transport, replication, roles, simulation, pack, sound, video | Yes |
 | `placewright-view` | client, gui, pack, render, roles, scene, script, simulation | Yes |
 | `placewright-browser` | core, client, view, gui, render, scene, script, starter, transport, pack, rig, roles, login, sound, `wgpu`, `wasm-bindgen`, `wasm-bindgen-futures`, `js-sys`, `web-sys`, `getrandom`; for `wasm32` alone, and empty for any other target | Yes |
-| `placewright-server` | core, classdata, script, character, simulation, starter, transport, replication, roles, pack, native, payments, store, netstore, web, ticket, quic, http, login, identity, `axum`, `tokio`, `tokio-rustls`, `rustls`, `serde_json`, `toml_edit`, `ctrlc`. Never render, scene, `wgpu` or `winit`; `scripts/check.sh` fails if they reach it | No |
-| `placewright-player` | core, classdata, script, place, render, scene, rig, starter, transport, replication, roles, store, web, ticket, server, client, view, gui, quic, http, login, identity, pack, assets, native, payments, simulation, sound, `winit`, `cpal`, `arboard`, `gilrs`, `egui`, `pollster`, `rustls`, `toml_edit`, `getrandom`; on Windows, `windows` and `windows-sys` | No |
+| `placewright-server` | core, classdata, script, character, simulation, starter, transport, replication, roles, pack, native, payments, store, netstore, web, ticket, quic, websocket, http, login, identity, `axum`, `hyper`, `hyper-util`, `tokio`, `tokio-rustls`, `tokio-tungstenite`, `rustls`, `serde_json`, `toml_edit`, `ctrlc`. Never render, scene, `wgpu` or `winit`; `scripts/check.sh` fails if they reach it | No |
+| `placewright-player` | core, classdata, script, place, render, scene, rig, starter, transport, replication, roles, store, web, ticket, server, client, view, gui, quic, websocket, http, login, identity, pack, assets, native, payments, simulation, sound, `winit`, `cpal`, `arboard`, `gilrs`, `egui`, `pollster`, `rustls`, `toml_edit`, `getrandom`; on Windows, `windows` and `windows-sys` | No |
 | `placewright-dev` | nothing; runs the scripts in `scripts/` for the cargo aliases in `.cargo/config.toml` | No |
 | `placewright-testkit` | core, classdata, place, pack, transport, `rbx_binary`, `rbx_dom_weak`, `rbx_reflection_database`, `rbx_types`; with its `world` feature, script, physics and character. A dev-dependency only: nothing that ships links it | No |
 

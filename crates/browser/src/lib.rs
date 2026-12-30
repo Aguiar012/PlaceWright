@@ -48,6 +48,9 @@ use placewright_scene::images::ImageFeed;
 use placewright_script::{Outcome, OutputLevel, Runtime};
 use placewright_sound::Output;
 use placewright_starter::defaults::Wanted;
+use placewright_transport::address::split_relay;
+use placewright_transport::routes::{RouteChoice, RoutedConnector};
+use placewright_transport::web_socket::WebSocketConnector;
 use placewright_transport::{Connection, Connector, Listener};
 use placewright_view::join::{AnswerWait, Step, Target};
 use placewright_view::work::Budget;
@@ -135,7 +138,7 @@ pub struct BrowserClient {
 
 /// The page's clock, in seconds: `performance.now()`, the clock `requestAnimationFrame`
 /// gives its time in.
-fn page_clock() -> Result<impl Fn() -> f64, JsError> {
+fn page_clock() -> Result<impl Fn() -> f64 + Clone, JsError> {
     let performance = web_sys::window()
         .and_then(|window| window.performance())
         .ok_or_else(|| JsError::new("the page has no clock"))?;
@@ -244,6 +247,17 @@ fn tell(progress: Option<&js_sys::Function>, step: Step) {
         let words = JsValue::from_str(step.words());
         let _ = progress.call2(&JsValue::NULL, &JsValue::from_str(name), &words);
     }
+}
+
+/// The routes the page's address asks for: `?route=quic` or `?route=websocket` for one
+/// alone, to find what is wrong.
+fn route_asked() -> RouteChoice {
+    let search = web_sys::window().and_then(|window| window.location().search().ok());
+    let search = search.unwrap_or_default();
+    let mut fields = search.trim_start_matches('?').split('&');
+    fields
+        .find_map(|field| RouteChoice::parse(field.strip_prefix("route=")?))
+        .unwrap_or_default()
 }
 
 /// Opens a connection to a game server.
@@ -363,6 +377,13 @@ pub async fn start(
                 };
                 link.enter_as(entry);
             }
+            connector = Box::new(RoutedConnector::new(
+                connector,
+                Box::new(WebSocketConnector::new(&link.address())),
+                route_asked(),
+                storage::LocalRoute::new(&coordinator),
+                clock.clone(),
+            ));
             let mut asked = clock();
             let mut wait = AnswerWait::from(asked);
             link.ask_join(target.game, target.place);
@@ -397,7 +418,8 @@ pub async fn start(
                 "placewright-browser: user {} given a ticket to game server {} at {} after {:.0} ms",
                 user.user,
                 answer.server,
-                answer.address.0,
+                // Without the relay's pass, which is the player's alone.
+                split_relay(&answer.address.0).0,
                 (clock() - asked) * 1000.0
             ));
             user_id = Some(user.user.0);

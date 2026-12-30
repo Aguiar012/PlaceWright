@@ -43,6 +43,12 @@ serde_json.workspace = true
 ctrlc.workspace = true
 # The server output's config file.
 toml_edit.workspace = true
+# Players' WebSockets, which the coordinator carries to the game servers. `axum` serves on
+# `hyper`, which hands over the connection a WebSocket takes.
+placewright-websocket.workspace = true
+tokio-tungstenite.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 
 [dev-dependencies]
 placewright-testkit.workspace = true

@@ -34,6 +34,7 @@ placewright-identity.workspace = true
 getrandom.workspace = true
 rustls.workspace = true
 placewright-quic.workspace = true
+placewright-websocket.workspace = true
 placewright-pack.workspace = true
 placewright-assets.workspace = true
 placewright-native.workspace = true

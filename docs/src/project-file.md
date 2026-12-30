@@ -48,6 +48,7 @@ One for each place.
 | `coordinator` | None | Where players join, as `https://host:port` |
 | `hosting` | `"run"` | `"agents"` for [several machines](hosting.md#several-machines) |
 | `coordinator-for-hosts` | `coordinator` | Where the host machines join, if that is another address |
+| `locked-down` | `false` | `true` for a client that joins only a server holding your game's key, and [never through a proxy](hosting.md#locked-down) |
 | `attach` | `false` | Puts the pack inside the single-player Windows exe |
 | `sign` | None | With `attach`, a command that signs that exe, as `["signtool", "sign", "/a", "{file}"]` |
 | `compression` | `"minimal"` | `"none"`, `"minimal"`, `"medium"` or `"high"`: smaller games at a loss of quality |

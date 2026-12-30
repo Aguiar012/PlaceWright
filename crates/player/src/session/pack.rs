@@ -95,9 +95,18 @@ pub fn find(given: Option<&str>, program: &Path) -> Option<Found> {
 /// hosted game, opened with no arguments, joins the coordinator it names.
 pub const JOIN_FILE: &str = "join.toml";
 
-/// Where to join, as the join file beside `program` gives it: the coordinator's
-/// address and the game key's public half. `None` if there is no such file.
-pub fn join_file(program: &Path) -> Result<Option<(String, String)>, String> {
+/// Where to join, as a join file gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinFile {
+    pub coordinator: String,
+    /// The game key's public half.
+    pub game_key: String,
+    /// Whether the coordinator is trusted by the game key alone.
+    pub locked_down: bool,
+}
+
+/// The join file beside `program`. `None` if there is no such file.
+pub fn join_file(program: &Path) -> Result<Option<JoinFile>, String> {
     let path = program.with_file_name(JOIN_FILE);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -120,7 +129,18 @@ pub fn join_file(program: &Path) -> Result<Option<(String, String)>, String> {
             .map(str::to_owned)
             .ok_or_else(|| wrong(&format!("it has no `{name}`")))
     };
-    Ok(Some((field("coordinator")?, field("game-key")?)))
+    // One that does not read is not taken for a client that trusts more.
+    let locked_down = match document.get("locked-down") {
+        None => false,
+        Some(item) => item
+            .as_bool()
+            .ok_or_else(|| wrong("`locked-down` is not true or false"))?,
+    };
+    Ok(Some(JoinFile {
+        coordinator: field("coordinator")?,
+        game_key: field("game-key")?,
+        locked_down,
+    }))
 }
 
 /// Polls `loader` until `take` makes something of what came, for at most `limit` from

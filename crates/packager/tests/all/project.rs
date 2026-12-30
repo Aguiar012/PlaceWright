@@ -695,6 +695,41 @@ fn how_small_the_game_is_made_is_read_written_and_checked() {
 }
 
 #[test]
+fn locked_down_is_read_written_and_what_it_does_not_do_is_told() {
+    let file = |outputs: &str| {
+        format!(
+            "[game]\nname = \"G\"\n\n[[places]]\nid = 1\nfile = \"G.rbxl\"\n\n[outputs]\n\
+             coordinator = \"https://play.example.com:50000\"\n{outputs}\n"
+        )
+    };
+    let mut project = parse(&file("client = true")).unwrap();
+    assert!(!project.locked_down, "it is off until it is asked for");
+    project.locked_down = true;
+    assert!(project.to_toml().contains("locked-down = true"));
+    let project = parse(&file("client = true\nlocked-down = true")).unwrap();
+    assert!(project.locked_down && project.notes.is_empty());
+    assert!(project.locked_down_limits().is_empty());
+    assert!(error(&file("locked-down = \"yes\"")).contains("locked-down"));
+
+    // What it cannot do is said, and does not stop the build.
+    let limits = |outputs: &str| parse(&file(outputs)).unwrap().locked_down_limits();
+    let browser = "client = true\nserver = true\nbrowser = true\n";
+    assert!(limits(browser).is_empty());
+    let told = limits(&format!("{browser}locked-down = true"));
+    assert_eq!(told, [project::LOCKED_DOWN_NOT_BROWSERS]);
+    let told = limits("server = true\nlocked-down = true");
+    assert_eq!(told, [project::LOCKED_DOWN_NEEDS_CLIENT]);
+    let hosts = "server = true\nhosting = \"agents\"\nlocked-down = true";
+    assert!(limits(hosts).is_empty(), "the host machines check it");
+    let mut plain = project;
+    plain.coordinator = Some("http://127.0.0.1:50000".to_owned());
+    assert_eq!(
+        plain.locked_down_limits(),
+        [project::LOCKED_DOWN_NEEDS_HTTPS]
+    );
+}
+
+#[test]
 fn how_the_server_is_hosted_is_read_written_and_checked() {
     use placewright_packager::Hosting;
 

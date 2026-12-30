@@ -5,8 +5,7 @@
 //! The secret never crosses the network. The coordinator hands out a challenge, and
 //! the agent answers with an HMAC-SHA256 of it keyed by the secret; the coordinator
 //! checks it and gives the agent a token for the rest of its stay. Everything goes
-//! over the coordinator's HTTPS, which the agent trusts by the game key as a client
-//! does.
+//! over the coordinator's HTTPS, which the agent trusts as a client does.
 //!
 //! The bodies are JSON. A field one side does not know is ignored.
 
@@ -244,6 +243,8 @@ pub enum Event {
         full: bool,
         why: String,
     },
+    /// A user has been let into a game server.
+    Joined { game: u64, server: u64, user: i64 },
     /// A user's connection to a game server has closed.
     Left { game: u64, server: u64, user: i64 },
     /// A game server asks something of the coordinator, as

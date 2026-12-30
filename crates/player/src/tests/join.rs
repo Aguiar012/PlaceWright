@@ -16,7 +16,13 @@ use super::*;
 use crate::host::{ServerThread, Turns};
 use crate::session::roles::{self, Roles, ServerSetup};
 
-/// A server with a [`door`] whose word of who left goes to the returned channel, and
+/// The next player told of as gone, past those told of as come.
+pub(super) fn next_left(told: &mpsc::Receiver<ServerNotice>) -> Option<ServerNotice> {
+    told.try_iter()
+        .find(|notice| !matches!(notice, ServerNotice::Joined { .. }))
+}
+
+/// A server with a [`door`] whose word of who came and left goes to the returned channel, and
 /// a client connected to it.
 fn connected() -> (GameServer, Client, mpsc::Receiver<ServerNotice>) {
     let network = LoopbackNetwork::new();
@@ -24,7 +30,8 @@ fn connected() -> (GameServer, Client, mpsc::Receiver<ServerNotice>) {
     let (tell, told) = mpsc::channel();
     let door = Door {
         max_players: None,
-        notices: Box::new(move |notice| tell.send(notice.clone()).unwrap()),
+        // A test may not listen.
+        notices: Box::new(move |notice| drop(tell.send(notice.clone()))),
         ..door()
     };
     let server =
@@ -155,19 +162,24 @@ fn a_ticket_admits_one_connection() {
 fn a_client_that_goes_is_told_to_the_coordinator_once() {
     let (mut server, mut client, told) = connected();
     join_with(&mut server, &mut client, &ticket(&user())).unwrap();
-    assert!(told.try_recv().is_err());
+    let came = ServerNotice::Joined {
+        game: GAME,
+        server: SERVER,
+        user: UserId(42),
+    };
+    assert_eq!(told.try_iter().collect::<Vec<_>>(), [came]);
     drop(client);
     server.pump_steps(1);
     assert_eq!(
-        told.try_recv(),
-        Ok(ServerNotice::Left {
+        next_left(&told),
+        Some(ServerNotice::Left {
             game: GAME,
             server: SERVER,
             user: UserId(42),
         })
     );
     server.pump_steps(1);
-    assert!(told.try_recv().is_err());
+    assert_eq!(next_left(&told), None);
     let model = server.runtime().model().borrow();
     let players = model.children(model.service("Players").unwrap()).unwrap();
     assert!(players.is_empty());
@@ -207,18 +219,18 @@ fn a_user_who_joins_again_takes_the_place_of_the_first_connection() {
     }
     // The user still has the seat, so the coordinator hears nothing until the second
     // goes.
-    assert!(told.try_recv().is_err());
+    assert_eq!(next_left(&told), None);
     drop(second);
     server.pump_steps(1);
     assert_eq!(
-        told.try_recv(),
-        Ok(ServerNotice::Left {
+        next_left(&told),
+        Some(ServerNotice::Left {
             game: GAME,
             server: SERVER,
             user: UserId(42),
         })
     );
-    assert!(told.try_recv().is_err());
+    assert_eq!(next_left(&told), None);
 }
 
 #[test]
@@ -227,7 +239,7 @@ fn a_refused_client_is_not_told_as_leaving() {
     join_with(&mut server, &mut client, &Ticket::default()).unwrap_err();
     drop(client);
     server.pump_steps(1);
-    assert!(told.try_recv().is_err());
+    assert_eq!(next_left(&told), None);
 }
 
 /// A server thread's turns, for the launcher's view of them.

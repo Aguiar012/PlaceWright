@@ -24,7 +24,7 @@ use crate::machine::{graphics, haste};
 use crate::screens::login::Pictures;
 use crate::screens::menu::Menu;
 use crate::session::login::Ways;
-use crate::session::roles::{self, Roles, ServerSetup, Target};
+use crate::session::roles::{self, JoinWays, Roles, ServerSetup, Target};
 use crate::session::{pack, saves};
 use crate::window::app::{App, Coming, Phase, Setup};
 use crate::window::events::Pace;
@@ -75,10 +75,11 @@ pub fn run(options: &Options) -> Result<(), Failure> {
     let from_file;
     let options = match (&options.place, &options.join) {
         (None, None) => match pack::join_file(&program)? {
-            Some((coordinator, key)) => {
+            Some(file) => {
                 from_file = Options {
-                    join: Some(coordinator),
-                    game_key: Some(key),
+                    join: Some(file.coordinator),
+                    game_key: Some(file.game_key),
+                    locked_down: file.locked_down,
                     ..options.clone()
                 };
                 &from_file
@@ -222,15 +223,20 @@ pub fn run(options: &Options) -> Result<(), Failure> {
             let code = (!coordinator.contains("://") && options.game_key.is_none())
                 .then(|| placewright_http::JoinCode::parse(coordinator))
                 .transpose()?;
+            let ways = JoinWays {
+                locked_down: options.locked_down,
+                route: options.route,
+                remembered: Some(saves::route_file(&save, coordinator)),
+            };
             let roles = match code {
-                Some(code) => Roles::joining_code(&code, &save)?,
+                Some(code) => Roles::joining_code(&code, &save, ways)?,
                 None => {
                     let key = options
                         .game_key
                         .as_deref()
                         .map(GamePublicKey::from_argument)
                         .transpose()?;
-                    Roles::joining(coordinator, key, &save)?
+                    Roles::joining(coordinator, key, &save, ways)?
                 }
             };
             (roles, save)

@@ -382,7 +382,11 @@ fn write_outputs(
                 }
             }
             let public = key.as_ref().map(|(key, _)| key.public().to_string());
-            let join = join_file(coordinator, public.as_deref().unwrap_or_default());
+            let join = join_file(
+                coordinator,
+                public.as_deref().unwrap_or_default(),
+                project.locked_down,
+            );
             disk::write(folder.join(JOIN_FILE), join.as_bytes())?;
             written.made.push((
                 folder.clone(),
@@ -810,13 +814,23 @@ pub fn sign(project: &Project, command: &[String], exe: &Path) -> Result<(), Str
 }
 
 /// The client's join file: where the coordinator is, and the game key's public half
-/// it must hold.
-pub fn join_file(coordinator: &str, public: &str) -> String {
+/// it must hold, or, unless `locked_down`, have a public certificate instead of.
+pub fn join_file(coordinator: &str, public: &str, locked_down: bool) -> String {
+    let trusted = if locked_down {
+        "it holds this game\n# key: the game is locked down, so no certificate will do instead."
+    } else {
+        "it holds this game\n# key, or has a public authority's certificate for its domain name."
+    };
+    let locked = if locked_down {
+        "locked-down = true\n"
+    } else {
+        ""
+    };
     format!(
         "# Where this game's client joins. Opened with no arguments, the client joins\n\
-         # the coordinator here and trusts it only if it holds this game key.\n\
+         # the coordinator here and trusts it only if {trusted}\n\
          coordinator = \"{coordinator}\"\n\
-         game-key = \"{public}\"\n"
+         game-key = \"{public}\"\n{locked}"
     )
 }
 
@@ -982,12 +996,23 @@ fn joining_settings(text: &mut String, project: &Project, plain: bool, browser: 
             "plain-http = true              # for a proxy on this machine, or for development"
         )
     } else {
+        let whom = if project.locked_down {
+            "for browsers. The client is\n#                                 locked down: make it \
+             for the game key, or the client refuses it"
+        } else {
+            "for browsers and the client"
+        };
         writeln!(
             text,
-            "# certificate = \"cert.pem\"      # a public authority's certificate, for browsers\n\
+            "# certificate = \"cert.pem\"      # a public authority's certificate, {whom}\n\
              # private-key = \"key.pem\""
         )
     };
+    let _ = writeln!(
+        text,
+        "# no-quic-warning = true       # do not warn when most players' UDP does not get through, \
+         as behind a proxy"
+    );
     if browser {
         let _ = writeln!(
             text,
@@ -1160,6 +1185,13 @@ pub fn host_config(project: &Project, server: &Pack) -> String {
     ];
     for line in lines {
         let _ = writeln!(text, "{line}");
+    }
+    if project.locked_down {
+        let _ = writeln!(
+            text,
+            "locked-down = true             # join only a coordinator that holds the game key, \
+             not one behind a proxy"
+        );
     }
     let fill_in =
         "# server-host = \"<this machine's host>\"   # fill in: the host or address players \

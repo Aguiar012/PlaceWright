@@ -2,7 +2,7 @@
 //! player in, and taking each message.
 
 use placewright_replication::{close, ClientView, ToClient, ToServer, Verdict};
-use placewright_roles::{build, UserRecord};
+use placewright_roles::{build, ServerNotice, UserRecord};
 use placewright_script::{ExitReason, Request, SoundPlayed, TrackMirror, User};
 use placewright_starter::starter;
 use placewright_ticket::Refusal;
@@ -164,6 +164,11 @@ impl GameServer {
                 match joined {
                     Ok(player) => {
                         eprintln!("game server: user {} joined", seat.user);
+                        (self.door.notices)(&ServerNotice::Joined {
+                            game: self.door.gate.game(),
+                            server: self.door.gate.server(),
+                            user: seat.user,
+                        });
                         self.clients[index].view.set_player(player);
                         self.clients[index].user = Some(seat.user);
                         // One that `PlayerAdded` turned away is told nothing of the

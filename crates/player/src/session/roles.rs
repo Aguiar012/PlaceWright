@@ -56,8 +56,10 @@ use placewright_simulation::{
 };
 use placewright_store::{SqliteDataStore, SqliteUserRecords};
 use placewright_ticket::{unix_ms, wall_clock, TicketGate, TicketSigner};
+use placewright_transport::routes::{Route, RouteChoice, RouteMemory, RoutedConnector};
 use placewright_transport::{Connector, Listener, LoopbackNetwork};
 use placewright_web::Settings;
+use placewright_websocket::WebSocketConnector;
 
 use crate::face::{Asked, Face};
 use crate::hearing::Hearing;
@@ -194,6 +196,53 @@ impl Hubs {
     }
 }
 
+/// How a client that joins a coordinator elsewhere may be served.
+#[derive(Clone, Debug, Default)]
+pub struct JoinWays {
+    /// Whether the coordinator is trusted by the game key alone.
+    pub locked_down: bool,
+    pub route: RouteChoice,
+    /// The file that keeps which route reached a game server last. `None` remembers it
+    /// only while the client runs.
+    pub remembered: Option<PathBuf>,
+}
+
+/// The route that reached a game server last, kept in a file.
+struct KeptRoute {
+    file: Option<PathBuf>,
+    last: Option<Route>,
+}
+
+impl KeptRoute {
+    fn open(file: Option<PathBuf>) -> KeptRoute {
+        let kept = (file.as_ref()).and_then(|file| std::fs::read_to_string(file).ok());
+        KeptRoute {
+            last: kept.and_then(|name| Route::named(name.trim())),
+            file,
+        }
+    }
+}
+
+impl RouteMemory for KeptRoute {
+    fn last(&self) -> Option<Route> {
+        self.last
+    }
+
+    fn won(&mut self, route: Route) {
+        eprintln!(
+            "placewright-player: connected to the game server over {}",
+            match route {
+                Route::Quic => "QUIC",
+                Route::WebSocket => "WebSocket, through the coordinator",
+            }
+        );
+        if self.last.replace(route) != Some(route) {
+            // One that cannot be kept costs a later join a second.
+            let _ = (self.file.as_ref()).map(|file| std::fs::write(file, route.name()));
+        }
+    }
+}
+
 impl Roles {
     /// The roles for one player and one place file, which a server reads when the
     /// launcher starts it; the data store is the SQLite file in the `save` folder.
@@ -270,32 +319,53 @@ fn accounts(logins: &Logins, save: &Path) -> Result<AccountIdentity, String> {
 
 impl Roles {
     /// The roles of a client joining the coordinator at `url`, trusted if it holds
-    /// the game key `key`, as the guest whose key is kept in the `save` folder (made
-    /// there on the first run). The client reaches game servers over QUIC.
-    pub fn joining(url: &str, key: Option<GamePublicKey>, save: &Path) -> Result<Roles, String> {
-        Roles::joining_pinned(CoordinatorUrl::parse(url)?, key.map(KeyPin::Key), save)
+    /// the game key `key` or, unless `ways` is locked down, has a public certificate for
+    /// its domain name, as the guest whose key is kept in the `save` folder (made there on
+    /// the first run). The client reaches game servers over QUIC, or over a WebSocket
+    /// through the coordinator.
+    pub fn joining(
+        url: &str,
+        key: Option<GamePublicKey>,
+        save: &Path,
+        ways: JoinWays,
+    ) -> Result<Roles, String> {
+        let url = CoordinatorUrl::parse(url)?;
+        let client = match ways.locked_down {
+            true => HttpsClient::pinned(url, key.map(KeyPin::Key))?,
+            false => HttpsClient::new(url, key)?,
+        };
+        Roles::joining_through(client, save, ways)
     }
 
     /// The roles of a client joining the coordinator a friend's join code names,
     /// trusted only if its key has the code's fingerprint.
-    pub fn joining_code(code: &JoinCode, save: &Path) -> Result<Roles, String> {
-        Roles::joining_pinned(
-            code.url.clone(),
-            Some(KeyPin::Fingerprint(code.fingerprint)),
-            save,
-        )
+    pub fn joining_code(code: &JoinCode, save: &Path, ways: JoinWays) -> Result<Roles, String> {
+        let pin = KeyPin::Fingerprint(code.fingerprint);
+        let client = HttpsClient::pinned(code.url.clone(), Some(pin))?;
+        Roles::joining_through(client, save, ways)
     }
 
-    fn joining_pinned(
-        url: CoordinatorUrl,
-        pin: Option<KeyPin>,
+    /// The roles of a client that asks its coordinator through `client`. A WebSocket to
+    /// the coordinator is trusted as `client`'s requests are.
+    pub fn joining_through(
+        client: HttpsClient,
         save: &Path,
+        ways: JoinWays,
     ) -> Result<Roles, String> {
-        let client = HttpsClient::pinned(url, pin)?;
         let guest = placewright_store::guest_key(save)?;
+        let url = client.url();
+        let socket = WebSocketConnector::new(&url.host, url.port, client.tls());
+        let started = Instant::now();
+        let connector = RoutedConnector::new(
+            Box::new(QuicConnector::new()),
+            Box::new(socket),
+            ways.route,
+            KeptRoute::open(ways.remembered),
+            move || started.elapsed().as_secs_f64(),
+        );
         Ok(Roles {
             coordinator: Box::new(HttpsCoordinator::new(client, guest)?),
-            connector: Box::new(QuicConnector::new()),
+            connector: Box::new(connector),
         })
     }
 
@@ -352,8 +422,8 @@ impl Roles {
         readied
             .recv()
             .map_err(|_| "the coordinator stopped as it started".to_owned())??;
-        let roles =
-            Roles::joining_pinned(hosting.code.url.clone(), Some(KeyPin::Key(public)), save)?;
+        let client = HttpsClient::pinned(hosting.code.url.clone(), Some(KeyPin::Key(public)))?;
+        let roles = Roles::joining_through(client, save, JoinWays::default())?;
         Ok((roles, hosting))
     }
 }

@@ -12,26 +12,30 @@
 //! coordinator, which hears its servers and has its launchers look at them.
 
 use std::cell::RefCell;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use placewright_http::agent::{self as agent_wire, AgentClient, AgentSecret};
-use placewright_http::{trust, CoordinatorUrl, GameKey, GamePublicKey, HttpsClient};
+use placewright_http::{trust, CoordinatorUrl, GameKey, GamePublicKey, HttpsClient, KeyPin};
 use placewright_identity::{AccountIdentity, Https};
 use placewright_login::Desk;
 use placewright_native::files::{make_folder, read_text};
 use placewright_netstore::PostgresUserRecords;
 use placewright_roles::{
     Coordinator, GameId, InProcessCoordinator, InProcessLauncher, LaunchError, Logins, PlaceId,
-    RunningServer, ServerNotice, UserRecords, WhenEmpty,
+    RunningServer, ServerAddress, ServerId, ServerNotice, UserRecords, WhenEmpty,
 };
-use placewright_server::agents::Agents;
+use placewright_server::agents::{Agents, Machine};
 use placewright_server::hearing::Hearing;
+use placewright_server::relays::Relays;
+use placewright_server::routes::{Host, RouteWatch};
 use placewright_store::{place_save_folder, SqliteUserRecords};
 use placewright_ticket::{wall_clock, TicketSigner};
+use placewright_transport::routes::Route;
+use placewright_transport::QuicAddress;
 use placewright_web::Settings;
 
 use crate::commands::agent::Capacity;
@@ -96,6 +100,7 @@ impl Command {
             | "--allow-origin"
             | "--users-url"
             | "--page-origin"
+            | "--no-quic-warning"
             | "--login"
             | "--google-client"
             | "--google-client-secret"
@@ -114,7 +119,7 @@ impl Command {
             | "--http-allow-private" => self != Command::Coordinator,
             "--agent-secret" => self != Command::Run,
             "--agent-timeout" => self == Command::Coordinator,
-            "--coordinator" | "--max-servers" => self == Command::Agent,
+            "--coordinator" | "--max-servers" | "--locked-down" => self == Command::Agent,
             "--config" | "--save" | "--game-key" => true,
             _ => false,
         }
@@ -158,6 +163,8 @@ pub struct Options {
     max_players: Option<usize>,
     keep_empty: bool,
     ready_server: bool,
+    /// Whether the host is not to be warned that players do not come over QUIC.
+    no_quic_warning: bool,
     allowed_origins: Vec<String>,
     /// Where the browser client's page is, when a proxy or another site serves it.
     page_origins: Vec<String>,
@@ -183,6 +190,8 @@ pub struct Options {
     agent_timeout: Duration,
     coordinator: Option<String>,
     max_servers: Option<usize>,
+    /// Whether an agent trusts its coordinator by the game key alone.
+    locked_down: bool,
 }
 
 /// Turns a command's arguments into options. With no place or server pack among
@@ -296,6 +305,8 @@ fn config_args(command: Command, path: &Path) -> Result<Vec<String>, String> {
             | "allow-plain-http-on-network"
             | "keep-empty-servers"
             | "ready-server"
+            | "no-quic-warning"
+            | "locked-down"
             | "http-allow-private" => {
                 if item.as_bool().ok_or_else(|| wrong("true or false"))? {
                     args.push(flag);
@@ -344,6 +355,8 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
     let mut max_players = None;
     let mut keep_empty = false;
     let mut ready_server = false;
+    let mut no_quic_warning = false;
+    let mut locked_down = false;
     let mut allowed_origins = Vec::new();
     let mut page_origins = Vec::new();
     let mut login = None;
@@ -398,6 +411,8 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
             }
             "--keep-empty-servers" => keep_empty = true,
             "--ready-server" => ready_server = true,
+            "--no-quic-warning" => no_quic_warning = true,
+            "--locked-down" => locked_down = true,
             "--allow-origin" => {
                 allowed_origins.push(placewright_http::cors::origin(&value("an origin")?)?);
             }
@@ -465,6 +480,7 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
         max_players,
         keep_empty,
         ready_server,
+        no_quic_warning,
         allowed_origins,
         page_origins,
         login,
@@ -487,6 +503,7 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
         agent_timeout,
         coordinator,
         max_servers,
+        locked_down,
     });
     if options.place.is_none() {
         return Ok(Parsed::NoPlace(config, options));
@@ -525,6 +542,8 @@ struct CoordinatorSide {
     web_root: Option<PathBuf>,
     identity: AccountIdentity,
     places: Places,
+    /// What carries the players whom QUIC does not reach.
+    relays: Arc<Relays>,
 }
 
 /// The API's side, and a coordinator that knows the game's places and signs tickets
@@ -617,6 +636,7 @@ fn coordinator_side(
         logins.words().join(", ")
     );
     let outside = Arc::new(Https::default());
+    let relays = Relays::new(pages.clone());
     let identity = AccountIdentity::new(logins, pages, records, wall_clock(), outside);
     let side = CoordinatorSide {
         listener,
@@ -625,6 +645,7 @@ fn coordinator_side(
         web_root,
         identity,
         places,
+        relays,
     };
     Ok((side, coordinator))
 }
@@ -701,7 +722,8 @@ fn payments(options: &Options) -> Result<Option<String>, String> {
 
 /// Serves the API, says where, and answers each request until asked to stop, doing
 /// `each_turn` once before the first and after each; then does `stopping` and stops
-/// taking requests, letting those under way finish.
+/// taking requests, letting those under way finish. The API is given back, to be dropped
+/// once the game servers have stopped: until then it carries their players.
 fn answer_until_stopped<C: Coordinator>(
     options: &Options,
     side: CoordinatorSide,
@@ -710,7 +732,7 @@ fn answer_until_stopped<C: Coordinator>(
     stop: &Stop,
     mut each_turn: impl FnMut(&mut Hearing<C>),
     stopping: impl FnOnce(),
-) -> Result<(), String> {
+) -> Result<Face, String> {
     let CoordinatorSide {
         listener,
         url,
@@ -718,6 +740,7 @@ fn answer_until_stopped<C: Coordinator>(
         web_root,
         mut identity,
         places,
+        relays,
     } = side;
     let (ask, asks) = mpsc::channel();
     let mut face = Face::serve(
@@ -727,6 +750,7 @@ fn answer_until_stopped<C: Coordinator>(
         web_root.clone(),
         options.allowed_origins.clone(),
         agents,
+        Some(relays),
     )?;
     // The one line on standard output: where the coordinator is.
     println!("coordinator {url}");
@@ -774,7 +798,72 @@ fn answer_until_stopped<C: Coordinator>(
     // No more requests.
     face.stop();
     drop(asks);
-    Ok(())
+    Ok(face)
+}
+
+/// Where a relay on this machine finds a game server started on it, which listens at
+/// `bind`: not by the host players reach it by, which may lead to a proxy or not work
+/// from inside the network.
+fn local_host(bind: IpAddr) -> String {
+    let here = match bind {
+        IpAddr::V4(ip) if ip.is_unspecified() => Ipv4Addr::LOCALHOST.into(),
+        IpAddr::V6(ip) if ip.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
+        given => given,
+    };
+    here.to_string()
+}
+
+/// Where a relay looks for a game server on an agent's machine: by the host players
+/// reach it by, and where the agent itself was seen. One of them is often right, and
+/// only the server itself holds the certificate its address names.
+fn agent_hosts(address: &ServerAddress, machine: Option<&Machine>) -> Vec<String> {
+    let known = QuicAddress::parse(&address.0).map(|address| address.host);
+    let seen = machine.map(|machine| machine.seen_at.to_string());
+    let mut hosts: Vec<String> = known.into_iter().chain(seen).collect();
+    hosts.dedup();
+    hosts
+}
+
+/// Gives every player a pass for a relay with the address of their game server, found at
+/// `hosts` of the server and its address.
+fn offer_relays(
+    coordinator: &mut InProcessCoordinator,
+    relays: &Arc<Relays>,
+    hosts: impl Fn(ServerId, &ServerAddress) -> Vec<String> + 'static,
+) {
+    let relays = Arc::clone(relays);
+    coordinator.set_way_in(Box::new(move |record, user| {
+        let hosts = hosts(record.server, &record.address);
+        relays.offer(
+            record.game,
+            record.server,
+            user.user,
+            &record.address,
+            &hosts,
+        )
+    }));
+}
+
+/// Says which way each player came, and warns when hardly any come over QUIC to a
+/// machine; `host` is the machine of a game server.
+fn watch_routes(
+    options: &Options,
+    coordinator: &mut Hearing<InProcessCoordinator>,
+    relays: &Arc<Relays>,
+    host: impl Fn(ServerId) -> Host + 'static,
+) {
+    let relays = Arc::clone(relays);
+    let mut watch = RouteWatch::new(!options.no_quic_warning);
+    coordinator.on_joined(move |game, server, user| {
+        let (route, by) = match relays.carried(game, server, user) {
+            true => (Route::WebSocket, "WebSocket"),
+            false => (Route::Quic, "QUIC"),
+        };
+        eprintln!("placewright-server: user {user} joined game server {server} over {by}");
+        if let Some(why) = watch.joined(&host(server), user, route, Instant::now()) {
+            eprintln!("warning: {why}");
+        }
+    });
 }
 
 /// What a launcher starts each game server with.
@@ -866,7 +955,15 @@ fn run(options: &Options) -> Result<(), String> {
     let (tell, notices) = mpsc::channel();
     let setup = child_setup(options, place, save)?;
     coordinator.add_launcher(Box::new(child_launcher(options, setup, tell)));
+    let relays = Arc::clone(&side.relays);
+    let here = local_host(options.server_bind);
+    offer_relays(&mut coordinator, &relays, move |_, _| vec![here.clone()]);
     let mut coordinator = Hearing::new(coordinator, notices);
+    let host = Host {
+        ports: options.server_ports.map(|range| range.to_string()),
+        ..Host::default()
+    };
+    watch_routes(options, &mut coordinator, &relays, move |_| host.clone());
     let mut first = true;
     let ready = |coordinator: &mut Hearing<InProcessCoordinator>| {
         // Started once the API listens; joins asked meanwhile wait on the channel.
@@ -874,9 +971,10 @@ fn run(options: &Options) -> Result<(), String> {
             make_ready(&places, coordinator.inner());
         }
     };
-    answer_until_stopped(options, side, None, &mut coordinator, &stop, ready, || {})?;
+    let face = answer_until_stopped(options, side, None, &mut coordinator, &stop, ready, || {})?;
     // Every server is asked to stop and waited for.
     drop(coordinator);
+    drop(face);
     eprintln!("placewright-server: stopped");
     Ok(())
 }
@@ -898,12 +996,28 @@ fn coordinator(options: &Options) -> Result<(), String> {
         "placewright-server: the agents' secret is {how} in `{}`; each agent is given a copy",
         secret.display()
     );
-    let (side, coordinator) = coordinator_side(options, &save)?;
+    let (side, mut coordinator) = coordinator_side(options, &save)?;
     let places = side.places.clone();
     let stop = Stop::listen(false)?;
     let (tell, notices) = mpsc::channel();
     let agents = Agents::new(secret_key, tell, options.agent_timeout);
+    let relays = Arc::clone(&side.relays);
+    let on = Arc::clone(&agents);
+    offer_relays(&mut coordinator, &relays, move |server, address| {
+        agent_hosts(address, on.machine_of(server).as_ref())
+    });
     let mut coordinator = Hearing::new(coordinator, notices);
+    let on = Arc::clone(&agents);
+    watch_routes(options, &mut coordinator, &relays, move |server| {
+        match on.machine_of(server) {
+            Some(machine) => Host {
+                agent: Some(machine.agent),
+                ports: machine.ports,
+                name: machine.host,
+            },
+            None => Host::default(),
+        }
+    });
     // Whether a server is still to be made ready, once a machine can host it.
     let mut to_ready = options.ready_server;
     let each_turn = |coordinator: &mut Hearing<InProcessCoordinator>| {
@@ -917,7 +1031,7 @@ fn coordinator(options: &Options) -> Result<(), String> {
         }
     };
     let held = Arc::clone(&agents);
-    answer_until_stopped(
+    let face = answer_until_stopped(
         options,
         side,
         Some(Arc::clone(&agents)),
@@ -928,6 +1042,7 @@ fn coordinator(options: &Options) -> Result<(), String> {
         move || held.forget_all(),
     )?;
     drop(coordinator);
+    drop(face);
     eprintln!("placewright-server: stopped");
     Ok(())
 }
@@ -951,7 +1066,10 @@ fn agent(options: &Options) -> Result<(), String> {
         Some(given) => Some(GamePublicKey::from_argument(given)?),
         None => None,
     };
-    let client = AgentClient::new(HttpsClient::new(url, key)?);
+    let client = AgentClient::new(match options.locked_down {
+        true => HttpsClient::pinned(url, key.map(KeyPin::Key))?,
+        false => HttpsClient::new(url, key)?,
+    });
     let secret = options.agent_secret.as_ref().ok_or_else(|| {
         format!(
             "`agent` needs the agents' secret: `--agent-secret <file>`, a copy of `{}` in \

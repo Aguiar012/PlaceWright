@@ -16,7 +16,7 @@ use placewright_testkit::process::{build_folder, folder, Process, PATIENCE};
 use super::*;
 use crate::session::join::{Join, Joined, Progress};
 use crate::session::pack::Found;
-use crate::session::roles::{PlaceFrom, Places, Roles, ServerSetup, Target};
+use crate::session::roles::{JoinWays, PlaceFrom, Places, Roles, ServerSetup, Target};
 
 const TEST_GAME: u64 = 5;
 const LOBBY: u64 = 101;
@@ -345,7 +345,8 @@ fn hosted(folder: &Path, game: &PackBuilder) -> (Process, String, GamePublicKey)
 fn a_guest_is_teleported_between_server_processes_with_data() {
     let folder = files("processes");
     let (process, url, key) = hosted(&folder, &game(&LOBBY_SENDS, &ARENA_RETURNS, 10));
-    let roles = Roles::joining(&url, Some(key), &folder.join("guest")).unwrap();
+    let roles =
+        Roles::joining(&url, Some(key), &folder.join("guest"), JoinWays::default()).unwrap();
     drop(there_and_back(roles));
     drop(process);
 }
@@ -385,7 +386,8 @@ fn a_guest_is_teleported_between_servers_an_agent_runs() {
     }
     let key = std::fs::read_to_string(save.join(PUBLIC_FILE)).unwrap();
     let key = GamePublicKey::from_hex(&key).unwrap();
-    let roles = Roles::joining(&url, Some(key), &folder.join("guest")).unwrap();
+    let roles =
+        Roles::joining(&url, Some(key), &folder.join("guest"), JoinWays::default()).unwrap();
     drop(there_and_back(roles));
     drop((agent, coordinator));
 }
@@ -431,7 +433,13 @@ fn two_guests_are_teleported_together_to_one_reserved_server_process() {
     let folder = files("reserved");
     let (process, url, key) = hosted(&folder, &game(&LOBBY_RESERVES, &ARENA_COUNTS, 10));
     let guest = |name: &str| {
-        let roles = Roles::joining(&url, Some(key.clone()), &folder.join(name)).unwrap();
+        let roles = Roles::joining(
+            &url,
+            Some(key.clone()),
+            &folder.join(name),
+            JoinWays::default(),
+        )
+        .unwrap();
         Traveller::new(roles)
     };
     let (mut ada, mut bo) = (guest("ada"), guest("bo"));

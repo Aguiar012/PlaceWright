@@ -1,6 +1,6 @@
 # Hosting a server
 
-Build with the server and the client among your outputs, and with the address where players will join, such as `https://play.example.com:50000`. You need no domain and no certificate for players with the client: an IP address will do. Players in a [browser](#browser-players) need both.
+Build with the server and the client among your outputs, and with the address where players will join, such as `https://play.example.com:50000`. You need no domain and no certificate for players with the client: an IP address will do. Players in a [browser](#browser-players) need both, or a [proxy](#behind-cloudflare) that brings them.
 
 ## Start it
 
@@ -20,6 +20,8 @@ Ctrl+C stops it. Every setting in `server.toml` has a comment beside it, [how pl
 
 Let both in through the machine's firewall, and forward both on a router in front of it. Each game server takes one port of the range, and up to `max-players` players, so 20 ports with 50 players each is room for 1,000. When every port is in use, a player is told that the game is full for now.
 
+A player whose UDP does not get through still joins, over a WebSocket on the TCP port. The game is less smooth for them, so open the UDP ports if you can. The server's log says which way each player came, and warns you when most of them come by WebSocket.
+
 `server-host` is the name or address players reach the machine by. The build fills it in from your address.
 
 ## Keep these safe
@@ -33,9 +35,31 @@ To update the game, build again, replace the server's folder but keep `save`, an
 
 Add the browser client in the Outputs step. Players then open `https://<your host>:<port>/`.
 
-A browser needs a certificate from a public authority for your host name, such as [Let's Encrypt](https://letsencrypt.org)'s. Name its files as `certificate` and `private-key` in `server.toml`. The browser must have WebGPU and WebTransport. It has been tested in Chrome; Firefox and Safari have not been tried.
+A browser needs a certificate from a public authority for your host name, such as [Let's Encrypt](https://letsencrypt.org)'s. Name its files as `certificate` and `private-key` in `server.toml`. The same certificate serves players with the client, unless your game is [locked down](#locked-down). The browser must have WebGPU. It has been tested in Chrome; Firefox and Safari have not been tried.
 
 To try it on your own machine with no certificate, set `plain-http = true` and open `http://localhost:<port>/`.
+
+## Behind Cloudflare
+
+> [!WARNING]
+> This has not been tried behind Cloudflare itself yet.
+
+You can put your server behind Cloudflare, or any proxy that carries HTTPS and WebSocket. It gives you the certificate that browsers need, and players do not see your server's address. Players then all come by WebSocket, as Cloudflare carries no UDP, so the game is less smooth than with the UDP ports open.
+
+1. Turn on the proxy for your domain name in Cloudflare, pointed at your server.
+2. Use one of the HTTPS ports Cloudflare carries: 443, 2053, 2083, 2087, 2096 or 8443. Give it in where players join, such as `https://play.example.com:8443`, and build.
+3. In Cloudflare, set SSL/TLS to **Full**. **Full (strict)** needs `certificate` and `private-key` in `server.toml`.
+4. Set `no-quic-warning = true` in `server.toml`, as you know why players come by WebSocket.
+
+With a **Cloudflare Tunnel** no port is opened. Build with the tunnel's address, such as `https://play.example.com`. In `server.toml`, set `plain-http = true` and `listen = "127.0.0.1:50000"`, and point the tunnel at `http://127.0.0.1:50000`.
+
+Leave [Locked Down](#locked-down) off, and turn off for this name anything that asks visitors to prove they are human: your client cannot.
+
+## Locked Down
+
+Your client joins a server that proves it holds your game's key. At a domain name, it also accepts an ordinary certificate for that name, as a website has, so that a proxy or a bought certificate works. Whoever controls your domain, or the proxy, could then stand in for your server.
+
+Turn on **Locked Down** in the Outputs step, or set `locked-down = true`, and the client accepts the game's key and nothing else. A proxy such as Cloudflare then does not work for players with the client. Players in a browser are not covered either way, since a browser cannot check your game's key. Leave it off if you are unsure.
 
 ## Several machines
 

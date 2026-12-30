@@ -52,6 +52,12 @@ pub struct JoinAnswer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ServerNotice {
+    /// A user has been let into the server with a ticket for it.
+    Joined {
+        game: GameId,
+        server: ServerId,
+        user: UserId,
+    },
     /// A user's connection to the server has closed. The coordinator hears it as
     /// [`Coordinator::leave`].
     Left {
@@ -68,6 +74,10 @@ pub enum ServerNotice {
         ask: ServerAsk,
     },
 }
+
+/// What a player given a seat in a server is told of how to reach it, made for each
+/// answer to a join or a teleport. Without one it is the server's address as it is.
+pub type WayIn = Box<dyn FnMut(&ServerRecord, &UserRecord) -> ServerAddress>;
 
 /// Where a game server sends its word to the coordinator, however that is reached.
 /// The wiring hands one to each server it starts.
@@ -174,6 +184,7 @@ pub struct InProcessCoordinator {
     last_server: u64,
     /// What the launchers have told of their own accord and is not yet taken in.
     told: Rc<RefCell<Vec<ServerReport>>>,
+    way_in: Option<WayIn>,
 }
 
 impl InProcessCoordinator {
@@ -188,7 +199,13 @@ impl InProcessCoordinator {
             registry: Vec::new(),
             last_server: 0,
             told: Rc::default(),
+            way_in: None,
         }
+    }
+
+    /// Has `way_in` make the address each player is given from now on.
+    pub fn set_way_in(&mut self, way_in: WayIn) {
+        self.way_in = Some(way_in);
     }
 
     /// Adds a launcher that new servers can be started on, at any time. A launcher
@@ -325,9 +342,13 @@ impl InProcessCoordinator {
     fn answer(&mut self, at: usize, user: &UserRecord, arrival: Option<Arrival>) -> JoinAnswer {
         let record = &self.registry[at].record;
         let ticket = self.issuer.issue(&teleport::seat_of(record, user, arrival));
+        let address = match &mut self.way_in {
+            Some(way_in) => way_in(record, user),
+            None => record.address.clone(),
+        };
         JoinAnswer {
             server: record.server,
-            address: record.address.clone(),
+            address,
             ticket,
         }
     }

@@ -1,7 +1,8 @@
 //! The coordinator's face to the network: its HTTP API, served through `axum` over
 //! HTTPS, or over plain HTTP to a proxy on this machine; and, from a folder given it,
 //! the browser client's files, so the page and the API share one origin. Pages from
-//! the other origins it is given may use the API too.
+//! the other origins it is given may use the API too. Players' WebSockets come through it
+//! as well, to the [relays](crate::relays).
 //!
 //! It is a thin face. Each request becomes an [`Asked`] on a channel to the thread
 //! that holds the coordinator, which answers it and goes on; the face waits for the
@@ -11,7 +12,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::connect_info::{ConnectInfo, Connected};
@@ -28,9 +29,13 @@ use placewright_roles::ServerRecord;
 use tokio::sync::oneshot;
 
 use crate::coordinator::agents::Agents;
+use crate::coordinator::relays::Relays;
 
 /// How long a client has to finish its TLS handshake.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long the relays have to finish once their game servers have stopped.
+const RELAYS_FINISH: Duration = Duration::from_secs(3);
 
 /// A request for the coordinator, with where its answer goes.
 pub enum Asked {
@@ -43,6 +48,10 @@ pub enum Asked {
 /// The API, served on a thread of its own until it is stopped.
 pub struct Face {
     stop: Option<oneshot::Sender<()>>,
+    /// Told once it takes no more requests and those under way have finished.
+    served: mpsc::Receiver<()>,
+    /// Dropped to have the relays finish.
+    finish: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -55,12 +64,13 @@ impl Face {
         asks: mpsc::Sender<Asked>,
         web_root: Option<PathBuf>,
     ) -> Result<Face, String> {
-        Face::serve(listener, tls, asks, web_root, Vec::new(), None)
+        Face::serve(listener, tls, asks, web_root, Vec::new(), None, None)
     }
 
     /// As [`start`](Face::start), and pages served from each of `origins`, as
     /// [`cors::origin`] gives them, may use the API. With `agents`, agents on host
-    /// machines may join through it too, and are answered on this thread.
+    /// machines may join through it too, and are answered on this thread. With `relays`,
+    /// players may come by WebSocket, and are carried on it.
     pub fn serve(
         listener: std::net::TcpListener,
         tls: Option<Arc<rustls::ServerConfig>>,
@@ -68,11 +78,14 @@ impl Face {
         web_root: Option<PathBuf>,
         origins: Vec<String>,
         agents: Option<Arc<Agents>>,
+        relays: Option<Arc<Relays>>,
     ) -> Result<Face, String> {
         listener
             .set_nonblocking(true)
             .map_err(|error| error.to_string())?;
         let (stop, stopped) = oneshot::channel::<()>();
+        let (finish, finished) = oneshot::channel::<()>();
+        let (done, served) = mpsc::channel();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -82,6 +95,9 @@ impl Face {
             .route(api::HEALTH, get(health));
         if let Some(agents) = &agents {
             router = router.merge(agents.routes());
+        }
+        if let Some(relays) = &relays {
+            router = router.merge(relays.routes());
         }
         let router = router
             .fallback(file)
@@ -118,7 +134,7 @@ impl Face {
                                 .await
                         }
                         None => {
-                            axum::serve(listener, router)
+                            axum::serve(PlainListener(listener), router)
                                 .with_graceful_shutdown(stopped)
                                 .await
                         }
@@ -126,22 +142,35 @@ impl Face {
                     if let Err(error) = served {
                         eprintln!("error: the coordinator's API stopped: {error}");
                     }
+                    let _ = done.send(());
+                    // The relays carry on until the game servers they lead to have
+                    // stopped, so that every player hears why.
+                    let _ = finished.await;
+                    if let Some(relays) = relays {
+                        let until = Instant::now() + RELAYS_FINISH;
+                        while relays.open() > 0 && Instant::now() < until {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    }
                 });
             })
             .map_err(|error| format!("cannot start the coordinator's thread: {error}"))?;
         Ok(Face {
             stop: Some(stop),
+            served,
+            finish: Some(finish),
             thread: Some(thread),
         })
     }
 
-    /// Stops taking requests, lets those under way finish, and waits for the thread.
+    /// Stops taking requests and lets those under way finish. Players who came by
+    /// WebSocket are carried until this is dropped, which comes after their game servers
+    /// have been stopped.
     pub fn stop(&mut self) {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
-        }
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            // An error is a thread that has ended.
+            let _ = self.served.recv();
         }
     }
 }
@@ -149,6 +178,10 @@ impl Face {
 impl Drop for Face {
     fn drop(&mut self) {
         self.stop();
+        self.finish = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -171,10 +204,10 @@ struct Faced {
 
 /// The other end of a connection.
 #[derive(Clone, Copy)]
-struct Peer(SocketAddr);
+pub(super) struct Peer(pub SocketAddr);
 
-impl Connected<IncomingStream<'_, tokio::net::TcpListener>> for Peer {
-    fn connect_info(stream: IncomingStream<'_, tokio::net::TcpListener>) -> Peer {
+impl Connected<IncomingStream<'_, PlainListener>> for Peer {
+    fn connect_info(stream: IncomingStream<'_, PlainListener>) -> Peer {
         Peer(*stream.remote_addr())
     }
 }
@@ -187,7 +220,7 @@ impl Connected<IncomingStream<'_, TlsListener>> for Peer {
 
 /// The address a proxy says its client is at: the last it lists, which is the one it
 /// added itself. What comes before is the client's own word.
-fn forwarded_for(headers: &HeaderMap) -> Option<IpAddr> {
+pub(super) fn forwarded_for(headers: &HeaderMap) -> Option<IpAddr> {
     let last = headers.get_all("x-forwarded-for").iter().next_back()?;
     last.to_str().ok()?.rsplit(',').next()?.trim().parse().ok()
 }
@@ -364,6 +397,25 @@ fn content_type(path: &Path) -> &'static str {
     }
 }
 
+/// A listener for plain HTTP, whose connections send what is small at once, as a player's
+/// movement is.
+struct PlainListener(tokio::net::TcpListener);
+
+impl axum::serve::Listener for PlainListener {
+    type Io = tokio::net::TcpStream;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        let (stream, remote) = axum::serve::Listener::accept(&mut self.0).await;
+        let _ = stream.set_nodelay(true);
+        (stream, remote)
+    }
+
+    fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.0.local_addr()
+    }
+}
+
 /// A listener that hands `axum` connections whose TLS handshake is done. Each
 /// handshake runs on a task of its own, so a slow client holds up nobody.
 struct TlsListener {
@@ -449,7 +501,7 @@ mod tests {
             }
         });
         let origins = vec![cors::origin("https://store.example").unwrap()];
-        let face = Face::serve(listener, None, ask, None, origins, None).unwrap();
+        let face = Face::serve(listener, None, ask, None, origins, None, None).unwrap();
         (address, face)
     }
 

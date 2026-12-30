@@ -16,7 +16,7 @@ The coordinator speaks HTTP/1.1, served through `axum` 0.8. It serves HTTPS itse
 - A sign-in is answered once the identity role has decided it, which may wait on Steam, on Google or on a password's hash; the coordinator answers others meanwhile. Attempts are counted by the client's address: the connection's over HTTPS, and with `--plain-http` the last address in `X-Forwarded-For`, which the proxy in front has to set.
 - `health` tells how many users each server holds, not who; it is JSON, through `serde_json`, and a field one side does not know is ignored.
 
-**The browser client's files.** With `--web-root <folder>`, a `GET` or `HEAD` of any other path is a file under that folder, `/` and a path ending in `/` its `index.html`, so the page and the API share one origin and the page needs no cross-origin access. Each segment of the path must be a plain name (letters, digits, `-`, `_`, `.`, not starting with `.`), so nothing outside the folder can be named; a file that is not there is 404. It is sent with its type by extension, `application/wasm` among them so the browser compiles a module as it arrives, and `Cache-Control: no-cache`. A browser trusts the coordinator's HTTPS only with a public authority's certificate (`--certificate`), or over plain HTTP on `localhost` or `127.0.0.1` for development, which it counts as a secure origin; the game key's own certificate is for native clients. **Proposed:** `--web-root`, and serving the page from the coordinator.
+**The browser client's files.** With `--web-root <folder>`, a `GET` or `HEAD` of any other path is a file under that folder, `/` and a path ending in `/` its `index.html`, so the page and the API share one origin and the page needs no cross-origin access. Each segment of the path must be a plain name (letters, digits, `-`, `_`, `.`, not starting with `.`), so nothing outside the folder can be named; a file that is not there is 404. It is sent with its type by extension, `application/wasm` among them so the browser compiles a module as it arrives, and `Cache-Control: no-cache`. A browser trusts the coordinator's HTTPS only with a public authority's certificate (`--certificate`, or a proxy's in front), or over plain HTTP on `localhost` or `127.0.0.1` for development, which it counts as a secure origin; the game key's own certificate is for native clients, which [take either](#whom-a-client-trusts) at a domain name. **Proposed:** `--web-root`, and serving the page from the coordinator.
 
 ### Pages from another origin
 
@@ -27,7 +27,7 @@ A page served elsewhere, such as from a static host or a store page, may use the
 
 No cookies are involved: the guest's proof, the session or the password is in the body. A refused origin's request is still answered, as any program may ask; only a browser withholds the answer from the page. **Proposed:** the flag and the origin's form.
 
-The client's end, in `placewright-http`, is no HTTP library: `HttpsClient` speaks one request to a connection over `rustls`, through `placewright-http1`, with `Connection: close`, and reads an answer sized by `Content-Length`, sent in chunks, or ended by the close, with at most 16 KiB of head and 1 MiB of body. A connect waits 5 seconds and an answer 60. It reads a coordinator address as `https://<host>[:<port>]`, or `http://` only for a host on this machine (`localhost` or a loopback address). A general client (`ureq`, `reqwest`) would bring dozens of crates and a root store for one fixed exchange, and would hide the certificate check the game key needs.
+The client's end, in `placewright-http`, is no HTTP library: `HttpsClient` speaks one request to a connection over `rustls`, through `placewright-http1`, with `Connection: close`, and reads an answer sized by `Content-Length`, sent in chunks, or ended by the close, with at most 16 KiB of head and 1 MiB of body. A connect waits 5 seconds and an answer 60. It reads a coordinator address as `https://<host>[:<port>]`, or `http://` only for a host on this machine (`localhost` or a loopback address). A general client (`ureq`, `reqwest`) would bring dozens of crates for one fixed exchange, and would hide the certificate check the game key needs.
 
 **Proposed:** the paths, the limits, the frames of the login wire as the join's body and JSON for health; a client of our own over a library.
 
@@ -56,8 +56,8 @@ The [`coordinator` command](server-executable.md#the-coordinator-command) serves
 Each game has a key pair, made once and kept. The client carries the public half and the server side the private half; at startup the coordinator makes a certificate from it, self-signed with the game key and holding it, and serves HTTPS with it.
 
 - **The key** is an ECDSA P-256 key made with `rcgen` from the system's randomness. Its private half is kept as PKCS#8 in PEM, `game-key.pem`; its public half is its `SubjectPublicKeyInfo` as hex, `game-key.pub`. `GameKey::load_or_make(folder)` reads the key in a folder or makes one there, in a new file its owner alone may read (mode 600, on Unix), so that of two starts at once the first to write keeps its key and the other uses that one; a key file that does not read is an error, never replaced. The packager makes it once and keeps it with the project; the server output holds both halves and `run` reads them from its config's `game-key` folder, and the client output's join file holds the public half. Given no folder, `run` keeps the key in its save folder, and a player can be given the public half by `--game-key`, as hex or the file.
-- **The check.** The client accepts a coordinator whose certificate holds exactly the game's public key, whatever name and dates the certificate carries, and checks the TLS 1.3 handshake's signature with that key, so only the holder of the private half can answer. A coordinator with another key is refused in words, `its certificate does not hold this game's key`. There is no mode that trusts anything else: an `https://` address with no game key is refused before anything is sent.
-- A certificate given by files replaces the game key's, and a native client given that certificate's public key as its game key trusts it the same way. Checking a public authority's certificate against the system's roots is not built.
+- **The check.** The client accepts a coordinator whose certificate holds exactly the game's public key, whatever name and dates the certificate carries, and checks the TLS 1.3 handshake's signature with that key, so only the holder of the private half can answer. At a domain name a public authority's certificate [does as well](#whom-a-client-trusts). An `https://` address with no game key is refused before anything is sent.
+- A certificate given by files replaces the game key's, and a native client given that certificate's public key as its game key trusts it the same way.
 
 The mechanism and its alternative:
 
@@ -67,6 +67,21 @@ The mechanism and its alternative:
 | The game key as a private authority that signs a certificate for each coordinator | The game key could stay off the coordinator's machine; one key for many coordinators | The coordinator must know the names clients use, so a certificate needs every host name and address; it adds a chain check to what the client trusts |
 
 **Proposed:** pinning the game key itself, ECDSA P-256, the file names, and the hex of the `SubjectPublicKeyInfo` as the public half's form.
+
+### Whom a client trusts
+
+| The coordinator is reached by | Accepted |
+|---|---|
+| A domain name | The game key, or a certificate that a public authority issued for that name and that is valid today |
+| An IP address | The game key alone |
+| Either, when the game is **locked down** | The game key alone |
+| A [join code](#join-codes) | The key its fingerprint names, alone |
+
+So a proxy such as Cloudflare, which answers with a certificate of its own for the name, can stand in front of the server, and one certificate for the name serves the client and the browser. Whoever controls the domain name can then get one too, and so can whoever runs the proxy, which reads what passes; the developer who wants neither [locks the game down](../packager.md#the-project-file) (`locked-down`, off by default). The same rule holds for the requests, the [WebSocket](websocket.md) and an [agent](server-executable.md#the-agent-command); a browser has its own, and never checks the game key.
+
+The chain, the name and the dates are all checked, by `rustls`' own verifier, and the handshake's signature as for the game key; whether a certificate has been revoked is not. A refusal says what was wrong: `its certificate does not hold this game's key`, and at a domain name also why its certificate is no public one: it has expired, is not valid yet, is for another name, or no public authority issued it. `placewright_http::trust` is the check, and `crates/http/tests/trust.rs` has each row, against an authority of its own.
+
+The public authorities are Mozilla's list, built in from `webpki-roots` 1 (CDLA-Permissive-2.0). It was already linked, by the clients of web requests and payments; it reads the same on every system, where the system's own store would need a crate for each and differs between machines, or holds an employer's or a virus scanner's authority. An authority Mozilla adds later is known only to a client built after. **Proposed.**
 
 ## Join codes
 

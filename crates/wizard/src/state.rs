@@ -702,6 +702,14 @@ impl Wizard {
         }
     }
 
+    /// Whether the client joins only a server that holds the game key.
+    pub fn set_locked_down(&mut self, on: bool) {
+        if self.project.locked_down != on {
+            self.project.locked_down = on;
+            self.changed = true;
+        }
+    }
+
     /// How much smaller the build makes each kind of the game's content, at what loss.
     pub fn set_compression(&mut self, compression: Compress) {
         if self.project.compression != compression {

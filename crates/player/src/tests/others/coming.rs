@@ -61,8 +61,8 @@ fn players_who_leave_or_vanish_are_removed_everywhere() {
     game.vanish.borrow()[1].set(true);
     let frozen = game.clients.remove(1);
     game.frames(2);
-    let left = |game: &Game| match game.notices.try_recv() {
-        Ok(ServerNotice::Left { user, .. }) => Some(user),
+    let left = |game: &Game| match next_left(&game.notices) {
+        Some(ServerNotice::Left { user, .. }) => Some(user),
         _ => None,
     };
     assert_eq!(left(&game), Some(UserId(named("Bob").user_id)));

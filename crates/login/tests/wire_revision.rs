@@ -30,7 +30,7 @@ use placewright_ticket::TicketSigner;
 use placewright_transport::{encode, Control, Message};
 
 /// The revision and the sum of the samples at that revision.
-const RECORDED: (&str, u32) = ("15", 1_272_636_435);
+const RECORDED: (&str, u32) = ("16", 2_869_618_757);
 
 /// The gist of a chunk of flat ground, as a server sends it.
 fn far_chunks() -> Vec<u8> {
@@ -439,7 +439,7 @@ fn frames() -> Vec<Vec<u8>> {
         FromCoordinator::Joined {
             answer: JoinAnswer {
                 server: ServerId(3),
-                address: ServerAddress("quic://127.0.0.1:1/sha256:00".to_owned()),
+                address: ServerAddress("quic://127.0.0.1:1/sha256:00?relay=0a".to_owned()),
                 ticket: Ticket(vec![4, 5]),
             },
             user: UserRecord {
@@ -470,7 +470,7 @@ fn frames() -> Vec<Vec<u8>> {
     });
     let answer = JoinAnswer {
         server: ServerId(3),
-        address: ServerAddress("quic://127.0.0.1:1/sha256:00".to_owned()),
+        address: ServerAddress("quic://127.0.0.1:1/sha256:00?relay=0a".to_owned()),
         ticket: Ticket(vec![4, 5]),
     };
     let went = ServerReply::Teleported(Teleported {

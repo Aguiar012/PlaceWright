@@ -64,7 +64,7 @@ pub use coordinator::teleport::{
 pub use coordinator::ticket::{Seat, Ticket, TicketIssuer, TicketKey};
 pub use coordinator::{
     Coordinator, InProcessCoordinator, JoinAnswer, JoinError, JoinRequest, NoticeSink,
-    ServerNotice, ServerRecord, WhenEmpty,
+    ServerNotice, ServerRecord, WayIn, WhenEmpty,
 };
 pub use identity::{
     Challenge, Credential, GuestProof, GuestPublicKey, Identity, LocalIdentity, Login, LoginError,

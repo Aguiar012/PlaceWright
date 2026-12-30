@@ -265,6 +265,12 @@ fn describe(project: &Project) -> String {
     let _ = writeln!(text, "chat: {}", has(project.options.chat));
     let _ = writeln!(text, "player list: {}", has(project.options.player_list));
     let _ = writeln!(text, "login: {}", project.logins.words().join(", "));
+    if project.locked_down {
+        let _ = writeln!(text, "locked down: yes");
+    }
+    for limit in project.locked_down_limits() {
+        let _ = writeln!(text, "warning: {limit}");
+    }
     for note in &project.notes {
         let why = if note.later {
             "kept for a later version, not acted on yet"

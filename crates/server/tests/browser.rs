@@ -55,6 +55,9 @@
 //! - In the twelfth, `tests/browser/login.mjs` logs in to a packaged game with every way to
 //!   log in, stays logged in over a reload and logs off; the providers' pages are its own.
 //!
+//! - In the thirteenth, the place of the seventh is played over a WebSocket through the
+//!   coordinator: by a page told to, and by one whose browser has no WebTransport.
+//!
 //! The server's log must show each user given a ticket, joining and leaving. They need
 //! Chrome, so they are ignored by default: `bash scripts/browser-check.sh` runs them.
 //! `PLACEWRIGHT_CHROME` names the browser if it is not where it usually is.
@@ -384,6 +387,38 @@ fn remotes_and_a_players_parts_cross_to_a_browser() {
     assert!(done.contains(r#""ok":true"#), "{checks:#?}");
     for check in remotes::CHECKS {
         assert!(log.contains(check), "no `{check}` in {log}");
+    }
+}
+
+/// The same over a WebSocket through the coordinator: the picture, the remotes and the
+/// loose part, on a page held to that route, and on one whose browser has no WebTransport.
+#[test]
+#[ignore = "opens headless Chrome: run scripts/browser-check.sh"]
+fn a_browser_plays_over_a_websocket() {
+    let without = "<head><script>delete window.WebTransport;</script>";
+    for (name, query) in [
+        ("held", "route=websocket"),
+        ("lacking", "page=without.html"),
+    ] {
+        let dir = folder("browser", &format!("websocket-{name}"));
+        let web = client_web(&dir);
+        let page = std::fs::read_to_string(web.join("index.html")).unwrap();
+        assert!(page.contains("<head>"));
+        std::fs::write(web.join("without.html"), page.replace("<head>", without)).unwrap();
+        let place = dir.join("remotes.rbxlx");
+        std::fs::write(&place, remotes::place()).unwrap();
+        let running = run(&dir, &web, Some(&place), &[]);
+        let page = format!("{}/client-check.html?{query}", running.url);
+        let Said { checks, done, .. } = open(&dir, &page, true);
+        let log = stop(running, 1);
+        let done = done.expect("the page did not finish");
+        assert!(done.contains(r#""ok":true"#), "{checks:#?}");
+        assert_joined_and_left(&log, &[1]);
+        let log = log.join("\n");
+        assert!(log.contains("joined game server 1 over WebSocket"), "{log}");
+        for check in remotes::CHECKS {
+            assert!(log.contains(check), "no `{check}` in {log}");
+        }
     }
 }
 

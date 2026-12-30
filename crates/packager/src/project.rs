@@ -116,6 +116,9 @@ pub struct Project {
     /// The address the host machines join the coordinator at, if not
     /// [`Project::coordinator`], as on a network of the hosts' own.
     pub coordinator_for_hosts: Option<String>,
+    /// Whether the client and the host machines join only a coordinator that holds the
+    /// game key, and never one with a public certificate for its name instead.
+    pub locked_down: bool,
     /// The developer's signing command, run on the exe with the pack attached: each
     /// word, `{file}` standing for the exe, which is added at the end if no word
     /// holds it.
@@ -437,7 +440,7 @@ const PLACE_FIELDS: [(&str, bool); 4] = [
     ("start", true),
     ("max-players", true),
 ];
-const OUTPUT_FIELDS: [(&str, bool); 19] = [
+const OUTPUT_FIELDS: [(&str, bool); 20] = [
     ("standalone", true),
     ("standalone-windows", true),
     ("standalone-linux", true),
@@ -453,6 +456,7 @@ const OUTPUT_FIELDS: [(&str, bool); 19] = [
     ("coordinator", true),
     ("hosting", true),
     ("coordinator-for-hosts", true),
+    ("locked-down", true),
     ("compression", true),
     ("image-compression", true),
     ("sound-compression", true),
@@ -686,6 +690,7 @@ fn parse_with(path: &Path, text: &str, needs_ids: bool) -> Result<Project, Proje
     let mut hosting = Hosting::default();
     let mut compression = Compress::default();
     let mut coordinator_for_hosts = None;
+    let mut locked_down = false;
     let mut sign = None;
     if let Some(table) = checker.table(root, "outputs", false)? {
         checker.note_fields(table, "outputs.", &OUTPUT_FIELDS, &mut notes);
@@ -752,6 +757,7 @@ fn parse_with(path: &Path, text: &str, needs_ids: bool) -> Result<Project, Proje
             sound: level(sound)?.unwrap_or(all),
             meshes: level(meshes)?.unwrap_or(all),
         };
+        locked_down = flag("locked-down", false)?;
         coordinator_for_hosts = checker.string(
             table,
             "outputs",
@@ -881,6 +887,7 @@ fn parse_with(path: &Path, text: &str, needs_ids: bool) -> Result<Project, Proje
         hosting,
         compression,
         coordinator_for_hosts,
+        locked_down,
         sign,
         assets: PathBuf::from(assets.as_deref().unwrap_or(DEFAULT_ASSETS)),
         ffmpeg: ffmpeg.map(PathBuf::from),
@@ -1010,6 +1017,18 @@ pub fn check_coordinator_for_hosts(address: &str) -> Result<(), &'static str> {
     })
 }
 
+/// Of a project locked down with nothing that checks the game key.
+pub const LOCKED_DOWN_NEEDS_CLIENT: &str = "locked-down has no effect without the client: only \
+     the client, and the host machines of a server for many machines, check the game key";
+
+/// Of a project locked down whose address is plain HTTP.
+pub const LOCKED_DOWN_NEEDS_HTTPS: &str = "locked-down has no effect at an http:// address, \
+     where nothing is checked: that is for trying the game on this machine";
+
+/// Of a project locked down that is played in browsers too.
+pub const LOCKED_DOWN_NOT_BROWSERS: &str = "locked-down does not cover players in a browser: a \
+     browser cannot check the game key, and trusts the certificate of the address it opens";
+
 /// Why a server for many machines cannot be built without a coordinator address.
 pub const AGENTS_NEED_COORDINATOR: &str = "a server for many machines needs the address \
      players join at, which its host machines join too: add to [outputs] \
@@ -1115,6 +1134,7 @@ impl Project {
             hosting: Hosting::Run,
             compression: Compress::default(),
             coordinator_for_hosts: None,
+            locked_down: false,
             sign: None,
             assets: PathBuf::from(DEFAULT_ASSETS),
             ffmpeg: None,
@@ -1182,6 +1202,31 @@ impl Project {
         self.coordinator_for_hosts
             .as_deref()
             .or(self.coordinator.as_deref())
+    }
+
+    /// What being locked down does not do for this project, in words for its developer.
+    /// Empty if it is not locked down, or nothing is amiss.
+    pub fn locked_down_limits(&self) -> Vec<&'static str> {
+        if !self.locked_down {
+            return Vec::new();
+        }
+        let plain = |address: &Option<String>| {
+            address
+                .as_ref()
+                .is_some_and(|address| address.starts_with("http://"))
+        };
+        let checked = self.outputs.client || self.hosting == Hosting::Agents;
+        [
+            (!checked, LOCKED_DOWN_NEEDS_CLIENT),
+            (
+                plain(&self.coordinator) || plain(&self.coordinator_for_hosts),
+                LOCKED_DOWN_NEEDS_HTTPS,
+            ),
+            (self.outputs.browser, LOCKED_DOWN_NOT_BROWSERS),
+        ]
+        .into_iter()
+        .filter_map(|(so, words)| so.then_some(words))
+        .collect()
     }
 
     /// The place players start in.
@@ -1261,7 +1306,9 @@ impl Project {
             ("browser", o.browser, d.browser),
             ("attach", o.attach, d.attach),
         ];
-        let hosted = self.hosting != Hosting::Run || self.coordinator_for_hosts.is_some();
+        let hosted = self.hosting != Hosting::Run
+            || self.coordinator_for_hosts.is_some()
+            || self.locked_down;
         let compressed = self.compression != Compress::default();
         if root.contains_key("outputs") || o != d || hosted || compressed {
             let outputs = root.entry("outputs").or_insert_with(toml_edit::table);
@@ -1275,6 +1322,8 @@ impl Project {
                 put(outputs, "hosting", default, hosting.text().into());
                 let for_hosts = self.coordinator_for_hosts.as_deref();
                 put_text(outputs, "coordinator-for-hosts", for_hosts);
+                let locked = self.locked_down;
+                put(outputs, "locked-down", !locked, locked.into());
                 // One line where the kinds agree, and else a line for each.
                 let each = self.compression.each();
                 match self.compression.same() {

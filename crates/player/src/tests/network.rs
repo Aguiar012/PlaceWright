@@ -16,9 +16,11 @@ use placewright_replication::close;
 use placewright_roles::{JoinAnswer, UserRecord, BUILD_ID};
 use placewright_testkit::process::{build_folder, folder, free_ports, kill, Process, PATIENCE};
 use placewright_testkit::remotes;
+use placewright_transport::routes::{Route, RouteChoice};
+use placewright_transport::ConnectionState;
 
 use super::*;
-use crate::session::roles::{self, Roles};
+use crate::session::roles::{self, JoinWays, Roles};
 
 /// A floor, a spawn location on it, and the players.
 pub(super) const PLACE: &str = r#"<roblox version="4">
@@ -152,7 +154,17 @@ fn ask(
     key: Option<GamePublicKey>,
     save: &std::path::Path,
 ) -> (Roles, Result<(JoinAnswer, UserRecord), String>) {
-    let mut roles = Roles::joining(url, key, save).unwrap();
+    ask_by(url, key, save, JoinWays::default())
+}
+
+/// As [`ask`], by the ways given.
+fn ask_by(
+    url: &str,
+    key: Option<GamePublicKey>,
+    save: &std::path::Path,
+    ways: JoinWays,
+) -> (Roles, Result<(JoinAnswer, UserRecord), String>) {
+    let mut roles = Roles::joining(url, key, save, ways).unwrap();
     roles.coordinator.ask_join(roles::GAME, roles::PLACE);
     let started = Instant::now();
     loop {
@@ -178,12 +190,19 @@ struct Joined {
 
 /// Joins as the guest whose key is kept in `guest`, a save folder.
 fn join(run: &Run, guest: &str) -> Joined {
-    let (mut roles, answer) = ask(&run.url, run.key.clone(), &run.guest(guest));
-    let (answer, user) = answer.unwrap();
+    join_by(run, guest, JoinWays::default(), &|address| address)
+}
+
+/// Joins by the ways given, at the address `path` makes of the one the coordinator
+/// answers with, as a network between them would have it.
+fn join_by(run: &Run, guest: &str, ways: JoinWays, path: &dyn Fn(String) -> String) -> Joined {
+    let (mut roles, answer) = ask_by(&run.url, run.key.clone(), &run.guest(guest), ways);
+    let (mut answer, user) = answer.unwrap();
     assert!(
         answer.address.0.starts_with("quic://127.0.0.1:"),
         "{answer:?}"
     );
+    answer.address.0 = path(answer.address.0);
     let connection = roles.connector.connect(&answer.address.0).unwrap();
     let started = Instant::now();
     let mut client =
@@ -311,6 +330,132 @@ fn clients_given_only_the_coordinator_join_see_each_other_walk_and_leave() {
     assert!(!said.contains("error"), "{said}");
 }
 
+/// Which way the server's log says a user came last.
+fn came_by(run: &Run, joined: &Joined) -> String {
+    let start = format!("user {} joined game server", joined.user.user);
+    run.process.wait_for(&start);
+    let lines = run.process.lines();
+    let line = lines.iter().rfind(|line| line.contains(&start)).unwrap();
+    line.rsplit_once(" over ").unwrap().1.to_owned()
+}
+
+/// The client takes QUIC where it gets through, and a WebSocket through the coordinator
+/// where it does not, by itself; and it remembers which it was.
+#[test]
+fn a_client_whose_udp_does_not_get_through_joins_over_a_websocket() {
+    let run = Run::start("routes", &[]);
+    let remembered = run.folder.join("route");
+    let kept = || std::fs::read_to_string(&remembered).unwrap_or_default();
+    let ways = |route| JoinWays {
+        route,
+        remembered: Some(remembered.clone()),
+        ..JoinWays::default()
+    };
+    let automatic = || ways(RouteChoice::Automatic);
+    let as_given = |address: String| address;
+
+    let ada = join_by(&run, "Ada", automatic(), &as_given);
+    assert_eq!(
+        (came_by(&run, &ada).as_str(), kept().as_str()),
+        ("QUIC", "quic")
+    );
+    // The connection that was not needed is not left with the server, nor its ticket
+    // used: one player is there.
+    assert_eq!(run.health().servers[0].players, 1);
+    drop(ada);
+
+    // A firewall that says nothing: a socket that hears and never answers.
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let silent = silent.local_addr().unwrap().port().to_string();
+    let blocked = |address: String| {
+        let port = placewright_transport::QuicAddress::parse(&address)
+            .unwrap()
+            .port;
+        address.replacen(&format!(":{port}/"), &format!(":{silent}/"), 1)
+    };
+    let started = Instant::now();
+    let mut bob = join_by(&run, "Bob", automatic(), &blocked);
+    let took = started.elapsed().as_secs_f64();
+    assert!((1.0..4.0).contains(&took), "{took} s");
+    assert_eq!(
+        (came_by(&run, &bob).as_str(), kept().as_str()),
+        ("WebSocket", "websocket")
+    );
+    // It is played over as QUIC is.
+    let name = bob.user.name.clone();
+    play(&mut [&mut bob], 1.0);
+    let before = seen(&bob, &name).unwrap();
+    bob.client.runtime.push_input(InputEvent::KeyDown(Key::W));
+    play(&mut [&mut bob], 1.0);
+    assert!(apart(before, seen(&bob, &name).unwrap()) > 5.0);
+    drop(bob);
+
+    // The next join there does not wait the second again. Nor is QUIC given up: once it
+    // gets through, it is taken.
+    let cid = join_by(&run, "Cid", automatic(), &blocked);
+    assert_eq!(came_by(&run, &cid), "WebSocket");
+    drop(cid);
+    let dan = join_by(&run, "Dan", automatic(), &as_given);
+    assert_eq!(
+        (came_by(&run, &dan).as_str(), kept().as_str()),
+        ("QUIC", "quic")
+    );
+    drop(dan);
+
+    // QUIC that fails at once, here because another server answers there, is not
+    // waited for.
+    let refused = |address: String| {
+        let (start, rest) = address.split_once("sha256:").unwrap();
+        format!("{start}sha256:{}{}", "0".repeat(64), &rest[64..])
+    };
+    let eve = join_by(&run, "Eve", automatic(), &refused);
+    assert_eq!(came_by(&run, &eve), "WebSocket");
+    drop(eve);
+
+    // Either can be asked for by itself.
+    let fay = join_by(
+        &run,
+        "Fay",
+        ways(RouteChoice::Only(Route::WebSocket)),
+        &as_given,
+    );
+    assert_eq!(came_by(&run, &fay), "WebSocket");
+    let mut only = Roles::joining(
+        &run.url,
+        run.key.clone(),
+        &run.guest("Gus"),
+        ways(RouteChoice::Only(Route::Quic)),
+    )
+    .unwrap();
+    let address = blocked(fay.answer.address.0.clone());
+    let connection = only.connector.connect(&address).unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!connection.is_closed() && connection.state() != ConnectionState::Open);
+}
+
+/// A game that is locked down is joined as any other where the coordinator holds the
+/// key, over either route, and refuses one that does not whatever its name.
+#[test]
+fn a_locked_down_client_joins_the_holder_of_the_game_key() {
+    let run = Run::start("locked-down", &[]);
+    let ways = |route| JoinWays {
+        locked_down: true,
+        route,
+        ..JoinWays::default()
+    };
+    let as_given = |address: String| address;
+    for (guest, route) in [("Ada", Route::Quic), ("Bob", Route::WebSocket)] {
+        join_by(&run, guest, ways(RouteChoice::Only(route)), &as_given);
+    }
+    let other = GameKey::generate().unwrap().public().clone();
+    let url = run.url.replace("127.0.0.1", "localhost");
+    let ways = ways(RouteChoice::Automatic);
+    let (_, answer) = ask_by(&url, Some(other), &run.guest("Cid"), ways);
+    let why = answer.unwrap_err();
+    assert!(why.contains("does not hold this game's key"), "{why}");
+    assert!(!why.contains("public authority"), "{why}");
+}
+
 #[test]
 fn a_coordinator_without_the_game_key_is_not_trusted() {
     let run = Run::start("wrong-key", &[]);
@@ -320,7 +465,7 @@ fn a_coordinator_without_the_game_key_is_not_trusted() {
     assert!(why.contains("does not hold this game's key"), "{why}");
     assert!(run.health().servers.is_empty(), "no server was started");
     // No key at all for an https:// coordinator is not a way round it.
-    assert!(Roles::joining(&run.url, None, &run.guest("Ada")).is_err());
+    assert!(Roles::joining(&run.url, None, &run.guest("Ada"), JoinWays::default()).is_err());
 }
 
 /// Joins as the guest kept in `guest` and goes at once; returns who it was.

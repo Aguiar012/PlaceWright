@@ -16,14 +16,24 @@ use placewright_roles::{
 pub struct Hearing<C: Coordinator = Box<dyn Coordinator>> {
     coordinator: C,
     notices: mpsc::Receiver<ServerNotice>,
+    on_joined: Option<OnJoined>,
 }
+
+/// What is told of each user a game server lets in.
+type OnJoined = Box<dyn FnMut(GameId, ServerId, UserId)>;
 
 impl<C: Coordinator> Hearing<C> {
     pub fn new(coordinator: C, notices: mpsc::Receiver<ServerNotice>) -> Self {
         Hearing {
             coordinator,
             notices,
+            on_joined: None,
         }
+    }
+
+    /// Has `on_joined` told of each user a game server lets in from now on.
+    pub fn on_joined(&mut self, on_joined: impl FnMut(GameId, ServerId, UserId) + 'static) {
+        self.on_joined = Some(Box::new(on_joined));
     }
 
     /// The coordinator itself, as the wiring made it, such as to give it a launcher
@@ -35,6 +45,11 @@ impl<C: Coordinator> Hearing<C> {
     fn hear(&mut self) {
         while let Ok(notice) = self.notices.try_recv() {
             match notice {
+                ServerNotice::Joined { game, server, user } => {
+                    if let Some(on_joined) = &mut self.on_joined {
+                        on_joined(game, server, user);
+                    }
+                }
                 ServerNotice::Left { game, server, user } => {
                     eprintln!(
                         "placewright-server: user {} left game server {server}",

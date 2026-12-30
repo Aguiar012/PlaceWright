@@ -1,6 +1,6 @@
 # The transport
 
-Part of the [headless core design](../core-design.md): the transport interface, the frame, the loopback and the checks every transport passes. QUIC and WebTransport are in [quic-and-webtransport.md](quic-and-webtransport.md).
+Part of the [headless core design](../core-design.md): the transport interface, the frame, the loopback and the checks every transport passes. QUIC and WebTransport are in [quic-and-webtransport.md](quic-and-webtransport.md), and the WebSocket and the choice between them in [websocket.md](websocket.md).
 
 `placewright-transport` carries messages between a client and a game server. It knows nothing of the core.
 

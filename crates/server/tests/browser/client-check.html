@@ -22,10 +22,15 @@
   const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
   const frame = document.getElementById("game");
   const asked = new URLSearchParams(location.search);
-  const join = asked.get("join");
   // How often the game's servers teleport the player before it stays: `?trips=<n>`.
   const trips = Number(asked.get("trips") ?? 0);
-  frame.src = join ? `index.html?join=${encodeURIComponent(join)}` : "index.html";
+  // Another page of the client's than its own, and the route it is held to:
+  // `?page=<file>`, `?route=<route>`.
+  const passed = new URLSearchParams();
+  for (const name of ["join", "route"]) {
+    if (asked.get(name)) passed.set(name, asked.get(name));
+  }
+  frame.src = `${asked.get("page") ?? "index.html"}?${passed}`;
   const result = { ok: false };
   const waitFor = async (what, done, ms) => {
     const began = performance.now();

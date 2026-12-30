@@ -10,12 +10,13 @@
 //! coordinator forgets it and its servers.
 
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
-use axum::extract::State;
-use axum::http::StatusCode;
+use axum::extract::{ConnectInfo, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
@@ -30,6 +31,7 @@ use placewright_roles::{
 };
 use tokio::sync::Notify;
 
+use crate::coordinator::face::{forwarded_for, Peer};
 use crate::lock;
 
 /// How long a challenge may be answered.
@@ -45,6 +47,12 @@ const START_WAIT: Duration = Duration::from_secs(75);
 struct Joined {
     /// The most game servers it runs at once.
     max_servers: usize,
+    /// The UDP ports its game servers listen on, if it was given a range, and the host
+    /// players reach them by.
+    ports: Option<String>,
+    host: Option<String>,
+    /// Where the agent itself was seen to be, for a relay to reach its game servers at.
+    seen_at: IpAddr,
     last_heard: Instant,
     gone: bool,
     /// Orders given and not yet taken, and the number of the last one given.
@@ -67,6 +75,18 @@ struct Hub {
     last_agent: u64,
     /// Agents that have joined and not yet been taken by the coordinator's thread.
     new: Vec<u64>,
+}
+
+/// A host machine, as its agent told of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Machine {
+    pub agent: u64,
+    /// The UDP ports its game servers listen on, if it was given a range.
+    pub ports: Option<String>,
+    /// The host players reach its game servers by, if it was given one.
+    pub host: Option<String>,
+    /// Where the agent was seen to be. Players are never told it.
+    pub seen_at: IpAddr,
 }
 
 /// The agents of one coordinator, shared by the API's thread and the coordinator's.
@@ -117,6 +137,20 @@ impl Agents {
                 }) as Box<dyn Launcher>
             })
             .collect()
+    }
+
+    /// The machine a game server runs on, as its agent told of it; `None` for a server
+    /// no agent runs.
+    pub fn machine_of(&self, server: ServerId) -> Option<Machine> {
+        let hub = self.hub();
+        let runs = |joined: &&Joined| joined.servers.iter().any(|s| s.server == server.0);
+        let (number, joined) = hub.agents.iter().find(|(_, joined)| runs(joined))?;
+        Some(Machine {
+            agent: *number,
+            ports: joined.ports.clone(),
+            host: joined.host.clone(),
+            seen_at: joined.seen_at,
+        })
     }
 
     /// Forgets every agent, as a coordinator does that is stopping: each is told so
@@ -178,7 +212,21 @@ async fn challenge(State(agents): State<Arc<Agents>>) -> Response {
     .into_response()
 }
 
-async fn join(State(agents): State<Arc<Agents>>, body: Bytes) -> Response {
+/// Where an agent is: the other end of its connection, or where a proxy on this machine
+/// says that is.
+fn whereabouts(peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
+    match forwarded_for(headers) {
+        Some(forwarded) if peer.ip().is_loopback() => forwarded,
+        _ => peer.ip(),
+    }
+}
+
+async fn join(
+    State(agents): State<Arc<Agents>>,
+    ConnectInfo(Peer(peer)): ConnectInfo<Peer>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let join: AgentJoin = match serde_json::from_slice(&body) {
         Ok(join) => join,
         Err(error) => return unreadable(&error),
@@ -234,6 +282,9 @@ async fn join(State(agents): State<Arc<Agents>>, body: Bytes) -> Response {
         number,
         Joined {
             max_servers: join.max_servers,
+            ports: join.ports.clone(),
+            host: join.host.clone(),
+            seen_at: whereabouts(peer, &headers),
             last_heard: now,
             gone: false,
             orders: Vec::new(),
@@ -333,6 +384,11 @@ async fn news(State(agents): State<Arc<Agents>>, body: Bytes) -> Response {
                     };
                     joined.started.insert(server, Err(error));
                 }
+                Event::Joined { game, server, user } => told.push(ServerNotice::Joined {
+                    game: GameId(game),
+                    server: ServerId(server),
+                    user: UserId(user),
+                }),
                 Event::Left { game, server, user } => told.push(ServerNotice::Left {
                     game: GameId(game),
                     server: ServerId(server),
