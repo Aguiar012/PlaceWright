@@ -15,6 +15,11 @@ use crate::{math, Camera, Fidelity};
 const MEDIUM_FROM: f32 = 250.0;
 const LOWEST_FROM: f32 = 500.0;
 
+/// How far the lesser levels of a mesh that lies close on another may stray, in studs. Our
+/// hair is 0.09 thick, and as little as a third of that over the edge of the head; each of the
+/// two may stray towards the other, and further at one spot than a level says it does.
+const CLOSE: f32 = 0.01;
+
 /// How far a point is from the nearest of a box.
 pub(super) fn off(at: [f32; 3], low: [f32; 3], high: [f32; 3]) -> f32 {
     let nearest = [0, 1, 2].map(|i| at[i].max(low[i]).min(high[i]));
@@ -88,7 +93,13 @@ impl Steps {
         };
         if steps.made {
             let share = if less { 0.5 } else { 1.0 };
-            for (at, strays) in strays.iter().take(MOST_LESSER).enumerate() {
+            let most = if fidelity == Fidelity::Close {
+                CLOSE
+            } else {
+                f32::INFINITY
+            };
+            let near = strays.iter().take_while(|strays| **strays * scale <= most);
+            for (at, strays) in near.take(MOST_LESSER).enumerate() {
                 steps.from[at] = strays * scale * share;
                 steps.level[at] = at as u8 + 1;
             }
@@ -200,6 +211,16 @@ mod tests {
         // Seen as large however far it is.
         assert_eq!(seen(steps(1.0), 900.0, 20.0, true), 1);
         assert_eq!(seen(steps(1.0), 900.0, 200.0, true), 0);
+    }
+
+    #[test]
+    fn what_lies_close_on_another_strays_no_further_than_is_between_them() {
+        let steps = |scale| Steps::new(Fidelity::Close, 4, &[0.004, 0.008, 0.05], scale);
+        let at =
+            |scale| [1.0, 5.0, 9.0, 60.0, 9999.0].map(|a| seen(steps(scale), a, 1000.0, false));
+        assert_eq!(at(1.0), [0, 1, 2, 2, 2]);
+        assert_eq!(at(2.0), [0, 0, 1, 1, 1]);
+        assert_eq!(at(3.0), [0; 5]);
     }
 
     #[test]

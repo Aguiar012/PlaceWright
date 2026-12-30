@@ -516,3 +516,84 @@ fn the_picture_a_video_shows_is_given_each_time_it_is_another() {
     shown.remove(frame);
     assert_eq!(drawn(&mut feed, &model).forgotten, [name]);
 }
+
+#[test]
+fn a_limb_shows_what_it_wore_until_its_new_clothes_have_come() {
+    const STRIPED: &str = "placewright://avatar/clothes/shirt-striped";
+    const PLAIN: &str = "placewright://avatar/clothes/shirt-plain";
+    for way in WAYS {
+        let mut model = tree::model();
+        let workspace = model.create_service("Workspace").unwrap();
+        let body = tree::child(&mut model, "Model", workspace);
+        tree::child(&mut model, "Humanoid", body);
+        let torso = tree::named(&mut model, "Part", "Torso", body);
+        let loader = placewright_assets::built_in("test", Side::Client).unwrap();
+        let (mut feed, mut kept) = (ImageFeed::new(loader), Kept::default());
+        way.set(&mut feed);
+        // What each frame shows of the torso, until it shows the image `wanted`.
+        let mut looks = |model: &DataModel, wanted: Option<&str>| {
+            let mut seen = Vec::new();
+            for turn in 0..2000 {
+                let (blocks, _) = placewright_scene::kept_blocks(model);
+                let front = blocks[0].surfaces.first().map(|on| on.image.to_string());
+                feed.follow(model);
+                feed.want(&blocks, &lighting(model));
+                let is_there = front.as_ref().is_none_or(|name| kept.0.contains_key(name));
+                assert!(is_there, "{front:?} is drawn before it has come");
+                feed.poll(f64::from(turn));
+                feed.deliver(&mut kept);
+                let look = (front, blocks[0].color.r);
+                let is_done = look.0.as_deref() == wanted;
+                if seen.last() != Some(&look) {
+                    seen.push(look);
+                }
+                if is_done {
+                    return seen;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            panic!("{wanted:?} never came, but {seen:?}");
+        };
+        let color = |model: &mut DataModel, red: f32| {
+            let color = Value::Color3([red, 0.0, 0.0]);
+            model.set(torso, "Color", color).unwrap();
+        };
+        let put_on = |model: &mut DataModel, image: &str| {
+            let shirt = tree::child(model, "Shirt", body);
+            let image = Value::string(image);
+            model.set(shirt, "ShirtTemplate", image).unwrap();
+            shirt
+        };
+        let named = |name: &str, red: f32| (Some(name.to_owned()), red);
+
+        color(&mut model, 0.0);
+        looks(&model, None);
+        // The colour of the skin comes with the shirt over it, and not before.
+        color(&mut model, 1.0);
+        let shirt = put_on(&mut model, STRIPED);
+        assert_eq!(
+            looks(&model, Some(STRIPED)),
+            [(None, 0.0), named(STRIPED, 1.0)]
+        );
+        // One shirt gives way to the next with nothing between.
+        model.destroy(shirt).unwrap();
+        let shirt = put_on(&mut model, PLAIN);
+        assert_eq!(
+            looks(&model, Some(PLAIN)),
+            [named(STRIPED, 1.0), named(PLAIN, 1.0)]
+        );
+        // One that cannot be had is not waited for for ever.
+        model.destroy(shirt).unwrap();
+        put_on(&mut model, "rbxassetid://404");
+        for _ in 0..2000 {
+            let (blocks, _) = placewright_scene::kept_blocks(&model);
+            if &*blocks[0].surfaces[0].image == "rbxassetid://404" {
+                break;
+            }
+            looks(&model, Some(PLAIN));
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let (blocks, _) = placewright_scene::kept_blocks(&model);
+        assert_eq!(&*blocks[0].surfaces[0].image, "rbxassetid://404");
+    }
+}

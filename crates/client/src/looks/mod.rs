@@ -4,8 +4,11 @@
 
 mod panel;
 
+use std::sync::Arc;
+
 use placewright_core::{DataModel, InstanceId};
 use placewright_players::appearance::choice::Choice;
+use placewright_players::appearance::own::{self, Sort};
 
 use crate::Client;
 use panel::{Did, Panel};
@@ -51,6 +54,20 @@ impl Client {
     /// Whether the player is choosing.
     pub fn is_choosing_look(&self) -> bool {
         self.looks.panel.is_some()
+    }
+
+    /// Our own pieces that the player may choose, each by its content name and whether that
+    /// is a mesh, for the host to have at hand while the player is choosing.
+    pub fn look_pieces(&self) -> Vec<(Arc<str>, bool)> {
+        let offer = self.runtime.look_offer().unwrap_or_default();
+        let items = [&offer.hair, &offer.faces, &offer.shirts, &offer.pants];
+        let pieces = items
+            .into_iter()
+            .flatten()
+            .filter_map(|item| own::piece(item.id));
+        pieces
+            .map(|piece| (piece.content.into(), piece.sort == Sort::Hair))
+            .collect()
     }
 
     /// Shows the panel to choose in, if the game offers a choice.

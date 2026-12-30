@@ -576,6 +576,10 @@ pub enum Fidelity {
     Precise,
     /// One step less than at that distance.
     Performance,
+    /// As [`Automatic`](Self::Automatic), for a mesh that lies close over or under another, as
+    /// hair on a head does: a level made here that strays further than that lets show is drawn
+    /// from no distance, since what is beneath would come through it.
+    Close,
 }
 
 /// What the colours of a custom mesh's vertices are to it.

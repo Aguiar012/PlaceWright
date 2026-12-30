@@ -84,14 +84,24 @@ pub(crate) fn colors_of(model: &DataModel, character: InstanceId) -> Colors {
     })
 }
 
-/// Colours the limbs whose colour is not what it was.
+/// The torso among [`LIMBS`], and the arms.
+const TORSO: usize = 1;
+const ARMS: [usize; 2] = [2, 3];
+
+/// Colours the limbs whose colour is not what it was. The sleeves drawn on our own rig
+/// are its arms' colour and a band on it, so an arm of another colour than the torso is
+/// bare, and the band comes off it.
 fn paint(model: &mut DataModel, character: InstanceId, was: Option<&Colors>, now: &Colors) {
     for (at, limb) in LIMBS.iter().enumerate() {
         if was.is_some_and(|was| was[at] == now[at]) {
             continue;
         }
+        let is_bare = ARMS.contains(&at) && now[at] != now[TORSO];
         for part in parts_of(model, character, limb) {
             let _ = model.set(part, "Color", Value::Color3(now[at]));
+            if is_bare {
+                let _ = super::dress::undraw(model, part);
+            }
         }
     }
 }

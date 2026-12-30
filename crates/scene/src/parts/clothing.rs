@@ -9,7 +9,9 @@ use std::sync::Arc;
 
 use placewright_core::value::asset::reference_to;
 use placewright_core::{DataModel, InstanceId};
-use placewright_render::{Color, Face, Fidelity, Fit, Model, Placing, Shade, Surface, Tiling};
+use placewright_render::{
+    Block, Color, Face, Fidelity, Fit, Model, Placing, Shade, Surface, Tiling,
+};
 
 use crate::names::{shared, Named};
 use crate::parts::models::painted;
@@ -127,7 +129,7 @@ pub(crate) fn is_limb(name: &str) -> bool {
 }
 
 /// The character a part is a limb of: its parent, if that has a `Humanoid`.
-fn wearer(model: &DataModel, part: InstanceId) -> Option<InstanceId> {
+pub(crate) fn wearer(model: &DataModel, part: InstanceId) -> Option<InstanceId> {
     let character = model.parent(part).ok()??;
     let humanoid = model.find_first_child_of_class(character, "Humanoid");
     humanoid.ok()?.map(|_| character)
@@ -162,6 +164,15 @@ fn piece_on(face: Face, size: [f32; 3], [x, y, wide, high]: Piece, of: [f32; 2])
         studs_per_tile: tile,
         offset_studs: [x / of[0] * tile[0], y / of[1] * tile[1]],
     }
+}
+
+/// Where clothes lie among the images on a part: under any decal of its own.
+const UNDER: i32 = i32::MIN;
+
+/// The images a block shows because of what its character wears.
+pub(crate) fn images(block: &Block) -> impl Iterator<Item = &Arc<str>> {
+    let worn = block.surfaces.iter().filter(|on| on.order == UNDER);
+    worn.map(|on| &on.image)
 }
 
 /// The images a part shows because of what its character wears, the lowest first.
@@ -199,8 +210,7 @@ pub(crate) fn surfaces(model: &DataModel, part: InstanceId, size: [f32; 3]) -> V
                 tint,
                 transparency: crate::transparency(model, part),
                 placing: Placing::default(),
-                // Under any decal of the part's own.
-                order: i32::MIN,
+                order: UNDER,
                 maps: None,
                 pixelated: false,
             });

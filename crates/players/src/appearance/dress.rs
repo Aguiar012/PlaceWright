@@ -438,19 +438,26 @@ fn adjust(model: &mut DataModel, accessory: InstanceId, by: &Worn) -> Result<(),
     Ok(())
 }
 
-/// Takes the clothes that are drawn on our own rig off the half that a garment covers.
+/// Takes the clothes that are drawn on our own rig off what a garment covers: a shirt
+/// lies on the hips too, and the belt that is drawn there would lie over it.
 fn undress(model: &mut DataModel, character: InstanceId, legs: bool) -> Result<(), Error> {
     for part in of_class(model, character, "BasePart") {
         let name = model.name(part)?;
-        let low = name.contains("Leg") || name.contains("Foot") || &*name == "LowerTorso";
-        if low != legs || &*name == "Head" {
-            continue;
+        let low = name.contains("Leg") || name.contains("Foot");
+        let covered = low == legs || &*name == "LowerTorso";
+        if covered && &*name != "Head" {
+            undraw(model, part)?;
         }
-        for decal in of_class(model, part, "Decal") {
-            let image = model.read(decal).content("TextureContent");
-            if image.is_some_and(|image| image.starts_with(OWN_CLOTHES)) {
-                model.destroy(decal)?;
-            }
+    }
+    Ok(())
+}
+
+/// Takes the clothes that are drawn on our own rig off one part.
+pub(super) fn undraw(model: &mut DataModel, part: InstanceId) -> Result<(), Error> {
+    for decal in of_class(model, part, "Decal") {
+        let image = model.read(decal).content("TextureContent");
+        if image.is_some_and(|image| image.starts_with(OWN_CLOTHES)) {
+            model.destroy(decal)?;
         }
     }
     Ok(())

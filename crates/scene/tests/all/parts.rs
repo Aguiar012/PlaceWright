@@ -272,6 +272,30 @@ fn how_finely_a_mesh_is_drawn_is_as_its_part_asks() {
 }
 
 #[test]
+fn what_lies_close_on_a_body_is_drawn_so_that_the_body_does_not_show_through() {
+    let mut tree = Tree::new();
+    let part = tree.part("MeshPart", [1.0; 3]);
+    tree.content(part, "MeshContent", "rbxassetid://9");
+    let fidelity = |tree: &Tree| tree.blocks()[0].model.as_ref().unwrap().fidelity;
+    let character = tree.add("Model", tree.workspace);
+    let hat = tree.add("Accessory", character);
+    let put = |tree: &mut Tree, parent, name: &str| {
+        tree.model.set_parent(part, Some(parent)).unwrap();
+        tree.set(part, "Name", Value::string(name));
+        fidelity(tree)
+    };
+    assert_eq!(put(&mut tree, hat, "Handle"), Fidelity::Close);
+    // A limb is one of a character's alone.
+    assert_eq!(put(&mut tree, character, "Head"), Fidelity::Automatic);
+    tree.add("Humanoid", character);
+    assert_eq!(put(&mut tree, character, "Head"), Fidelity::Close);
+    assert_eq!(put(&mut tree, character, "Tail"), Fidelity::Automatic);
+    // Clothes are fitted to it.
+    tree.add("WrapTarget", part);
+    assert_eq!(fidelity(&tree), Fidelity::Precise);
+}
+
+#[test]
 fn what_solid_modelling_made_off_its_part_is_drawn_and_measured_there() {
     let mut tree = Tree::new();
     let part = tree.part("UnionOperation", [4.0, 2.0, 2.0]);

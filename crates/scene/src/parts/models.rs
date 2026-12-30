@@ -10,7 +10,7 @@ use placewright_render::{
 };
 
 use crate::names::{shared, Named};
-use crate::parts::look;
+use crate::parts::{clothing, look, worn};
 use crate::{color, placed, transform};
 
 /// The custom mesh a `MeshPart` names, if it names one. A `SurfaceAppearance` in the
@@ -45,7 +45,7 @@ pub(crate) fn of_mesh_part(model: &DataModel, id: InstanceId) -> Option<Box<Mode
         double_sided: model.read(id).flag("DoubleSided", false),
         skin,
         shade,
-        fidelity: fidelity(model.read(id)),
+        fidelity: beside_others(model, id).unwrap_or_else(|| fidelity(model.read(id))),
     }))
 }
 
@@ -92,6 +92,24 @@ pub(crate) fn of_union(model: &DataModel, id: InstanceId) -> Option<(Box<Model>,
         skin: None,
     };
     Some((Box::new(custom), one_color))
+}
+
+/// How finely the mesh of a part is drawn that lies close on another or under one, whatever
+/// it asks for: what a character wears, and the character's own limbs. In full are those that
+/// clothes are fitted to.
+fn beside_others(model: &DataModel, id: InstanceId) -> Option<Fidelity> {
+    let has = |class| matches!(model.find_first_child_of_class(id, class), Ok(Some(_)));
+    if has(worn::TARGET) || has(worn::LAYER) {
+        return Some(Fidelity::Precise);
+    }
+    let holder = model.parent(id).ok()??;
+    let is = |class| model.is_a(holder, class) == Ok(true);
+    let is_limb = || {
+        is("Model")
+            && clothing::is_limb(&model.name(id).unwrap_or_default())
+            && clothing::wearer(model, id).is_some()
+    };
+    (is("Accoutrement") || is_limb()).then_some(Fidelity::Close)
 }
 
 /// What a part's `RenderFidelity` asks for.

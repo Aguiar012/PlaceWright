@@ -293,6 +293,9 @@ impl WorldView {
             // is not drawn.
             images.follow(&client.runtime.model().borrow());
             images.want_frame(&frame);
+            if client.is_choosing_look() {
+                images.want_ahead(client.look_pieces());
+            }
             warnings.extend(meter.part("images", || {
                 images.poll_within(now, &mut budget.with_least(feeding, LEAST_FEEDING))
             }));

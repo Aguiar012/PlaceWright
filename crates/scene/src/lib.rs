@@ -263,6 +263,8 @@ fn block(
             custom.mesh = look.mesh;
             custom.pose.extend(look.limbs);
             custom.limbs.clear();
+            // How near the body it was fitted comes, nothing says.
+            custom.fidelity = placewright_render::Fidelity::Precise;
             (size, offset) = ([1.0; 3], [0.0; 3]);
         }
     } else if let Some((mesh, one_color)) = models::of_union(model, id) {

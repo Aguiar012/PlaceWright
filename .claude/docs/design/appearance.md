@@ -30,7 +30,9 @@ Sizing goes from what the body is to what it should be. The `Humanoid` and each 
 
 - `GetAppliedDescription` gives a copy of the one it keeps. For a character that was never dressed it gives one that says how it looks, so putting that back changes nothing.
 - A colour is only acted on once it was set: a description made by a script and left without colours does not turn a body black. **Proposed.**
-- Clothes drawn on our own rig are taken off the half of the body that a shirt or trousers cover.
+- Clothes drawn on our own rig are taken off the parts that a shirt or trousers cover, the belt by either. An arm given another colour than the torso is a bare one, and the band of the drawn sleeve comes off it. **Proposed.**
+- **While new clothes load** a limb goes on showing what it last did, its colour with it, until the images of all it is to wear have come or cannot be had (`parts/changing.rs` in `placewright-scene`). A character seen for the first time shows its own colours until then. **Proposed.**
+- On the sheets of our own clothes the edge of each piece is carried on over the clear pixels round it, so that a small picture of a limb, which mixes them in, has no line of skin along its edges.
 
 **What an asset id stands for.** A description names clothes, accessories and limbs by asset id. The call that dresses waits until every model named [has come from the pack](game-models.md), as a first spawn does, and the first `Accessory`, `Shirt` or limb in it is copied. An R15 limb is what the asset's folders `R15ArtistIntent`, `R15Fixed` or `R15` hold, an R6 one its `CharacterMesh`. Clothes and faces with no such model take the id as that of an image. Any other id that is not there gives a warning and is passed over. Nothing is ever fetched. An id below zero is a piece of [our own](#a-players-own-look).
 
@@ -76,7 +78,7 @@ A player's Roblox avatar is never fetched. In its place the player chooses how i
 
 1. The client keeps the choice as text and tells the server as its first word after joining, as [`Request::Look`](characters-over-the-wire.md), empty if there is none yet. The first character waits for that word, 3 seconds at most.
 2. The server takes of it only what is offered, and makes a `HumanoidDescription` of it over the look everyone has. It goes the same way as `ApplyDescription`, and `CharacterAppearanceLoaded` fires once it is on.
-3. While the panel is open each press is told too, and the character wears it at once. **Done** has the host keep it.
+3. While the panel is open each press is told too, and the character wears it at once: our own pieces are fetched as the panel opens. **Done** has the host keep it.
 
 `Humanoid:GetAppliedDescription` and `Players:GetHumanoidDescriptionFromUserId` give it back, and `Player.CharacterAppearanceId` may name another user, who is here or whose look the pack has.
 

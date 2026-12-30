@@ -1,6 +1,7 @@
 //! What is read of a part beside its block: clothes, custom meshes, fitted garments,
 //! highlights and constraints.
 
+pub(crate) mod changing;
 pub(crate) mod clothing;
 pub(crate) mod constraints;
 pub(crate) mod fitting;

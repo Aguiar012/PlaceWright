@@ -95,6 +95,37 @@ fn body_colors_colour_the_limbs_they_name() {
 }
 
 #[test]
+fn what_is_drawn_of_our_clothes_never_lies_over_others_or_on_a_bare_arm() {
+    let (world, printed) = run(r#"
+        local function drawn(name)
+            local count = 0
+            for _, decal in character[name]:GetChildren() do
+                if decal:IsA("Decal") then count += 1 end
+            end
+            return count
+        end
+        local humanoid = character.Humanoid
+        print(drawn("UpperTorso") > 0, drawn("LowerTorso") > 0, drawn("LeftUpperArm") > 0)
+        -- A shirt as dark as its sleeves is one shirt.
+        local colors = Instance.new("HumanoidDescription")
+        colors.TorsoColor, colors.LeftArmColor = Color3.new(0, 0, 1), Color3.new(0, 0, 1)
+        colors.RightArmColor = Color3.new(1, 0, 0)
+        humanoid:ApplyDescription(colors)
+        print(drawn("UpperTorso") > 0, drawn("LeftUpperArm") > 0, drawn("RightUpperArm"))
+        -- A shirt lies on the hips too, and leaves the shoes.
+        local shirt = Instance.new("HumanoidDescription")
+        shirt.Shirt = 5
+        humanoid:ApplyDescription(shirt)
+        print(drawn("UpperTorso"), drawn("LowerTorso"), drawn("LeftUpperArm"), drawn("LeftFoot") > 0, drawn("Head") > 0)
+        "#);
+    assert_eq!(
+        printed,
+        ["true true true", "true true 0", "0 0 0 true true"]
+    );
+    world.no_errors();
+}
+
+#[test]
 fn a_body_takes_the_size_its_numbers_say_and_stands_on_its_feet() {
     let (world, printed) = run(r#"
         humanoid:AddAccessory(hat("Cap", "HatAttachment"))

@@ -12,6 +12,7 @@ use placewright_core::{material, DataModel, Follower, InstanceId, TreeChange};
 use placewright_render::{Block, Blocks, Highlight};
 use rustc_hash::FxHashMap;
 
+use crate::parts::changing::Changing;
 use crate::parts::highlights::Highlights;
 use crate::parts::jointed::Jointed;
 use crate::parts::look::{self, Variants};
@@ -61,6 +62,10 @@ pub(crate) struct Kept {
     /// revision of what is worn that they are of.
     fitted: BTreeSet<InstanceId>,
     fits: Option<u64>,
+    /// The limbs that show what they last did until their new clothes have come, and the
+    /// revision of those that came.
+    held: BTreeSet<InstanceId>,
+    came: u64,
     /// The parts that others bend, and the revision of the joints they are of.
     jointed: BTreeSet<InstanceId>,
     joints: Option<u64>,
@@ -216,6 +221,11 @@ impl Kept {
             self.fitted = worn.fitted(model);
         }
         dirty.parts.extend(&self.fitted);
+        let changing = Changing::of(model);
+        if self.came != changing.revision() {
+            self.came = changing.revision();
+            dirty.parts.append(&mut self.held);
+        }
         if self.joints != Some(jointed.revision()) {
             self.joints = Some(jointed.revision());
             dirty.parts.append(&mut self.jointed);
@@ -258,10 +268,15 @@ impl Kept {
             } else {
                 None
             };
-            let Some((made, lies)) = made else {
+            self.held.remove(&id);
+            let Some((mut made, lies)) = made else {
                 self.remove(id, all);
                 continue;
             };
+            let last = self.at.get(&id).map(|at| &all[*at]);
+            if last.is_some_and(|last| changing.hold(&mut made, last)) {
+                self.held.insert(id);
+            }
             let mut pins = Vec::new();
             look::pins(model, id, &made, &mut pins);
             if pins.is_empty() {

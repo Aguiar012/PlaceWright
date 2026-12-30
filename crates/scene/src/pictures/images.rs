@@ -16,6 +16,7 @@ use super::helpers::{Help, Helpers, Task};
 use super::make::{is_shape, make, Done, Made, Use};
 use super::videos::Videos;
 use crate::names::shared;
+use crate::parts::changing::Changing;
 use crate::parts::fitting::{made_of, Fetch, Fitting, Piece};
 use crate::parts::recipe::{is_fitted, Recipe};
 use crate::parts::worn::Worn;
@@ -74,6 +75,8 @@ pub struct ImageFeed {
     /// them asked for: which putting of each, and how many had been dropped then.
     game: Rc<GameFiles>,
     fitting: Fitting,
+    /// The clothes that are waited for before they are shown.
+    changing: Rc<Changing>,
     /// The next garment to fit, until there is time for it.
     next_fit: Option<(Arc<str>, Rc<Recipe>)>,
     of_game: HashMap<(Arc<str>, Use), u64>,
@@ -84,6 +87,8 @@ pub struct ImageFeed {
     videos: Videos,
     /// Whether the renderer takes images in blocks.
     blocks: bool,
+    /// The images the renderer has been given.
+    given: HashSet<Arc<str>>,
     /// The width and height of each image that has come.
     sizes: HashMap<Arc<str>, [u32; 2]>,
     /// The blocks of the last frame, then of each picture within it.
@@ -157,12 +162,14 @@ impl ImageFeed {
             wrong: Vec::new(),
             game: Rc::default(),
             fitting: Fitting::default(),
+            changing: Rc::default(),
             next_fit: None,
             of_game: HashMap::default(),
             drops: 0,
             drawn: Drawn::default(),
             videos: Videos::default(),
             blocks: false,
+            given: HashSet::default(),
             sizes: HashMap::default(),
             seen: Vec::new(),
             ground: None,
@@ -191,6 +198,10 @@ impl ImageFeed {
             for (piece, fetch) in self.fitting.begin() {
                 self.ask(&piece, Use::Piece(fetch));
             }
+        }
+        self.changing = Changing::of(model);
+        for image in self.changing.begin() {
+            self.ask(&image, Use::Image);
         }
         self.videos.follow(model);
         let game = GameFiles::of(model);
@@ -842,9 +853,30 @@ impl ImageFeed {
                 self.give(renderer, &name, thing);
             }
         }
+        // With nothing more to come, what has not come cannot be had.
+        let is_done = self.pending() + self.ready() == 0;
+        let (given, changing) = (&self.given, &self.changing);
+        changing.settle(|image| is_done || given.contains(image));
+    }
+
+    /// Asks for our own pieces of a look before anything shows them, so that a player who
+    /// puts one on sees it at once.
+    pub fn want_ahead(&mut self, pieces: impl IntoIterator<Item = (Arc<str>, bool)>) {
+        for (name, is_mesh) in pieces {
+            self.ask(&name, if is_mesh { Use::Mesh } else { Use::Image });
+        }
     }
 
     fn give(&mut self, renderer: &mut dyn Renderer, name: &str, thing: Made) {
+        match thing {
+            Made::Image(_) | Made::Blocks(_) => {
+                self.given.insert(name.into());
+            }
+            Made::Gone => {
+                self.given.remove(name);
+            }
+            _ => {}
+        }
         match thing {
             Made::Image(image) => renderer.set_image(name, &image),
             Made::Blocks(image) => renderer.set_block_image(name, image),

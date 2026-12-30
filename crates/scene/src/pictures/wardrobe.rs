@@ -6,7 +6,7 @@ use placewright_mesh::{Mesh, Vertex};
 use placewright_render::Image;
 
 use super::avatar::{disc, oval, rounded, stroke, Canvas, BROW, INK, MOUTH, TONGUE, WHITE};
-use crate::parts::clothing::{Pieces, LEFT, RIGHT, SHEET, TORSO};
+use crate::parts::clothing::{Piece, Pieces, LEFT, RIGHT, SHEET, TORSO};
 
 /// Every image, with its content name.
 pub fn images() -> Vec<(&'static str, Image)> {
@@ -134,28 +134,32 @@ const BACK: usize = 2;
 const BOTTOM: usize = 4;
 const FRONT: usize = 5;
 
-/// A sheet of clothes, each pixel as `draw` says. What it says nothing of is clear.
+/// A sheet of clothes, each pixel as `draw` says. What it says nothing of is clear. What is
+/// between and round the pieces goes on as the edge of the nearest: seen from afar a pixel of
+/// the picture takes in many of the image, and with clear ones among them the body would show
+/// along the edges of its limbs.
 fn sheet(draw: impl Fn(&Spot) -> Option<Rgb>) -> Image {
     let limbs: [(bool, &Pieces); 3] = [(true, &TORSO), (false, &RIGHT), (false, &LEFT)];
+    let pieces: Vec<(bool, usize, Piece)> = limbs
+        .into_iter()
+        .flat_map(|(torso, pieces)| (0..).zip(pieces).map(move |(face, at)| (torso, face, *at)))
+        .collect();
     Image::from_fn(SHEET[0] as u32, SHEET[1] as u32, |x, y| {
         let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
-        for (torso, pieces) in limbs {
-            for (face, [left, top, wide, high]) in pieces.iter().enumerate() {
-                // A pixel more all round, so that no edge of a limb is left bare.
-                let at = [(x - left) / wide, (y - top) / high];
-                let within = [1.0 / wide, 1.0 / high];
-                let is_in = (0..2).all(|n| at[n] > -within[n] && at[n] < 1.0 + within[n]);
-                if !is_in {
-                    continue;
-                }
-                let at = at.map(|n| n.clamp(0.0, 1.0));
-                return match draw(&Spot { torso, face, at }) {
-                    Some([r, g, b]) => [r, g, b, 255],
-                    None => [0; 4],
-                };
-            }
-        }
-        [0; 4]
+        let off = |(_, _, [left, top, wide, high]): &(bool, usize, Piece)| {
+            let past = |n: f32, from: f32, long: f32| (from - n).max(n - from - long).max(0.0);
+            past(x, *left, *wide).hypot(past(y, *top, *high))
+        };
+        let nearest = pieces.iter().min_by(|a, b| off(a).total_cmp(&off(b)));
+        let drawn = nearest.and_then(|(torso, face, [left, top, wide, high])| {
+            let at = [(x - left) / wide, (y - top) / high];
+            draw(&Spot {
+                torso: *torso,
+                face: *face,
+                at: at.map(|n| n.clamp(0.0, 1.0)),
+            })
+        });
+        drawn.map_or([0; 4], |[r, g, b]| [r, g, b, 255])
     })
 }
 
@@ -536,6 +540,32 @@ mod tests {
         assert_eq!(at(&shorts, RIGHT[BACK], [0.5, 0.2]), 255);
         assert_eq!(at(&shorts, RIGHT[BACK], [0.5, 0.6]), 0);
         assert_eq!(at(&shorts, RIGHT[BACK], [0.5, 0.95]), 255);
+    }
+
+    #[test]
+    fn cloth_goes_on_past_the_edge_of_its_piece() {
+        for (name, shirt) in [
+            ("plain", plain()),
+            ("striped", striped()),
+            ("jeans", jeans()),
+        ] {
+            let limb = if name == "jeans" { 0.5 } else { 0.2 };
+            for [left, top, wide, high] in [RIGHT, LEFT]
+                .into_iter()
+                .flat_map(|limb| [limb[0], limb[2], limb[3], limb[5]])
+            {
+                let y = (top + high * limb) as u32;
+                // As far as the edge of the image, or the next limb's.
+                for x in [
+                    left - 16.0,
+                    left - 3.0,
+                    left + wide + 2.0,
+                    left + wide + 14.0,
+                ] {
+                    assert_eq!(shirt.pixel(x as u32, y)[3], 255, "{name}: {x} {y}");
+                }
+            }
+        }
     }
 
     #[test]
