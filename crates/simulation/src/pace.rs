@@ -48,6 +48,12 @@ impl Pace {
         }
         steps
     }
+
+    /// As [`steps_due`](Self::steps_due), but no more than `most`: those past it are let
+    /// go, and not owed to the next frame.
+    pub fn steps_due_at_most(&mut self, now: f64, most: u32) -> u32 {
+        self.steps_due(now).min(most)
+    }
 }
 
 #[cfg(test)]
@@ -89,6 +95,14 @@ mod tests {
         let mut pace = Pace::default();
         pace.steps_due(0.0);
         assert_eq!(pace.steps_due(10.0), 15);
+    }
+
+    #[test]
+    fn steps_past_the_most_are_let_go() {
+        let mut pace = Pace::default();
+        pace.steps_due_at_most(0.0, 4);
+        assert_eq!(pace.steps_due_at_most(0.2, 4), 4);
+        assert_eq!(pace.steps_due_at_most(0.2 + 1.0 / 60.0, 4), 1);
     }
 
     #[test]

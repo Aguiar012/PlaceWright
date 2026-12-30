@@ -35,8 +35,9 @@ Physics steps 60 times a second whatever the frame rate. A frame, or a server's 
 
 `step_count` counts each 1/60 of a second.
 
-Scripts are told of each step on purpose where Roblox documents that `PreSimulation`, `Stepped` and `PostSimulation` fire once a frame. A script that works out the springs of a car sets its forces there, and a force held for a frame of 4 steps or more throws a car on such springs over; our frames may owe 15. Heard at each step, it drives the same at any frame rate. Forces that a script sets in `Heartbeat` are still held for the whole frame.
+Scripts are told of each step on purpose where Roblox documents that `PreSimulation`, `Stepped` and `PostSimulation` fire once a frame. A script that works out the springs of a car sets its forces there, and a force held for a frame of 4 steps or more throws a car on such springs over; our frames may owe several. Heard at each step, it drives the same at any frame rate. Forces that a script sets in `Heartbeat` are still held for the whole frame.
 
+- A client's frame runs at most 4 steps (`MOST_STEPS` in `placewright-view`) and lets the rest it is owed go, so below 15 frames a second its game runs slow. Were it to run them all, each slow frame would make the next slower. **Proposed.**
 - A joint an animation posed has that pose again before each of the steps, so a script that turns it further in `Stepped` does so once and not on top of itself.
 - Where the host gives scripts turns, as the browser does, each of the steps gives them at least 8 ms (`PART_TURN`), and the engine's own simulating is not taken from the turn. If a step's scripts take longer than that once the turn is over, the steps that are left are let go: the game runs slow, and nothing is simulated with old forces. **Proposed.**
 

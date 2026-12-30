@@ -29,6 +29,12 @@ const BACKGROUND: Color = Color::new(0.45, 0.62, 0.84);
 /// The longest a frame is taken to have lasted, in seconds, however long it did.
 const LONGEST_FRAME: f64 = 0.25;
 
+/// The most steps a frame runs, however many it is owed: a fifteenth of a second's. Scripts
+/// are told of each, so on a slow machine a frame that made up for all of a late one would
+/// be later still, and the next one more so. The game runs slow there instead.
+/// **Proposed.**
+const MOST_STEPS: u32 = 4;
+
 /// Hears what each part of a frame does, for a host that measures its frames.
 pub trait Meter {
     /// Runs `work`, the part of the frame called `name`.
@@ -145,7 +151,7 @@ impl WorldView {
         let since = now - self.last_frame.replace(now).unwrap_or(now);
         self.passed = since.clamp(0.0, LONGEST_FRAME);
         self.held = client.holds_steps();
-        let steps = self.pace.steps_due(now);
+        let steps = self.pace.steps_due_at_most(now, MOST_STEPS);
         client.set_into_next(self.pace.into_next());
         // The kinds of work spread over frames that have some take turns at the
         // frame's budget, so none holds the others back; one that comes later in the
