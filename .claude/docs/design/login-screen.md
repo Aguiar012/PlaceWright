@@ -17,7 +17,9 @@ A game's developer chooses one or more in [`[login]`](../packager.md#the-project
 - `Name` and `DisplayName` are Steam's name for them, Google's, or the user name they registered; they are not unique. A provider's name is asked for at each login and kept up with, cut at 50 characters. Without one the player is `Player<id>`. A guest is `Guest<id>`.
 - No email is ever sent, so nobody checks that an address is the player's, and a forgotten password cannot be reset.
 
-The pack's index carries the ways to the game in its [`login` line](../packs.md#the-index). A place file, or a run with no pack, has guests alone.
+A hosted game's ways are a setting of its server, `login` in [`server.toml`](server-executable.md#the-config-file), beside `google-client`, `google-client-secret` and `google-web-client`. The packager writes there what the project chose, and the host may change it and start the server again: the game needs no new build and players no new client. What the settings leave out is as the server pack's index says in its [`login` line](../packs.md#the-index). The single-player game, and one that takes in friends, has the ways of its own pack. A place file, or a run with no pack, has guests alone unless a flag says more.
+
+**A client is told the ways.** It asks its coordinator for them (`LoginAsk::Ways`, answered from `Identity::ways`) before anything else, each time it starts, in the browser too; its own pack holds none. The answer carries Google's client ids and never the secret. A server that could let some player in by no way at all refuses to start: with no way named, with Google Login and no `google-client`, or serving a page with Google Login alone and no `google-web-client`.
 
 ## The screen
 
@@ -50,7 +52,7 @@ A login is kept so that the player logs in once. The next start uses it and show
 | Native, a coordinator elsewhere | `login-<address or fingerprint>.key` there, one for each coordinator, so that none is sent another's token |
 | A browser | `localStorage`, an item for each coordinator |
 
-A kept login that cannot be read is no error: the player logs in again. One the coordinator says has ended is forgotten, and the screen shows. A guest's is taken only while the game still has Guest Key.
+A kept login that cannot be read is no error: the player logs in again. One the coordinator says has ended is forgotten, and the screen shows. A guest's is taken only while the game still has Guest Key. An account's goes on when its way is turned off, until it is logged off or runs out, as a [session](identity.md#accounts) does.
 
 ## Logging off
 
@@ -58,7 +60,7 @@ A game with a login screen has **Logoff** in the [core menu](core-menu.md), in t
 
 ## What a developer sets up
 
-**Steam:** nothing. No app id and no key is needed. A server whose browser page is opened at another address than the coordinator's needs that address as [`page-origin`](server-executable.md#the-run-command).
+**Steam:** nothing. No app id and no key is needed. A server whose browser page is opened at another address than the coordinator's needs that address as [`page-origin`](server-executable.md#the-run-command), which the packager writes for every game with a browser client, so that Steam can be turned on later.
 
 **Google**, in the Google Cloud console:
 
@@ -68,6 +70,6 @@ A game with a login screen has **Logoff** in the [core menu](core-menu.md), in t
 
 ## Tests
 
-`crates/identity/tests/accounts.rs` logs in by each way through the identity role with stand-ins for Steam and Google; `crates/server/tests/login.rs` registers, joins and logs off over HTTPS with a server process; and the player's `tests/all/login.rs` plays a packaged game hidden through registering, a kept login, Logoff, a wrong password and a guest. `crates/server/tests/browser/login.mjs`, which `scripts/browser-check.sh` runs, does the same in headless Chrome, with a trip to each provider that comes back unfinished. No test reaches Steam or Google or opens a browser, so neither has been tried against the real pages.
+`crates/identity/tests/accounts.rs` logs in by each way through the identity role with stand-ins for Steam and Google; `crates/server/tests/login.rs` registers, joins and logs off over HTTPS with a server process, then starts it again with other ways for the same client; and the player's `tests/all/login.rs` plays a packaged game hidden through registering, a kept login, Logoff, a wrong password and a guest. `crates/server/tests/browser/login.mjs`, which `scripts/browser-check.sh` runs, does the same in headless Chrome, with a trip to each provider that comes back unfinished. No test reaches Steam or Google or opens a browser, so neither has been tried against the real pages.
 
-**Proposed:** Logoff in a row of its own in the core menu; the kept login's files, one for each coordinator; the 5 and 10 minutes; the browser's implicit flow for Google and its own client id; no Google button without one; the button's words "Play as guest"; the 50 characters of a name; `Player<id>`.
+**Proposed:** the names of the server's fields, and that a client asks for the ways at each start; Logoff in a row of its own in the core menu; the kept login's files, one for each coordinator; the 5 and 10 minutes; the browser's implicit flow for Google and its own client id; no Google button without one; the button's words "Play as guest"; the 50 characters of a name; `Player<id>`.

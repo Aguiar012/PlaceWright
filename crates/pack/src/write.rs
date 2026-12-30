@@ -3,12 +3,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use placewright_roles::Logins;
+
 use crate::bundle::{Trailer, TRAILER_LEN};
 use crate::encoding;
 use crate::hash::Hash;
 use crate::image::Effort;
 use crate::index::{
-    Asset, Encoding, GameOptions, Index, Kind, Logins, Piece, Place, Saves, Side, Sides, VERSION,
+    Asset, Encoding, GameOptions, Index, Kind, Piece, Place, Saves, Side, Sides, VERSION,
 };
 use crate::{piece_path, INDEX_PATH};
 

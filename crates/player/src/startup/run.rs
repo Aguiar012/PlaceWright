@@ -236,18 +236,16 @@ pub fn run(options: &Options) -> Result<(), Failure> {
             (roles, save)
         }
     };
-    // The ways to log in, of a game that shows a screen for them. A place file has none.
-    let logins = index.as_ref().filter(|_| options.place.is_none());
-    let logins = logins.map(|index| &index.logins);
-    let login = logins.filter(|logins| logins.has_screen()).map(|logins| {
+    // The player's login, for a game whose coordinator says it has a screen for one.
+    let login = {
         let file = saves::login_file(&save, options.join.as_deref());
         let pages: Box<dyn Pages> = match options.hidden {
             true => Box::new(NoPages),
             false => Box::new(SystemPages::default()),
         };
         let store = Box::new(placewright_store::LoginFile::new(file));
-        Ways::new(logins.clone(), store, pages)
-    });
+        Ways::new(store, pages)
+    };
     // The game's content that every join needs, the default clips before any script
     // asks for one, and the window's icon are read on a thread of their own while the
     // window opens: given no pack, the engine's own is made, which takes a while.

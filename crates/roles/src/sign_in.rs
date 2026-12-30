@@ -7,7 +7,7 @@
 
 use std::fmt;
 
-use crate::{Challenge, GameId, UserRecord};
+use crate::{Challenge, GameId, Logins, UserRecord};
 
 /// The bytes of a [`SessionToken`].
 pub const TOKEN_LEN: usize = 32;
@@ -82,6 +82,8 @@ pub enum EnterAs {
 /// What a login screen asks of a client's coordinator.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoginAsk {
+    /// The ways the game's players may log in.
+    Ways,
     /// A challenge to send with the player to a provider's page.
     Challenge,
     SignIn(GameId, SignIn),
@@ -92,6 +94,8 @@ pub enum LoginAsk {
 /// The answer to a [`LoginAsk`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoginReply {
+    /// The ways, with no secret.
+    Ways(Logins),
     Challenge(Challenge),
     SignedIn(SignedIn),
     SignedOff,

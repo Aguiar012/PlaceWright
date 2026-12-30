@@ -730,7 +730,7 @@ fn the_games_options_go_in_the_packs_and_its_window_not_in_the_servers() {
 }
 
 #[test]
-fn how_players_log_in_goes_in_every_pack_and_googles_secret_to_the_server_alone() {
+fn how_players_log_in_is_a_setting_of_the_server_and_no_client_holds_it() {
     let dir = folder("logins");
     let mut project = project(
         &dir,
@@ -742,20 +742,28 @@ fn how_players_log_in_goes_in_every_pack_and_googles_secret_to_the_server_alone(
         outputs::server_config(project, &built.server, true)
     };
     let built = bake(&project);
-    let plain = config(&project, &built);
-    assert!(!plain.contains("google") && !plain.contains("page-origin"));
+    let read = |text: String| text.parse::<toml_edit::DocumentMut>().unwrap();
+    let ways = |read: &toml_edit::DocumentMut| {
+        let ways = read["login"].as_array().unwrap().iter();
+        ways.map(|way| way.as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let plain = read(config(&project, &built));
+    assert_eq!(ways(&plain), ["guest"]);
+    assert!(plain.get("google-client").is_none());
     project.logins.steam = true;
     project.logins.google = true;
     project.logins.google_client = Some("desktop.example".to_owned());
     project.logins.google_secret = Some("sec\"ret".to_owned());
     let built = bake(&project);
     assert_eq!(built.game.index.logins, project.logins);
-    for alone in [&built.client, &built.server] {
-        assert!(alone.index.logins.steam && alone.index.logins.google);
-        assert_eq!(alone.index.logins.google_secret, None);
-    }
-    let text = config(&project, &built);
-    let read: toml_edit::DocumentMut = text.parse().unwrap();
+    let server = &built.server.index.logins;
+    assert!(server.steam && server.google && server.google_secret.is_none());
+    assert_eq!(built.client.index.logins.words(), ["guest"]);
+    assert_eq!(built.client.index.logins.google_client, None);
+    let read = read(config(&project, &built));
+    assert_eq!(ways(&read), ["guest", "steam", "google"]);
+    assert_eq!(read["google-client"].as_str(), Some("desktop.example"));
     assert_eq!(read["google-client-secret"].as_str(), Some("sec\"ret"));
     assert_eq!(
         read["page-origin"].as_str(),

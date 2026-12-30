@@ -77,7 +77,7 @@ These are for the single-player game and the clients.
 
 ## `[login]`
 
-See [How players log in](login.md). At least one must be on.
+See [How players log in](login.md). At least one must be on. A server's can be [changed later](login.md#changing-it-later) without a new build.
 
 | Field | Default |
 |---|---|

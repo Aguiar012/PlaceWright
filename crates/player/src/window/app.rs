@@ -13,7 +13,7 @@ use placewright_rig::Clip;
 use placewright_roles::CoordinatorLink;
 use placewright_transport::Connector;
 use placewright_view::empty_frame;
-use placewright_view::join::Step;
+use placewright_view::join::{AnswerWait, Step};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Fullscreen, Window};
 
@@ -84,6 +84,8 @@ pub enum Phase {
     /// The window has just opened: the join is asked once the loading screen has
     /// been drawn, so the window is never late.
     Opening,
+    /// The coordinator is asked how its players log in.
+    Asking(AnswerWait),
     /// The player has no login: the game's files are awaited before the login screen.
     Readying,
     /// The login screen.
@@ -108,8 +110,8 @@ pub struct App {
     pub setup: Setup,
     pub coordinator: Box<dyn CoordinatorLink>,
     pub connector: Box<dyn Connector>,
-    /// The ways to log in, in a game with a login screen.
-    pub login: Option<Ways>,
+    /// The ways to log in, once the coordinator has said them, and the player's login.
+    pub login: Ways,
     /// Whether the end of a session was asked for and not yet answered.
     pub signing_off: bool,
     /// The providers' buttons, once they are drawn.
@@ -207,6 +209,7 @@ impl App {
         let phase = std::mem::replace(&mut self.phase, Phase::Opening);
         let during = match &phase {
             Phase::Opening => "opening",
+            Phase::Asking(_) => "joining",
             Phase::Readying => "loading",
             Phase::LogIn(_) => "logging in",
             Phase::Joining(_) => "joining",
@@ -228,6 +231,7 @@ impl App {
         if matches!(
             phase,
             Phase::Opening
+                | Phase::Asking(_)
                 | Phase::Readying
                 | Phase::LogIn(_)
                 | Phase::Joining(_)
@@ -247,6 +251,7 @@ impl App {
                 self.timings.mark("drew the first frame");
                 self.begin()
             }
+            Phase::Asking(wait) => self.asking(wait),
             Phase::Readying => self.readying(),
             Phase::LogIn(log_in) => self.logging_in(log_in, event_loop),
             Phase::Joining(join) => self.joining(join),

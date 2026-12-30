@@ -21,7 +21,7 @@ use placewright_replication::{
 };
 use placewright_roles::build::WIRE_REVISION;
 use placewright_roles::{
-    Arrival, Challenge, Destination, GameId, JoinAnswer, Login, PlaceId, Seat, Secret,
+    Arrival, Challenge, Destination, GameId, JoinAnswer, Login, Logins, PlaceId, Seat, Secret,
     ServerAddress, ServerAsk, ServerId, ServerReply, SessionToken, SignIn, SignedIn, Teleport,
     Teleported, Ticket, TicketIssuer, UserId, UserRecord,
 };
@@ -30,7 +30,7 @@ use placewright_ticket::TicketSigner;
 use placewright_transport::{encode, Control, Message};
 
 /// The revision and the sum of the samples at that revision.
-const RECORDED: (&str, u32) = ("14", 2_764_071_104);
+const RECORDED: (&str, u32) = ("15", 1_272_636_435);
 
 /// The gist of a chunk of flat ground, as a server sends it.
 fn far_chunks() -> Vec<u8> {
@@ -400,6 +400,9 @@ fn frames() -> Vec<Vec<u8>> {
             build: "build".to_owned(),
             token: SessionToken([7; 32]),
         },
+        ToCoordinator::Ways {
+            build: "build".to_owned(),
+        },
     ]
     .into_iter()
     .chain(sign_ins(challenge).map(|sign_in| ToCoordinator::SignIn {
@@ -421,8 +424,15 @@ fn frames() -> Vec<Vec<u8>> {
             },
         }),
         FromCoordinator::SignedOff,
+        FromCoordinator::Ways(Logins {
+            email: true,
+            google_client: Some("desktop.example".to_owned()),
+            ..Logins::default()
+        }),
     ] {
-        frames.push(frame(&message));
+        let bytes = frame(&message);
+        assert_eq!(placewright_transport::decode(&bytes), Ok(message));
+        frames.push(bytes);
     }
     for message in [
         FromCoordinator::Challenge(challenge),

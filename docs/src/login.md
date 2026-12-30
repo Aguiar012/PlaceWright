@@ -17,6 +17,21 @@ Choose one or more ways, in the wizard's Game step or under [`[login]`](project-
 > [!WARNING]
 > Steam and Google Login have been tested only against stand-ins for their services. Try them yourself before you rely on them.
 
+## Changing it later
+
+A server's ways to log in are settings in its `server.toml`. Edit them and start the server again: you need no new build, and players keep the client they have.
+
+```toml
+login = ["guest", "email"]   # any of "guest", "steam", "google" and "email"
+```
+
+Google Login also needs `google-client`, `google-client-secret` and, for the browser client, `google-web-client`, which are beside it in the file.
+
+- A player who is already logged in stays logged in when you turn their way off, until they log off or have not played for 30 days. A guest does not.
+- An account belongs to its way. Turn a way off and its players cannot log in to that account again until you turn it back on.
+- Building again writes a new `server.toml` from your project, so make the change in the project too.
+- The single-player game has the ways it was built with.
+
 ## Setting up Google Login
 
 In the [Google Cloud console](https://console.cloud.google.com/):
@@ -25,6 +40,6 @@ In the [Google Cloud console](https://console.cloud.google.com/):
 2. Make a client of the type **Desktop app**. Its id is `google-client`, and its secret is `google-client-secret`.
 3. For the browser client, make a second one of the type **Web application**. Give your game's address, such as `https://play.example.com:50000/`, as an authorised redirect URI. Its id is `google-web-client`.
 
-The secret is written in the project file, so keep that file out of public repositories.
+The secret is written in the project file and in the server's `server.toml`, so keep both out of public repositories.
 
 The Steam and Google buttons are those companies' brands. If your game shows one, their terms apply to you.

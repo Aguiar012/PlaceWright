@@ -82,6 +82,7 @@ The coordinator's machine lets in TCP to the coordinator's port; each host machi
 
 A game with [more ways to log in](design/login-screen.md) than Guest Key needs little more of its host. What the developer sets up with Google is [there](design/login-screen.md#what-a-developer-sets-up).
 
+- **Changing the ways.** Edit `login` in the coordinator's `server.toml`, with Google's ids for Google Login, and start the server again. Players keep the client they have, which is told the ways as it starts.
 - **Reaching out.** With Steam or Google Login the coordinator's machine must reach `steamcommunity.com`, or `oauth2.googleapis.com` and `www.googleapis.com`, over HTTPS. Agents need not.
 - **Google's secret** is `google-client-secret` in `server.toml`, or `PLACEWRIGHT_GOOGLE_CLIENT_SECRET`. Keep it as you keep `game-key.pem`.
 - **The page's address.** With Steam Login and browser players, `page-origin` names where players open the page, when that is not the coordinator's own address.

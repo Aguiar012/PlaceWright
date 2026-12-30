@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::net::IpAddr;
 
-use crate::{GameId, RequestId, SessionToken, SignIn, SignedIn, UserId};
+use crate::{GameId, Logins, RequestId, SessionToken, SignIn, SignedIn, UserId};
 
 /// The bytes of a [`Challenge`].
 pub const CHALLENGE_LEN: usize = 32;
@@ -210,6 +210,12 @@ impl LoginError {
 
 /// Turns a login into a user. The same login always gives the same user id.
 pub trait Identity {
+    /// The ways it lets players log in, with no secret, for a client to offer them. By
+    /// default guests alone, for whom a client shows no login screen.
+    fn ways(&self) -> Logins {
+        Logins::default()
+    }
+
     /// A new challenge for a guest of the game to sign. A provider that takes no
     /// guest keys answers [`LoginError::Unsupported`].
     fn challenge(&mut self, game: GameId) -> Result<Challenge, LoginError> {

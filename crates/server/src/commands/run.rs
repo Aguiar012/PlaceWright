@@ -25,7 +25,7 @@ use placewright_login::Desk;
 use placewright_native::files::{make_folder, read_text};
 use placewright_netstore::PostgresUserRecords;
 use placewright_roles::{
-    Coordinator, GameId, InProcessCoordinator, InProcessLauncher, LaunchError, PlaceId,
+    Coordinator, GameId, InProcessCoordinator, InProcessLauncher, LaunchError, Logins, PlaceId,
     RunningServer, ServerNotice, UserRecords, WhenEmpty,
 };
 use placewright_server::agents::Agents;
@@ -96,7 +96,10 @@ impl Command {
             | "--allow-origin"
             | "--users-url"
             | "--page-origin"
+            | "--login"
+            | "--google-client"
             | "--google-client-secret"
+            | "--google-web-client"
             | "--web-root" => self != Command::Agent,
             // The game servers' side.
             "--server-bind"
@@ -158,7 +161,11 @@ pub struct Options {
     allowed_origins: Vec<String>,
     /// Where the browser client's page is, when a proxy or another site serves it.
     page_origins: Vec<String>,
+    /// The ways players log in, by name with commas between; without it, the pack's.
+    login: Option<String>,
+    google_client: Option<String>,
     google_secret: Option<String>,
+    google_web_client: Option<String>,
     server_bind: IpAddr,
     server_ports: Option<PortRange>,
     server_host: Option<String>,
@@ -261,7 +268,9 @@ fn config_args(command: Command, path: &Path) -> Result<Vec<String>, String> {
             | "data-url"
             | "users-url"
             | "redis-url"
-            | "google-client-secret" => {
+            | "google-client"
+            | "google-client-secret"
+            | "google-web-client" => {
                 args.extend([flag, text()?]);
             }
             // A service's address, or a file of words.
@@ -274,14 +283,12 @@ fn config_args(command: Command, path: &Path) -> Result<Vec<String>, String> {
                 let n = item.as_integer().ok_or_else(|| wrong("a whole number"))?;
                 args.extend([flag, n.to_string()]);
             }
+            "login" => {
+                let ways = texts(item).ok_or_else(|| wrong("a list, such as [\"guest\"]"))?;
+                args.extend([flag, ways.join(",")]);
+            }
             "allow-origin" | "page-origin" => {
-                // One origin, or a list of them.
-                let origins: Option<Vec<String>> = match (item.as_str(), item.as_array()) {
-                    (Some(one), _) => Some(vec![one.to_owned()]),
-                    (_, Some(list)) => list.iter().map(|o| o.as_str().map(str::to_owned)).collect(),
-                    _ => None,
-                };
-                for origin in origins.ok_or_else(|| wrong("an origin, or a list of them"))? {
+                for origin in texts(item).ok_or_else(|| wrong("an origin, or a list of them"))? {
                     args.extend([flag.clone(), origin]);
                 }
             }
@@ -307,6 +314,15 @@ fn config_args(command: Command, path: &Path) -> Result<Vec<String>, String> {
     Ok(args)
 }
 
+/// A field that is one text, or a list of them.
+fn texts(item: &toml_edit::Item) -> Option<Vec<String>> {
+    match (item.as_str(), item.as_array()) {
+        (Some(one), _) => Some(vec![one.to_owned()]),
+        (_, Some(list)) => list.iter().map(|o| o.as_str().map(str::to_owned)).collect(),
+        _ => None,
+    }
+}
+
 /// A command's flags, read; or, with no place among them, the config file named and
 /// the options without a place.
 enum Parsed {
@@ -330,7 +346,10 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
     let mut ready_server = false;
     let mut allowed_origins = Vec::new();
     let mut page_origins = Vec::new();
+    let mut login = None;
+    let mut google_client = None;
     let mut google_secret = None;
+    let mut google_web_client = None;
     let mut server_bind = "127.0.0.1".to_owned();
     let mut server_ports = None;
     let mut server_host = None;
@@ -385,7 +404,10 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
             "--page-origin" => {
                 page_origins.push(placewright_http::cors::origin(&value("an origin")?)?);
             }
+            "--login" => login = Some(value("ways to log in")?),
+            "--google-client" => google_client = Some(value("a client id")?),
             "--google-client-secret" => google_secret = Some(value("a secret")?),
+            "--google-web-client" => google_web_client = Some(value("a client id")?),
             "--server-bind" => server_bind = value("an address")?,
             "--server-ports" => server_ports = Some(PortRange::parse(&value("ports")?)?),
             "--server-host" => server_host = Some(value("a host")?),
@@ -445,7 +467,10 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
         ready_server,
         allowed_origins,
         page_origins,
+        login,
+        google_client,
         google_secret: google_secret.or_else(|| from_env(GOOGLE_SECRET_VAR)),
+        google_web_client,
         server_bind,
         server_ports,
         server_host,
@@ -586,8 +611,11 @@ fn coordinator_side(
     if bound.ip().is_loopback() {
         pages.push(format!("{scheme}://localhost:{}", bound.port()));
     }
-    let mut logins = places.logins.clone();
-    logins.google_secret = options.google_secret.clone();
+    let logins = logins(options, &places.logins)?;
+    eprintln!(
+        "placewright-server: players log in by: {}",
+        logins.words().join(", ")
+    );
     let outside = Arc::new(Https::default());
     let identity = AccountIdentity::new(logins, pages, records, wall_clock(), outside);
     let side = CoordinatorSide {
@@ -599,6 +627,56 @@ fn coordinator_side(
         places,
     };
     Ok((side, coordinator))
+}
+
+/// The ways players log in: those the options name, or the `pack`'s, and what Google knows
+/// the game by. An error is a choice by which some player could not log in at all.
+fn logins(options: &Options, pack: &Logins) -> Result<Logins, String> {
+    let mut logins = pack.clone();
+    if let Some(ways) = &options.login {
+        let words = ways.split(',').map(str::trim);
+        logins
+            .set_ways(words.filter(|word| !word.is_empty()))
+            .map_err(|word| {
+                format!(
+                    "`login` has `{word}`, which is no way to log in: they are guest, steam, \
+                     google and email"
+                )
+            })?;
+    }
+    let or_pack = |given: &Option<String>, pack: Option<String>| {
+        given.clone().filter(|id| !id.is_empty()).or(pack)
+    };
+    logins.google_client = or_pack(&options.google_client, logins.google_client);
+    logins.google_web_client = or_pack(&options.google_web_client, logins.google_web_client);
+    logins.google_secret.clone_from(&options.google_secret);
+    if logins.words().is_empty() {
+        return Err(
+            "players need a way to log in: `login` must name guest, steam, google or email"
+                .to_owned(),
+        );
+    }
+    if logins.google && logins.google_client.is_none() {
+        return Err(
+            "Google Login needs the game's OAuth client id from Google Cloud, of the type \
+             Desktop app: give it as `google-client`"
+                .to_owned(),
+        );
+    }
+    if options.web_root.is_some() && logins.on_a_page().words().is_empty() {
+        return Err(
+            "players in a browser would have no way to log in: Google knows a page by a client \
+             id of its own. Give it as `google-web-client`, or add another way to `login`"
+                .to_owned(),
+        );
+    }
+    if logins.google && logins.google_secret.is_none() {
+        eprintln!(
+            "warning: Google Login has no `google-client-secret`, which Google asks for when a \
+             player logs in from the game's own window"
+        );
+    }
+    Ok(logins)
 }
 
 /// The file of how players pay, read once here so that what is wrong in it is said before
@@ -956,7 +1034,8 @@ mod tests {
             "pack = \"server-pack\"\ngame-key = \"game-key\"\nlisten = \"0.0.0.0:50000\"\n\
              max-players = 8\nkeep-empty-servers = true\nplain-http = false\n\
              ready-server = true\nallow-origin = [\"https://a.example\"]\n\
-             page-origin = \"https://b.example\"\ngoogle-client-secret = \"s\"\n",
+             page-origin = \"https://b.example\"\ngoogle-client-secret = \"s\"\n\
+             login = [\"steam\", \"google\"]\ngoogle-client = \"id\"\n",
         )
         .unwrap();
         let given = |more: &str| {
@@ -980,12 +1059,43 @@ mod tests {
         assert_eq!(options.page_origins, ["https://b.example"]);
         assert_eq!(options.google_secret.as_deref(), Some("s"));
         assert_eq!(given("--listen 127.0.0.1:9").unwrap().listen, "127.0.0.1:9");
+        let pack = Logins::default();
+        let chosen = |more: &str| logins(&given(more).unwrap(), &pack);
+        let from_file = chosen("").unwrap();
+        assert_eq!(from_file.words(), ["steam", "google"]);
+        assert_eq!(from_file.google_client.as_deref(), Some("id"));
+        assert_eq!(
+            chosen("--login guest,email").unwrap().words(),
+            ["guest", "email"]
+        );
         std::fs::write(&config, "pack = \"server-pack\"\nlistn = \"x\"\n").unwrap();
         assert!(given("")
             .err()
             .unwrap()
             .contains("`listn` is not a setting"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_ways_to_log_in_are_the_packs_until_others_are_chosen() {
+        let pack = Logins {
+            guest: false,
+            email: true,
+            ..Logins::default()
+        };
+        let chosen = |args: &str| {
+            let args: Vec<_> = args.split(' ').map(str::to_owned).collect();
+            logins(&parse(Command::Run, &args).unwrap(), &pack)
+        };
+        assert_eq!(chosen("pack").unwrap(), pack);
+        assert_eq!(chosen("pack --login guest").unwrap().words(), ["guest"]);
+        let why = |args: &str| chosen(args).unwrap_err();
+        assert!(why("pack --login facebook").contains("`facebook`"));
+        assert!(why("pack --login ,").contains("need a way to log in"));
+        assert!(why("pack --login google").contains("`google-client`"));
+        let page = "pack --web-root web --login google --google-client a";
+        assert!(why(page).contains("`google-web-client`"));
+        assert!(chosen(&format!("{page} --google-web-client b")).is_ok());
     }
 
     #[test]

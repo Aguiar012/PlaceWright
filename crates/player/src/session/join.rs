@@ -163,9 +163,9 @@ impl Join {
     }
 }
 
-/// The coordinator's words for a failed join, with a coordinator that could not be
+/// The coordinator's words for a failed ask, with a coordinator that could not be
 /// reached at all given the words the browser gives it.
-fn reach_words(error: &str) -> String {
+pub fn reach_words(error: &str) -> String {
     match error.strip_prefix("Cannot reach the game's server: ") {
         Some(why) => limits::cannot_reach(why),
         None => error.to_owned(),

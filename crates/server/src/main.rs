@@ -43,7 +43,8 @@ commands:
         [--payments <file>]
         [--secrets <file>] [--text-filter <url | file>] [--http-allow-private]
         [--web-root <folder>] [--page-origin <origin>]...
-        [--google-client-secret <secret>]
+        [--login <ways>] [--google-client <id>] [--google-client-secret <secret>]
+        [--google-web-client <id>]
                        a coordinator that clients join, starting a game server
                        process for them, until stopped (Ctrl+C, or a line `stop`
                        on its input)
@@ -54,7 +55,8 @@ commands:
         <file.pem>] [--game-id N] [--place-id N] [--max-players N]
         [--keep-empty-servers] [--ready-server] [--allow-origin <origin>]...
         [--save <folder>] [--users-url <url>] [--web-root <folder>]
-        [--page-origin <origin>]... [--google-client-secret <secret>]
+        [--page-origin <origin>]... [--login <ways>] [--google-client <id>]
+        [--google-client-secret <secret>] [--google-web-client <id>]
                        the coordinator alone: clients join it, and their game
                        servers run on the agents that join it, until stopped
                        (Ctrl+C, or a line `stop` on its input)
@@ -165,6 +167,11 @@ run:
                        it: a Steam login made for any other page is refused.
                        Origins of --allow-origin and the address of --listen
                        need no naming (repeatable)
+  --login <ways>       how players may log in, with commas between: guest, steam,
+                       google and email (default: what the pack says, or guest)
+  --google-client <id>, --google-web-client <id>
+                       what Google knows the game by, for Google Login: the ids of
+                       its desktop client and of the page's (default: the pack's)
   --google-client-secret <secret>
                        the secret Google shows with the game's desktop client
                        id, for Google Login; or PLACEWRIGHT_GOOGLE_CLIENT_SECRET,

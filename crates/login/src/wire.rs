@@ -11,8 +11,8 @@ use std::net::IpAddr;
 use placewright_roles::{
     admit, build, AdmitError, Challenge, ClientJoin, Coordinator, EnterAs, GameId, GuestProof,
     GuestPublicKey, Identity, JoinAnswer, Login, LoginAsk, LoginError, LoginRefusal, LoginReply,
-    PlaceId, RequestId, Secret, ServerAddress, ServerId, SessionToken, SignIn, SignedIn, Ticket,
-    UserId, UserRecord, CHALLENGE_LEN,
+    Logins, PlaceId, RequestId, Secret, ServerAddress, ServerId, SessionToken, SignIn, SignedIn,
+    Ticket, UserId, UserRecord, CHALLENGE_LEN,
 };
 use placewright_transport::{decode, encode, FrameError, Message, Reader, Writer};
 
@@ -55,6 +55,8 @@ pub enum ToCoordinator {
     },
     /// Ends a session.
     SignOff { build: String, token: SessionToken },
+    /// Asks which ways the game's players may log in.
+    Ways { build: String },
 }
 
 /// From a coordinator to a client: the answer to one [`ToCoordinator`].
@@ -69,6 +71,8 @@ pub enum FromCoordinator {
     /// The session of a sign-in, and who it is of.
     SignedIn(SignedIn),
     SignedOff,
+    /// The ways players may log in, with no secret.
+    Ways(Logins),
     /// No. `message` is for the player, as it is.
     Refused {
         code: u32,
@@ -81,6 +85,7 @@ const JOIN: u8 = 2;
 const PAGE_CHALLENGE: u8 = 3;
 const SIGN_IN: u8 = 4;
 const SIGN_OFF: u8 = 5;
+const WAYS: u8 = 6;
 
 const BY_GUEST: u8 = 1;
 const BY_SESSION: u8 = 2;
@@ -99,6 +104,7 @@ const JOINED: u8 = 2;
 const REFUSED: u8 = 3;
 const SIGNED_IN: u8 = 4;
 const SIGNED_OFF: u8 = 5;
+const ANSWER_WAYS: u8 = 6;
 
 fn write_fixed(out: &mut Writer, bytes: &[u8]) {
     for &byte in bytes {
@@ -125,6 +131,35 @@ fn read_user(payload: &mut Reader<'_>) -> Result<UserRecord, FrameError> {
         user: UserId(payload.u64()? as i64),
         name: payload.str()?.to_owned(),
         display_name: payload.str()?.to_owned(),
+    })
+}
+
+/// The ways, each a flag, and Google's client ids, each empty for none. A secret is never
+/// written.
+fn write_ways(out: &mut Writer, ways: &Logins) {
+    let flags = [ways.guest, ways.steam, ways.google, ways.email];
+    for flag in flags {
+        out.u8(u8::from(flag));
+    }
+    for id in [&ways.google_client, &ways.google_web_client] {
+        out.str(id.as_deref().unwrap_or_default());
+    }
+}
+
+fn read_ways(payload: &mut Reader<'_>) -> Result<Logins, FrameError> {
+    let [guest, steam, google, email] = payload.fixed::<4>()?.map(|flag| flag != 0);
+    let mut id = || {
+        let id = payload.str()?;
+        Ok::<_, FrameError>((!id.is_empty()).then(|| id.to_owned()))
+    };
+    Ok(Logins {
+        guest,
+        steam,
+        google,
+        email,
+        google_client: id()?,
+        google_secret: None,
+        google_web_client: id()?,
     })
 }
 
@@ -221,6 +256,7 @@ impl Message for ToCoordinator {
             ToCoordinator::PageChallenge { .. } => PAGE_CHALLENGE,
             ToCoordinator::SignIn { .. } => SIGN_IN,
             ToCoordinator::SignOff { .. } => SIGN_OFF,
+            ToCoordinator::Ways { .. } => WAYS,
         }
     }
 
@@ -255,7 +291,9 @@ impl Message for ToCoordinator {
                     _ => out.u8(0),
                 }
             }
-            ToCoordinator::PageChallenge { build } => out.str(build),
+            ToCoordinator::PageChallenge { build } | ToCoordinator::Ways { build } => {
+                out.str(build);
+            }
             ToCoordinator::SignIn {
                 build,
                 game,
@@ -295,6 +333,7 @@ impl Message for ToCoordinator {
                 },
             },
             PAGE_CHALLENGE => ToCoordinator::PageChallenge { build },
+            WAYS => ToCoordinator::Ways { build },
             SIGN_IN => ToCoordinator::SignIn {
                 build,
                 game: GameId(payload.u64()?),
@@ -317,6 +356,7 @@ impl Message for FromCoordinator {
             FromCoordinator::Refused { .. } => REFUSED,
             FromCoordinator::SignedIn(_) => SIGNED_IN,
             FromCoordinator::SignedOff => SIGNED_OFF,
+            FromCoordinator::Ways(_) => ANSWER_WAYS,
         }
     }
 
@@ -334,6 +374,7 @@ impl Message for FromCoordinator {
                 write_user(out, user);
             }
             FromCoordinator::SignedOff => {}
+            FromCoordinator::Ways(ways) => write_ways(out, ways),
             FromCoordinator::Refused { code, message } => {
                 out.u32(*code);
                 out.str(message);
@@ -357,6 +398,7 @@ impl Message for FromCoordinator {
                 user: read_user(payload)?,
             }),
             SIGNED_OFF => FromCoordinator::SignedOff,
+            ANSWER_WAYS => FromCoordinator::Ways(read_ways(payload)?),
             REFUSED => FromCoordinator::Refused {
                 code: payload.u32()?,
                 message: payload.str()?.to_owned(),
@@ -455,6 +497,7 @@ impl ToCoordinator {
             ToCoordinator::Challenge { build, .. }
             | ToCoordinator::Join { build, .. }
             | ToCoordinator::PageChallenge { build }
+            | ToCoordinator::Ways { build }
             | ToCoordinator::SignIn { build, .. }
             | ToCoordinator::SignOff { build, .. } => build,
         }
@@ -478,6 +521,7 @@ fn answer(
             Ok(()) => FromCoordinator::SignedOff,
             Err(error) => refused(refusal::LOGIN, error),
         },
+        ToCoordinator::Ways { .. } => FromCoordinator::Ways(identity.ways()),
         ToCoordinator::SignIn { .. } => refused(refusal::LOGIN, LoginError::Unsupported),
         ToCoordinator::Join {
             build,
@@ -531,6 +575,7 @@ pub fn join_request(login: Login, game: GameId, place: PlaceId) -> Vec<u8> {
 pub fn login_request(ask: LoginAsk) -> Vec<u8> {
     let build = build::id().to_owned();
     frame(&match ask {
+        LoginAsk::Ways => ToCoordinator::Ways { build },
         LoginAsk::Challenge => ToCoordinator::PageChallenge { build },
         LoginAsk::SignIn(game, sign_in) => ToCoordinator::SignIn {
             build,
@@ -547,6 +592,7 @@ pub fn read_login(answer: &[u8]) -> Result<LoginReply, String> {
         FromCoordinator::Challenge(challenge) => Ok(LoginReply::Challenge(challenge)),
         FromCoordinator::SignedIn(signed_in) => Ok(LoginReply::SignedIn(signed_in)),
         FromCoordinator::SignedOff => Ok(LoginReply::SignedOff),
+        FromCoordinator::Ways(ways) => Ok(LoginReply::Ways(ways)),
         _ => Err("the coordinator answered a login with something else".to_owned()),
     }
 }

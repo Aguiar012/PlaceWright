@@ -48,6 +48,7 @@ mod outside;
 mod purchases;
 mod sign_in;
 mod stores;
+mod ways;
 
 pub use build::BUILD_ID;
 pub use coordinator::client_join::{admit, AdmitError, ClientJoin};
@@ -97,3 +98,4 @@ pub use stores::messaging::{
     check_request, InProcessMessageHub, InProcessMessaging, Message, Messaging, MessagingError,
     MessagingEvent, MessagingRequest, Topic, MAX_MESSAGE_LEN, MAX_TOPIC_LEN,
 };
+pub use ways::Logins;

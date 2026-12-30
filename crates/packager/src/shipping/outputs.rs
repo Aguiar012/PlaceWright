@@ -46,7 +46,7 @@ use std::path::{Path, PathBuf};
 use placewright_assets::disk;
 use placewright_http::{GameKey, PRIVATE_FILE, PUBLIC_FILE};
 use placewright_pack::image::Effort;
-use placewright_pack::Pack;
+use placewright_pack::{Logins, Pack};
 use placewright_payments::{Till, Use};
 
 use crate::bake::Baked;
@@ -994,9 +994,8 @@ fn joining_settings(text: &mut String, project: &Project, plain: bool, browser: 
             "web-root = \"{WEB_FOLDER}\"               # the browser client's files"
         );
     }
-    let logins = &project.logins;
-    if browser && logins.steam {
-        let origin = project.coordinator.as_deref().unwrap_or_default();
+    // Whatever the ways to log in are now: Steam may be turned on later.
+    if let (true, Some(origin)) = (browser, &project.coordinator) {
         let origin = toml_edit::Value::from(origin.trim_end_matches('/'));
         let _ = writeln!(
             text,
@@ -1004,19 +1003,42 @@ fn joining_settings(text: &mut String, project: &Project, plain: bool, browser: 
              another is refused"
         );
     }
-    if logins.google {
-        let _ = match &logins.google_secret {
-            Some(secret) => writeln!(
-                text,
-                "google-client-secret = {}   # Google's, for the desktop client id; or \
-                 PLACEWRIGHT_GOOGLE_CLIENT_SECRET",
-                toml_edit::Value::from(secret.as_str())
-            ),
-            None => writeln!(
-                text,
-                "# google-client-secret = \"...\"   # Google's, for the desktop client id; or \
-                 PLACEWRIGHT_GOOGLE_CLIENT_SECRET"
-            ),
+    login_settings(text, &project.logins);
+}
+
+/// How players log in, which the host may change with no new build: every setting is there,
+/// those without a value to fill in.
+fn login_settings(text: &mut String, logins: &Logins) {
+    let ways: toml_edit::Array = logins.words().into_iter().collect();
+    let _ = writeln!(
+        text,
+        "\n# How players log in. To change it, edit these and start the server again: the game\n\
+         # needs no new build, and players no new client.\n\
+         login = {ways}   # any of \"guest\", \"steam\", \"google\" and \"email\""
+    );
+    for (field, value, what) in [
+        (
+            "google-client",
+            &logins.google_client,
+            "for \"google\": the id of your desktop client in Google Cloud",
+        ),
+        (
+            "google-client-secret",
+            &logins.google_secret,
+            "the secret with it; or PLACEWRIGHT_GOOGLE_CLIENT_SECRET",
+        ),
+        (
+            "google-web-client",
+            &logins.google_web_client,
+            "for \"google\" in a browser: the id of your web client",
+        ),
+    ] {
+        let _ = match value {
+            Some(value) => {
+                let value = toml_edit::Value::from(value.as_str());
+                writeln!(text, "{field} = {value}   # {what}")
+            }
+            None => writeln!(text, "# {field} = \"...\"   # {what}"),
         };
     }
 }

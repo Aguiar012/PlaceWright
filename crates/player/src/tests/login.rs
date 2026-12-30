@@ -88,9 +88,11 @@ fn setup() -> Setup {
     let key = GuestKey::from_seed(&[1; 32]);
     let browser = Rc::new(RefCell::new(Browser::default()));
     let pages = Box::new(StandIn(Rc::clone(&browser)));
+    let mut ways = Ways::new(Box::new(MemoryLoginStore::default()), pages);
+    ways.logins = logins;
     Setup {
         browser,
-        ways: Ways::new(logins, Box::new(MemoryLoginStore::default()), pages),
+        ways,
         link: DeskLink::new(Box::new(coordinator), Box::new(identity), key),
         log_in: LogIn::new(""),
     }
@@ -215,7 +217,9 @@ fn a_login_is_kept_until_it_is_forgotten() {
         let mut store = MemoryLoginStore::default();
         store.keep(&entry).unwrap();
         let pages = Box::new(StandIn(Rc::default()));
-        Ways::new(logins, Box::new(store), pages)
+        let mut ways = Ways::new(Box::new(store), pages);
+        ways.logins = logins;
+        ways
     };
     let session = EnterAs::Session(SessionToken([3; 32]));
     let mut ways = kept(session.clone(), false);

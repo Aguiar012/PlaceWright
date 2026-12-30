@@ -4,6 +4,7 @@ Part of the [headless core design](../core-design.md): the identity role, guests
 
 ```rust
 trait Identity {
+    fn ways(&self) -> Logins; // for a client to offer; default: guests alone
     fn challenge(&mut self, game: GameId) -> Result<Challenge, LoginError>; // default: Unsupported
     fn login(&mut self, login: &Login) -> Result<UserRecord, LoginError>;
     // For accounts; each is Unsupported by default.
@@ -98,11 +99,13 @@ A new user is made in one `BEGIN IMMEDIATE` transaction: the row in `users`, its
 | `ToCoordinator::PageChallenge` | 3 | The build id |
 | `ToCoordinator::SignIn` | 4 | The build id, the game, and an email with its password, a registration, Steam's fields, Google's code or Google's token |
 | `ToCoordinator::SignOff` | 5 | The build id, the token |
+| `ToCoordinator::Ways` | 6 | The build id |
 | `FromCoordinator::Challenge` | 1 | The 32 bytes |
 | `FromCoordinator::Joined` | 2 | The server id, its address, the ticket, and the user: id, `Name`, `DisplayName` |
 | `FromCoordinator::Refused` | 3 | A code and words for the player |
 | `FromCoordinator::SignedIn` | 4 | The session's token and the user |
 | `FromCoordinator::SignedOff` | 5 | |
+| `FromCoordinator::Ways` | 6 | A flag each for guest, Steam, Google and email, and Google's client ids for the programs and the page, each empty for none |
 
 Every request starts with the build id, a string, and keeps it there. A local login has no form on the wire, so only a guest's proof, a session or a sign-in reaches a coordinator from outside.
 

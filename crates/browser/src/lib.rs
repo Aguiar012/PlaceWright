@@ -40,7 +40,7 @@ use coordinator::FetchCoordinator;
 use placewright_client::{limits, Client, Departure};
 use placewright_core::players;
 use placewright_login::{GuestKey, KeyStore, MemoryKeyStore, SEED_LEN};
-use placewright_pack::{Index, Logins};
+use placewright_pack::Index;
 use placewright_render::{Automatic, Presented, Renderer, WgpuRenderer};
 use placewright_roles::{CoordinatorLink, ServerAddress};
 use placewright_scene::images::ImageFeed;
@@ -327,19 +327,20 @@ pub async fn start(
             // so that a coordinator of another build of the game refuses this one.
             // It gives the game's id and its start place's too.
             let mut target = Target::default();
-            let mut logins = Logins::default();
             if let Some(pack) = pack.as_deref() {
                 if let Some(index) = index_of(pack).await.map_err(|e| JsError::new(&e))? {
                     target = Target::of(Some(&index));
                     options = menu::options_of(&index);
-                    logins = index.logins.clone();
                     let build = &index.build;
                     placewright_roles::build::set_game(build).map_err(|e| JsError::new(&e))?;
                     log(&format!("placewright-browser: the game is build {build}"));
                 }
             }
             let mut link = FetchCoordinator::new(&coordinator, guest_key()?);
-            let mut ways = login::Ways::of(&logins, &coordinator, screen);
+            let clock = page_clock()?;
+            let mut ways = login::Ways::asked(&mut link, &coordinator, screen, &clock)
+                .await
+                .map_err(|error| JsError::new(&error))?;
             if let Some(ways) = &mut ways {
                 let entry = match ways.returned(&mut link, target.game, back).await {
                     Ok(Some(entry)) => entry,
@@ -351,7 +352,6 @@ pub async fn start(
                 };
                 link.enter_as(entry);
             }
-            let clock = page_clock()?;
             let mut asked = clock();
             let mut wait = AnswerWait::from(asked);
             link.ask_join(target.game, target.place);

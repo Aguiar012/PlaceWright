@@ -4,9 +4,8 @@
 
 use placewright_login::pages::{Provider, Trip};
 use placewright_login::LoginStore;
-use placewright_pack::Logins;
 use placewright_roles::{
-    hex, Challenge, CoordinatorLink, EnterAs, GameId, LoginAsk, LoginReply, Secret, SignIn,
+    hex, Challenge, CoordinatorLink, EnterAs, GameId, LoginAsk, LoginReply, Logins, Secret, SignIn,
 };
 
 use crate::machine::pages::Pages;
@@ -15,8 +14,9 @@ use crate::screens::login::{Choice, Form, Shown};
 /// How long the player has to come back from a provider's page, in seconds. **Proposed.**
 const AWAY_LIMIT: f64 = 300.0;
 
-/// What a game with a login screen logs its players in with.
+/// What the player logs in with.
 pub struct Ways {
+    /// The ways the coordinator said there are; guests alone until it has.
     pub logins: Logins,
     /// The login kept from an earlier run.
     pub store: Box<dyn LoginStore>,
@@ -26,9 +26,9 @@ pub struct Ways {
 }
 
 impl Ways {
-    pub fn new(logins: Logins, store: Box<dyn LoginStore>, pages: Box<dyn Pages>) -> Ways {
+    pub fn new(store: Box<dyn LoginStore>, pages: Box<dyn Pages>) -> Ways {
         Ways {
-            logins,
+            logins: Logins::default(),
             store,
             pages,
             entry: None,
@@ -39,10 +39,10 @@ impl Ways {
     /// log in. A guest is let in only while the game has guests.
     pub fn entry(&mut self) -> Option<EnterAs> {
         if self.entry.is_none() {
-            let kept = self.store.load();
-            self.entry = kept.filter(|kept| self.logins.guest || *kept != EnterAs::Guest);
+            self.entry = self.store.load();
         }
-        self.entry.clone()
+        let entry = self.entry.clone();
+        entry.filter(|entry| self.logins.guest || *entry != EnterAs::Guest)
     }
 
     /// Keeps a login for this run and the next.

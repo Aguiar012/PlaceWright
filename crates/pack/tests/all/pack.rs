@@ -584,7 +584,7 @@ fn a_games_options_are_carried_to_the_client_and_its_window_not_to_the_server() 
 }
 
 #[test]
-fn how_players_log_in_is_carried_to_both_sides_and_a_secret_to_neither_alone() {
+fn how_players_log_in_is_carried_to_the_server_alone_and_with_no_secret() {
     assert!(!whole().index.write().contains("\nlogin"));
     let logins = Logins {
         guest: false,
@@ -601,12 +601,11 @@ fn how_players_log_in_is_carried_to_both_sides_and_a_secret_to_neither_alone() {
     assert!(text.contains("\nlogin google email\n"), "{text}");
     let read = Index::parse(text.as_bytes()).unwrap();
     assert!(read.logins == logins && logins.has_screen());
-    for side in [Side::Client, Side::Server] {
-        let alone = read.subset(side);
-        assert!(!alone.write().contains("hidden"));
-        assert_eq!(alone.logins.google_client, logins.google_client);
-        assert!(!alone.logins.guest && alone.logins.email);
-    }
+    let server = read.subset(Side::Server);
+    assert!(!server.write().contains("hidden"));
+    assert_eq!(server.logins, logins.told());
+    // A client asks its coordinator.
+    assert!(!read.subset(Side::Client).write().contains("\nlogin"));
     assert!(logins.on_a_page().google);
     let unknown = Logins {
         google_web_client: None,

@@ -1,11 +1,11 @@
 //! The login screen in the window: shown once the game's files have come, until the player
 //! has a login to join with; and logging off, which comes back to it.
 
-use placewright_roles::{EnterAs, LoginAsk};
+use placewright_roles::{EnterAs, LoginAsk, LoginReply};
 use placewright_script::{InputEvent, MouseButton};
 use placewright_simulation::pace::Pace;
 use placewright_view::empty_frame;
-use placewright_view::join::Step;
+use placewright_view::join::{AnswerWait, Step};
 use winit::event::KeyEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{CursorGrabMode, CursorIcon};
@@ -16,22 +16,50 @@ use crate::dev::replay::Action;
 use crate::screens::login::{self, Choice};
 use crate::screens::ui::Ui;
 use crate::session::game::Game;
-use crate::session::join::Join;
+use crate::session::join::{reach_words, Join};
 use crate::session::login::LogIn;
 
 /// How long a run that ends waits to hear that a session has ended.
 const SIGN_OFF_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl App {
+    /// Asks the coordinator how its players log in, which its host may have changed since
+    /// this game was built.
+    pub fn begin(&mut self) -> Phase {
+        self.coordinator.ask_login(LoginAsk::Ways);
+        Phase::Asking(AnswerWait::from(self.opened.elapsed().as_secs_f64()))
+    }
+
+    /// Waits for the ways to log in, then goes on to log in or to join.
+    pub fn asking(&mut self, wait: AnswerWait) -> Phase {
+        match self.coordinator.poll_login() {
+            Some(Ok(LoginReply::Ways(logins))) => {
+                self.login.logins = logins;
+                return self.log_in_or_join();
+            }
+            Some(Err(words)) => return self.failed(reach_words(&words), None),
+            // The answer to something asked before a retry.
+            Some(Ok(_)) | None => {}
+        }
+        if let Err(words) = wait.look(self.opened.elapsed().as_secs_f64(), None) {
+            return self.failed(words, None);
+        }
+        self.draw_loading(Step::Joining, None, &empty_frame());
+        self.hidden_turn();
+        Phase::Asking(wait)
+    }
+
     /// Starts to join, or, in a game with a login screen whose player has no login, waits
     /// for the game's files and shows it.
-    pub fn begin(&mut self) -> Phase {
-        if let Some(ways) = &mut self.login {
-            let Some(entry) = ways.entry() else {
-                return Phase::Readying;
-            };
-            self.coordinator.enter_as(entry);
-        }
+    fn log_in_or_join(&mut self) -> Phase {
+        let entry = match self.login.logins.has_screen() {
+            true => self.login.entry(),
+            false => Some(EnterAs::Guest),
+        };
+        let Some(entry) = entry else {
+            return Phase::Readying;
+        };
+        self.coordinator.enter_as(entry);
         let now = self.opened.elapsed().as_secs_f64();
         let target = self.setup.target;
         let join = Join::start(&mut *self.coordinator, target.game, target.place, now);
@@ -62,12 +90,11 @@ impl App {
     /// The fault of a join that failed; or, where it did because the player's session has
     /// ended, the login screen again.
     pub fn join_failed(&mut self, words: String) -> Phase {
-        match &mut self.login {
-            Some(ways) if self.coordinator.session_ended() => {
-                ways.forget();
-                self.show_login(&words)
-            }
-            _ => self.failed(words, None),
+        if self.login.logins.has_screen() && self.coordinator.session_ended() {
+            self.login.forget();
+            self.show_login(&words)
+        } else {
+            self.failed(words, None)
         }
     }
 
@@ -88,12 +115,12 @@ impl App {
         }
         let game = self.setup.target.game;
         let mut entry = None;
-        if let (Some(ways), false) = (&mut self.login, self.signing_off) {
-            entry = log_in.turn(ways, &mut *self.coordinator, game, now);
+        if !self.signing_off {
+            entry = log_in.turn(&mut self.login, &mut *self.coordinator, game, now);
         }
         let choice = self.draw_login(&mut log_in, time);
-        if let (None, Some(choice), Some(ways)) = (&entry, choice, &mut self.login) {
-            entry = log_in.chosen(choice, ways, &mut *self.coordinator, game);
+        if let (None, Some(choice)) = (&entry, choice) {
+            entry = log_in.chosen(choice, &mut self.login, &mut *self.coordinator, game);
         }
         if let Some(left) = self.frames_left.as_mut() {
             *left = left.saturating_sub(1);
@@ -114,11 +141,11 @@ impl App {
             event_loop.exit();
             return Phase::LogIn(log_in);
         }
-        let (Some(entry), Some(ways)) = (entry, &mut self.login) else {
+        let Some(entry) = entry else {
             self.hidden_turn();
             return Phase::LogIn(log_in);
         };
-        ways.keep(entry);
+        self.login.keep(entry);
         self.timings.mark("logged in");
         if let Some(view) = &mut self.view {
             view.ui.forget();
@@ -128,11 +155,11 @@ impl App {
                 view.window.focus_window();
             }
         }
-        self.begin()
+        self.log_in_or_join()
     }
 
     fn draw_login(&mut self, log_in: &mut LogIn, time: f64) -> Option<Choice> {
-        let logins = &self.login.as_ref()?.logins;
+        let logins = &self.login.logins;
         let view = self.view.as_mut()?;
         let size = view.size();
         let name = &self.setup.name;
@@ -188,7 +215,7 @@ impl App {
     /// Logs the player off: the session is ended, the login forgotten and the game left,
     /// for the login screen.
     pub fn log_off(&mut self, game: Game) -> Phase {
-        if let Some(EnterAs::Session(token)) = self.login.as_mut().and_then(|ways| ways.forget()) {
+        if let Some(EnterAs::Session(token)) = self.login.forget() {
             self.coordinator.ask_login(LoginAsk::SignOff(token));
             self.signing_off = true;
         }

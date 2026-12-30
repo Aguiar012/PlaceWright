@@ -93,7 +93,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | `placewright-transport` | `crc32fast`; for `wasm32` only, `wasm-bindgen`, `wasm-bindgen-futures` and `js-sys` | Yes |
 | `placewright-quic` | transport, `quinn`, `wtransport`, `rustls`, `rcgen`, `ring`, `tokio`, `bytes`, `time` | No |
 | `placewright-replication` | core, terrain, transport | Yes |
-| `placewright-pack` | `sha2`, `miniz_oxide`, `png`, `zune-jpeg` | Yes |
+| `placewright-pack` | roles, `sha2`, `miniz_oxide`, `png`, `zune-jpeg` | Yes |
 | `placewright-assets` | core, classdata, mesh, render, scene, rig, replication, pack, sound, text, http1, native | No |
 | `placewright-roles` | Nothing | Yes |
 | `placewright-payments` | roles, `toml_edit`, `serde_json`, `base64`, `getrandom`, `ed25519-dalek`, `sha2`, `rustls`, `ureq` | No |

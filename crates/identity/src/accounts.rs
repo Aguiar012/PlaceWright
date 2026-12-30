@@ -71,7 +71,7 @@ enum Hashed {
     },
 }
 
-/// The identity role for the ways to log in a game was built with. A guest is as
+/// The identity role for the ways to log in a game has. A guest is as
 /// [`GuestIdentity`] has it. Every other login is a sign-in, answered with a session that
 /// is good for joins until it is ended or not used for [`SESSION_LIFETIME_MS`]; only the
 /// token's hash is kept.
@@ -235,6 +235,10 @@ fn hash_of(token: &[u8]) -> [u8; 32] {
 }
 
 impl Identity for AccountIdentity {
+    fn ways(&self) -> Logins {
+        self.logins.told()
+    }
+
     fn challenge(&mut self, game: GameId) -> Result<Challenge, LoginError> {
         if !self.logins.guest {
             return Err(LoginError::Unsupported);

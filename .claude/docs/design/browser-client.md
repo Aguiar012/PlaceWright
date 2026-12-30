@@ -69,7 +69,7 @@ A fetch that fails at once, as when nothing listens or the coordinator does not 
 
 ## The login screen
 
-In a game with [more ways to log in](login-screen.md) than Guest Key, `start` is also given the page's login screen, `page/login.js`, and what a provider's page sent the page back with. `crates/browser/src/login.rs` shows the screen before the join when no login is kept, or when the kept one has ended. **Logoff** in the menu forgets the login, ends the session, and loads the page again.
+In a game with [more ways to log in](login-screen.md) than Guest Key, `start` is also given the page's login screen, `page/login.js`, and what a provider's page sent the page back with. `crates/browser/src/login.rs` asks the coordinator [which ways there are](login-screen.md#the-ways) and shows the screen before the join when no login is kept, or when the kept one has ended. **Logoff** in the menu forgets the login, ends the session, and loads the page again.
 
 ## The guest key
 

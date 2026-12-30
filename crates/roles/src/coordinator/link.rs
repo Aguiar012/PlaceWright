@@ -4,7 +4,7 @@
 
 use crate::{
     admit, ClientJoin, Coordinator, EnterAs, GameId, Identity, JoinAnswer, Login, LoginAsk,
-    LoginReply, PlaceId, ServerId, UserId, UserRecord,
+    LoginError, LoginReply, PlaceId, ServerId, UserId, UserRecord,
 };
 
 /// What a join is answered with: the server and its ticket, and who the login proved;
@@ -79,6 +79,7 @@ pub struct InProcessLink {
     identity: Box<dyn Identity>,
     login: Login,
     answers: std::collections::VecDeque<Joined>,
+    logins: std::collections::VecDeque<Result<LoginReply, String>>,
 }
 
 impl InProcessLink {
@@ -92,6 +93,7 @@ impl InProcessLink {
             identity,
             login,
             answers: std::collections::VecDeque::new(),
+            logins: std::collections::VecDeque::new(),
         }
     }
 
@@ -124,6 +126,18 @@ impl CoordinatorLink for InProcessLink {
     fn poll_left(&mut self, game: GameId, server: ServerId, user: UserId) -> bool {
         has_left(&mut *self.coordinator, game, server, user)
     }
+
+    /// Its user is fixed, so nobody signs in: it says only which ways there are.
+    fn ask_login(&mut self, ask: LoginAsk) {
+        self.logins.push_back(match ask {
+            LoginAsk::Ways => Ok(LoginReply::Ways(self.identity.ways())),
+            _ => Err(LoginError::Unsupported.sentence()),
+        });
+    }
+
+    fn poll_login(&mut self) -> Option<Result<LoginReply, String>> {
+        self.logins.pop_front()
+    }
 }
 
 #[cfg(test)]
@@ -131,7 +145,7 @@ mod tests {
     use super::*;
     use crate::coordinator::launcher::fake;
     use crate::coordinator::ticket::fake::Issuer;
-    use crate::{InProcessCoordinator, LocalIdentity};
+    use crate::{InProcessCoordinator, LocalIdentity, Logins};
 
     #[test]
     fn an_in_process_link_answers_at_the_next_poll() {
@@ -141,6 +155,9 @@ mod tests {
         coordinator.add_place(GameId(1), PlaceId(2), 4);
         let identity = Box::new(LocalIdentity::default());
         let mut link = InProcessLink::new(Box::new(coordinator), identity, Login::Local);
+        link.ask_login(LoginAsk::Ways);
+        let ways = link.poll_login();
+        assert_eq!(ways, Some(Ok(LoginReply::Ways(Logins::default()))));
         assert!(link.poll_join().is_none());
         link.ask_join(GameId(1), PlaceId(2));
         link.ask_join(GameId(1), PlaceId(9));

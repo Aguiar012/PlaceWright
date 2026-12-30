@@ -33,13 +33,14 @@ pub use fetches::{FetchState, Fetches};
 pub use file_type::FileType;
 pub use hash::Hash;
 pub use index::{
-    Asset, Encoding, GameOptions, Index, IndexError, Kind, Logins, Piece, Place, RelayAt, Saves,
-    Side, Sides, VERSION,
+    Asset, Encoding, GameOptions, Index, IndexError, Kind, Piece, Place, RelayAt, Saves, Side,
+    Sides, VERSION,
 };
 pub use loader::{
     LoadError, Loaded, Loader, Location, ATTEMPT_TIMEOUT, MAX_ATTEMPTS, MAX_IN_FLIGHT, RETRY_DELAYS,
 };
 pub use memory::MemoryFetch;
+pub use placewright_roles::Logins;
 pub use write::{Pack, PackBuilder, Stored, WriteError};
 
 /// What a game's build id carries after the runtime's, as `placewright_roles::build`

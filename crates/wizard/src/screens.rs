@@ -1019,6 +1019,12 @@ fn login(ui: &mut Ui, wizard: &mut Wizard) {
     let chosen = logins.words().len();
     ui.horizontal_wrapped(|ui| {
         style::card_title(ui, "Login");
+        style::help_mark(
+            ui,
+            "A server's ways to log in can be changed later: edit login in its server.toml and \
+             start it again. The game needs no new build. The single-player game has the ways it \
+             was built with.",
+        );
         ui.add_space(12.0);
         for (on, name, help) in [
             (

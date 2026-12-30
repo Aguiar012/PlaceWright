@@ -143,9 +143,9 @@ impl App {
                 button: runtime.has_top_bar(),
                 reset: runtime.can_reset(),
                 look: game.client.offers_look(),
-                logoff: self.login.is_some(),
+                logoff: self.login.logins.has_screen(),
             });
-            if menu.is_open() && self.login.is_some() {
+            if menu.is_open() && self.login.logins.has_screen() {
                 menu.name_player(game.client.player_name());
             }
         }

@@ -54,17 +54,17 @@ trait CoordinatorLink {
     fn ask_join(&mut self, game: GameId, place: PlaceId);
     fn poll_join(&mut self) -> Option<Joined>; // Result<(JoinAnswer, UserRecord), String>
     fn poll_left(&mut self, game: GameId, server: ServerId, user: UserId) -> bool;
-    // For a game with a login screen; each does nothing by default.
+    // For logging in; each does nothing by default.
     fn enter_as(&mut self, entry: EnterAs); // Guest, or Session(token)
     fn session_ended(&self) -> bool;
-    fn ask_login(&mut self, ask: LoginAsk); // Challenge, SignIn or SignOff
+    fn ask_login(&mut self, ask: LoginAsk); // Ways, Challenge, SignIn or SignOff
     fn poll_login(&mut self) -> Option<Result<LoginReply, String>>;
 }
 ```
 
 - `ask_join` hands over a join, with this build's id and the link's login, and returns at once; `poll_join` returns the answers in the order asked, once each has arrived: the server and its ticket and who the login proved, or words for the player.
 - `poll_left` is asked once the client's connection to its server has closed: whether the coordinator is done with the user's seat as far as the client can see. The game server tells the coordinator of the leave itself; this is only how long the client waits before it goes.
-- `enter_as` says whom the joins from then on are as; `session_ended` whether the last one was refused because its session has ended. `ask_login` and `poll_login` are what the [login screen](login-screen.md) asks, answered in order.
+- `enter_as` says whom the joins from then on are as; `session_ended` whether the last one was refused because its session has ended. `ask_login` and `poll_login` are the [ways to log in](login-screen.md#the-ways), which a client asks before it joins, and what the login screen asks, answered in order.
 - `DeskLink::new(coordinator, identity, guest key)`, in `placewright-login`, is the link in the client's own process for a game with a login screen: it speaks the [login wire's](identity.md) frames to an `AccountIdentity` there, so a login is the same as with a coordinator elsewhere.
 - `InProcessLink::new(coordinator, identity, login)` holds a coordinator and an identity role in the client's own process. An ask is [`admit`](identity.md)ted at once and its answer kept for the next poll; `poll_left` is true once the server has gone from the coordinator's list, or the user has left it and it is not closing.
 - `HttpsCoordinator::new(client, guest key)`, in `placewright-http`, asks a coordinator elsewhere through [its API](http-api.md) on a thread of its own, `placewright-coordinator`: a challenge, then the join with the guest's proof. Its `poll_left` is true at once.

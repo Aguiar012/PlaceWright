@@ -5,10 +5,10 @@
 
 use placewright_login::pages::{read_query, Provider, Trip};
 use placewright_login::LoginStore;
-use placewright_pack::Logins;
 use placewright_roles::{
-    hex, Challenge, CoordinatorLink, EnterAs, GameId, LoginAsk, LoginReply, Secret, SignIn,
+    hex, Challenge, CoordinatorLink, EnterAs, GameId, LoginAsk, LoginReply, Logins, Secret, SignIn,
 };
+use placewright_view::join::AnswerWait;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
@@ -31,18 +31,34 @@ pub(crate) struct Ways {
 }
 
 impl Ways {
-    /// `None` for a game whose page shows no login screen.
-    pub(crate) fn of(
-        logins: &Logins,
+    /// The ways the coordinator at `base` says it has, which its host may have changed since
+    /// the page was built; `None` for those the page shows no login screen for. `clock` is
+    /// in seconds. An error is words for the player.
+    pub(crate) async fn asked(
+        link: &mut FetchCoordinator,
         base: &str,
         screen: Option<js_sys::Function>,
-    ) -> Option<Ways> {
+        clock: &dyn Fn() -> f64,
+    ) -> Result<Option<Ways>, String> {
+        link.ask_login(LoginAsk::Ways);
+        let (wait, address) = (AnswerWait::from(clock()), link.address());
+        let answer = loop {
+            if let Some(answer) = link.poll_login() {
+                break answer?;
+            }
+            wait.look(clock(), Some(&address))?;
+            sleep(LOOK_MS).await;
+        };
+        let LoginReply::Ways(logins) = answer else {
+            return Err("The server answered a login with something else.".to_owned());
+        };
         let logins = logins.on_a_page();
-        Some(Ways {
-            screen: screen.filter(|_| logins.has_screen())?,
+        let screen = screen.filter(|_| logins.has_screen());
+        Ok(screen.map(|screen| Ways {
+            screen,
             logins,
             store: LocalLoginStore::new(base),
-        })
+        }))
     }
 
     pub(crate) fn store(&self) -> LocalLoginStore {
