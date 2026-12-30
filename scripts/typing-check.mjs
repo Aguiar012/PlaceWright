@@ -65,7 +65,7 @@ function serve() {
 
 function launch(profile) {
   const child = spawn(chrome, [
-    "--headless=new", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--no-first-run",
+    "--headless=new", "--mute-audio", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--no-first-run",
     "--no-default-browser-check", "--disable-extensions", "--disable-background-networking",
     "--disable-component-update", "--disable-sync", "--window-size=900,700", "about:blank",
   ], { stdio: ["ignore", "ignore", "pipe"] });
