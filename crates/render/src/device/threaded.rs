@@ -25,6 +25,11 @@ const WAITING: usize = 2;
 /// are readied on the other thread.
 const ASKED_EVERY: Duration = Duration::from_micros(200);
 
+/// How long the drawing's thread readies pieces at least, in seconds, in a frame whose host
+/// has any time for them. The host's budget runs on while the frame before is drawn, so a
+/// slow graphics device would otherwise use all of it, every frame.
+const READIES_LEAST: f64 = 0.008;
+
 /// The share of the time a display shows a picture in which the host and the drawing are to be
 /// done one after the other, for the host to wait for the drawing.
 const ROOM: f64 = 0.8;
@@ -457,10 +462,21 @@ impl Renderer for Threaded {
                 None => Ok(now.left.unwrap_or(1)),
             };
         }
-        let enough = Arc::new(AtomicBool::new(!more()));
+        let any = more();
+        let enough = Arc::new(AtomicBool::new(!any));
         let (frame, told) = (frame.clone(), Arc::clone(&enough));
+        let clock = Arc::clone(&self.clock);
         let answer = self.ask(
-            move |renderer| renderer.prepare(&frame, &mut || !told.load(Ordering::Relaxed)),
+            move |renderer| {
+                let start = clock();
+                // One piece at least, as a slow machine must come to the end of it too.
+                let mut first = true;
+                renderer.prepare(&frame, &mut || {
+                    any && (std::mem::take(&mut first)
+                        || !told.load(Ordering::Relaxed)
+                        || clock() - start < READIES_LEAST)
+                })
+            },
             &mut || {
                 if !more() {
                     enough.store(true, Ordering::Relaxed);
@@ -756,6 +772,25 @@ mod tests {
             assert!(renderer.prepare(&frame(0.0), &mut more).unwrap() > 0);
             waits_for("the answer to a budget of nothing");
             assert_eq!(renderer.prepare(&frame(0.0), &mut || false).unwrap(), 0);
+            waits_for("the drawing to end");
+        });
+    }
+
+    #[test]
+    fn a_slow_drawing_that_outlasts_the_hosts_budget_leaves_time_to_ready_something() {
+        bounded(|waits_for| {
+            let notes = Notes::default();
+            let mut renderer = threaded(&notes);
+            // The budget is over long before the frame is drawn, and nothing can be
+            // readied until it is.
+            renderer.show(frame(1.0));
+            let mut asked = 0;
+            let mut more = || {
+                asked += 1;
+                asked == 1
+            };
+            waits_for("the drawing, and then something to be made");
+            assert!(renderer.prepare(&frame(2.0), &mut more).unwrap() > 0);
             waits_for("the drawing to end");
         });
     }

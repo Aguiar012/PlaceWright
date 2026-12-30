@@ -19,7 +19,7 @@ Nothing the window's thread does from then until the world is shown is long: the
 3. Decoding images and handing them to the renderer (`ImageFeed::poll_within` and `deliver_within`).
 4. Readying the picture on the graphics device, [`Renderer::prepare`](rendering.md#the-renderers-start): the pipelines the threads have made taken in, the terrain's chunks put on the device and the grass near the camera sown. In play the player has [the drawing's thread](rendering.md#the-renderers-start) do this, with a budget of its own as long as the frame's.
 
-Those with work take turns at the budget, a frame each. A kind later in the frame has what the one whose turn it is leaves, once that one has nothing left. The kind whose turn it is does one piece even when the budget is spent.
+Those with work take turns at the budget, a frame each. A kind later in the frame has what the one whose turn it is leaves, once that one has nothing left. The kind whose turn it is does one piece even when the budget is spent. What the renderer readies on its own thread waits there for the frame before to be drawn, which on a slow graphics device outlasts the budget, so that thread then readies one piece at least, and goes on for 8 ms by its own clock (`READIES_LEAST`).
 
 | Host | Under the loading screen | In play |
 |---|---|---|
