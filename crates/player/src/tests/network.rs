@@ -224,10 +224,14 @@ fn join_by(run: &Run, guest: &str, ways: JoinWays, path: &dyn Fn(String) -> Stri
     }
 }
 
-/// Plays every client for this long, a frame each 16 milliseconds.
+/// Plays every client for this long, a frame each 16 milliseconds, and for no fewer frames
+/// than three quarters of what that makes.
 fn play(clients: &mut [&mut Joined], seconds: f64) {
     let started = Instant::now();
-    while started.elapsed().as_secs_f64() < seconds {
+    // A slow machine takes fewer steps in a second, and a character goes as far as its steps.
+    let mut steps = (seconds * 45.0) as u32;
+    while steps > 0 || started.elapsed().as_secs_f64() < seconds {
+        steps = steps.saturating_sub(1);
         for joined in clients.iter_mut() {
             let client = &mut joined.client;
             client.receive().unwrap();
