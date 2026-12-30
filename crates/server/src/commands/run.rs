@@ -635,6 +635,9 @@ fn coordinator_side(
         "placewright-server: players log in by: {}",
         logins.words().join(", ")
     );
+    if let Some(why) = steam_refuses(options, &logins, &url) {
+        eprintln!("warning: {why}");
+    }
     let outside = Arc::new(Https::default());
     let relays = Relays::new(pages.clone());
     let identity = AccountIdentity::new(logins, pages, records, wall_clock(), outside);
@@ -648,6 +651,22 @@ fn coordinator_side(
         relays,
     };
     Ok((side, coordinator))
+}
+
+/// Why players could not log in with Steam from the page, with what to change. The page is
+/// opened where the options say, or else where the coordinator listens, at `url`.
+fn steam_refuses(options: &Options, logins: &Logins, url: &str) -> Option<String> {
+    options.web_root.as_ref()?;
+    let own = [url.to_owned()];
+    let pages = match &options.page_origins[..] {
+        [] => &own[..],
+        told => told,
+    };
+    let why = pages.iter().find_map(|page| logins.steam_refuses(page))?;
+    Some(format!(
+        "{why}: change `listen` and `page-origin` here, and `coordinator` in the client's \
+         join.toml"
+    ))
 }
 
 /// The ways players log in: those the options name, or the `pack`'s, and what Google knows
@@ -1192,6 +1211,31 @@ mod tests {
             .unwrap()
             .contains("`listn` is not a setting"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_page_steam_sends_nobody_back_to_is_warned_of() {
+        let warned = |args: &str, url: &str| {
+            let args: Vec<_> = args.split(' ').map(str::to_owned).collect();
+            let options = parse(Command::Run, &args).unwrap();
+            let logins = logins(&options, &Logins::default()).unwrap();
+            steam_refuses(&options, &logins, url)
+        };
+        let here = "http://127.0.0.1:80";
+        let page = "pack --web-root web --login guest,steam";
+        let why = warned(page, here).unwrap();
+        assert!(
+            why.contains("port 80") && why.contains("`page-origin`"),
+            "{why}"
+        );
+        let told = format!("{page} --page-origin http://localhost");
+        assert!(warned(&told, "http://127.0.0.1:9").is_some());
+        // Behind a proxy it is the proxy's address the page is opened at.
+        let proxied = format!("{page} --page-origin https://play.example.com");
+        assert_eq!(warned(&proxied, here), None);
+        assert_eq!(warned(page, "http://127.0.0.1:8080"), None);
+        assert_eq!(warned("pack --login steam", here), None);
+        assert_eq!(warned("pack --web-root web", here), None);
     }
 
     #[test]

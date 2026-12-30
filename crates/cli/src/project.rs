@@ -271,6 +271,9 @@ fn describe(project: &Project) -> String {
     for limit in project.locked_down_limits() {
         let _ = writeln!(text, "warning: {limit}");
     }
+    if let Some(why) = project.steam_refuses() {
+        let _ = writeln!(text, "warning: {why}");
+    }
     for note in &project.notes {
         let why = if note.later {
             "kept for a later version, not acted on yet"
@@ -318,6 +321,9 @@ pub(crate) fn build(args: &[String]) -> Result<(), CliError> {
     }
     crate::print(&text)?;
     // After the report and beside it, as an error is, for it is read by few to its end.
+    if let Some(why) = project.steam_refuses() {
+        eprintln!("\nplacewright: warning: {why}");
+    }
     let sold = placewright_packager::purchases::of_project(&built.places);
     let missing = placewright_packager::purchases::missing(&project, &sold);
     if !missing.is_empty() {

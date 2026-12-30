@@ -563,6 +563,33 @@ fn a_mesh_beside_the_place_is_what_its_part_collides_as() {
     assert_eq!(stdout(&output), "Floor 0.5\n");
 }
 
+/// `check` and `build` both say when Steam would refuse the address players join at.
+#[test]
+fn an_address_steam_refuses_is_warned_of() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("steam-refuses");
+    let runtimes = dir.join("runtimes");
+    std::fs::create_dir_all(&runtimes).unwrap();
+    std::fs::write(dir.join("small.rbxlx"), SMALL_PLACE).unwrap();
+    let project = dir.join("placewright.toml");
+    let path = project.to_str().unwrap();
+    let warning = "warning: Steam Login will not work in a browser at";
+    for (address, warned) in [("http://127.0.0.1", true), ("http://127.0.0.1:8080", false)] {
+        let text = format!(
+            "[game]\nname = \"Small\"\n\n[[places]]\nid = 1\nfile = \"small.rbxlx\"\n\n\
+             [outputs]\nstandalone = false\nserver = true\nbrowser = true\n\
+             coordinator = \"{address}\"\n\n[login]\nsteam = true\n"
+        );
+        std::fs::write(&project, text).unwrap();
+        let checked = run(&["check", path]);
+        assert_eq!(checked.status.code(), Some(0), "{}", stderr(&checked));
+        assert_eq!(stdout(&checked).contains(warning), warned, "{address}");
+        let built = run(&["build", path, "--runtimes", runtimes.to_str().unwrap()]);
+        let said = stderr(&built);
+        assert_eq!(built.status.code(), Some(0), "{said}");
+        assert_eq!(said.contains(warning), warned, "{said}");
+    }
+}
+
 /// A build that leaves something that cannot be bought says so last, as an error is said,
 /// and not in its report alone.
 #[test]

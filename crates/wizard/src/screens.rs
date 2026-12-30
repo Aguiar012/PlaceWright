@@ -894,9 +894,18 @@ fn hosting(ui: &mut Ui, wizard: &mut Wizard) {
     if hosting == Hosting::Agents {
         hosts_join(ui, wizard);
     }
+    steam_refuses(ui, wizard);
     let outputs = wizard.project().outputs;
     if outputs.client || (outputs.server && hosting == Hosting::Agents) {
         locked_down(ui, wizard);
+    }
+}
+
+/// Warns where Steam Login would not work at the address players join at. It stands both by
+/// the address and by the ways to log in, whichever is chosen last.
+fn steam_refuses(ui: &mut Ui, wizard: &Wizard) {
+    if let Some(why) = wizard.project().steam_refuses() {
+        style::warning_text(ui, &why);
     }
 }
 
@@ -1094,6 +1103,7 @@ fn login(ui: &mut Ui, wizard: &mut Wizard) {
             ui.add_space(8.0);
         }
     });
+    steam_refuses(ui, wizard);
     if logins.has_screen() {
         let mut words = "Players log in on a screen of the game's, once, and log off in the core \
                          menu."

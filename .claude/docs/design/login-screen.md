@@ -62,6 +62,8 @@ A game with a login screen has **Logoff** in the [core menu](core-menu.md), in t
 
 **Steam:** nothing. No app id and no key is needed. A server whose browser page is opened at another address than the coordinator's needs that address as [`page-origin`](server-executable.md#the-run-command), which the packager writes for every game with a browser client, so that Steam can be turned on later.
 
+Steam's site answers "Access Denied" to a login that would come back to the player's own machine (`localhost`, `127.x`, `::1`) at the default port, 80 or 443 by its scheme; any other port there does, and so does any other machine. `Logins::steam_refuses(page)` tells such an address, and a game with Steam Login and a browser client at one is warned of and built: by the wizard on its Outputs and Game steps, by `check` and at the end of `build`, and by the server as it starts, which goes by `page-origin` and else by where it listens. The desktop client comes back to a port of its own and is not affected.
+
 **Google**, in the Google Cloud console:
 
 1. Make a project, and fill in Google Auth Platform's branding and audience. The scopes used are `openid` and `profile`. While the app is in testing only the test users listed can log in; publish it for everyone.

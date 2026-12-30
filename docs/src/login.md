@@ -10,6 +10,7 @@ Choose one or more ways, in the wizard's Game step or under [`[login]`](project-
 | Email/Password | Registers an email, a name and a password with your game | Nothing |
 
 - With Guest Key alone there is no login screen.
+- Steam refuses a login in a browser that comes back to your own machine at the default port, with a page that says "Access Denied". To try Steam Login in the browser client on your own machine, give the game's address another port, such as `http://127.0.0.1:8080` in place of `http://127.0.0.1`. The build and the server warn you. The desktop client, and an address other machines reach, are not affected.
 - A guest who moves to another computer, or loses the key, is a new player.
 - No email is ever sent, so addresses are not checked and a forgotten password cannot be reset.
 - With Steam, Google or email, your server holds players' personal data. Look after it, and follow the laws on it where you and your players are.

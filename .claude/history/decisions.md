@@ -592,3 +592,4 @@ A record of when things were decided. This is not guidance: the docs in `.claude
 - 2026-12-30: As the owner asked: no file or folder a build makes has a space in its name, and the single-player game's zips say that they are it, as `<Game> windows.zip` did not. Proposed: a hyphen for each space of the game's name, its program among them.
 - 2026-12-30: Proposed: welds hold in a `WorldModel` outside `Workspace`, placed by the rig with no physics, since the eyes of a character shown in a `ViewportFrame` stayed where they were as an animation moved its head.
 - 2026-12-30: As the owner asked: a name Steam does not give at a login is asked for again, and the server warns if none comes. Proposed: twice more, and not after 5 seconds, as the player is waiting.
+- 2026-12-30: As the owner asked, after Steam refused a login on this machine at port 80: the wizard, `check`, `build` and the server warn of an address Steam sends no player back to.

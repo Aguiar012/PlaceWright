@@ -98,4 +98,4 @@ pub use stores::messaging::{
     check_request, InProcessMessageHub, InProcessMessaging, Message, Messaging, MessagingError,
     MessagingEvent, MessagingRequest, Topic, MAX_MESSAGE_LEN, MAX_TOPIC_LEN,
 };
-pub use ways::Logins;
+pub use ways::{is_this_machine, Logins};

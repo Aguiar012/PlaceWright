@@ -1240,6 +1240,15 @@ impl Project {
         .collect()
     }
 
+    /// Why players could not log in with Steam from the browser client at the address players
+    /// join at, in words for the developer. `None` if they could.
+    pub fn steam_refuses(&self) -> Option<String> {
+        let address = self.coordinator.as_deref()?;
+        self.outputs
+            .browser
+            .then(|| self.logins.steam_refuses(address))?
+    }
+
     /// The place players start in.
     pub fn start_place(&self) -> &PlaceEntry {
         self.places

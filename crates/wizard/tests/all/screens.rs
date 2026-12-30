@@ -872,6 +872,47 @@ fn the_game_step_fits_the_window_with_no_scrolling() {
     assert!(scrolled(&mut harness, "Game") > 0.0);
 }
 
+/// The warning is by the address and by the ways to log in, and goes with either.
+#[test]
+fn an_address_steam_refuses_is_warned_of_on_both_steps_it_is_chosen_on() {
+    use eframe::egui::accesskit::Role;
+
+    let folder = common::folder("screens-steam-refuses");
+    let mut wizard = Wizard::new();
+    wizard.start_new();
+    wizard
+        .add_place(&common::small_place(&folder, "Lobby.rbxlx"))
+        .unwrap();
+    wizard.go(Step::Outputs);
+    wizard.set_server(true);
+    wizard.set_browser(true);
+    wizard.set_coordinator("http://127.0.0.1");
+    let mut harness = harness((wizard, TestDialogs::default()), eframe::egui::Theme::Dark);
+    let warned = |harness: &mut Harness<'_, State>, step: Step| {
+        harness.state_mut().0.go(step);
+        harness.run();
+        assert_eq!(harness.state().0.step(), step);
+        let words = "Steam refuses to send a player back";
+        harness.query_by_label_contains(words).is_some()
+    };
+    for step in [Step::Outputs, Step::Game] {
+        assert!(!warned(&mut harness, step), "guests alone log in");
+    }
+    labelled(&harness, Role::CheckBox, "Steam Login").click();
+    harness.run();
+    assert!(warned(&mut harness, Step::Game));
+    picture(&mut harness, "6-game-steam-refuses");
+    assert!(warned(&mut harness, Step::Outputs));
+    picture(&mut harness, "5-outputs-steam-refuses");
+    // It is a warning: the build goes on.
+    assert_eq!(harness.state().0.problem(Step::Outputs), None);
+    let wizard = &mut harness.state_mut().0;
+    wizard.set_coordinator("http://127.0.0.1:8080");
+    for step in [Step::Outputs, Step::Game] {
+        assert!(!warned(&mut harness, step));
+    }
+}
+
 #[test]
 fn a_developer_sees_the_guessed_ids_and_types_over_one() {
     use eframe::egui::accesskit::Role;

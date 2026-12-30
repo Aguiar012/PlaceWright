@@ -1102,22 +1102,13 @@ fn joined(project: &Project) -> Joined {
             false,
         ),
     };
-    let here = is_this_machine(&host);
+    let here = placewright_roles::is_this_machine(&host);
     Joined {
         host,
         port,
         plain,
         here,
     }
-}
-
-/// Whether a host is this machine's own: `localhost`, `127.x` or `::1`.
-fn is_this_machine(host: &str) -> bool {
-    host == "localhost"
-        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
-            std::net::IpAddr::V4(ip) => ip.octets()[0] == 127,
-            std::net::IpAddr::V6(ip) => ip == std::net::Ipv6Addr::LOCALHOST,
-        })
 }
 
 /// The settings of `placewright-server coordinator` on the coordinator's machine of

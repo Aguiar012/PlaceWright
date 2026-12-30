@@ -1,6 +1,7 @@
 //! The ways to log in to a game.
 
 use std::fmt;
+use std::net::{IpAddr, Ipv6Addr};
 
 /// The ways a player may log in to the game, as its developer or its host chose, and what
 /// Google knows the game by.
@@ -88,11 +89,91 @@ impl Logins {
         }
     }
 
+    /// Why a player could not log in with Steam from a page at this address, in words for
+    /// whoever chose it. `None` if they could, or Steam is no way to log in.
+    ///
+    /// Steam's site answers "Access Denied" to a login that would come back to the player's
+    /// own machine at the port its scheme has by default. Any other port of that machine
+    /// does, and any port of another, as one on the same network.
+    pub fn steam_refuses(&self, page: &str) -> Option<String> {
+        let (scheme, rest) = page.trim().split_once("://")?;
+        let authority = rest.split(['/', '?', '#']).next()?;
+        let default = if scheme.eq_ignore_ascii_case("https") {
+            "443"
+        } else {
+            "80"
+        };
+        // The colons of an IPv6 address are in its brackets.
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((host, port)) if !port.contains(']') => (host, port),
+            _ => (authority, default),
+        };
+        let bare = host.trim_start_matches('[').trim_end_matches(']');
+        (self.steam && port == default && is_this_machine(bare)).then(|| {
+            format!(
+                "Steam Login will not work in a browser at `{page}`: Steam refuses to send a \
+                 player back to this machine at port {default}. Use another port, such as \
+                 `{scheme}://{host}:8080`"
+            )
+        })
+    }
+
     /// These with no secret, for what leaves the developer's hands.
     pub fn told(&self) -> Logins {
         Logins {
             google_secret: None,
             ..self.clone()
+        }
+    }
+}
+
+/// Whether a host, an IPv6 one with no brackets, is the machine's own: `localhost`,
+/// `127.x` or `::1`.
+pub fn is_this_machine(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().is_ok_and(|ip| match ip {
+            IpAddr::V4(ip) => ip.octets()[0] == 127,
+            IpAddr::V6(ip) => ip == Ipv6Addr::LOCALHOST,
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As Steam's site answered each when it was asked.
+    #[test]
+    fn steam_refuses_this_machine_at_the_default_port_alone() {
+        let steam = Logins {
+            steam: true,
+            ..Logins::default()
+        };
+        for page in [
+            "http://127.0.0.1",
+            "http://127.0.0.1/",
+            "http://127.0.0.1:80",
+            "http://127.1.2.3",
+            "http://localhost",
+            "http://LOCALHOST",
+            "http://[::1]",
+            "https://localhost",
+            "https://127.0.0.1:443",
+        ] {
+            let why = steam.steam_refuses(page).expect(page);
+            assert!(why.contains(page) && why.contains(":8080`"), "{why}");
+            assert_eq!(Logins::default().steam_refuses(page), None);
+        }
+        for page in [
+            "http://127.0.0.1:8080",
+            "http://localhost:81",
+            "http://[::1]:8080",
+            "https://localhost:50000",
+            "http://192.168.1.5",
+            "http://10.0.0.5:80",
+            "https://play.example.com",
+            "",
+        ] {
+            assert_eq!(steam.steam_refuses(page), None, "{page}");
         }
     }
 }
