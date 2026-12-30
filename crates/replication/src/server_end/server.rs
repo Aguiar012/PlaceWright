@@ -15,6 +15,7 @@ use placewright_core::{DataModel, InstanceId, TreeChange};
 use crate::messages::message::ToClient;
 use crate::messages::terrain::{Streaming, TerrainSends, Unwritten};
 use crate::messages::wire::{EncodeOther, NetId};
+use crate::server_end::bodies::Bodies;
 use crate::server_end::distant::Distant;
 use crate::server_end::remote::Streams;
 use crate::server_end::units::Units;
@@ -63,6 +64,8 @@ pub struct Replicator {
     pub(super) terrain: TerrainSends,
     /// Whether the terrain has been written to since its `SmoothGrid` was set.
     pub(super) unwritten: Unwritten,
+    /// Which parts move as one.
+    pub(super) bodies: Bodies,
 }
 
 /// Whether a child of the root is a service clients are told of.
@@ -92,6 +95,7 @@ impl Replicator {
             distant: Distant::default(),
             terrain: TerrainSends::default(),
             unwritten: Unwritten::default(),
+            bodies: Bodies::default(),
         }
     }
 

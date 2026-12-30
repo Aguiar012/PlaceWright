@@ -61,6 +61,10 @@ pub(crate) struct Hearing<'a> {
     pub(crate) step: u64,
 }
 
+/// Gives the root part of the body a part is welded into, and the parts of it.
+pub(crate) type BodyOf<'a> =
+    &'a dyn Fn(&DataModel, InstanceId) -> Option<(InstanceId, Vec<InstanceId>)>;
+
 /// Puts a part somewhere as the simulation does: no event.
 fn put(model: &mut DataModel, part: InstanceId, cframe: CFrame, velocity: [f32; 3]) {
     let _ = model.set_quietly(part, "CFrame", Value::CFrame(cframe));
@@ -145,8 +149,16 @@ impl Smooth {
     }
 
     /// Takes what a whole list said, which came when the client's clock read `now`. A
-    /// part that went further than it could have travelled is there at once.
-    pub(crate) fn finish(&mut self, model: &mut DataModel, mirror: &Mirror, now: f64) {
+    /// part that went further than it could have travelled is there at once. `body` gives
+    /// the root part of the body a part is welded into, and its parts: the others go where
+    /// that is shown, and what is said of one is where it is from the root part.
+    pub(crate) fn finish(
+        &mut self,
+        model: &mut DataModel,
+        mirror: &Mirror,
+        now: f64,
+        body: BodyOf,
+    ) {
         let Some(time) = self.time.take() else {
             return;
         };
@@ -156,7 +168,31 @@ impl Smooth {
                 moving.rest();
             }
         }
-        for (name, word) in self.words.drain() {
+        let mut words = std::mem::take(&mut self.words);
+        // Where each part that goes with a root part is from it.
+        let mut along = Vec::new();
+        for (name, word) in &words {
+            let Some(part) = mirror.instance(*name) else {
+                continue;
+            };
+            let root = body(model, part).map(|(root, _)| root);
+            let Some(root) = root.filter(|root| *root != part) else {
+                continue;
+            };
+            let Some(root_name) = mirror.name(root) else {
+                continue;
+            };
+            let said = words.get(&root_name).and_then(|word| word.cframe);
+            let last = || self.parts.get(&root_name).map(|moving| moving.last.cframe);
+            let at = (said.or_else(last)).or_else(|| model.read(root).cframe("CFrame"));
+            let from_it = at.and_then(|at| Some(at.inverse().times(&word.cframe?)));
+            along.push((*name, part, root, from_it));
+        }
+        for (name, ..) in &along {
+            words.remove(name);
+            self.parts.remove(name);
+        }
+        for (name, word) in words {
             let Some(part) = mirror.instance(name) else {
                 continue;
             };
@@ -177,6 +213,15 @@ impl Smooth {
             let far = length(sub(cframe.position, before.position));
             if far.is_nan() || far > FURTHEST_STEP {
                 self.parts.remove(&name);
+                // What is welded to it goes too.
+                let shown = model.read(part).cframe("CFrame").unwrap_or(before);
+                let parts = body(model, part).map(|(_, parts)| parts);
+                for other in parts.into_iter().flatten().filter(|other| *other != part) {
+                    if let Some(at) = model.read(other).cframe("CFrame") {
+                        let at = cframe.times(&shown.inverse().times(&at));
+                        let _ = model.set_unchecked(other, "CFrame", Value::CFrame(at));
+                    }
+                }
                 let _ = model.set_unchecked(part, "CFrame", Value::CFrame(cframe));
                 let _ = model.set_unchecked(part, ROOT_VELOCITY, Value::Vector3(velocity));
                 continue;
@@ -210,6 +255,13 @@ impl Smooth {
             moving.way.push(&word, now);
             moving.last = word;
             moving.came = now;
+        }
+        for (_, part, root, from_it) in along {
+            let root = model.read(root).cframe("CFrame");
+            if let (Some(root), Some(from_it)) = (root, from_it) {
+                // As the simulation does: no event.
+                let _ = model.set_quietly(part, "CFrame", Value::CFrame(root.times(&from_it)));
+            }
         }
     }
 

@@ -12,6 +12,7 @@ use crate::messages::made::ViewMade;
 use crate::messages::message::{Change, ToClient};
 use crate::messages::terrain::ViewTerrain;
 use crate::messages::wire::NetId;
+use crate::server_end::bodies::Motions;
 use crate::server_end::distant;
 use crate::server_end::foci::Foci;
 use crate::server_end::ownership::Owned;
@@ -80,6 +81,8 @@ pub struct ClientView {
     pub(crate) owned: Owned,
     /// What it holds of the terrain while the place streams.
     pub(super) terrain: ViewTerrain,
+    /// What it was told of how the bodies move that it does not simulate.
+    pub(super) motions: Motions,
     made: ViewMade,
     /// Whether this view is of the whole tree, as the server itself holds it: every
     /// service, every instance and every property. No client is given one; the
@@ -188,6 +191,10 @@ impl ClientView {
     /// Whether the client has been told of that instance and still has it.
     pub fn knows(&self, id: InstanceId) -> bool {
         self.told.contains_key(&id)
+    }
+
+    pub(super) fn knows_all(&self, ids: &[InstanceId]) -> bool {
+        ids.iter().all(|id| self.knows(*id))
     }
 
     /// The wire name the client knows an instance by, if it has it.

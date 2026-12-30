@@ -41,6 +41,7 @@ pub use messages::message::{
     TrackReport, MAX_CHANGES, MAX_REPORTS, MAX_STATES, MAX_TRACKS,
 };
 pub use messages::wire::{DecodeOther, EncodeOther, NetId, WireValue};
+pub use server_end::bodies::RootOf;
 pub use server_end::foci::REQUEST_KEPT;
 pub use server_end::ownership::{OwnedBody, PartLimits};
 pub use server_end::remote::tracks_differ;

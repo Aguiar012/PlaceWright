@@ -176,7 +176,11 @@ impl Replicator {
         }
 
         view.sets_seen.clear();
-        for (id, property) in std::mem::take(&mut view.sets) {
+        for id in lists.fresh.iter().chain(&gone) {
+            view.motions.forget(*id);
+        }
+        let sets = std::mem::take(&mut view.sets);
+        for (id, property) in self.leave_out_motion(model, view, sets) {
             let Some(net) = view.told.get(&id).map(|told| told.net) else {
                 continue;
             };

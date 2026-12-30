@@ -93,6 +93,7 @@ A change is one of:
 - **Not told to its owner:** the `CFrame` and `AssemblyLinearVelocity` of a part under the character of the client's own player, once the part has been made, while its `Humanoid` is not dead. That client moves it; a move the server makes reaches it as a [correction](characters-over-the-wire.md#the-character-across-the-wire). Once it is dead, the parts its broken joints let go are the server's and are told.
 - **Not told to its owner:** the `CFrame` and velocities of a [loose part](characters-over-the-wire.md#loose-parts) the client simulates, but for what the server itself did to them.
 - **Not told:** a joint's `Transform`. Each side poses its joints from the tracks it plays.
+- **Told once, not each turn:** where a part of a [welded body](characters-over-the-wire.md#loose-parts) is, but for its root part; and nothing of a body that has hardly moved.
 - **Not told as changes:** the `CFrame` and `AssemblyLinearVelocity` of any part of a player's living character once the part has been made, and its `Humanoid`'s `State`. Each other client is sent them as [a stream](characters-over-the-wire.md#other-players-characters) instead.
 
 - **Told by distance:** what is under `Workspace` in a place that [streams](streaming.md).

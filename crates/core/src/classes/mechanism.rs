@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::classes::constraint;
-use crate::classes::humanoid::SEAT_WELD;
+use crate::classes::humanoid::{CLASS as HUMANOID, SEAT_WELD};
 use crate::tree::datamodel::DataModel;
 use crate::{Follower, InstanceId, TreeChange};
 
@@ -231,6 +231,23 @@ impl Mechanisms {
         self.revision
     }
 
+    /// The parts of the assembly a part is of, if there are others and welds alone hold them:
+    /// no motor, which turns what it holds, and none of a character, whose joints let go and
+    /// hold otherwise as it dies.
+    pub fn welded(&self, model: &DataModel, part: InstanceId) -> Option<&[InstanceId]> {
+        let cluster = self.clusters.get(self.of.get(&part)?)?;
+        let assemblies = cluster.mechanisms.iter().flat_map(|one| &one.assemblies);
+        let parts = assemblies.into_iter().find(|parts| parts.contains(&part))?;
+        let turns = |joint: &InstanceId| {
+            let read = model.read(*joint);
+            read.is("Motor") || read.is("AnimationConstraint")
+        };
+        let joints = |part: &InstanceId| self.of_part.get(part).into_iter().flatten();
+        let still = parts.len() > 1 && !parts.iter().flat_map(joints).any(turns);
+        let limbs = || parts.iter().any(|part| is_of_character(model, *part));
+        (still && !limbs()).then_some(parts)
+    }
+
     fn refresh(&mut self, model: &DataModel) {
         let changes = match self.follower {
             Some(follower) if !model.has_changes_for(follower) => return,
@@ -415,6 +432,21 @@ impl Mechanisms {
             self.revision += 1;
         }
     }
+}
+
+/// Whether a part is in a model that has a `Humanoid`.
+fn is_of_character(model: &DataModel, part: InstanceId) -> bool {
+    let mut at = part;
+    while let Ok(Some(parent)) = model.parent(at) {
+        if matches!(
+            model.find_first_child_of_class(parent, HUMANOID),
+            Ok(Some(_))
+        ) {
+            return true;
+        }
+        at = parent;
+    }
+    false
 }
 
 /// Whether an instance is under `Workspace`.

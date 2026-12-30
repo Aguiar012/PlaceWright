@@ -1,8 +1,10 @@
 //! The place in `fixtures/places/19-car-driving`: two players drive a car each, and one
 //! wins the round.
 
+use std::cell::Cell;
+
 use placewright_script::Key;
-use placewright_testkit::links::{Bunched, Lossy};
+use placewright_testkit::links::{Bunched, CountReceived, Lossy, Narrow};
 
 use super::*;
 
@@ -225,4 +227,123 @@ fn a_car_takes_the_coins_it_drives_through_at_any_frame_rate_and_over_any_link()
         });
         assert_eq!(poor, "9", "{steps} steps, over a poor link");
     }
+}
+
+/// What the server says to Bob in a second, in bytes, while Ada drives past him or, with
+/// `driven` false, nobody does.
+fn told_in_a_second(driven: bool) -> u64 {
+    let mut game = driving(&[("Ada", "Red Car")]);
+    let counts = Rc::new(RefCell::new((0, 0, 0)));
+    let kept = Rc::clone(&counts);
+    game.join_with("Bob", |inner| {
+        Box::new(CountReceived {
+            inner,
+            counts: kept,
+        })
+    });
+    if driven {
+        game.push_input(0, InputEvent::KeyDown(Key::W));
+    }
+    game.frames(120);
+    *counts.borrow_mut() = (0, 0, 0);
+    game.frames(60);
+    let (_, datagrams, reliable) = *counts.borrow();
+    datagrams + reliable
+}
+
+#[test]
+fn a_car_is_told_of_as_one_body_and_one_that_stands_hardly_at_all() {
+    let (stands, driven) = (told_in_a_second(false), told_in_a_second(true));
+    println!("{stands} bytes a second while the cars stand, {driven} while one is driven");
+    assert!(stands < 50_000, "{stands} bytes a second");
+    assert!(driven < 70_000, "{driven} bytes a second");
+}
+
+#[test]
+fn every_part_of_a_car_goes_with_it_on_another_players_screen() {
+    let mut game = driving(&[("Ada", "Red Car"), ("Bob", "Blue Car")]);
+    let offsets = |model: &DataModel| -> Vec<(String, CFrame)> {
+        let car = find(model, "Workspace.Cars.Red Car").unwrap();
+        let place = |part| model.read(part).cframe("CFrame").unwrap();
+        let chassis = place(find(model, "Workspace.Cars.Red Car.Chassis").unwrap());
+        let parts = model.descendants(car).unwrap().into_iter();
+        parts
+            .filter(|part| model.read(*part).is("BasePart"))
+            .map(|part| {
+                let name = model.name(part).unwrap().to_string();
+                (name, chassis.inverse().times(&place(part)))
+            })
+            .collect()
+    };
+    let near = |a: &CFrame, b: &CFrame| across(a.position, b.position) < 0.05;
+    let start = chassis(&game.model(1), "Red Car");
+    game.push_input(0, InputEvent::KeyDown(Key::W));
+    for _ in 0..6 {
+        game.frames(20);
+        let server = offsets(&game.server.runtime().model().borrow());
+        let seen = offsets(&game.model(1));
+        assert_eq!(server.len(), seen.len());
+        for ((name, has), (_, sees)) in server.iter().zip(&seen) {
+            // The wheels are turned by each player's own script, and stay where they are.
+            assert!(near(has, sees), "{name}: {has:?}, and Bob sees {sees:?}");
+        }
+    }
+    assert!(across(chassis(&game.model(1), "Red Car"), start) > 40.0);
+}
+
+/// A phone's browser draws 15 frames a second and is sent 200,000 bytes a second. Its player
+/// gets into a car and drives: the server and the other player have the car where the phone
+/// does, and it takes the coins.
+#[test]
+fn a_car_driven_from_a_slow_phone_is_where_the_phone_has_it() {
+    const STEPS: u32 = 4;
+    let mut game = Game::new(places::load(PLACE_FILE));
+    let bytes = Rc::new(Cell::new(usize::MAX));
+    let link = Rc::clone(&bytes);
+    game.join_with("Ada", |inner| Box::new(Narrow::new(inner, link)));
+    game.join("Bob");
+    game.frames(60);
+    bytes.set(200_000 / 15);
+    let frames = |game: &mut Game, count: u32| {
+        for _ in 0..count {
+            for _ in 0..STEPS {
+                game.server.pump_steps(1);
+                game.clients[1].client.frame(1, 1.0 / 60.0).unwrap();
+            }
+            let phone = &mut game.clients[0].client;
+            phone.frame(STEPS, f64::from(STEPS) / 60.0).unwrap();
+        }
+    };
+    // They stand about first, as people do.
+    frames(&mut game, 75);
+    game.server.run_source(
+        "sit",
+        "workspace.Cars['Red Car'].DriverSeat:Sit(workspace.Ada.Humanoid)
+        local ahead = workspace.Cars['Red Car']:GetPivot()
+        for index, coin in workspace.Coins:GetChildren() do
+            if index <= 9 then
+                coin.CFrame = ahead * CFrame.new(0, 3, -20 - index * 11)
+            else
+                coin.Position += Vector3.new(0, 200, 0)
+            end
+        end",
+    );
+    frames(&mut game, 15);
+    let start = chassis(&game.model(0), "Red Car");
+    game.push_input(0, InputEvent::KeyDown(Key::W));
+    frames(&mut game, 60);
+    game.push_input(0, InputEvent::KeyUp(Key::W));
+    frames(&mut game, 45);
+    let phone = chassis(&game.model(0), "Red Car");
+    assert!(across(phone, start) > 100.0, "{phone:?} from {start:?}");
+    let server = chassis(&game.server.runtime().model().borrow(), "Red Car");
+    let other = chassis(&game.model(1), "Red Car");
+    for (who, has) in [("the server", server), ("the other player", other)] {
+        assert!(
+            across(has, phone) < 5.0,
+            "{who} has {has:?}, and the phone {phone:?}"
+        );
+    }
+    let coins = ask_server(&game, "print(game.Players.Ada.leaderstats.Coins.Value)");
+    assert_eq!(coins, "9");
 }

@@ -258,3 +258,73 @@ fn a_part_that_falls_out_of_the_world_and_one_whose_owner_leaves_are_the_servers
     let model = pair.server.runtime().model().borrow();
     assert!((position(&model, "Far")[1] - 2.0).abs() < 0.1);
 }
+
+/// A client is told where the root part of a welded body is, and has the others where the
+/// joints do, whatever kind they are: as it tumbles, once a script has set it at another
+/// offset, and at rest.
+#[test]
+fn a_welded_body_the_server_moves_stays_whole_on_a_client() {
+    let mut pair = pair();
+    pair.on_server(
+        r#"
+        for index, kind in { "Weld", "WeldConstraint", "RigidConstraint" } do
+            local one, two = Instance.new("Part"), Instance.new("Part")
+            one.Name, two.Name = kind .. "One", kind .. "Two"
+            one.Size, two.Size = Vector3.new(3, 1, 2), Vector3.new(1, 2, 1)
+            one.CFrame = CFrame.new(index * 15 - 30, 40, -60) * CFrame.Angles(0.4, 0.3, 0.7)
+            local offset = CFrame.new(1.5, 1.2, 0.3) * CFrame.Angles(0.2, 0.5, 0)
+            two.CFrame = one.CFrame * offset
+            local joint = Instance.new(kind)
+            joint.Name = kind
+            if kind == "RigidConstraint" then
+                local a, b = Instance.new("Attachment"), Instance.new("Attachment")
+                a.CFrame, a.Parent, b.Parent = offset, one, two
+                joint.Attachment0, joint.Attachment1 = a, b
+            else
+                if kind == "Weld" then joint.C0 = offset end
+                joint.Part0, joint.Part1 = one, two
+            end
+            one.Parent, two.Parent, joint.Parent = workspace, workspace, workspace
+            one:SetNetworkOwner(nil)
+            one.AssemblyAngularVelocity = Vector3.new(6, 4, 5)
+        end
+        "#,
+    );
+    let apart = |model: &DataModel, kind: &str| {
+        let place = |name: &str| {
+            let part = find(model, &format!("Workspace.{kind}{name}")).unwrap();
+            model.read(part).cframe("CFrame").unwrap()
+        };
+        place("One").inverse().times(&place("Two"))
+    };
+    for round in 0..12 {
+        pair.frames(20);
+        if round == 3 {
+            pair.on_server("workspace.Weld.C0 *= CFrame.new(0, 1, 0)");
+            pair.frames(20);
+        }
+        if round == 6 {
+            pair.on_server(
+                r#"for _, kind in { "Weld", "WeldConstraint", "RigidConstraint" } do
+                    workspace[kind .. "One"].CFrame += Vector3.new(0, 30, 25)
+                end"#,
+            );
+            pair.frames(2);
+        }
+        for kind in ["Weld", "WeldConstraint", "RigidConstraint"] {
+            let server = apart(&pair.server.runtime().model().borrow(), kind);
+            let client = apart(&pair.client.runtime.model().borrow(), kind);
+            let off = (0..3).map(|i| (server.position[i] - client.position[i]).abs());
+            let turned = (0..9)
+                .map(|i| (server.rotation[i / 3][i % 3] - client.rotation[i / 3][i % 3]).abs());
+            let most = off.chain(turned).fold(0.0, f32::max);
+            assert!(most < 0.02, "{kind}, round {round}: {server:?}, {client:?}");
+            if round == 11 {
+                for part in ["One", "Two"] {
+                    let (server, client) = both(&pair, &format!("{kind}{part}"));
+                    assert!(near(server, client, 0.01), "{server:?}, {client:?}");
+                }
+            }
+        }
+    }
+}

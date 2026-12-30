@@ -3,7 +3,8 @@
 
 use placewright_core::humanoid::{self, HumanoidState, CLASS as HUMANOID};
 use placewright_core::made::Made;
-use placewright_core::{InstanceId, Value};
+use placewright_core::mechanism;
+use placewright_core::{DataModel, InstanceId, Value};
 use placewright_players::remote;
 use placewright_replication::{close, Applied, Change, ToClient};
 use placewright_roles::{GameId, PlaceId};
@@ -387,8 +388,14 @@ impl Client {
                 break;
             }
         }
+        let body = |model: &DataModel, part: InstanceId| {
+            let kept = mechanism::kept(model)?;
+            let parts = kept.borrow().welded(model, part)?.to_vec();
+            let root = self.world.borrow_mut().root_of(model, part)?;
+            Some((root, parts))
+        };
         self.smooth
-            .finish(&mut tree.borrow_mut(), &self.mirror, now);
+            .finish(&mut tree.borrow_mut(), &self.mirror, now, &body);
         later
     }
 }

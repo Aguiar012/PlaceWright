@@ -272,3 +272,53 @@ impl<C: Connection> Connection for Bunched<C> {
 
     forward!(recv state rest);
 }
+
+/// A connection that is given only so many reliable bytes each time it is emptied, as one
+/// that is slower than what is sent on it: the rest waits, in order. How many is in a cell,
+/// so that a link can be made narrow once a game is joined.
+pub struct Narrow<C> {
+    inner: C,
+    bytes: Rc<Cell<usize>>,
+    left: usize,
+    queue: VecDeque<Vec<u8>>,
+}
+
+impl<C: Connection> Narrow<C> {
+    pub fn new(inner: C, bytes: Rc<Cell<usize>>) -> Narrow<C> {
+        let left = bytes.get();
+        Narrow {
+            inner,
+            bytes,
+            left,
+            queue: VecDeque::new(),
+        }
+    }
+}
+
+impl<C: Connection> Connection for Narrow<C> {
+    fn recv(&mut self, channel: Channel) -> Option<Vec<u8>> {
+        if channel == Channel::Unreliable {
+            return self.inner.recv(channel);
+        }
+        while let Some(bytes) = self.inner.recv(channel) {
+            self.queue.push_back(bytes);
+        }
+        let room = self
+            .left
+            .checked_sub(self.queue.front().map_or(0, Vec::len));
+        match room.and_then(|left| Some((left, self.queue.pop_front()?))) {
+            Some((left, bytes)) => {
+                self.left = left;
+                Some(bytes)
+            }
+            None => {
+                // What it could not carry of a long message counts towards it.
+                let kept = if self.queue.is_empty() { 0 } else { self.left };
+                self.left = kept.saturating_add(self.bytes.get());
+                None
+            }
+        }
+    }
+
+    forward!(send state rest);
+}

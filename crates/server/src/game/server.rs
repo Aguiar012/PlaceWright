@@ -194,6 +194,8 @@ impl GameServer {
             placewright_core::players::player_of(model, character).is_none()
                 && Ownership::of(model).is_none_or(|owners| !owners.is_given(character))
         });
+        let bodies = Rc::clone(&world);
+        replicator.set_bodies(Rc::new(move |part| bodies.borrow().body_of(part)));
         runtime.feed_animations();
         runtime.feed_models();
         runtime.feed_details();
