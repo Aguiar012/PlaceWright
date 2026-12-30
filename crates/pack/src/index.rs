@@ -281,6 +281,9 @@ pub struct GameOptions {
     pub hide_core_menu: bool,
     /// Whether the game starts filling the screen rather than in a window.
     pub fullscreen: bool,
+    /// Whether the game holds a phone or a tablet in landscape while it fills the screen,
+    /// where the game itself leaves it to how the device is held.
+    pub landscape: bool,
     /// Whether the game has the engine's chat.
     pub chat: bool,
     /// Whether the game has the engine's list of players.
@@ -292,6 +295,7 @@ impl Default for GameOptions {
         GameOptions {
             hide_core_menu: false,
             fullscreen: true,
+            landscape: true,
             chat: true,
             player_list: true,
         }
@@ -309,15 +313,29 @@ fn google_lines(logins: &Logins) -> [(&'static str, &Option<String>); 3] {
 
 const HIDE_CORE_MENU: &str = "hide-core-menu";
 const WINDOWED: &str = "windowed";
+const NO_LANDSCAPE: &str = "no-landscape";
 const NO_CHAT: &str = "no-chat";
 const NO_PLAYER_LIST: &str = "no-player-list";
 
 impl GameOptions {
+    /// How a hand-held screen that the game fills is to be held, as the number of a
+    /// `ScreenOrientation` item: as the game `asked`, but in landscape for `Sensor`, which
+    /// is what a place has until its developer says otherwise.
+    pub fn orientation(&self, asked: u32) -> u32 {
+        const LANDSCAPE_SENSOR: u32 = 2;
+        const SENSOR: u32 = 4;
+        match asked {
+            SENSOR if self.landscape => LANDSCAPE_SENSOR,
+            asked => asked,
+        }
+    }
+
     /// The words that say how these differ from the default.
     fn words(self) -> Vec<&'static str> {
         [
             (self.hide_core_menu, HIDE_CORE_MENU),
             (!self.fullscreen, WINDOWED),
+            (!self.landscape, NO_LANDSCAPE),
             (!self.chat, NO_CHAT),
             (!self.player_list, NO_PLAYER_LIST),
         ]
@@ -341,6 +359,7 @@ impl GameOptions {
             match word {
                 HIDE_CORE_MENU => options.hide_core_menu = true,
                 WINDOWED => options.fullscreen = false,
+                NO_LANDSCAPE => options.landscape = false,
                 NO_CHAT => options.chat = false,
                 NO_PLAYER_LIST => options.player_list = false,
                 _ => return None,

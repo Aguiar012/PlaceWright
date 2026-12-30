@@ -35,14 +35,15 @@ The page has the menu once a game is joined, and not in the static scene of a pa
 - **By touch** the menu names no keys, and in a page at most 600 pixels wide its three buttons name none.
 - **In a low page**, at most 420 pixels high, the rows and buttons are lower. The menu is not made smaller otherwise.
 - **Fullscreen** may be asked for only as the player presses something, so a game that starts fullscreen fills the screen at the first click, tap or key. Where a page may not fill the screen at all, as on an iPhone, the menu has no Fullscreen row. The browser's own fullscreen counts as on, and only the browser can leave it.
+- **Landscape.** While the page fills the screen a phone is held in landscape, whichever way round, unless `options.landscape` is off, which leaves it as its player holds it. `ScreenOrientation` other than `Sensor` is what the game asks for and comes first, so a game made to be played upright says `Portrait`. A browser locks a screen only for a page that fills it, so it is asked once fullscreen is there, and let go of as it ends. A computer refuses, which changes nothing. An iPhone's browser fills the screen for no page and locks none, so there the game is played as the phone is held, upright too. `GameOptions::orientation` in the pack crate holds the rule for every host.
 - **Escape** is kept by the browser to free a held pointer and to leave fullscreen, and the page is not told of it. So the menu opens when the pointer or fullscreen goes without the page having asked. Where the browser already lets the page have Escape (the `keyboard-lock` permission) it is locked in fullscreen and reaches the page; the page never has the player asked for it.
 - **F11** is the page's in a window. In fullscreen a browser may keep it, and the menu then opens as for Escape.
 - **Leave** closes the connection, leaves fullscreen and shows **You left the game** with a **Rejoin** button, which loads the page again: a page cannot close its own tab.
 - **A teleport** closes the menu, and fullscreen stays.
 
-`tests/browser/menu.mjs` plays it in Chrome, but for a teleport, a browser that lets the page have Escape, and the keys a browser keeps, which DevTools cannot press.
+`tests/browser/menu.mjs` plays it in Chrome, with the screen's lock a stand-in of its own that says what was asked and when, but for a teleport, a browser that lets the page have Escape, and the keys a browser keeps, which DevTools cannot press.
 
-**Proposed:** Logoff in a row of its own, the last, with the player's name; one row for the quality, with Automatic below 1; the row for the player's look; F11; no question before leaving; the start in a window for `--host` and `--size`; the menu's sizes and colours; in a browser, fullscreen at the first press, the menu that opens for an Escape the browser kept, and the words after leaving.
+**Proposed:** Logoff in a row of its own, the last, with the player's name; one row for the quality, with Automatic below 1; the row for the player's look; F11; no question before leaving; the start in a window for `--host` and `--size`; the menu's sizes and colours; in a browser, fullscreen at the first press, landscape for `Sensor` and either way round, the menu that opens for an Escape the browser kept, and the words after leaving.
 
 ## Not built
 

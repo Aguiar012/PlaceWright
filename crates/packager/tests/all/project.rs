@@ -394,13 +394,16 @@ fn how_the_games_window_is_is_read_and_written() {
     let places = "[game]\nname = \"G\"\n\n[[places]]\nfile = \"G.rbxl\"\n";
     let mut project = parse(places).unwrap();
     assert!(!project.options.hide_core_menu && project.options.fullscreen);
+    assert!(project.options.landscape);
     // The defaults are not written unasked.
     assert_eq!(project.to_toml(), places);
     project.options.hide_core_menu = true;
     project.options.fullscreen = false;
+    project.options.landscape = false;
     let changed = project.to_toml();
     assert!(
-        changed.contains("[options]\nhide-core-menu = true\nfullscreen = false\n"),
+        changed
+            .contains("[options]\nhide-core-menu = true\nfullscreen = false\nlandscape = false\n"),
         "{changed}"
     );
     let back = parse(&changed).unwrap();

@@ -105,10 +105,6 @@ pub struct Interact {
     mouse: [f32; 2],
     /// Whether the mouse is over the interface.
     covered: bool,
-    /// The number of the `PreferredInput` item, as far as what was used last tells, and
-    /// whether a mouse or a keyboard was ever used.
-    last: Option<u32>,
-    desk: bool,
     /// The keys held, by `KeyCode`.
     keys: Vec<u32>,
     hover: Option<InstanceId>,
@@ -241,28 +237,9 @@ impl Interact {
         self.dragging.is_some()
     }
 
-    /// The number of the `PreferredInput` item, from what the player used last: a finger
-    /// counts only where no mouse or keyboard was ever used. None before anything was.
-    pub fn preferred(&self) -> Option<u32> {
-        self.last
-    }
-
-    fn note(&mut self, kind: Device) {
-        self.last = match kind {
-            Device::Pad => Some(1),
-            Device::Finger if !self.desk => Some(2),
-            Device::Finger | Device::Other => return,
-            _ => {
-                self.desk = true;
-                Some(0)
-            }
-        };
-    }
-
-    /// One frame: takes what the player did, and fires and says what came of it. `usual`
-    /// is the number of the `PreferredInput` item until something is used. Nothing may be
-    /// borrowed.
-    pub fn frame(&mut self, model: &Model, view: &View, usual: u32, passed: f64) {
+    /// One frame: takes what the player did, and fires and says what came of it. `input`
+    /// is the number of the `PreferredInput` item. Nothing may be borrowed.
+    pub fn frame(&mut self, model: &Model, view: &View, input: u32, passed: f64) {
         if !self.listens {
             self.listens = listen(model, &self.heard);
         }
@@ -271,10 +248,6 @@ impl Interact {
             local_player(&model)
         };
         let all = self.heard.take();
-        for heard in &all {
-            self.note(heard.kind);
-        }
-        let input = self.last.unwrap_or(usual);
         let pad = input == 1;
         for heard in all {
             self.take(model, player, view, heard, pad);

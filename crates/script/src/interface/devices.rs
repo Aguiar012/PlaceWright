@@ -60,8 +60,9 @@ const DEAD: f32 = 0.1;
 const IDLE_AFTER: f64 = 120.0;
 const IDLE_AGAIN: f64 = 30.0;
 
-/// The number of `UserInputType.None`, and of `Gamepad1`.
+/// The number of `UserInputType.None`, of `Touch` and of `Gamepad1`.
 const NO_TYPE: u32 = 22;
+const TOUCH_TYPE: u32 = 7;
 const FIRST_PAD: u32 = 12;
 
 /// A gamepad that is there.
@@ -73,14 +74,23 @@ pub(crate) struct Pad {
     pub sticks: [[f32; 2]; 2],
 }
 
+/// What the player plays with, of what there is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum By {
+    /// The keyboard or the mouse, and before anything is used.
+    Desk,
+    Pad,
+    Fingers,
+}
+
 /// The devices, and what was last heard of them.
 pub(crate) struct DeviceState {
     has: Cell<Devices>,
     pub(super) pads: RefCell<[Option<Pad>; PADS]>,
     /// The `UserInputType` last used.
     last: Cell<u32>,
-    /// Whether a gamepad was used later than the keyboard and the mouse.
-    by_pad: Cell<bool>,
+    /// Which of them the player used last, as far as it says what is preferred.
+    by: Cell<By>,
     /// The gamepads that move the selection, a bit for each.
     navigates: Cell<u8>,
     keyboard: Cell<Option<[f32; 4]>>,
@@ -96,7 +106,7 @@ impl Default for DeviceState {
             has: Cell::default(),
             pads: RefCell::default(),
             last: Cell::new(NO_TYPE),
-            by_pad: Cell::new(false),
+            by: Cell::new(By::Desk),
             navigates: Cell::new(1),
             keyboard: Cell::new(None),
             idle: Cell::new(0.0),
@@ -128,18 +138,20 @@ impl DeviceState {
         self.navigates.get() & (1 << pad.min(7)) != 0
     }
 
-    /// The number of the `PreferredInput` item.
+    /// The number of the `PreferredInput` item. A gamepad, a keyboard or a mouse is
+    /// preferred to fingers; on a device made for fingers, a keyboard or a mouse only until
+    /// a finger is used again.
     pub(crate) fn preferred(&self) -> u32 {
         const KEYS: u32 = 0;
         const PAD: u32 = 1;
         const TOUCH: u32 = 2;
         let has = self.has.get();
         let desk = has.keyboard || has.mouse;
-        match (self.has_pad(), desk) {
-            (true, false) => PAD,
-            (true, true) if self.by_pad.get() => PAD,
-            (_, true) => KEYS,
-            (false, false) if has.touch || has.touch_screen => TOUCH,
+        let by = self.by.get();
+        match desk {
+            _ if self.has_pad() && (!desk || by == By::Pad) => PAD,
+            true if has.touch && by == By::Fingers => TOUCH,
+            false if has.touch || has.touch_screen => TOUCH,
             _ => KEYS,
         }
     }
@@ -227,12 +239,21 @@ pub(super) fn used(shared: &Shared, kind: &str) {
     let Some(kind) = number(&shared.model.borrow(), "UserInputType", kind) else {
         return;
     };
-    if kind == NO_TYPE || state.last.replace(kind) == kind {
+    if kind == NO_TYPE {
         return;
     }
-    let pad = (FIRST_PAD..FIRST_PAD + PADS as u32).contains(&kind);
-    if state.by_pad.replace(pad) != pad {
+    let by = match kind {
+        // With a gamepad there, a finger on the screen changes nothing.
+        TOUCH_TYPE if state.has_pad() => state.by.get(),
+        TOUCH_TYPE => By::Fingers,
+        pad if (FIRST_PAD..FIRST_PAD + PADS as u32).contains(&pad) => By::Pad,
+        _ => By::Desk,
+    };
+    if state.by.replace(by) != by {
         settle(shared);
+    }
+    if state.last.replace(kind) == kind {
+        return;
     }
     let kind = Value::enum_item("UserInputType", kind);
     tell(shared, "LastInputTypeChanged", &[kind]);

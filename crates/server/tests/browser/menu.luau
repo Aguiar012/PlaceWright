@@ -24,6 +24,12 @@ Input.InputEnded:Connect(function(input)
 		print(`SAID up {input.KeyCode.Name}`)
 	end
 end)
+-- P asks for a phone to be held upright.
+Input.InputBegan:Connect(function(input)
+	if input.KeyCode == Enum.KeyCode.P then
+		game:GetService("Players").LocalPlayer.PlayerGui.ScreenOrientation = Enum.ScreenOrientation.Portrait
+	end
+end)
 -- T takes the top bar away and brings it back.
 local StarterGui = game:GetService("StarterGui")
 Input.InputBegan:Connect(function(input)

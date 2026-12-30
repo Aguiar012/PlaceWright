@@ -574,6 +574,62 @@ fn fingers_open_the_panel_of_tools_and_drag_one_into_the_row() {
 }
 
 #[test]
+fn the_row_of_tools_leaves_the_touch_controls_clear() {
+    let world = on_a_phone();
+    world.eval(
+        r#"
+        for index = 1, 14 do
+            local tool = Instance.new("Tool")
+            tool.Name, tool.RequiresHandle = "T" .. index, false
+            tool.Parent = game.Players.LocalPlayer.Backpack
+        end
+        "#,
+    );
+    // Its places, how far it is from either side, and how far over the bottom.
+    let row = |size: [f32; 2]| -> [f32; 4] {
+        world.runtime.set_viewport_size(size);
+        world.frames(3);
+        let told = world.eval(
+            r#"
+            local bar = game.CoreGui.DefaultTools.Bar
+            local screen = workspace.CurrentCamera.ViewportSize
+            local corner = bar.AbsolutePosition + game:GetService("GuiService"):GetGuiInset()
+            local far = corner + bar.AbsoluteSize
+            local places = 0
+            for _, slot in bar:GetChildren() do
+                if tonumber(slot.Name) and slot.Visible then
+                    places += 1
+                end
+            end
+            print(places) print(corner.X) print(screen.X - far.X) print(screen.Y - far.Y)
+            "#,
+        );
+        std::array::from_fn(|i| told[i].parse().unwrap())
+    };
+    // A phone on its side: between the thumbstick and the jump button.
+    let [places, left, right, bottom] = row([844.0, 390.0]);
+    assert!(places >= 5.0 && left >= 105.0 && right >= 105.0, "{left}");
+    assert_eq!(bottom, 5.0);
+    // Upright, too few would fit there, and the row is over them.
+    let [places, left, right, bottom] = row([390.0, 844.0]);
+    assert!(places >= 5.0 && left >= 0.0 && right >= 0.0, "{left}");
+    assert!(bottom >= 105.0, "{bottom}");
+    // Keys and a mouse take nothing of the screen.
+    world.push(InputEvent::Devices(Devices {
+        keyboard: true,
+        mouse: false,
+        touch: true,
+        touch_screen: true,
+        accelerometer: false,
+        gyroscope: false,
+    }));
+    world.key(Key::W, true);
+    world.key(Key::W, false);
+    let [_, left, _, bottom] = row([390.0, 844.0]);
+    assert!(left < 105.0 && bottom == 5.0, "{left} {bottom}");
+}
+
+#[test]
 fn the_gamepads_pointer_is_drawn_while_it_is_shown() {
     let world = with_pad();
     let shown = r#"
