@@ -10,9 +10,9 @@ use std::net::IpAddr;
 
 use placewright_roles::{
     admit, build, AdmitError, Challenge, ClientJoin, Coordinator, EnterAs, GameId, GuestProof,
-    GuestPublicKey, Identity, JoinAnswer, Login, LoginAsk, LoginError, LoginRefusal, LoginReply,
-    Logins, PlaceId, RequestId, Secret, ServerAddress, ServerId, SessionToken, SignIn, SignedIn,
-    Ticket, UserId, UserRecord, CHALLENGE_LEN,
+    GuestPublicKey, HostSettings, Identity, JoinAnswer, Login, LoginAsk, LoginError, LoginRefusal,
+    LoginReply, Logins, PlaceId, RequestId, Secret, ServerAddress, ServerId, SessionToken, SignIn,
+    SignedIn, Ticket, UserId, UserRecord, CHALLENGE_LEN,
 };
 use placewright_transport::{decode, encode, FrameError, Message, Reader, Writer};
 
@@ -71,8 +71,8 @@ pub enum FromCoordinator {
     /// The session of a sign-in, and who it is of.
     SignedIn(SignedIn),
     SignedOff,
-    /// The ways players may log in, with no secret.
-    Ways(Logins),
+    /// The ways players may log in, with no secret, and what else the host has set.
+    Ways(Logins, HostSettings),
     /// No. `message` is for the player, as it is.
     Refused {
         code: u32,
@@ -95,6 +95,11 @@ const REGISTER: u8 = 2;
 const WITH_STEAM: u8 = 3;
 const WITH_GOOGLE_CODE: u8 = 4;
 const WITH_GOOGLE_TOKEN: u8 = 5;
+
+/// What a host has set of what a game has, or that it has not.
+const AS_BUILT: u8 = 0;
+const OFF: u8 = 1;
+const ON: u8 = 2;
 
 /// The most fields of a provider's answer that are read.
 const MOST_FIELDS: u32 = 32;
@@ -356,7 +361,7 @@ impl Message for FromCoordinator {
             FromCoordinator::Refused { .. } => REFUSED,
             FromCoordinator::SignedIn(_) => SIGNED_IN,
             FromCoordinator::SignedOff => SIGNED_OFF,
-            FromCoordinator::Ways(_) => ANSWER_WAYS,
+            FromCoordinator::Ways(..) => ANSWER_WAYS,
         }
     }
 
@@ -374,7 +379,14 @@ impl Message for FromCoordinator {
                 write_user(out, user);
             }
             FromCoordinator::SignedOff => {}
-            FromCoordinator::Ways(ways) => write_ways(out, ways),
+            FromCoordinator::Ways(ways, host) => {
+                write_ways(out, ways);
+                out.u8(match host.chat {
+                    None => AS_BUILT,
+                    Some(false) => OFF,
+                    Some(true) => ON,
+                });
+            }
             FromCoordinator::Refused { code, message } => {
                 out.u32(*code);
                 out.str(message);
@@ -398,7 +410,14 @@ impl Message for FromCoordinator {
                 user: read_user(payload)?,
             }),
             SIGNED_OFF => FromCoordinator::SignedOff,
-            ANSWER_WAYS => FromCoordinator::Ways(read_ways(payload)?),
+            ANSWER_WAYS => {
+                let ways = read_ways(payload)?;
+                let chat = match payload.u8()? {
+                    AS_BUILT => None,
+                    chat => Some(chat == ON),
+                };
+                FromCoordinator::Ways(ways, HostSettings { chat })
+            }
             REFUSED => FromCoordinator::Refused {
                 code: payload.u32()?,
                 message: payload.str()?.to_owned(),
@@ -432,18 +451,28 @@ fn refused(code: u32, message: impl ToString) -> FromCoordinator {
 /// where its answer goes. A sign-in is answered later than it is taken, since a
 /// provider or a password's hash is waited for elsewhere; everything else at once.
 pub struct Desk<T> {
+    settings: HostSettings,
     waiting: Vec<(RequestId, T)>,
 }
 
 impl<T> Default for Desk<T> {
     fn default() -> Self {
         Desk {
+            settings: HostSettings::default(),
             waiting: Vec::new(),
         }
     }
 }
 
 impl<T> Desk<T> {
+    /// One that tells clients what the game's host has set.
+    pub fn telling(settings: HostSettings) -> Self {
+        Desk {
+            settings,
+            ..Desk::default()
+        }
+    }
+
     /// Takes the bytes of one request, from the network address `from` if there is one,
     /// and gives the bytes of its answer, or nothing for one that
     /// [`answered`](Desk::answered) gives later. A request of another build, or one this
@@ -467,6 +496,7 @@ impl<T> Desk<T> {
                 }
                 Err(error) => refused(refusal::LOGIN, error.sentence()),
             },
+            Ok(ToCoordinator::Ways { .. }) => FromCoordinator::Ways(identity.ways(), self.settings),
             Ok(request) => answer(identity, coordinator, request),
         };
         Some((to, frame(&answer)))
@@ -521,8 +551,10 @@ fn answer(
             Ok(()) => FromCoordinator::SignedOff,
             Err(error) => refused(refusal::LOGIN, error),
         },
-        ToCoordinator::Ways { .. } => FromCoordinator::Ways(identity.ways()),
-        ToCoordinator::SignIn { .. } => refused(refusal::LOGIN, LoginError::Unsupported),
+        // Both are answered at the desk.
+        ToCoordinator::Ways { .. } | ToCoordinator::SignIn { .. } => {
+            refused(refusal::LOGIN, LoginError::Unsupported)
+        }
         ToCoordinator::Join {
             build,
             game,
@@ -592,7 +624,7 @@ pub fn read_login(answer: &[u8]) -> Result<LoginReply, String> {
         FromCoordinator::Challenge(challenge) => Ok(LoginReply::Challenge(challenge)),
         FromCoordinator::SignedIn(signed_in) => Ok(LoginReply::SignedIn(signed_in)),
         FromCoordinator::SignedOff => Ok(LoginReply::SignedOff),
-        FromCoordinator::Ways(ways) => Ok(LoginReply::Ways(ways)),
+        FromCoordinator::Ways(ways, host) => Ok(LoginReply::Ways(ways, host)),
         _ => Err("the coordinator answered a login with something else".to_owned()),
     }
 }

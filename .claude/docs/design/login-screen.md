@@ -19,7 +19,7 @@ A game's developer chooses one or more in [`[login]`](../packager.md#the-project
 
 A hosted game's ways are a setting of its server, `login` in [`server.toml`](server-executable.md#the-config-file), beside `google-client`, `google-client-secret` and `google-web-client`. The packager writes there what the project chose, and the host may change it and start the server again: the game needs no new build and players no new client. What the settings leave out is as the server pack's index says in its [`login` line](../packs.md#the-index). The single-player game, and one that takes in friends, has the ways of its own pack. A place file, or a run with no pack, has guests alone unless a flag says more.
 
-**A client is told the ways.** It asks its coordinator for them (`LoginAsk::Ways`, answered from `Identity::ways`) before anything else, each time it starts, in the browser too; its own pack holds none. The answer carries Google's client ids and never the secret. A server that could let some player in by no way at all refuses to start: with no way named, with Google Login and no `google-client`, or serving a page with Google Login alone and no `google-web-client`.
+**A client is told the ways.** It asks its coordinator for them (`LoginAsk::Ways`, answered from `Identity::ways`) before anything else, each time it starts, in the browser too; its own pack holds none. The answer carries Google's client ids and never the secret, and with them whether the host has turned the [chat](chat.md#a-game-without-a-chat) on or off. A server that could let some player in by no way at all refuses to start: with no way named, with Google Login and no `google-client`, or serving a page with Google Login alone and no `google-web-client`.
 
 ## The screen
 

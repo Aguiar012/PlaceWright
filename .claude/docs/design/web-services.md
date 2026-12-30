@@ -48,12 +48,17 @@ Encryption keys are kept and read by nothing: a pack is not encrypted.
 
 `TextService:FilterStringAsync(text, fromUserId, context)` works on a server, for a sender who is in it. It asks the game's `TextFilter` how the text may be shown to everyone; a `TextFilterResult`'s `GetNonChatStringForUserAsync` and `GetChatForUserAsync` ask again for the one who will read it. If the filter fails, the call raises, and the script must not show the text. [The chat](chat.md#a-messages-way) and the methods of the older `Chat` service ask the same filter.
 
-`--text-filter` names one of two:
+With nothing set, the words of `crates/web/src/words.txt` are hidden: slurs, swearing and sexual words, in English. It is changed from a public list whose licence, CC BY 4.0, has it credited in the file and in [the notices](../release.md#the-notices). A word as often said with no harm is not in it (`domination`, `hardcore`, `sucks`, `escort`), nor is one that says who somebody is, such as `gay`; a test holds sentences of a game's talk that must be shown as they are.
+
+`WordFilter` shows each as `#`s wherever it stands as a word, so `Scunthorpe` and `classic` are left alone, and through the plainest disguises: figures and signs for letters (`w0rd`), a letter said longer (`wooord`), and a `.`, `-`, `_` or `*` between each two (`w.o.r.d`). A number is never taken for a word, and letters apart by spaces are not looked at. It is a start, not moderation.
+
+`--text-filter` changes that:
 
 - **A web service of the developer's**, by its address. Each text is a `POST` of `{"text", "from", "to", "context"}` in JSON, where `from` and `to` are user ids, `to` is null for everyone, and `context` is `public` or `private`. It answers 200 with `{"text"}` within 10 seconds. It may be on the developer's own network.
-- **A file of words**, one a line. Each is shown as `#`s wherever it stands as a word. It is a start, not moderation.
+- **A file of words**, one a line, hidden beside the built-in ones. A line that starts with `-`, such as `-word`, lets one of those through.
+- **`none`**: every text is shown as it was written.
 
-**Without either, every text is shown as it was written** (**Proposed**). Roblox filters by its own service, which no other engine can use, and a game that raised an error instead would lose its signs and pet names. A developer whose players can write to each other should give one.
+A service stands in place of the built-in words; it is not asked beside them. The filter is on in every game with no setup, as Roblox's is; Roblox's own is a service that no other engine can use. **Proposed:** the words, the disguises, `none`, and the `-`.
 
 ## Encoding and serialization
 

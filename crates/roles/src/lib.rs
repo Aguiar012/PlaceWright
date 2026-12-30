@@ -80,7 +80,7 @@ pub use purchases::checkout::{Begun, Bill, Checkout, Heard, Looked};
 pub use purchases::ledger::{orders_of, pass_key, Goods, Order, OrderId, LEDGER, UNPAID_MS};
 pub use purchases::money::{Money, DEFAULT_CURRENCY, DEFAULT_ROBUX};
 pub use sign_in::{
-    EnterAs, LoginAsk, LoginReply, Secret, SessionToken, SignIn, SignedIn, TOKEN_LEN,
+    EnterAs, HostSettings, LoginAsk, LoginReply, Secret, SessionToken, SignIn, SignedIn, TOKEN_LEN,
 };
 pub use stores::data::{
     kept_until, Change, DataError, DataKey, DataReply, DataRequest, DataResult, DataStore, Entry,

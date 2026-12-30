@@ -28,7 +28,7 @@ commands:
         [--private-server-id <id>] [--max-players N] [--save <folder>]
         [--data-url <url>] [--redis-url <url>] [--payments <file>]
         [--secrets <file>]
-        [--text-filter <url | file>] [--http-allow-private]
+        [--text-filter <url | file | none>] [--http-allow-private]
         [--server-script <file.luau>]... [--steps N] [--seconds S] [--launched]
                        run one game server for a place file, with no client
                        needed, until stopped (Ctrl+C, or a line `stop` on its
@@ -41,7 +41,7 @@ commands:
         [--server-host <host>] [--save <folder>] [--server-script <file.luau>]...
         [--data-url <url>] [--redis-url <url>] [--users-url <url>]
         [--payments <file>]
-        [--secrets <file>] [--text-filter <url | file>] [--http-allow-private]
+        [--secrets <file>] [--text-filter <url | file | none>] [--http-allow-private]
         [--web-root <folder>] [--page-origin <origin>]...
         [--login <ways>] [--google-client <id>] [--google-client-secret <secret>]
         [--google-web-client <id>]
@@ -65,7 +65,7 @@ commands:
         [--server-ports <first>-<last>] [--server-host <host>] [--save <folder>]
         [--data-url <url>] [--redis-url <url>] [--payments <file>]
         [--secrets <file>]
-        [--text-filter <url | file>] [--http-allow-private]
+        [--text-filter <url | file | none>] [--http-allow-private]
         [--server-script <file.luau>]...
                        join a coordinator from a host machine and start the
                        game servers it asks for as processes, until stopped
@@ -111,11 +111,12 @@ place:
   --secrets <file>     a TOML file of what HttpService:GetSecret gives scripts to
                        send: a table for each, with its value and the domain it
                        may be sent to; or PLACEWRIGHT_SECRETS
-  --text-filter <url | file>
+  --text-filter <url | file | none>
                        filter what players write through this web service of
-                       yours, or by this file of words to hide, one a line; or
-                       PLACEWRIGHT_TEXT_FILTER. Without it text is shown as it
-                       is written
+                       yours, or by this file of words to hide, one a line,
+                       beside the built-in ones; or PLACEWRIGHT_TEXT_FILTER.
+                       Without it the built-in words are hidden; with none, text
+                       is shown as it is written
   --payments <file>    how players pay for what the game sells: the payments.toml
                        of a build; or PLACEWRIGHT_PAYMENTS. Without it nothing
                        can be bought
@@ -169,6 +170,8 @@ run:
                        need no naming (repeatable)
   --login <ways>       how players may log in, with commas between: guest, steam,
                        google and email (default: what the pack says, or guest)
+  --chat on|off        whether the game has the engine's chat, in place of what it was
+                       built with
   --google-client <id>, --google-web-client <id>
                        what Google knows the game by, for Google Login: the ids of
                        its desktop client and of the page's (default: the pack's)
@@ -194,7 +197,7 @@ run:
   --users-url <url>    keep players' user records in this Postgres database,
                        shared with coordinators on other machines, instead of
                        the save folder; or PLACEWRIGHT_USERS_URL
-  --payments <file>, --secrets <file>, --text-filter <url | file>,
+  --payments <file>, --secrets <file>, --text-filter <url | file | none>,
   --http-allow-private
                        as for place, for every game server, handed to them in
                        the environment

@@ -9,7 +9,8 @@
 - **Players whose network blocks UDP can now join.** The client and the browser each fall back to a WebSocket by themselves. The server warns you when most players come that way, and names the ports to open.
 - **You can host [behind Cloudflare](https://placewright.dev/hosting.html#behind-cloudflare)** or another proxy. The client now also accepts an ordinary certificate for your domain name. To accept only your game's key, as before, turn on **Locked Down** in the wizard.
 - **Linux games and servers run on far more systems:** Ubuntu 20.04, Debian 10, RHEL 8 and anything newer.
-- **How players log in is a setting of the server.** Change it in `server.toml` with no new build.
+- **What players write is filtered from the start.** PlaceWright comes with a list of words to hide, in English. You can [add your own, use a service or turn it off](https://placewright.dev/hosting.html#chat).
+- **How players log in, and whether there is a chat, are settings of the server.** Change them in `server.toml` with no new build.
 
 **Better**
 
@@ -34,7 +35,7 @@
 - Payments have not been tried with PayPal's real service, nor Google Login with Google's. Try Steam Login yourself too before players use it.
 - A game spread over several server machines has been tested only with every part on one computer.
 - The browser client has been tested in Chrome only.
-- What players write is not filtered unless you give the server a text filter.
+- The built-in filter is a list of English words, which people find ways round. It is not moderation.
 - `IKControl`, voice chat, VR and macOS are not supported, and Roblox's platform services, such as friends, groups and badges, answer as if the player has none.
 - Physics, materials and the default character are close to Studio's, not the same.
 - Open only place files you trust.

@@ -73,7 +73,7 @@ These are for the single-player game and the clients.
 |---|---|---|
 | `fullscreen` | `true` | Starts filling the screen |
 | `hide-core-menu` | `false` | Leaves out the menu at the top left |
-| `chat` | `true` | The chat |
+| `chat` | `true` | The chat. A server's can be [changed later](hosting.md#chat) without a new build |
 | `player-list` | `true` | The list of players |
 
 ## `[login]`

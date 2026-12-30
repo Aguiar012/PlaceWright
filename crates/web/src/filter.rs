@@ -1,4 +1,5 @@
-//! The developer's text filter: a service of theirs, or a list of words.
+//! The game's text filter: the built-in list of words, with the developer's own, or a
+//! service of theirs.
 
 use std::time::Duration;
 
@@ -81,14 +82,59 @@ fn ask(agent: &Agent, address: &str, request: &FilterRequest) -> Result<String, 
     }
 }
 
-/// The text filter of one setting: the address of a service, or else a file of words,
-/// which `read` reads.
+/// The words hidden in every game that says nothing else.
+const WORDS: &str = include_str!("words.txt");
+
+/// The setting that has every text shown as it was written.
+pub const NO_FILTER: &str = "none";
+
+/// The text filter of a setting: the address of a service, or a file of words, which `read`
+/// reads, beside the built-in ones. With no setting it is the built-in words, and with
+/// [`NO_FILTER`] there is none.
 pub fn text_filter(
-    setting: &str,
+    setting: Option<&str>,
     read: impl FnOnce(&str) -> Result<String, String>,
-) -> Result<Box<dyn TextFilter>, String> {
-    if setting.contains("://") {
-        return Ok(Box::new(ServiceFilter::new(setting)?));
+) -> Result<Option<Box<dyn TextFilter>>, String> {
+    Ok(match setting {
+        None => Some(Box::new(WordFilter::new(WORDS))),
+        Some(NO_FILTER) => None,
+        Some(address) if address.contains("://") => Some(Box::new(ServiceFilter::new(address)?)),
+        Some(file) => {
+            let own = read(file)?;
+            Some(Box::new(WordFilter::new(&format!("{WORDS}\n{own}"))))
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is said in a game with no harm is shown as it is, and what is not is hidden.
+    #[test]
+    fn the_built_in_words_leave_a_games_talk_alone() {
+        let filter = WordFilter::new(WORDS);
+        for fine in [
+            "gg, that boss fight was hardcore! total domination",
+            "this map sucks, lets go to the big black castle",
+            "I need an assist, pass me the glasses in the classic class",
+            "Scunthorpe, Essex, Sussex and Middlesex",
+            "grab the bass, a cocktail, a peacock and a shuttlecock",
+            "meet at 455, seat 5, or 1337 in 10 minutes",
+            "my grandma has a Maine Coon, poof it was gone",
+            "I am gay, he is trans, she is a lesbian, their sexuality is theirs",
+            "analysis of the title: therapist, grape, drape, scrape",
+            "snatch the coin, escort the king, kill the zombie",
+            "butter, button, Dickens, cucumber, document, accumulate",
+            "as is, as.is, he said as much. A.S. Roma",
+        ] {
+            assert_eq!(filter.filter(fine), fine);
+        }
+        for bad in [
+            "shit", "SH1T", "sh!t", "fuuuck", "f.u.c.k", "a$$", "kys", "b1tch",
+        ] {
+            let shown = filter.filter(bad);
+            assert!(shown.chars().all(|c| c == '#'), "{bad} is shown as {shown}");
+        }
     }
-    Ok(Box::new(WordFilter::new(&read(setting)?)))
 }

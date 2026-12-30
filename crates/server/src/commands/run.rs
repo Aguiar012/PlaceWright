@@ -25,8 +25,8 @@ use placewright_login::Desk;
 use placewright_native::files::{make_folder, read_text};
 use placewright_netstore::PostgresUserRecords;
 use placewright_roles::{
-    Coordinator, GameId, InProcessCoordinator, InProcessLauncher, LaunchError, Logins, PlaceId,
-    RunningServer, ServerAddress, ServerId, ServerNotice, UserRecords, WhenEmpty,
+    Coordinator, GameId, HostSettings, InProcessCoordinator, InProcessLauncher, LaunchError,
+    Logins, PlaceId, RunningServer, ServerAddress, ServerId, ServerNotice, UserRecords, WhenEmpty,
 };
 use placewright_server::agents::{Agents, Machine};
 use placewright_server::hearing::Hearing;
@@ -102,6 +102,7 @@ impl Command {
             | "--page-origin"
             | "--no-quic-warning"
             | "--login"
+            | "--chat"
             | "--google-client"
             | "--google-client-secret"
             | "--google-web-client"
@@ -170,6 +171,8 @@ pub struct Options {
     page_origins: Vec<String>,
     /// The ways players log in, by name with commas between; without it, the pack's.
     login: Option<String>,
+    /// Whether the game has the engine's chat, if not as it was built.
+    chat: Option<bool>,
     google_client: Option<String>,
     google_secret: Option<String>,
     google_web_client: Option<String>,
@@ -282,15 +285,19 @@ fn config_args(command: Command, path: &Path) -> Result<Vec<String>, String> {
             | "google-web-client" => {
                 args.extend([flag, text()?]);
             }
-            // A service's address, or a file of words.
+            // A service's address, a file of words, or none.
             "text-filter" => {
                 let given = text()?;
-                let is_url = given.contains("://");
-                args.extend([flag, if is_url { given } else { file()? }]);
+                let is_file = !given.contains("://") && given != placewright_web::NO_FILTER;
+                args.extend([flag, if is_file { file()? } else { given }]);
             }
             "max-players" | "game-id" | "place-id" | "max-servers" | "agent-timeout" => {
                 let n = item.as_integer().ok_or_else(|| wrong("a whole number"))?;
                 args.extend([flag, n.to_string()]);
+            }
+            "chat" => {
+                let chat = item.as_bool().ok_or_else(|| wrong("true or false"))?;
+                args.extend([flag, if chat { "on" } else { "off" }.to_owned()]);
             }
             "login" => {
                 let ways = texts(item).ok_or_else(|| wrong("a list, such as [\"guest\"]"))?;
@@ -360,6 +367,7 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
     let mut allowed_origins = Vec::new();
     let mut page_origins = Vec::new();
     let mut login = None;
+    let mut chat = None;
     let mut google_client = None;
     let mut google_secret = None;
     let mut google_web_client = None;
@@ -420,6 +428,13 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
                 page_origins.push(placewright_http::cors::origin(&value("an origin")?)?);
             }
             "--login" => login = Some(value("ways to log in")?),
+            "--chat" => {
+                chat = Some(match value("on or off")?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => return Err(format!("`--chat` is on or off, not `{other}`")),
+                });
+            }
             "--google-client" => google_client = Some(value("a client id")?),
             "--google-client-secret" => google_secret = Some(value("a secret")?),
             "--google-web-client" => google_web_client = Some(value("a client id")?),
@@ -484,6 +499,7 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
         allowed_origins,
         page_origins,
         login,
+        chat,
         google_client,
         google_secret: google_secret.or_else(|| from_env(GOOGLE_SECRET_VAR)),
         google_web_client,
@@ -788,7 +804,7 @@ fn answer_until_stopped<C: Coordinator>(
         eprintln!("placewright-server: pages from {origin} may use the API");
     }
     crate::commands::start::serving(&url);
-    let mut desk = Desk::default();
+    let mut desk = Desk::telling(HostSettings { chat: options.chat });
     each_turn(coordinator);
     while !stop.asked() {
         match asks.recv_timeout(POLL_EVERY) {
@@ -1292,6 +1308,19 @@ mod tests {
             ("0.0.0.0:50000", None)
         );
         assert!(run.agent_secret.is_none() && run.max_servers.is_none());
+        assert_eq!(run.chat, None);
+        let text = std::fs::read_to_string(&config).unwrap();
+        let text = text.replace("words.txt", "none") + "chat = false\n";
+        std::fs::write(&config, text).unwrap();
+        let unfiltered = given(Command::Run).unwrap();
+        assert_eq!(unfiltered.outside.filter.as_deref(), Some("none"));
+        assert_eq!(unfiltered.chat, Some(false));
+        let flag = |chat: &str| {
+            let args = ["pack", "--chat", chat].map(str::to_owned);
+            parse(Command::Run, &args).map(|options| options.chat)
+        };
+        assert_eq!(flag("on"), Ok(Some(true)));
+        assert!(flag("maybe").is_err());
         let coordinator = given(Command::Coordinator).unwrap();
         assert_eq!(coordinator.max_players, Some(8));
         assert_eq!(coordinator.agent_timeout, Duration::from_secs(4));

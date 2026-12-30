@@ -1003,7 +1003,7 @@ fn game(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
                 "Chat",
                 "Players talk in a chat window and in bubbles, and a button in the top bar opens \
                  it. Turned off, the game has none of it and no button, and scripts cannot bring \
-                 it back.",
+                 it back. A server's can be changed later, in its server.toml.",
             );
                 option(
                     &mut sides[1],

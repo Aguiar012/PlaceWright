@@ -756,6 +756,8 @@ fn how_players_log_in_is_a_setting_of_the_server_and_no_client_holds_it() {
     };
     let plain = read(config(&project, &built));
     assert_eq!(ways(&plain), ["guest"]);
+    assert_eq!(plain["chat"].as_bool(), Some(true));
+    project.options.chat = false;
     assert!(plain.get("google-client").is_none());
     project.logins.steam = true;
     project.logins.google = true;
@@ -769,6 +771,7 @@ fn how_players_log_in_is_a_setting_of_the_server_and_no_client_holds_it() {
     assert_eq!(built.client.index.logins.google_client, None);
     let read = read(config(&project, &built));
     assert_eq!(ways(&read), ["guest", "steam", "google"]);
+    assert_eq!(read["chat"].as_bool(), Some(false));
     assert_eq!(read["google-client"].as_str(), Some("desktop.example"));
     assert_eq!(read["google-client-secret"].as_str(), Some("sec\"ret"));
     assert_eq!(

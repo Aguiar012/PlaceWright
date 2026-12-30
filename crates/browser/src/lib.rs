@@ -372,9 +372,10 @@ pub async fn start(
             }
             let mut link = FetchCoordinator::new(&coordinator, guest_key()?);
             let clock = page_clock()?;
-            let mut ways = login::Ways::asked(&mut link, &coordinator, screen, &clock)
+            let (mut ways, host) = login::Ways::asked(&mut link, &coordinator, screen, &clock)
                 .await
                 .map_err(|error| JsError::new(&error))?;
+            options.chat = host.chat.unwrap_or(options.chat);
             if let Some(ways) = &mut ways {
                 let entry = match ways.returned(&mut link, target.game, back).await {
                     Ok(Some(entry)) => entry,

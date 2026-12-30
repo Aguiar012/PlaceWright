@@ -81,6 +81,8 @@ OTHERS = [
     ("musl, in wasi-libc", "MIT", "https://musl.libc.org", "musl"),
     ("LLVM's libc++, libc++abi and compiler-rt, in the browser client",
      "Apache-2.0 WITH LLVM-exception", "https://github.com/llvm/llvm-project", "llvm"),
+    ("List of Dirty, Naughty, Obscene, and Otherwise Bad Words, changed, in the text filter",
+     "CC-BY-4.0", "https://github.com/LDNOOBW", "ldnoobw"),
 ]
 
 LICENCE_FILE = re.compile(r"(licen[cs]e|copying|notice|unlicense|copyright)", re.I)

@@ -94,7 +94,7 @@ Every member. What it knows is [the table of the script API](../design/values-an
 
 | Member | State | Notes |
 |---|---|---|
-| `FilterStringAsync` | Built | On a server, by the developer's [filter](../design/web-services.md#filtering). Without one a text is shown as it is |
+| `FilterStringAsync` | Built | On a server, by the game's [filter](../design/web-services.md#filtering), which is a built-in list of words unless the developer says otherwise |
 | `TextFilterResult`: `GetNonChatStringForBroadcastAsync`, `GetNonChatStringForUserAsync`, `GetChatForUserAsync` | Built | |
 | `FilterAndTranslateStringAsync`, `TextFilterTranslatedResult` | Refused | Roblox no longer supports it |
 | `GetTextSize`, `GetTextBoundsAsync` with `GetTextBoundsParams` | Built | |

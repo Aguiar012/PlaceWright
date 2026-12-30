@@ -983,8 +983,8 @@ fn game_server_settings(text: &mut String, port: u16, here: bool, host: &str) {
          # server-ports = \"{}-{}\"   # the game servers' UDP ports; the system chooses without\n\
          {host}\n\
          # secrets = \"secrets.toml\"  # what HttpService:GetSecret gives scripts to send, never to read\n\
-         # text-filter = \"https://...\"  # your service, or a file of words, that filters what players \
-         write; without it text is shown as written",
+         # text-filter = \"words.txt\"  # more words to hide in what players write, beside the \
+         built-in ones; or your service's address; or \"none\" to hide nothing",
         port + 1,
         port + 20
     );
@@ -1049,6 +1049,13 @@ fn joining_settings(text: &mut String, project: &Project, plain: bool, browser: 
              another is refused"
         );
     }
+    let _ = writeln!(
+        text,
+        "\n# Whether the game has a chat. Change it here and start the server again: the game\n\
+         # needs no new build, and players no new client.\n\
+         chat = {}",
+        project.options.chat
+    );
     login_settings(text, &project.logins);
 }
 

@@ -17,6 +17,6 @@ mod secrets;
 mod settings;
 
 pub use client::{Reach, WebClient};
-pub use filter::{text_filter, ServiceFilter};
+pub use filter::{text_filter, ServiceFilter, NO_FILTER};
 pub use secrets::{read_secrets, LONGEST_SECRET, MOST_SECRETS};
 pub use settings::{Opened, Settings};

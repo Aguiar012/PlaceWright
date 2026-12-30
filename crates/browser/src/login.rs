@@ -6,7 +6,8 @@
 use placewright_login::pages::{read_query, Provider, Trip};
 use placewright_login::LoginStore;
 use placewright_roles::{
-    hex, Challenge, CoordinatorLink, EnterAs, GameId, LoginAsk, LoginReply, Logins, Secret, SignIn,
+    hex, Challenge, CoordinatorLink, EnterAs, GameId, HostSettings, LoginAsk, LoginReply, Logins,
+    Secret, SignIn,
 };
 use placewright_view::join::AnswerWait;
 use wasm_bindgen::prelude::*;
@@ -32,14 +33,14 @@ pub(crate) struct Ways {
 
 impl Ways {
     /// The ways the coordinator at `base` says it has, which its host may have changed since
-    /// the page was built; `None` for those the page shows no login screen for. `clock` is
-    /// in seconds. An error is words for the player.
+    /// the page was built; `None` for those the page shows no login screen for. With them is
+    /// what else the host has set. `clock` is in seconds. An error is words for the player.
     pub(crate) async fn asked(
         link: &mut FetchCoordinator,
         base: &str,
         screen: Option<js_sys::Function>,
         clock: &dyn Fn() -> f64,
-    ) -> Result<Option<Ways>, String> {
+    ) -> Result<(Option<Ways>, HostSettings), String> {
         link.ask_login(LoginAsk::Ways);
         let (wait, address) = (AnswerWait::from(clock()), link.address());
         let answer = loop {
@@ -49,16 +50,17 @@ impl Ways {
             wait.look(clock(), Some(&address))?;
             sleep(LOOK_MS).await;
         };
-        let LoginReply::Ways(logins) = answer else {
+        let LoginReply::Ways(logins, host) = answer else {
             return Err("The server answered a login with something else.".to_owned());
         };
         let logins = logins.on_a_page();
         let screen = screen.filter(|_| logins.has_screen());
-        Ok(screen.map(|screen| Ways {
+        let ways = screen.map(|screen| Ways {
             screen,
             logins,
             store: LocalLoginStore::new(base),
-        }))
+        });
+        Ok((ways, host))
     }
 
     pub(crate) fn store(&self) -> LocalLoginStore {

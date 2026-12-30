@@ -107,9 +107,11 @@ pub const USAGE: &str = "usage: placewright-player <place> [--script <file.luau>
                        send: a table for each, with its value and the domain it
                        may be sent to. For trying a game that is played from a
                        server; a player's own copy has none
-  --text-filter <url | file>
+  --text-filter <url | file | none>
                        filter what players write through this web service, or by
-                       this file of words to hide, one a line
+                       this file of words to hide, one a line, beside the
+                       built-in ones, which are hidden without it; none shows
+                       text as it is written
   --http-allow-private let HttpService reach this machine and its network too
   --pack <pack>        read the game from this pack: a folder, a .pwpack file
                        or an http:// URL of either. With a place file, only the

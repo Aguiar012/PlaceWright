@@ -82,7 +82,7 @@ pub enum EnterAs {
 /// What a login screen asks of a client's coordinator.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoginAsk {
-    /// The ways the game's players may log in.
+    /// The ways the game's players may log in, and what else its host has set.
     Ways,
     /// A challenge to send with the player to a provider's page.
     Challenge,
@@ -91,11 +91,19 @@ pub enum LoginAsk {
     SignOff(SessionToken),
 }
 
+/// What the host of a game has set for its players, which stands in place of what the game
+/// was built with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HostSettings {
+    /// Whether the game has the engine's chat. `None` leaves it as it was built.
+    pub chat: Option<bool>,
+}
+
 /// The answer to a [`LoginAsk`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoginReply {
-    /// The ways, with no secret.
-    Ways(Logins),
+    /// The ways, with no secret, and what else the game's host has set.
+    Ways(Logins, HostSettings),
     Challenge(Challenge),
     SignedIn(SignedIn),
     SignedOff,

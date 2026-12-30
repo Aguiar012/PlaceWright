@@ -23,7 +23,7 @@ use crate::session::login::LogIn;
 const SIGN_OFF_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl App {
-    /// Asks the coordinator how its players log in, which its host may have changed since
+    /// Asks the coordinator how its players log in and whether the game has a chat, which its host may have changed since
     /// this game was built.
     pub fn begin(&mut self) -> Phase {
         self.coordinator.ask_login(LoginAsk::Ways);
@@ -33,8 +33,11 @@ impl App {
     /// Waits for the ways to log in, then goes on to log in or to join.
     pub fn asking(&mut self, wait: AnswerWait) -> Phase {
         match self.coordinator.poll_login() {
-            Some(Ok(LoginReply::Ways(logins))) => {
+            Some(Ok(LoginReply::Ways(logins, host))) => {
                 self.login.logins = logins;
+                if let Some(chat) = host.chat {
+                    self.setup.options.chat = chat;
+                }
                 return self.log_in_or_join();
             }
             Some(Err(words)) => return self.failed(reach_words(&words), None),

@@ -246,7 +246,8 @@ fn what_never_answers_is_an_error() {
 }
 
 fn filtered(setting: &str) -> Result<String, String> {
-    let mut filter = text_filter(setting, |_| Ok("darn".to_owned()))?;
+    let filter = text_filter(Some(setting), |_| Ok("darn".to_owned()))?;
+    let mut filter = filter.expect("a filter");
     filter.request(FilterRequest {
         text: "darn \"it\"".to_owned(),
         from: UserId(7),
@@ -288,6 +289,6 @@ fn a_service_filters_texts() {
 #[test]
 fn a_file_of_words_filters_texts() {
     assert_eq!(filtered("words.txt"), Ok("#### \"it\"".to_owned()));
-    let bad = text_filter("ftp://words", |_| Ok(String::new()));
+    let bad = text_filter(Some("ftp://words"), |_| Ok(String::new()));
     assert!(bad.is_err_and(|why| why.contains("http")));
 }

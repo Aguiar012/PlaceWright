@@ -17,7 +17,8 @@ const PRIVATE: (&str, &str) = ("--http-allow-private", "PLACEWRIGHT_HTTP_ALLOW_P
 pub struct Settings {
     /// The file of the secrets scripts may send.
     pub secrets: Option<String>,
-    /// The text filter: a service's address, which may hold a key, or a file of words.
+    /// The text filter, as [`text_filter`] reads it: a service's address, which may hold a
+    /// key, a file of words, or none.
     pub filter: Option<String>,
     /// Whether requests may reach the server's own machine and network.
     pub private: bool,
@@ -55,7 +56,7 @@ impl Settings {
     ) -> Result<bool, String> {
         match flag {
             _ if flag == SECRETS.0 => self.secrets = Some(value("a file")?),
-            _ if flag == FILTER.0 => self.filter = Some(value("a URL or a file")?),
+            _ if flag == FILTER.0 => self.filter = Some(value("a URL, a file or none")?),
             _ if flag == PRIVATE.0 => self.private = true,
             _ => return Ok(false),
         }
@@ -85,10 +86,7 @@ impl Settings {
             Some(file) => read_secrets(&read(file)?).map_err(|why| format!("`{file}`: {why}"))?,
             None => Vec::new(),
         };
-        let filter = match &self.filter {
-            Some(setting) => Some(text_filter(setting, &read)?),
-            None => None,
-        };
+        let filter = text_filter(self.filter.as_deref(), &read)?;
         let reach = if self.private {
             Reach::Everywhere
         } else {
@@ -141,6 +139,14 @@ mod tests {
         });
         let opened = opened.unwrap_or_else(|why| panic!("{why}"));
         assert_eq!((opened.secrets.len(), opened.filter.is_some()), (1, true));
+        let given = |filter: Option<&str>| Settings {
+            filter: filter.map(str::to_owned),
+            ..Settings::default()
+        };
+        for (filter, filters) in [(None, true), (Some("none"), false)] {
+            let opened = given(filter).open(|_| Err("no file is read".to_owned()));
+            assert_eq!(opened.is_ok_and(|opened| opened.filter.is_some()), filters);
+        }
         let wrong = settings.open(|_| Ok("nonsense".to_owned()));
         assert!(wrong.is_err_and(|why| why == "`s`: line 1 is not TOML"));
     }

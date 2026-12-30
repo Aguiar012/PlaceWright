@@ -35,7 +35,7 @@ fn a_player_registers_joins_and_logs_off_over_https() {
     let sign_in = |sign_in: SignIn| client.ask_login(LoginAsk::SignIn(game, sign_in));
 
     let ways = |client: &placewright_http::HttpsClient| match client.ask_login(LoginAsk::Ways) {
-        Ok(LoginReply::Ways(ways)) => ways.words(),
+        Ok(LoginReply::Ways(ways, _)) => ways.words(),
         other => panic!("{other:?}"),
     };
     assert_eq!(ways(&client), ["email"]);
@@ -86,11 +86,20 @@ fn a_player_registers_joins_and_logs_off_over_https() {
 
     // The host chooses other ways for the same build, and the same client follows.
     let config = dir.join("server.toml");
-    std::fs::write(&config, "pack = \"pack\"\nlogin = [\"guest\", \"steam\"]\n").unwrap();
+    std::fs::write(
+        &config,
+        "pack = \"pack\"\nlogin = [\"guest\", \"steam\"]\nchat = false\n",
+    )
+    .unwrap();
     let args = ["run", "--config", config.to_str().unwrap()];
     let run = Coordinator::start(&args, dir.join("save"));
     let client = run.client();
     assert_eq!(ways(&client), ["guest", "steam"]);
+    let told = client.ask_login(LoginAsk::Ways);
+    let Ok(LoginReply::Ways(_, host)) = told else {
+        panic!("{told:?}");
+    };
+    assert_eq!(host.chat, Some(false));
     let (_, guest) = client
         .join(&key, &EnterAs::Guest, game, PlaceId(4))
         .map_err(|no| no.why)

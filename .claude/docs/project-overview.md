@@ -204,7 +204,7 @@ A [teleport](design/teleports.md) is the same request made by a game server on t
 | `TeleportService` | The coordinator, asked by the game server |
 | `Players` and `UserId` | The identity provider |
 | `MarketplaceService` | [A payment provider](design/purchases.md) the developer chooses, PayPal first, each a module behind one interface. Prices are shown in real money. The single-player game uses it through a [serverless relay](design/purchase-relay.md) of the developer's |
-| `TextService` filtering | A moderation hook the developer must fill |
+| `TextService` filtering | A built-in list of words, which the developer adds to or replaces with a service |
 
 ## Design rules
 

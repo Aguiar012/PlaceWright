@@ -1,0 +1,292 @@
+// The words the built-in text filter hides, one a line: slurs, swearing and sexual words, in
+// English. Words that are as often said with no harm are left out.
+//
+// Changed from "List of Dirty, Naughty, Obscene, and Otherwise Bad Words" by its
+// contributors, https://github.com/LDNOOBW, under the Creative Commons Attribution 4.0
+// International licence: entries were taken out, and forms of others put in.
+2g1c
+anal
+anilingus
+anus
+apeshit
+arsehole
+arseholes
+ass
+asses
+asshole
+assholes
+assmunch
+autoerotic
+ball licking
+ball sack
+ball sucking
+barely legal
+bastard
+bastards
+bbw
+bdsm
+beaner
+beaners
+beastiality
+bestiality
+bimbos
+bitch
+bitches
+bitching
+bitchy
+blow job
+blowjob
+blowjobs
+bollocks
+bondage
+boner
+boners
+boob
+boobs
+booty call
+bukkake
+bulldyke
+bullshit
+bullshitter
+bunghole
+busty
+butthole
+camel toe
+camgirl
+camslut
+camwhore
+chink
+chinks
+cialis
+circlejerk
+clit
+clitoris
+clusterfuck
+cock
+cocks
+cocksucker
+cocksuckers
+cum
+cumming
+cumshot
+cumshots
+cunnilingus
+cunt
+cunts
+darkie
+date rape
+daterape
+deep throat
+deepthroat
+dick
+dickhead
+dickheads
+dicks
+dildo
+dildos
+dog style
+doggie style
+doggiestyle
+doggy style
+doggystyle
+dominatrix
+double penetration
+dry hump
+dumbass
+dumbasses
+ejaculation
+erotic
+erotism
+fag
+faggot
+faggots
+faggy
+fags
+fck
+felch
+fellatio
+feltch
+fingerbang
+fisting
+footjob
+fuck
+fucked
+fucker
+fuckers
+fuckface
+fuckin
+fucking
+fucks
+fucktards
+fudge packer
+fudgepacker
+fuk
+g-spot
+gang bang
+gangbang
+goatcx
+goatse
+gook
+gooks
+grope
+hand job
+handjob
+handjobs
+hentai
+hooker
+hookers
+horniest
+horny
+humping
+incest
+intercourse
+jack off
+jackass
+jail bait
+jailbait
+jerk off
+jigaboo
+jiggaboo
+jiggerboo
+jizz
+kike
+kikes
+kill yourself
+kinky
+kunt
+kys
+lolita
+masturbate
+masturbated
+masturbates
+masturbating
+masturbation
+milf
+missionary position
+motherfucker
+motherfuckers
+motherfucking
+mthrfckr
+nambla
+niga
+nigga
+niggas
+nigger
+niggers
+nigs
+nipple
+nipples
+nsfw
+nude
+nudes
+nudity
+nympho
+nymphomania
+orgasm
+orgasms
+orgy
+paedo
+paedophile
+paedophiles
+paki
+pakis
+panties
+panty
+pedo
+pedobear
+pedophile
+pedophiles
+pedos
+penis
+penises
+pikey
+pikeys
+pissed off
+pissing
+pisspig
+poontang
+porn
+porno
+pornography
+porns
+pthc
+punany
+pussies
+pussy
+queef
+raghead
+ragheads
+rape
+raped
+rapes
+raping
+rapist
+rapists
+retard
+retarded
+retards
+rimjob
+rimming
+s&m
+schlong
+semen
+sex
+sexcam
+sexting
+sexy
+shemale
+shit
+shitblimp
+shithead
+shitheads
+shits
+shitting
+shitty
+slanteye
+slut
+sluts
+slutty
+smut
+sodomize
+sodomy
+spastic
+spastics
+spic
+spics
+splooge
+stfu
+strap on
+strapon
+tea bagging
+threesome
+tits
+titties
+titty
+towelhead
+towelheads
+trannies
+tranny
+tub girl
+tubgirl
+tushy
+twat
+twats
+upskirt
+vagina
+vaginas
+viagra
+vibrator
+voyeur
+vulva
+wank
+wanker
+wankers
+wanking
+wet dream
+wetback
+wetbacks
+white power
+whore
+whores
+zoophilia
+🖕

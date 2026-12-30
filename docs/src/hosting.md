@@ -77,10 +77,23 @@ Hosts share nothing by default. Give every host the same:
 - **`data-url`**, a Postgres database, so that data stores follow players from one machine to another;
 - **`redis-url`**, a Redis server, so that `MessagingService` and `MemoryStoreService` reach from one game server to another. A server on one machine needs it for this too.
 
-## Web requests and text filtering
+## Chat
+
+`chat` in `server.toml` turns the game's chat on or off. Change it and start the server again: you need no new build, and players keep the client they have.
+
+**What players write is filtered from the start,** in the chat and wherever a script asks `TextService` to. PlaceWright comes with a list of slurs, swearing and sexual words, in English, and shows each as `####`. To change that, set `text-filter` in `server.toml`:
+
+| `text-filter` | What it does |
+|---|---|
+| Left out | The built-in words are hidden |
+| `"words.txt"` | Hides the words in your file too, one on each line. A line such as `-word` lets a built-in one through |
+| `"https://..."` | Asks a service of yours about each text instead |
+| `"none"` | Hides nothing |
+
+A list of words catches the plain cases, and people find ways round it. If many people play your game, use a moderation service.
+
+## Web requests
 
 A script's `HttpService` requests reach the internet, but not your server's own machine or network, unless `server.toml` has `http-allow-private = true`. `secrets` there names a file of the keys that scripts may send.
-
-**What players write is not filtered unless you give a filter.** `text-filter` in `server.toml` takes a file of words or the address of a service.
 
 The [full list of flags and details](https://github.com/PlaceWright/PlaceWright/blob/main/.claude/docs/hosting.md) is in the repository.

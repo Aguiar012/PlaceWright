@@ -3,8 +3,8 @@
 //! that is far away.
 
 use crate::{
-    admit, ClientJoin, Coordinator, EnterAs, GameId, Identity, JoinAnswer, Login, LoginAsk,
-    LoginError, LoginReply, PlaceId, ServerId, UserId, UserRecord,
+    admit, ClientJoin, Coordinator, EnterAs, GameId, HostSettings, Identity, JoinAnswer, Login,
+    LoginAsk, LoginError, LoginReply, PlaceId, ServerId, UserId, UserRecord,
 };
 
 /// What a join is answered with: the server and its ticket, and who the login proved;
@@ -130,7 +130,10 @@ impl CoordinatorLink for InProcessLink {
     /// Its user is fixed, so nobody signs in: it says only which ways there are.
     fn ask_login(&mut self, ask: LoginAsk) {
         self.logins.push_back(match ask {
-            LoginAsk::Ways => Ok(LoginReply::Ways(self.identity.ways())),
+            LoginAsk::Ways => Ok(LoginReply::Ways(
+                self.identity.ways(),
+                HostSettings::default(),
+            )),
             _ => Err(LoginError::Unsupported.sentence()),
         });
     }
@@ -145,7 +148,7 @@ mod tests {
     use super::*;
     use crate::coordinator::launcher::fake;
     use crate::coordinator::ticket::fake::Issuer;
-    use crate::{InProcessCoordinator, LocalIdentity, Logins};
+    use crate::{HostSettings, InProcessCoordinator, LocalIdentity, Logins};
 
     #[test]
     fn an_in_process_link_answers_at_the_next_poll() {
@@ -157,7 +160,13 @@ mod tests {
         let mut link = InProcessLink::new(Box::new(coordinator), identity, Login::Local);
         link.ask_login(LoginAsk::Ways);
         let ways = link.poll_login();
-        assert_eq!(ways, Some(Ok(LoginReply::Ways(Logins::default()))));
+        assert_eq!(
+            ways,
+            Some(Ok(LoginReply::Ways(
+                Logins::default(),
+                HostSettings::default()
+            )))
+        );
         assert!(link.poll_join().is_none());
         link.ask_join(GameId(1), PlaceId(2));
         link.ask_join(GameId(1), PlaceId(9));
