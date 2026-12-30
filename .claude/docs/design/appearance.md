@@ -48,9 +48,9 @@ A garment is a `MeshPart` with a `WrapLayer`, whose inner cage is `ReferenceMesh
 - **Fitting maps** have a patch of the garment keep its shape. `TargetShaping` says how much of its own size it keeps there too: at 0 it is as large as the body has it, at 1 as it was made.
 - A garment that is off, that has a cage missing, or that no joint holds to a body is drawn as an accessory is.
 
-**When it is worked out.** `placewright-scene` (`parts/worn.rs`) reads what a garment is made from, its recipe, and reads it again only when the tree's journal tells of a change to that. A mesh is named by its recipe (`fit:<hash>`), so clothes alike on bodies alike are one mesh. The [feed](meshes.md#loading) fetches the cages and makes the mesh, off the frame's thread where the host has others; the last fit is shown until the next is there. A frame then reads only where the limbs are. Nothing crosses the wire for it: each client fits what it sees.
+**When it is worked out.** `placewright-scene` (`parts/worn.rs`) reads what a garment is made from, its recipe, and reads it again only when the tree's journal tells of a change to that. A mesh is named by its recipe (`fit:<hash>`), so clothes alike on bodies alike are one mesh. The [feed](meshes.md#loading) fetches the cages and makes the mesh, off the frame's thread, or beside the page in a browser; the last fit is shown until the next is there. The last 32 fits that nothing shows any more are kept, on the device too, so a look a player goes back to is there at once; one let go of is forgotten, not told of as a mesh that cannot be had. **Proposed:** how many are kept. A frame then reads only where the limbs are. Nothing crosses the wire for it: each client fits what it sees.
 
-**What it costs.** Twenty characters in three garments each take 1.3 ms a frame to read from the tree, the same as with the garments not fitted. One garment of 6,000 corners over two others takes 28 ms, once; in the browser that is one long frame. These are times of a release build on the development machine.
+**What it costs.** Twenty characters in three garments each take 1.3 ms a frame to read from the tree, the same as with the garments not fitted. One garment of 6,000 corners over two others takes 28 ms, once, away from the frames. These are times of a release build on the development machine.
 
 ### On the default character
 

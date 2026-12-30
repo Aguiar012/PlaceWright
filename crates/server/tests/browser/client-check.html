@@ -25,7 +25,7 @@
   const join = asked.get("join");
   // How often the game's servers teleport the player before it stays: `?trips=<n>`.
   const trips = Number(asked.get("trips") ?? 0);
-  frame.src = join ? `index.html?join=${encodeURIComponent(join)}` : "index.html?join";
+  frame.src = join ? `index.html?join=${encodeURIComponent(join)}` : "index.html";
   const result = { ok: false };
   const waitFor = async (what, done, ms) => {
     const began = performance.now();

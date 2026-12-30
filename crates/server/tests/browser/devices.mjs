@@ -79,7 +79,8 @@ async function play({ page, evaluate, status, waitFor, screenshot, printed, say,
   say(`walked ${result.touchWalked.toFixed(1)} studs by thumbstick`);
   await said("last Touch");
   await said("heard 512 true 3");
-  now = await status();
+  // Its first moments may be all there is yet.
+  now = await waitFor("a sound", (s) => s.sounds > 0 && s.soundTime > 0.1, 10_000);
   result.soundTime = now.soundTime;
   result.sounds = now.sounds;
   say(`${now.sounds} sounds heard, ${now.soundTime.toFixed(1)} s of them`);

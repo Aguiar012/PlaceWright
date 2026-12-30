@@ -8,7 +8,7 @@ use placewright_view::empty_frame;
 use placewright_view::join::{AnswerWait, Step};
 use winit::event::KeyEvent;
 use winit::event_loop::ActiveEventLoop;
-use winit::window::{CursorGrabMode, CursorIcon};
+use winit::window::CursorIcon;
 
 use super::app::{App, Phase};
 use super::view::capture;
@@ -224,7 +224,7 @@ impl App {
         self.leave(game);
         if let Some(view) = &mut self.view {
             // The pointer and the keyboard are the screen's, whatever the game made of them.
-            let _ = view.window.set_cursor_grab(CursorGrabMode::None);
+            view.hold_pointer(false);
             view.window.set_cursor_visible(true);
             view.window.set_cursor(CursorIcon::Default);
             view.window.set_ime_allowed(false);

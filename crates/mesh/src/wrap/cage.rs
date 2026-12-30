@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use super::near::Near;
+use super::near::{Near, Over};
 use super::plain::{place, Plain};
 use super::skin::{mixed_shares, Shares};
 use super::{Cage, Vector, THERE};
@@ -78,31 +78,20 @@ fn sub2(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [a[0] - b[0], a[1] - b[1]]
 }
 
-/// How much of a point of an image each corner of a triangle over it is, if it is in it.
-fn within([a, b, c]: [[f32; 2]; 3], at: [f32; 2]) -> Option<[f32; 3]> {
-    let turn = |a: [f32; 2], b: [f32; 2]| a[0] * b[1] - a[1] * b[0];
-    let (ab, ac, to) = (sub2(b, a), sub2(c, a), sub2(at, a));
-    let whole = turn(ab, ac);
-    if whole.abs() < 1e-12 {
-        return None;
-    }
-    let (v, w) = (turn(to, ac) / whole, turn(ab, to) / whole);
-    let shares = [1.0 - v - w, v, w];
-    shares.iter().all(|share| *share >= -1e-3).then_some(shares)
-}
-
 /// A surface that a garment can be laid on.
 pub(super) struct Outside {
     corners: Corners,
     known: Vec<Known>,
     triangles: Vec<[u32; 3]>,
+    over: Over,
 }
 
 impl Outside {
     pub fn new(cage: &Cage, known: Vec<Known>) -> Outside {
-        let vertices = cage.mesh.vertices.iter();
+        let uvs: Vec<_> = cage.mesh.vertices.iter().map(|vertex| vertex.uv).collect();
         Outside {
-            corners: Corners::new(vertices.map(|vertex| vertex.uv).collect()),
+            over: Over::new(&uvs, &cage.mesh.triangles),
+            corners: Corners::new(uvs),
             known,
             triangles: cage.mesh.triangles.clone(),
         }
@@ -121,15 +110,13 @@ impl Outside {
         if let Some(corner) = self.corners.find(uv, off) {
             return Some(self.known[corner]);
         }
-        self.triangles.iter().find_map(|triangle| {
-            let numbers = triangle.map(|n| n as usize);
-            let shares = within(numbers.map(|n| self.corners.uvs[n]), uv)?;
-            let known = numbers.map(|n| self.known[n]);
-            Some(Known {
-                at: mixed(known.map(|known| known.at), shares),
-                base: mixed(known.map(|known| known.base), shares),
-                skin: mixed_shares(known.map(|known| known.skin), shares),
-            })
+        let uvs = &self.corners.uvs;
+        let (numbers, shares) = self.over.find(uvs, &self.triangles, uv)?;
+        let known = numbers.map(|n| self.known[n]);
+        Some(Known {
+            at: mixed(known.map(|known| known.at), shares),
+            base: mixed(known.map(|known| known.base), shares),
+            skin: mixed_shares(known.map(|known| known.skin), shares),
         })
     }
 }

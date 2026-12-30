@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::helping::{of_files, Way, WAYS};
 use placewright_core::made::Made;
 use placewright_core::{DataModel, Value};
 use placewright_render::{Frame, Image, ModelMesh, Presented, RenderError, Renderer};
@@ -11,7 +12,8 @@ use placewright_scene::images::ImageFeed;
 use placewright_testkit::clothes::{body, dress, files, wardrobe};
 use placewright_testkit::tree;
 
-/// Which meshes a renderer holds, and how often it was given each.
+/// Which meshes a renderer holds, and how often it was given each. One it is told cannot be
+/// had it would draw as a box, which none here is to be.
 #[derive(Default)]
 struct Held(HashMap<String, usize>);
 
@@ -19,11 +21,11 @@ impl Renderer for Held {
     fn resize(&mut self, _: u32, _: u32) {}
     fn set_image(&mut self, _: &str, _: &Image) {}
     fn set_mesh(&mut self, name: &str, mesh: Option<ModelMesh>) {
-        if mesh.is_some() {
-            *self.0.entry(name.to_owned()).or_default() += 1;
-        } else {
-            self.0.remove(name);
-        }
+        assert!(mesh.is_some(), "`{name}` cannot be had");
+        *self.0.entry(name.to_owned()).or_default() += 1;
+    }
+    fn forget(&mut self, name: &str) {
+        self.0.remove(name);
     }
     fn render(&mut self, _: &Frame) -> Presented {
         Presented::Yes
@@ -50,7 +52,8 @@ fn settle(model: &DataModel, feed: &mut ImageFeed, held: &mut Held) -> Arc<str> 
         let blocks = blocks(model);
         feed.follow(model);
         feed.want_models(&blocks);
-        assert_eq!(feed.poll(f64::from(turn)), Vec::<String>::new());
+        let warnings = of_files(feed.poll(f64::from(turn)));
+        assert_eq!(warnings, Vec::<String>::new());
         feed.deliver(held);
         quiet = if feed.pending() == 0 { quiet + 1 } else { 0 };
         if quiet == 3 {
@@ -62,25 +65,26 @@ fn settle(model: &DataModel, feed: &mut ImageFeed, held: &mut Held) -> Arc<str> 
 }
 
 #[test]
-fn a_garment_is_fetched_fitted_and_given_and_the_one_before_let_go() {
-    for elsewhere in [false, true] {
+fn a_garment_is_fetched_fitted_and_given_and_kept_a_while_for_the_same_look() {
+    for way in WAYS {
         let mut model = tree::model();
         let workspace = model.create_service("Workspace").unwrap();
         let body = body(&mut model, workspace, 1.5);
         let (_, layer) = dress(&mut model, body, 1);
         let (mut feed, mut held) = (ImageFeed::new(wardrobe()), Held::default());
-        if elsewhere {
-            let run = |work: Box<dyn FnOnce() + Send>| {
-                std::thread::spawn(work);
-            };
-            feed.set_runner(Box::new(run), 2);
-        }
+        way.set(&mut feed);
         let first = settle(&model, &mut feed, &mut held);
         assert_eq!(held.fitted(), [&first.to_string()]);
         model.set(layer, "Puffiness", Value::Number(0.5)).unwrap();
         let second = settle(&model, &mut feed, &mut held);
         assert_ne!(first, second);
-        assert_eq!(held.fitted(), [&second.to_string()]);
+        // Back as it was, it is there at once and is not fitted again.
+        model.set(layer, "Puffiness", Value::Number(1.0)).unwrap();
+        assert_eq!(settle(&model, &mut feed, &mut held), first);
+        assert_eq!(held.0[&*first], 1);
+        model.set(layer, "Puffiness", Value::Number(0.5)).unwrap();
+        assert_eq!(settle(&model, &mut feed, &mut held), second);
+        assert_eq!((held.0[&*second], held.fitted().len()), (1, 2));
 
         // A cage the running game makes, which a script then changes.
         let made = Made::of(&model);
@@ -99,10 +103,41 @@ fn a_garment_is_fetched_fitted_and_given_and_the_one_before_let_go() {
         assert_eq!(settle(&model, &mut feed, &mut held), third);
         assert_eq!(held.0[&*third], 2, "it was not fitted again");
 
+        // Those longest out of sight go.
+        for look in 1..=40 {
+            let puffed = Value::Number(f64::from(look) / 100.0);
+            model.set(layer, "Puffiness", puffed).unwrap();
+            settle(&model, &mut feed, &mut held);
+        }
+        assert_eq!(held.fitted().len(), 33);
+        assert!(!held.0.contains_key(&*first) && !held.0.contains_key(&*third));
         model.destroy(body).unwrap();
         blocks(&model);
         feed.follow(&model);
         feed.deliver(&mut held);
-        assert!(held.fitted().is_empty());
+        assert_eq!(held.fitted().len(), 32);
+    }
+}
+
+/// A script gives a new look so long to be fitted, however busy the frames are meanwhile.
+#[test]
+fn a_garment_is_fitted_away_from_the_frames_though_they_have_no_time_left() {
+    for way in [Way::OnThreads, Way::ByHelpers] {
+        let mut model = tree::model();
+        let workspace = model.create_service("Workspace").unwrap();
+        let body = body(&mut model, workspace, 1.5);
+        dress(&mut model, body, 1);
+        let (mut feed, mut held) = (ImageFeed::new(wardrobe()), Held::default());
+        way.set(&mut feed);
+        let came = (0..2000).any(|turn| {
+            blocks(&model);
+            feed.follow(&model);
+            let warnings = feed.poll_within(f64::from(turn), &mut || false);
+            assert_eq!(warnings, Vec::<String>::new());
+            feed.deliver_within(&mut held, &mut || false);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            !held.fitted().is_empty()
+        });
+        assert!(came, "{way:?}");
     }
 }

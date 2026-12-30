@@ -41,7 +41,7 @@ pub use runtime::{
     compile, terminal_output, Error, Job, OpenStep, Outcome, OutputLevel, OutputSink, Pulse,
     Runtime, DEFAULT_SCRIPT_TIMEOUT,
 };
-pub use services::Outside;
+pub use services::{Outside, Preload};
 pub use stores::Stores;
 pub use teleport::{Belongings, Here, Leaving, TeleportAsk, TeleportNews, Wish};
 pub use world::camera::CameraView;

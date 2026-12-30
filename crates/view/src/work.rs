@@ -28,6 +28,14 @@ impl Budget<'_> {
         let mut first = true;
         move || turn && (std::mem::take(&mut first) || self.more())
     }
+
+    /// As [`in_turn`](Self::in_turn), with `least` seconds from now in every frame,
+    /// whoever's turn it is and whatever the frame's own work has taken.
+    pub fn with_least(&self, turn: bool, least: f64) -> impl FnMut() -> bool + '_ {
+        let mut in_turn = self.in_turn(turn);
+        let until = (self.clock)() + least;
+        move || in_turn() || (self.clock)() < until
+    }
 }
 
 /// The kinds of work spread over frames, in the order a frame does them.
@@ -103,6 +111,24 @@ mod tests {
         assert!(!Work::may(Work::Body, Some(Work::Images), |work| work != Work::Images));
         // With no one's turn, all may.
         assert!(Work::may(Work::Body, None, every));
+    }
+
+    /// Work with a time of its own has it in a spent budget and in another's turn.
+    #[test]
+    fn work_with_a_least_time_has_it_in_every_frame() {
+        let now = Cell::new(0.0);
+        let clock = || now.get();
+        let budget = Budget::of(&clock, 0.004);
+        now.set(1.0);
+        for turn in [false, true] {
+            let start = now.get();
+            let mut more = budget.with_least(turn, 0.002);
+            assert!(more());
+            now.set(start + 0.001);
+            assert!(more());
+            now.set(start + 0.003);
+            assert!(!more());
+        }
     }
 
     /// A budget lasts its length of the host's clock; the work whose turn it is does

@@ -4,6 +4,7 @@
 //! What is written is made by the same functions that make it as it loads, and only a
 //! texture's pixels differ, being packed into blocks the device reads as they are.
 
+mod carried;
 mod mesh;
 mod texture;
 

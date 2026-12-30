@@ -38,6 +38,7 @@ pub(crate) const METHODS: [&[ServiceMethod]; 8] = [
 /// The signals of the services here, by class.
 pub(crate) const SIGNALS: (&str, &[&str]) = content::SIGNALS;
 
+pub use content::Preload;
 pub(crate) use content::{fed, fetched, queue, take_wanted};
 pub(crate) use text::ask as ask_filter;
 

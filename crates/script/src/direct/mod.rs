@@ -19,6 +19,7 @@
 
 mod held;
 mod instances;
+pub(crate) mod pace;
 mod stack;
 mod values;
 

@@ -185,7 +185,7 @@ async function main() {
   rmSync(profile, { recursive: true, force: true });
 
   const server = await serve(webDir, packDir);
-  const url = `http://127.0.0.1:${server.address().port}/${packDir ? "?pack=pack" : ""}`;
+  const url = `http://127.0.0.1:${server.address().port}/${packDir ? "?pack=pack" : "?alone"}`;
   let browser;
   let protocol;
   try {

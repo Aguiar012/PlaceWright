@@ -1,6 +1,6 @@
 //! Custom meshes: their corners, their images and what draws them.
 
-mod bend;
+pub(crate) mod bend;
 mod held;
 mod layout;
 pub(crate) mod level;

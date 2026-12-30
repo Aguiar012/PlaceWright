@@ -217,3 +217,24 @@ fn a_host_that_beats_has_a_script_that_never_yields_stopped() {
     drop(w);
     beats.unwrap().join().unwrap();
 }
+
+#[test]
+fn two_worlds_on_one_thread_are_each_stopped_by_their_own_time() {
+    let outer = timed_world();
+    let inner = timed_world();
+    // Both are run by turns on one thread, and each is stopped by its own time.
+    assert_eq!(outer.run("for i = 1, 100 do end"), Outcome::Finished);
+    assert_eq!(inner.run("while true do end"), Outcome::Failed);
+    assert_eq!(outer.run("while true do end"), Outcome::Failed);
+    assert_eq!(inner.run("print('later')"), Outcome::Finished);
+    assert_eq!(inner.lines().last().map(String::as_str), Some("later"));
+}
+
+#[test]
+fn a_world_with_no_limit_is_not_stopped() {
+    let w = timed_world();
+    w.runtime.set_script_timeout(0.0);
+    assert_eq!(w.run("for i = 1, 100000 do end"), Outcome::Finished);
+    w.runtime.set_script_timeout(5.0);
+    assert_eq!(w.run("while true do end"), Outcome::Failed);
+}

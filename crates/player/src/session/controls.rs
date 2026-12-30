@@ -8,7 +8,7 @@ use placewright_script::{InputEvent, MouseButton as Button};
 use placewright_view::{Display, WorldView};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{CursorGrabMode, CursorIcon};
+use winit::window::CursorIcon;
 
 use super::game::Game;
 use crate::dev::fly_camera::Control;
@@ -161,11 +161,7 @@ impl Game {
         // With the display, as the pointers are made anew for another.
         let wanted = (behavior, shown && drawn.is_none(), icon, view.display);
         if wanted != self.pointer_mode {
-            // A platform that cannot hold the pointer leaves it free.
-            let _ = view.window.set_cursor_grab(match held_at {
-                Some(_) => CursorGrabMode::Confined,
-                None => CursorGrabMode::None,
-            });
+            view.hold_pointer(held_at.is_some());
             // A window system may keep a held, hidden pointer somewhere of its own:
             // Windows keeps it at the middle of the window. Once it is let go it is put
             // back where it was held, before it is shown.

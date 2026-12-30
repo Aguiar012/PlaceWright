@@ -40,7 +40,7 @@ print(`SAID bar {Gui.TopbarInset.Min.X}`)
 StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, true)
 StarterGui:SetCore("ChatActive", true)
 task.wait(0.2)
-local list = game:GetService("Players").LocalPlayer.PlayerGui:FindFirstChild("DefaultPlayerListButton")
+local list = game:GetService("CoreGui"):FindFirstChild("DefaultPlayerListButton")
 print(`HAS chat {StarterGui:GetCore("ChatActive")} list {list ~= nil} bar {Gui.TopbarInset.Min.X}`)
 Input.InputBegan:Connect(function(input)
 	if input.KeyCode == Enum.KeyCode.Slash then

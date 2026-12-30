@@ -90,7 +90,7 @@ fn web(arguments: Vec<String>) -> ExitCode {
     };
 
     // The page is opened once the server answers, and not at all if it stops first.
-    let url = format!("http://localhost:{port}/?join");
+    let url = format!("http://localhost:{port}/");
     loop {
         if let Ok(Some(status)) = server.try_wait() {
             return code(status);

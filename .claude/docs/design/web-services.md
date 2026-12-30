@@ -32,7 +32,7 @@ Part of the [headless core design](../core-design.md): `HttpService`, `ContentPr
 
 ## ContentProvider
 
-It tells what the client's loaders do. A loader made with `Loader::report_to(&fetches)` notes each file it asks for and how that ended in a `pack::Fetches`, which the client hands its runtime once a frame. `PreloadAsync` gathers the content of the instances and ids it is given, has the client's `ContentFeed` ask for what nothing has asked for yet, and returns once each has come or failed, calling the callback for each. As on Roblox it leaves out `SurfaceAppearance` and `MaterialVariant`. On a server, which shows nothing, everything is there at once.
+It tells what the client's loaders do. A loader made with `Loader::report_to(&fetches)` notes each file it asks for and how that ended in a `pack::Fetches`, which the client hands its runtime once a frame. `PreloadAsync` gathers the content of the instances and ids it is given, has the client's `ContentFeed` ask for what nothing has asked for yet, and returns once each has come or failed, calling the callback for each. A mesh that clothes are fitted by, one with a `WrapLayer`, a `WrapTarget` or the like under it or a cage, is fetched as its file too, not only as what is ready to draw, so that a character a script has preloaded is dressed soon after it is shown. As on Roblox it leaves out `SurfaceAppearance` and `MaterialVariant`. On a server, which shows nothing, everything is there at once.
 
 Encryption keys are kept and read by nothing: a pack is not encrypted.
 

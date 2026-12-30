@@ -116,7 +116,7 @@ impl Runtime {
     }
 
     /// The assets scripts asked for ahead of need since this was last called.
-    pub fn take_preloads(&self) -> Vec<String> {
+    pub fn take_preloads(&self) -> Vec<crate::Preload> {
         crate::services::take_wanted(&self.shared)
     }
 

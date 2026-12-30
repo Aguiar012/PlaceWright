@@ -31,11 +31,11 @@ To update the game, build again, replace the server's folder but keep `save`, an
 
 ## Browser players
 
-Add the browser client in the Outputs step. Players then open `https://<your host>:<port>/?join`.
+Add the browser client in the Outputs step. Players then open `https://<your host>:<port>/`.
 
 A browser needs a certificate from a public authority for your host name, such as [Let's Encrypt](https://letsencrypt.org)'s. Name its files as `certificate` and `private-key` in `server.toml`. The browser must have WebGPU and WebTransport. It has been tested in Chrome; Firefox and Safari have not been tried.
 
-To try it on your own machine with no certificate, set `plain-http = true` and open `http://localhost:<port>/?join`.
+To try it on your own machine with no certificate, set `plain-http = true` and open `http://localhost:<port>/`.
 
 ## Several machines
 

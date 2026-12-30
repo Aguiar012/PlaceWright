@@ -399,7 +399,7 @@ Part of the [headless core design](../core-design.md): behaviour still to check 
 434. Whether `rbxasset://` and `rbxgameasset://` are matched without regard to case. The design matches a file of the assets folder so.
 435. What `VolumetricAudio` `Automatic` does. The design takes it as off.
 436. How far past a listener a source must go in a step for the Doppler effect to take it as put there. The design takes the speed of sound.
-437. Whether Firefox and Safari give an audio worklet a WebAssembly module, as Chrome does. The browser client's sound was tried in Chrome alone.
+437. Whether Firefox and Safari give an audio worklet and a worker a WebAssembly module, as Chrome does. The browser client's sound and its helpers were tried in Chrome alone.
 438. Which parts beyond those with `AudioCanCollide` off a sound goes through, such as those near the source.
 439. How far terrain that is not streamed in looks in Studio, and how soon it shows. The design draws it in voxels 32 studs wide, told nearest first at 4 KiB a turn.
 441. What terrain shows whose variant has maps but no `ColorMap`, and whose variant has no image at all. The design shows the slot's colour under the maps, and the base material as it is.

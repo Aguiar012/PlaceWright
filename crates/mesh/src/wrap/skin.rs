@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use super::cage::{Known, Outside};
+use super::near::Points;
 use super::plain::{is_plain, Plain};
 use super::{bone_in_limb, limb_bone, Garment, Limb, Vector};
 use crate::edit::near::apart;
@@ -150,13 +151,12 @@ impl Skins {
                 });
                 own.collect()
             });
+            let near = Points::new(skin.iter().map(|(at, _)| *at));
             let corners = cage.corners(&limb.rest).into_iter();
             let known = corners.map(|at| {
-                let near = skin
-                    .iter()
-                    .min_by(|a, b| apart(a.0, at).total_cmp(&apart(b.0, at)));
+                let near = near.find(at).map(|number| skin[number]);
                 let alone = [(self.limbs[number], 1.0), (0, 0.0), (0, 0.0), (0, 0.0)];
-                Known::still(at, near.map_or(alone, |(_, shares)| *shares))
+                Known::still(at, near.map_or(alone, |(_, shares)| shares))
             });
             if is_plain(&cage.mesh) {
                 plain.push(Plain::new(known.collect(), &cage.mesh.triangles));

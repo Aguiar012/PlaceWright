@@ -202,11 +202,13 @@
     // A page that may keep nothing never left for one.
   }
   const params = new URLSearchParams(location.search);
-  // `?join` joins the game through the coordinator that served the page; `?join=<url>`
+  // The page joins the game through the coordinator that served it, or with `?join=<url>`
   // through the one at that address. A joined client takes its images from the client
-  // pack `?pack=<url>` names, by default the folder `pack` beside the page.
-  // `?pack=<url>` alone shows the static scene of that pack, for development.
-  const coordinator = params.has("join") ? params.get("join") : undefined;
+  // pack `?join&pack=<url>` names, by default the folder `pack` beside the page.
+  // For development, `?pack=<url>` alone shows the static scene of that pack, and `?alone`
+  // an empty one.
+  const alone = params.has("pack") || params.has("alone");
+  const coordinator = params.get("join") ?? (alone ? undefined : "");
   const pack = params.get("pack") ?? (coordinator === undefined ? undefined : "pack");
   // The loading screen says what the page is waiting for, so the wait never looks
   // like a fault, and shows a fault in words when there is one.

@@ -7,7 +7,7 @@ use placewright_render::{Frame, Image, Renderer};
 use placewright_view::Display;
 use winit::dpi::PhysicalPosition;
 use winit::event_loop::ActiveEventLoop;
-use winit::window::{CustomCursor, Window};
+use winit::window::{CursorGrabMode, CustomCursor, Window};
 
 use crate::screens::ui::Ui;
 
@@ -24,6 +24,9 @@ pub struct View {
     pub cursors: Vec<Cursor>,
     /// Lays out the screens drawn over the picture.
     pub ui: Ui,
+    /// Whether nobody sees the window. The pointer is then left alone: it is that of
+    /// whoever is at the machine.
+    pub hidden: bool,
 }
 
 impl View {
@@ -39,8 +42,22 @@ impl View {
         size.map(|side| side / 2.0)
     }
 
+    /// Keeps the pointer in the window, or lets it go. A platform that cannot hold it
+    /// leaves it free.
+    pub fn hold_pointer(&self, held: bool) {
+        if !self.hidden {
+            let _ = self.window.set_cursor_grab(match held {
+                true => CursorGrabMode::Confined,
+                false => CursorGrabMode::None,
+            });
+        }
+    }
+
     /// Puts the pointer at a place in it, in the game's pixels from its top left.
     pub fn put_pointer(&self, at: [f32; 2]) {
+        if self.hidden {
+            return;
+        }
         let at = self.display.to_picture(at);
         let _ = self
             .window

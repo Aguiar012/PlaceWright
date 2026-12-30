@@ -115,6 +115,7 @@ impl App {
             display,
             cursors,
             ui,
+            hidden: self.setup.hidden,
         };
         eprintln!(
             "placewright-player: drawing with {}",

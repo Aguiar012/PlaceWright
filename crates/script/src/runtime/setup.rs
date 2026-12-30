@@ -138,7 +138,8 @@ impl Runtime {
                 Ok(VmState::Continue)
             }
         });
-        shared.watchdog.watch(interrupts);
+        let pacer = crate::direct::pace::Pacer::new(&lua)?;
+        shared.watchdog.watch(interrupts, pacer);
 
         // The host functions, for the glue to wrap.
         let raw = lua.create_table()?;

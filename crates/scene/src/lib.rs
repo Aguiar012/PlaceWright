@@ -18,7 +18,7 @@ mod pictures;
 pub mod terrain;
 mod viewports;
 
-pub use pictures::{avatar, cursors, images, placeholders, wardrobe};
+pub use pictures::{avatar, cursors, helpers, images, placeholders, wardrobe};
 
 pub use adorn::Adornments;
 pub use effects::EffectsCache;

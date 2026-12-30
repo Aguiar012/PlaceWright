@@ -270,11 +270,22 @@ strip = true
 
 # What a loading screen waits for is built for speed instead: the terrain's meshes, for
 # the picture and for the physics, the grass, and the images' decoding and smaller copies.
+# So is what runs scripts, which take most of a frame there: a browser interprets them.
+[profile.web.package.mlua-sys]
+opt-level = 3
+[profile.web.package.mlua]
+opt-level = 3
+[profile.web.package.placewright-script]
+opt-level = 3
+[profile.web.package.placewright-core]
+opt-level = 3
 [profile.web.package.placewright-terrain]
 opt-level = 3
 [profile.web.package.placewright-scene]
 opt-level = 3
 [profile.web.package.placewright-render]
+opt-level = 3
+[profile.web.package.placewright-mesh]
 opt-level = 3
 [profile.web.package.placewright-physics]
 opt-level = 3

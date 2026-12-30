@@ -147,18 +147,29 @@ impl Client {
                 }
             }
             None => {
-                for id in wanted {
-                    self.runtime.content_fetched(&id, Some(false));
+                for asset in wanted {
+                    self.runtime.content_fetched(&asset.id, Some(false));
                 }
             }
         }
         for (id, state) in self.fetches.take_changes() {
             let came = match state {
                 FetchState::Loading => None,
+                FetchState::Come if self.content.as_mut().is_some_and(|all| all.hold(&id)) => {
+                    continue;
+                }
                 FetchState::Come => Some(true),
-                FetchState::Failed => Some(false),
+                FetchState::Failed => {
+                    if let Some(content) = &mut self.content {
+                        content.forget(&id);
+                    }
+                    Some(false)
+                }
             };
             self.runtime.content_fetched(&id, came);
+        }
+        for id in self.content.iter_mut().flat_map(ContentFeed::whole) {
+            self.runtime.content_fetched(&id, Some(true));
         }
         self.runtime.set_content_queue(self.fetches.pending());
     }

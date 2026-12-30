@@ -41,7 +41,7 @@ rm -rf "$target/web/pack"
 [[ "$serve" == 1 ]] || exit 0
 
 # Opens the page once the server answers, while the server keeps the terminal.
-url="http://localhost:$port/?join"
+url="http://localhost:$port/"
 (
     for _ in $(seq 1 240); do
         if curl -s -o /dev/null "http://127.0.0.1:$port/"; then

@@ -90,6 +90,23 @@ export const flat = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
 /** The local player's character, once it is somewhere. */
 export const own = (s) => s.characters.find((c) => c.local && c.position);
 
+/** Stands in for the browser's pointer lock in every page. Chrome's own holds the mouse of
+ * whoever is at the machine, though it has no window. The page is told the same of this
+ * one, which holds nothing. */
+const STAND_IN_LOCK = `(() => {
+  let held = null;
+  const turn = (to) => {
+    if (held === to) return;
+    held = to;
+    setTimeout(() => document.dispatchEvent(new Event("pointerlockchange")));
+  };
+  Object.defineProperty(Document.prototype, "pointerLockElement", { get: () => held, configurable: true });
+  Element.prototype.requestPointerLock = function () { turn(this); return Promise.resolve(); };
+  Document.prototype.exitPointerLock = () => turn(null);
+  document.addEventListener("fullscreenchange", () => turn(null));
+  window.standInLock = true;
+})()`;
+
 /** Opens Chrome with a throwaway profile in `workDir` and no window, has `play` drive its
  * page, and ends with a line `<name>-DONE <json>` of what `play` put in `result`. */
 export async function drive(name, chrome, workDir, play) {
@@ -122,6 +139,7 @@ export async function drive(name, chrome, workDir, play) {
     });
     await page("Runtime.enable");
     await page("Page.enable");
+    await page("Page.addScriptToEvaluateOnNewDocument", { source: STAND_IN_LOCK });
     // The page keeps the keyboard, as a page a person is playing in would.
     await page("Emulation.setFocusEmulationEnabled", { enabled: true });
     const evaluate = async (expression) => {
@@ -133,6 +151,7 @@ export async function drive(name, chrome, workDir, play) {
         (await evaluate(`JSON.stringify((() => {
           const s = window.placewright;
           if (!s) return null;
+          if (!window.standInLock) return { error: "the page would hold the machine's own pointer" };
           return { joined: s.joined, frames: s.frames, error: s.error, user: s.user, soundTime: s.soundTime, sounds: s.sounds,
             characters: s.started ? s.characters() : [], camera: s.started ? s.camera() : null };
         })())`)) ?? "null",

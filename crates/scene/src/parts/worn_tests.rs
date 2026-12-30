@@ -76,8 +76,9 @@ impl Room {
             };
             self.fitting.take(&piece, came);
         }
-        while let Some((name, work)) = self.fitting.next(&Made::of(&self.model)) {
-            let mesh = work();
+        let made = Made::of(&self.model);
+        while let Some((name, recipe)) = self.fitting.next(&made) {
+            let mesh = self.fitting.work(&recipe, &made)();
             self.fitting.given(&name, mesh.is_some());
             self.made.insert(name, mesh);
             self.count += 1;
@@ -151,7 +152,7 @@ fn a_garment_is_fitted_once_and_follows_the_limbs_from_then_on() {
 }
 
 #[test]
-fn bodies_alike_share_one_mesh_and_the_last_to_leave_lets_it_go() {
+fn bodies_alike_share_one_mesh_which_is_kept_for_the_next() {
     let mut room = Room::new(1.5);
     let (cloth, _) = dress(&mut room.model, room.body, 1);
     let other = body(&mut room.model, room.workspace, 1.5);
@@ -166,7 +167,11 @@ fn bodies_alike_share_one_mesh_and_the_last_to_leave_lets_it_go() {
     room.model.destroy(room.body).unwrap();
     crate::blocks(&room.model);
     let gone = room.fitting.follow(Worn::of(&room.model));
-    assert_eq!(gone, Some(vec![name]));
+    assert_eq!(gone, Some(Vec::new()));
+    let next = body(&mut room.model, room.workspace, 1.5);
+    let (cloth, _) = dress(&mut room.model, next, 1);
+    room.width(cloth);
+    assert_eq!((room.mesh(cloth), room.count), (name, 1));
 }
 
 #[test]

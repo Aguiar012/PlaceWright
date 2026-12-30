@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::helping::{of_files, WAYS};
 use placewright_core::made::Made;
 use placewright_core::picture::{Area, Canvas};
 use placewright_core::video::Pictures;
@@ -195,7 +196,7 @@ fn a_mesh_and_the_images_over_it_come_and_one_that_cannot_is_told() {
     let blocks = blocks(&model);
     let paint = image::encode_png(2, 2, &[200; 16]).unwrap();
 
-    for elsewhere in [false, true] {
+    for way in WAYS {
         let mut pack = PackBuilder::new();
         pack.add("mesh", Kind::Mesh, MESH.to_vec());
         pack.add("damaged", Kind::Mesh, MESH[..40].to_vec());
@@ -206,17 +207,12 @@ fn a_mesh_and_the_images_over_it_come_and_one_that_cannot_is_told() {
             Box::new(fetch),
             Location::Folder("pack".into()),
         ));
-        if elsewhere {
-            let run = |work: Box<dyn FnOnce() + Send>| {
-                std::thread::spawn(work);
-            };
-            feed.set_runner(Box::new(run), 1);
-        }
+        way.set(&mut feed);
         let mut warnings = Vec::new();
         feed.want_models(&blocks);
         for turn in 0..1000 {
             feed.want_models(&blocks);
-            warnings.extend(feed.poll(f64::from(turn)));
+            warnings.extend(of_files(feed.poll(f64::from(turn))));
             if feed.pending() == 0 {
                 break;
             }
@@ -272,6 +268,31 @@ fn a_mesh_the_game_makes_is_read_from_its_tree_and_let_go_with_it() {
     made.remove(&name);
     assert_eq!(told(&mut feed), (false, 1));
     assert_eq!(told(&mut feed), (false, 0));
+}
+
+#[test]
+fn a_mesh_the_game_makes_is_given_in_the_frame_that_first_shows_it() {
+    let mut model = tree::model();
+    let workspace = model.create_service("Workspace").unwrap();
+    let part = tree::child(&mut model, "MeshPart", workspace);
+    let loader = placewright_assets::built_in("test", Side::Client).unwrap();
+    let mut feed = ImageFeed::new(loader);
+    // A runner that never comes to anything, and a frame with no time to spare.
+    feed.set_runner(Box::new(|_| {}), 1);
+    for turn in 1..4 {
+        // Longer than what lesser levels of detail are made of, and another each time.
+        let mut mesh = MESH.to_vec();
+        mesh.extend(b" ".repeat(5000 * turn));
+        let name = Made::of(&model).add(mesh);
+        let content = Value::Content(Some(name.clone()));
+        model.set_unchecked(part, "MeshContent", content).unwrap();
+        let mut told = Models::default();
+        feed.follow(&model);
+        feed.want_models(&blocks(&model));
+        assert!(feed.poll_within(0.0, &mut || false).is_empty());
+        feed.deliver_within(&mut told, &mut || false);
+        assert_eq!(told.meshes, HashMap::from([(name.to_string(), true)]));
+    }
 }
 
 /// A part with a decal, and a mesh with a texture, each showing the image of a name.
@@ -430,10 +451,8 @@ fn an_image_a_script_draws_on_is_given_whole_and_then_by_what_changed() {
 
     made.remove(&name);
     let gone = drawn(&mut feed, &model);
-    assert!(gone.patched.is_empty() && gone.forgotten.is_empty());
-    let mut told = Models::default();
-    feed.deliver(&mut told);
-    assert_eq!(told.forgotten, [name.to_string()]);
+    assert!(gone.patched.is_empty());
+    assert_eq!(gone.forgotten, [name.to_string()]);
     assert_eq!(feed.size_of(&name), None);
 }
 

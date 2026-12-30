@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use mlua::InterruptHandle;
 
+use crate::direct::pace::{self, Pacer, Until};
 use crate::runtime::{Runtime, Shared};
 
 /// How deep the runtime may nest on the native stack: a thread that resumes a thread,
@@ -19,10 +20,6 @@ pub const DEFAULT_SCRIPT_TIMEOUT: f64 = 10.0;
 
 /// What a thread that ran past the limit is stopped with.
 pub(super) const TIMEOUT_MESSAGE: &str = "Script timeout: exhausted allowed execution time";
-
-/// How many interrupts pass between two at which the host's clock is read, where the host
-/// does not pace them.
-const LOOK_INTERVAL: u32 = 64;
 
 /// Holds one level of native nesting; see [`Shared::enter`].
 pub(crate) struct Nested<'a>(&'a Shared);
@@ -47,12 +44,12 @@ pub(super) struct Watchdog {
     /// Set once the current run is over the limit. From then on every check fails,
     /// so a script that catches the error is stopped again at once.
     expired: Cell<bool>,
-    /// Counts the interrupts, where nothing outside paces them.
-    turns: Cell<u32>,
     /// What makes Luau interrupt, and whether the host does that now and then. Where it
-    /// does not, each interrupt asks for the next.
-    interrupts: RefCell<Option<InterruptHandle>>,
+    /// does not, the pacer does so once the time is up.
+    interrupts: RefCell<Option<(InterruptHandle, Pacer)>>,
     paced: Cell<bool>,
+    /// What the pacer was at before the current run, in another runtime.
+    before: Cell<Option<Until>>,
     /// The message and traceback of the latest stop, until it is reported.
     pub(super) trace: RefCell<Option<String>>,
 }
@@ -64,9 +61,9 @@ impl Watchdog {
             limit: Cell::new(DEFAULT_SCRIPT_TIMEOUT),
             started: Cell::new(None),
             expired: Cell::new(false),
-            turns: Cell::new(0),
             interrupts: RefCell::new(None),
             paced: Cell::new(false),
+            before: Cell::new(None),
             trace: RefCell::new(None),
         }
     }
@@ -81,46 +78,52 @@ impl Watchdog {
         self.expired.set(false);
         let limited = self.limit.get() > 0.0;
         self.started.set(if limited { self.now() } else { None });
+        if self.paced.get() {
+            return;
+        }
+        if let Some((stop, pacer)) = &*self.interrupts.borrow() {
+            let clock = self.clock.borrow().clone();
+            let until = clock.zip(self.started.get()).map(|(clock, started)| Until {
+                clock,
+                time: started + self.limit.get(),
+                stop: stop.clone(),
+            });
+            self.before.set(pacer.begin(until));
+        }
     }
 
     fn end(&self) {
         self.started.set(None);
         self.expired.set(false);
+        if !self.paced.get() {
+            pace::end(self.before.take());
+        }
     }
 
     /// What an interrupt finds: whether the run is over the limit.
     pub(super) fn interrupt(&self) -> bool {
-        let looks = self.paced.get() || {
-            let turns = self.turns.get().wrapping_add(1);
-            self.turns.set(turns);
-            turns.is_multiple_of(LOOK_INTERVAL)
-        };
-        if looks && !self.expired.get() {
-            if let Some(started) = self.started.get() {
-                let over = self
-                    .now()
-                    .is_some_and(|now| now - started >= self.limit.get());
-                self.expired.set(over);
-            }
+        if !self.expired.get() {
+            // The pacer interrupts only when the time is up.
+            let over = !self.paced.get()
+                || self.started.get().is_some_and(|started| {
+                    self.now()
+                        .is_some_and(|now| now - started >= self.limit.get())
+                });
+            self.expired.set(over);
         }
         let over = self.expired.get();
-        if over || !self.paced.get() {
-            self.again();
+        if over {
+            // The next turn of a loop or call is stopped too.
+            if let Some((stop, _)) = &*self.interrupts.borrow() {
+                stop.arm();
+            }
         }
         over
     }
 
-    /// Has Luau interrupt at the next turn of a loop or call.
-    fn again(&self) {
-        if let Some(handle) = &*self.interrupts.borrow() {
-            handle.arm();
-        }
-    }
-
-    /// Takes what makes Luau interrupt, and has it do so.
-    pub(super) fn watch(&self, interrupts: InterruptHandle) {
-        *self.interrupts.borrow_mut() = Some(interrupts);
-        self.again();
+    /// Takes what makes Luau interrupt.
+    pub(super) fn watch(&self, interrupts: InterruptHandle, pacer: Pacer) {
+        *self.interrupts.borrow_mut() = Some((interrupts, pacer));
     }
 }
 
@@ -162,13 +165,17 @@ impl Runtime {
     }
 
     /// What the host beats every few milliseconds, from any thread, to have it seen whether a
-    /// script has run too long. Once this is taken, scripts are looked at only then. Until it is, Luau stops at every turn of a loop and every call to ask, which
-    /// costs a tight loop most of its time.
+    /// script has run too long. Once this is taken, scripts are looked at only then. Until
+    /// it is, every turn of a loop and every call is counted and the clock read now and then,
+    /// which costs a tight loop some of its time.
     pub fn pulse(&self) -> Option<Pulse> {
         let watchdog = &self.shared.watchdog;
-        let handle = watchdog.interrupts.borrow().clone()?;
-        watchdog.paced.set(true);
-        Some(Pulse(handle))
+        let interrupts = watchdog.interrupts.borrow();
+        let (handle, pacer) = interrupts.as_ref()?;
+        if !watchdog.paced.replace(true) {
+            pacer.leave();
+        }
+        Some(Pulse(handle.clone()))
     }
 
     /// Sets how many seconds script code may run without yielding. Zero, a negative

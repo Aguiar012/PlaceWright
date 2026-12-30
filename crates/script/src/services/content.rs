@@ -66,6 +66,25 @@ const LOADING: u32 = 3;
 /// documentation says.
 const LEFT_OUT: [&str; 2] = ["SurfaceAppearance", "MaterialVariant"];
 
+/// The classes that name the meshes clothes are fitted by. What they are under is fitted, or
+/// clothes are fitted to it.
+const FITTING: [&str; 4] = [
+    "WrapLayer",
+    "WrapTarget",
+    "WrapDeformer",
+    "WrapTextureTransfer",
+];
+
+/// An asset to fetch ahead of need.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preload {
+    pub id: String,
+    /// Whether it is to be drawn, for which a pack may hold it ready.
+    pub drawn: bool,
+    /// Whether its own file is needed, by which something is fitted.
+    pub file: bool,
+}
+
 /// One `PreloadAsync` under way.
 struct Batch {
     thread: Thread,
@@ -78,7 +97,7 @@ struct Batch {
 pub(super) struct ContentState {
     /// Whether the host says how far each asset has come.
     fed: Cell<bool>,
-    wanted: RefCell<Vec<String>>,
+    wanted: RefCell<Vec<Preload>>,
     states: RefCell<HashMap<String, u32>>,
     batches: RefCell<Vec<Batch>>,
     /// The assets that ended since the last step, in order.
@@ -91,7 +110,7 @@ pub(crate) fn fed(shared: &Shared) {
     shared.services.content.fed.set(true);
 }
 
-pub(crate) fn take_wanted(shared: &Shared) -> Vec<String> {
+pub(crate) fn take_wanted(shared: &Shared) -> Vec<Preload> {
     std::mem::take(&mut shared.services.content.wanted.borrow_mut())
 }
 
@@ -206,7 +225,7 @@ fn is_words(property: &str) -> bool {
 }
 
 /// The assets an instance and all under it name, each once.
-fn assets_of(model: &DataModel, id: InstanceId, found: &mut Vec<String>) {
+fn assets_of(model: &DataModel, id: InstanceId, found: &mut Vec<Preload>) {
     let under = model.descendants(id).unwrap_or_default();
     for id in std::iter::once(id).chain(under) {
         let Ok(class) = model.class_name(id) else {
@@ -227,16 +246,38 @@ fn assets_of(model: &DataModel, id: InstanceId, found: &mut Vec<String>) {
             .filter(|(_, uri)| !uri.is_empty())
             .collect();
         named.sort_unstable();
+        let is_fitting = |class: &str| FITTING.contains(&class);
+        let by_class = is_fitting(&class);
+        let children = model.children(id).unwrap_or_default();
+        let mut classes = children
+            .iter()
+            .filter_map(|child| model.class_name(*child).ok());
+        let is_fitted = !by_class && classes.any(|class| is_fitting(&class));
         for (_, uri) in named {
-            if !found.iter().any(|known| known == uri) {
-                found.push(uri.to_owned());
-            }
+            let file = by_class || is_fitted;
+            add(found, uri, !by_class, file);
         }
     }
 }
 
+/// Notes an asset once, for all it is needed as.
+fn add(found: &mut Vec<Preload>, id: &str, drawn: bool, file: bool) {
+    match found.iter_mut().find(|known| known.id == id) {
+        Some(known) => {
+            known.drawn |= drawn;
+            known.file |= file;
+        }
+        None => found.push(Preload {
+            id: id.to_owned(),
+            drawn,
+            file,
+        }),
+    }
+}
+
 /// Has an asset fetched unless it has come or is on its way. Gives how it ended if it has.
-fn want(shared: &Shared, id: &str) -> Option<u32> {
+fn want(shared: &Shared, preload: &Preload) -> Option<u32> {
+    let id = &*preload.id;
     let state = &shared.services.content;
     if id.is_empty() {
         return Some(FAILURE);
@@ -255,7 +296,7 @@ fn want(shared: &Shared, id: &str) -> Option<u32> {
         }
         _ => {
             fetched(shared, id, None);
-            state.wanted.borrow_mut().push(id.to_owned());
+            state.wanted.borrow_mut().push(preload.clone());
             None
         }
     }
@@ -284,12 +325,7 @@ fn preload(
         let item = item?;
         match instance_of(&item) {
             Some(id) => assets_of(&shared.model.borrow(), id, &mut assets),
-            None => {
-                let id = content_id(&item, 1)?;
-                if !assets.contains(&id) {
-                    assets.push(id);
-                }
-            }
+            None => add(&mut assets, &content_id(&item, 1)?, true, false),
         }
     }
     let run = callback
@@ -298,10 +334,10 @@ fn preload(
     let mut left = HashSet::new();
     for id in assets {
         match (want(shared, &id), &callback) {
-            (Some(status), Some(callback)) => tell(shared, lua, callback, run, &id, status),
+            (Some(status), Some(callback)) => tell(shared, lua, callback, run, &id.id, status),
             (Some(_), None) => {}
             (None, _) => {
-                left.insert(id);
+                left.insert(id.id);
             }
         }
     }
@@ -324,7 +360,15 @@ fn preload_one(
     _: InstanceId,
     args: &Args,
 ) -> mlua::Result<MultiValue> {
-    want(shared, &content_id(args.get(1), 1)?);
+    let id = content_id(args.get(1), 1)?;
+    want(
+        shared,
+        &Preload {
+            id,
+            drawn: true,
+            file: false,
+        },
+    );
     nothing()
 }
 

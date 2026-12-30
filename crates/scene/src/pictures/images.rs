@@ -12,54 +12,29 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
 use super::drawn::Drawn;
+use super::helpers::{Help, Helpers, Task};
+use super::make::{is_shape, make, Done, Made, Use};
 use super::videos::Videos;
 use crate::names::shared;
-use crate::parts::fitting::{Fetch, Fitting, Piece};
-use crate::parts::recipe::is_fitted;
+use crate::parts::fitting::{made_of, Fetch, Fitting, Piece};
+use crate::parts::recipe::{is_fitted, Recipe};
 use crate::parts::worn::Worn;
 use crate::parts::{made, models};
 use placewright_core::made::{Made as GameFiles, DRAWN, SCHEME};
 use placewright_core::DataModel;
 use placewright_pack::ids::Form;
-use placewright_pack::{image, Loaded, Loader};
+use placewright_pack::{Loaded, Loader};
 use placewright_render::{
-    is_texture, Block, BlockTexture, Blocks, Frame, Image, Lighting, MapKind, ModelMap, ModelMesh,
-    Renderer, Runner, Terrain, TerrainMaterial, Texture, TERRAIN_MATERIALS,
+    is_texture, Block, Blocks, Frame, Lighting, ModelMesh, Renderer, Runner, Terrain,
+    TerrainMaterial, TERRAIN_MATERIALS,
 };
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
-/// What something in the pack is drawn as.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Use {
-    /// An image on a face, in the sky or of the ground.
-    Image,
-    Mesh,
-    /// A mesh with its faces smoothed where they meet within this many degrees.
-    Smoothed(u8),
-    /// An image over a custom mesh.
-    Map(MapKind),
-    /// Something a garment is fitted by.
-    Piece(Fetch),
-}
+/// A file the running game made, and which putting of it was read.
+pub(super) type Putting = Option<(Arc<str>, u64)>;
 
-/// Something the renderer is given, or `None` where it is told it cannot be had.
-enum Made {
-    Image(Image),
-    /// An image in blocks, from the pack.
-    Blocks(BlockTexture),
-    Mesh(Option<ModelMesh>),
-    Map(MapKind, Option<ModelMap>),
-    /// The running game let go of it.
-    Gone,
-    /// It is for the fitting of garments, and not for the renderer.
-    Piece(Piece),
-    /// What the pack has made of it is not for this, so it is to be made from the file.
-    Again(Use),
-}
-
-/// What became of one thing that came: what was made of it, each under its name, and what
-/// went wrong.
-type Done = (Vec<(String, Made)>, Option<String>);
+/// What a runner hands back.
+type Back = (Done, Putting);
 
 /// Feeds a renderer the images and meshes its pictures name.
 ///
@@ -74,18 +49,33 @@ pub struct ImageFeed {
     asked: HashSet<(Arc<str>, Use)>,
     /// What each thing still to come, or come and not yet decoded, is wanted as.
     uses: HashMap<Arc<str>, Vec<Use>>,
-    /// What has come and is not yet decoded, in the order it came.
+    /// What has come and is not yet decoded: what is [`urgent`](Self::is_urgent), then
+    /// meshes, then the rest, each in the order it came.
     arrived: VecDeque<Loaded>,
     /// Where decoding is run, and how many at once, if the host gave somewhere.
     runner: Option<(Runner, usize)>,
-    /// How many are being decoded there, and what they are handed back through.
+    /// Who does it instead where nothing is shared with whoever does.
+    help: Option<Help>,
+    /// How many are being decoded by the runner, and what they are handed back through.
     away: usize,
-    back: (Sender<Done>, Receiver<Done>),
+    back: (Sender<Back>, Receiver<Back>),
+    /// What is given before all else and whatever the budget: the meshes the running game
+    /// makes and those fitted to a body, and what is let go of. A script that puts such a
+    /// mesh in the place of another counts on it being drawn at once.
+    first: VecDeque<(String, Made)>,
+    /// What waits to be given after that, the meshes first.
     ready: VecDeque<(String, Made)>,
+    /// How many more bytes of meshes the game made, or that garments are fitted by, may be
+    /// read at once in this frame.
+    at_once: usize,
+    /// What went wrong with those, for the next poll to tell.
+    wrong: Vec<String>,
     /// The meshes and images the running game makes, which are in no pack, and those of
     /// them asked for: which putting of each, and how many had been dropped then.
     game: Rc<GameFiles>,
     fitting: Fitting,
+    /// The next garment to fit, until there is time for it.
+    next_fit: Option<(Arc<str>, Rc<Recipe>)>,
     of_game: HashMap<(Arc<str>, Use), u64>,
     drops: u64,
     /// The images of its that scripts draw on.
@@ -129,113 +119,24 @@ fn of_model(block: &Block) -> impl Iterator<Item = (&Arc<str>, Use)> {
 /// the loader, so a game with many large images does not hold them all at once.
 const MOST_ARRIVED: usize = 32;
 
+/// How many bytes of meshes the running game made, or that garments are fitted by, are
+/// read in the frame that first needs them. More than that wait their turn.
+const MOST_AT_ONCE: usize = 1 << 20;
+
+/// How many bytes a mesh the game made has before lesser levels of detail are made of it.
+const LEAST_LEVELLED: usize = 1 << 12;
+
+/// Whether there is next to no work in what came: the pack has made it ready, or it cannot
+/// be had.
+fn is_ready(came: &Loaded) -> bool {
+    let is_file = Form::split(&came.id).1.is_none();
+    let ready = |bytes: &Vec<u8>| !is_file && (ModelMesh::is_kept(bytes) || is_texture(bytes));
+    came.result.as_ref().map_or(true, ready)
+}
+
 /// The file of the mesh a picture names.
 fn file_of(name: &str) -> &str {
     models::of_smoothed(name).map_or(name, |(file, _)| file)
-}
-
-/// What the pack holds ready of an image or a mesh, for each thing it is wanted as, or
-/// `None` for the file itself.
-fn kept(id: &str, bytes: &[u8], uses: &[Use]) -> Option<Vec<(String, Made)>> {
-    let made: Vec<Option<Made>> = if ModelMesh::is_kept(bytes) {
-        let mesh = ModelMesh::read(bytes);
-        let of =
-            |used: &Use| (mesh.clone().filter(|_| *used == Use::Mesh)).map(|m| Made::Mesh(Some(m)));
-        uses.iter().map(of).collect()
-    } else if is_texture(bytes) {
-        let texture = Texture::read(bytes);
-        let of = |used: &Use| match *used {
-            Use::Image => texture.as_ref()?.whole().map(Made::Blocks),
-            Use::Map(kind) => Some(Made::Map(kind, Some(texture.as_ref()?.map(kind)?))),
-            Use::Mesh | Use::Smoothed(_) | Use::Piece(_) => None,
-        };
-        uses.iter().map(of).collect()
-    } else {
-        return None;
-    };
-    let made = made.into_iter().zip(uses);
-    let made = made.map(|(made, used)| (id.to_owned(), made.unwrap_or(Made::Again(*used))));
-    Some(made.collect())
-}
-
-/// Makes of what came each thing it is wanted as. `away` is whether it is done away from
-/// the frames, where there is time to make a mesh lesser levels of detail. `file` is
-/// whether it was asked for as its file, and not as what the pack made ready of it.
-fn make(id: &str, result: Result<Vec<u8>, String>, uses: &[Use], away: bool, file: bool) -> Done {
-    if let Ok(bytes) = &result {
-        // Blocks that come for a file are all the pack has of the image: what they hold
-        // ready is not what is wanted, or the device takes none, so their pixels are read.
-        // So with a mesh: what is ready to draw comes for its file, and the mesh is read
-        // from that.
-        let pixels_alone = file && (is_texture(bytes) || ModelMesh::is_kept(bytes));
-        if let Some(kept) = kept(id, bytes, uses).filter(|_| !pixels_alone) {
-            return (kept, None);
-        }
-    }
-    let mut made = Vec::new();
-    let mut wrong = None;
-    let mut told = |what: &str, why: String| {
-        wrong.get_or_insert_with(|| format!("cannot load the {what} `{id}`: {why}"));
-    };
-    let ready = if away {
-        ModelMesh::with_levels
-    } else {
-        ModelMesh::new
-    };
-    let shape = |used: &Use| matches!(used, Use::Mesh | Use::Smoothed(_) | Use::Piece(Fetch::Mesh));
-    if uses.iter().any(shape) {
-        let read = result
-            .clone()
-            .and_then(|bytes| placewright_mesh::read(&bytes).map_err(|why| why.to_string()));
-        let read = read.map_err(|why| told("mesh", why)).ok();
-        for used in uses.iter().filter(|used| shape(used)) {
-            if matches!(used, Use::Piece(_)) {
-                let mesh = read.clone().map(|mesh| Piece::Mesh(Arc::new(mesh)));
-                let piece = Made::Piece(mesh.unwrap_or(Piece::Gone));
-                made.push((id.to_owned(), piece));
-                continue;
-            }
-            let (name, mesh) = match (used, &read) {
-                (Use::Smoothed(degrees), mesh) => (
-                    models::smoothed_name(id, *degrees),
-                    mesh.as_ref().map(|mesh| mesh.smoothed(f32::from(*degrees))),
-                ),
-                (_, mesh) => (id.to_owned(), mesh.clone()),
-            };
-            made.push((name, Made::Mesh(mesh.map(ready))));
-        }
-    }
-    if !uses.iter().all(shape) {
-        let decoded = result
-            .and_then(|bytes| image::decode(&bytes))
-            .and_then(|image| {
-                Image::new(image.width, image.height, image.rgba)
-                    .ok_or_else(|| "its pixels do not fill it".to_owned())
-            })
-            .map_err(|why| told("image", why))
-            .ok();
-        for used in uses {
-            match (*used, &decoded) {
-                (Use::Image, Some(image)) => {
-                    made.push((id.to_owned(), Made::Image(image.clone())));
-                }
-                (Use::Map(kind), image) => {
-                    let map = image.clone().map(|image| ModelMap::new(kind, image));
-                    made.push((id.to_owned(), Made::Map(kind, map)));
-                }
-                (Use::Piece(Fetch::Image), image) => {
-                    let piece = image.as_ref().map_or(Piece::Gone, |image| {
-                        let red = image.rgba().chunks(4).map(|pixel| pixel[0]).collect();
-                        let [width, height] = [image.width(), image.height()];
-                        Piece::Red(width as usize, height as usize, Arc::new(red))
-                    });
-                    made.push((id.to_owned(), Made::Piece(piece)));
-                }
-                _ => {}
-            }
-        }
-    }
-    (made, wrong)
 }
 
 impl ImageFeed {
@@ -247,11 +148,16 @@ impl ImageFeed {
             uses: HashMap::default(),
             arrived: VecDeque::new(),
             runner: None,
+            help: None,
             away: 0,
             back: channel(),
+            first: VecDeque::new(),
             ready: VecDeque::new(),
+            at_once: MOST_AT_ONCE,
+            wrong: Vec::new(),
             game: Rc::default(),
             fitting: Fitting::default(),
+            next_fit: None,
             of_game: HashMap::default(),
             drops: 0,
             drawn: Drawn::default(),
@@ -266,15 +172,22 @@ impl ImageFeed {
     /// Takes the meshes and images the running game makes from its tree, and has the
     /// renderer let go of those it no longer has.
     pub fn follow(&mut self, model: &DataModel) {
+        self.at_once = MOST_AT_ONCE;
         if let Some(gone) = self.fitting.follow(Worn::of(model)) {
             let gone = gone.into_iter();
-            self.ready
-                .extend(gone.map(|name| (name.to_string(), Made::Mesh(None))));
+            // Not told of as one that cannot be had: that is drawn as a box, and the same
+            // look may be wanted again.
+            self.first
+                .extend(gone.map(|name| (name.to_string(), Made::Gone)));
             // A piece let go of is asked for again when it is next needed.
             let (fitting, uses) = (&self.fitting, &self.uses);
             self.asked.retain(|(name, used)| {
                 !matches!(used, Use::Piece(_)) || fitting.has(name) || uses.contains_key(name)
             });
+            let let_go = self.fitting.let_go();
+            if let Some(help) = self.help.as_mut().filter(|_| !let_go.is_empty()) {
+                help.tell(&Task::LetGo(let_go));
+            }
             for (piece, fetch) in self.fitting.begin() {
                 self.ask(&piece, Use::Piece(fetch));
             }
@@ -298,7 +211,7 @@ impl ImageFeed {
             self.sizes.remove(&name);
             // What was still to be given of it is of no use.
             self.ready.retain(|(of, _)| **of != *name);
-            self.ready.push_back((name.to_string(), Made::Gone));
+            self.first.push_back((name.to_string(), Made::Gone));
         }
         self.game = game;
     }
@@ -333,19 +246,72 @@ impl ImageFeed {
             Some((_, degrees)) if used == Use::Mesh => Use::Smoothed(degrees),
             _ => used,
         };
-        self.uses.entry(file.into()).or_default().push(used);
         // What it was before is not worth reading any more.
         self.arrived.retain(|came| came.id != file);
-        self.arrived.push_back(Loaded {
+        if matches!(used, Use::Mesh | Use::Smoothed(_)) && bytes.len() <= self.at_once {
+            self.at_once -= bytes.len();
+            let (made, wrong) = make(file, Ok(bytes.to_vec()), &[used], false, true);
+            self.ready.retain(|(of, _)| **of != **name);
+            self.first.extend(made);
+            let is_whole = wrong.is_none();
+            self.wrong.extend(wrong);
+            // Its lesser levels of detail take longer, and follow where they are made
+            // elsewhere.
+            let levelled = is_whole && self.is_done_away() && bytes.len() >= LEAST_LEVELLED;
+            if !levelled && !self.uses.contains_key(file) {
+                return;
+            }
+            if levelled {
+                self.uses.entry(file.into()).or_default().push(used);
+            }
+        } else {
+            self.uses.entry(file.into()).or_default().push(used);
+        }
+        self.arrive(Loaded {
             id: file.to_owned(),
             result: Ok(bytes.to_vec()),
         });
+    }
+
+    /// Whether something that came is waited for by what is to show at once: it is of the
+    /// running game, or a garment is fitted by it.
+    fn is_urgent(&self, id: &str) -> bool {
+        let of_fit = |uses: &Vec<Use>| uses.iter().any(|used| matches!(used, Use::Piece(_)));
+        id.starts_with(SCHEME) || self.uses.get(id).is_some_and(of_fit)
+    }
+
+    /// Puts something that came among what is to be decoded. A part without its mesh is not
+    /// drawn, and one without an image is, so meshes are before images.
+    fn arrive(&mut self, came: Loaded) {
+        let rank = |id: &str| {
+            let is_mesh = |used: &Use| matches!(used, Use::Mesh | Use::Smoothed(_));
+            let uses = self.uses.get(id);
+            match self.is_urgent(id) {
+                true => 0,
+                false if uses.is_some_and(|uses| uses.iter().any(is_mesh)) => 1,
+                false => 2,
+            }
+        };
+        let own = rank(&came.id);
+        let behind = self.arrived.iter().rev();
+        let behind = behind.take_while(|one| rank(&one.id) > own).count();
+        self.arrived.insert(self.arrived.len() - behind, came);
     }
 
     /// Has what comes decoded by `runner`, at most `at_once` at a time, and not where
     /// it is polled.
     pub fn set_runner(&mut self, runner: Runner, at_once: usize) {
         self.runner = Some((runner, at_once.max(1)));
+    }
+
+    /// Has what comes decoded by `helpers`, which share no memory with the feed.
+    pub fn set_helpers(&mut self, helpers: Box<dyn Helpers>) {
+        self.help = Help::new(helpers);
+    }
+
+    /// Whether what takes long is done away from the frames.
+    fn is_done_away(&self) -> bool {
+        self.runner.is_some() || self.help.is_some()
     }
 
     /// Has images the pack holds in blocks asked for as those, where the renderer
@@ -560,18 +526,38 @@ impl ImageFeed {
     /// As [`poll`](Self::poll), decoding the images that have come for as long as
     /// `more` says so, asked before each. The rest wait for the next call.
     pub fn poll_within(&mut self, now: f64, more: &mut dyn FnMut() -> bool) -> Vec<String> {
-        if self.arrived.len() < MOST_ARRIVED {
-            self.arrived.extend(self.loader.poll(now));
+        // Images in plenty must not hold up a mesh, without which a part is not drawn.
+        let mut uses = self.uses.values().flatten();
+        if self.arrived.len() < MOST_ARRIVED || uses.any(is_shape) {
+            for came in self.loader.poll(now) {
+                self.arrive(came);
+            }
         }
-        let mut warnings = Vec::new();
-        while let Ok(done) = self.back.1.try_recv() {
+        let mut warnings = std::mem::take(&mut self.wrong);
+        while let Ok((mut done, putting)) = self.back.1.try_recv() {
             self.away -= 1;
+            // The game may have made it anew meanwhile, or let it go.
+            if putting.is_some_and(|(file, serial)| self.game.serial(&file) != Some(serial)) {
+                done.0.clear();
+            }
             self.keep(done, &mut warnings);
         }
-        let room = |away: usize, runner: &Option<(Runner, usize)>| {
-            runner.as_ref().is_none_or(|(_, at_once)| away < *at_once)
-        };
-        while !self.arrived.is_empty() && room(self.away, &self.runner) && more() {
+        self.hear(&mut warnings);
+        self.hold_pieces();
+        self.read_pieces(&mut warnings);
+        self.fit(more, &mut warnings);
+        while let Some(next) = self.arrived.front() {
+            let is_away = self.help.is_some() && !is_ready(next);
+            let mut uses = self.uses.get(&*next.id).into_iter().flatten();
+            // A helper reads a mesh in no time, so none waits behind an image.
+            let is_urgent = self.is_urgent(&next.id) || (is_away && uses.any(is_shape));
+            if (is_away || self.runner.is_some()) && !self.has_room(is_urgent) {
+                break;
+            }
+            // Sending it away takes no time worth counting.
+            if !is_away && self.runner.is_none() && !more() {
+                break;
+            }
             let Some(Loaded { id, result }) = self.arrived.pop_front() else {
                 break;
             };
@@ -582,6 +568,20 @@ impl ImageFeed {
             let (of, form) = Form::split(&id);
             let (id, file) = (of.to_owned(), form.is_none());
             let result = result.map_err(|error| error.to_string());
+            if let Some(help) = self.help.as_mut().filter(|_| is_away) {
+                let which = help.free(is_urgent).unwrap_or_default();
+                let serial = self.game.serial(&id);
+                let putting = serial.map(|serial| (id.as_str().into(), serial));
+                let bytes = result.unwrap_or_default();
+                let task = Task::Make {
+                    id,
+                    bytes,
+                    uses,
+                    file,
+                };
+                help.give(which, task, putting);
+                continue;
+            }
             match &self.runner {
                 None => {
                     let done = make(&id, result, &uses, false, file);
@@ -589,6 +589,8 @@ impl ImageFeed {
                 }
                 Some((run, _)) => {
                     let back = self.back.0.clone();
+                    let serial = self.game.serial(&id);
+                    let putting = serial.map(|serial| (id.as_str().into(), serial));
                     self.away += 1;
                     run(Box::new(move || {
                         // One that stops the work is told as one that does not load, and
@@ -605,15 +607,168 @@ impl ImageFeed {
                                 )
                             });
                         // The feed is gone if its game has been left.
-                        let _ = back.send(done);
+                        let _ = back.send((done, putting));
                     }));
                 }
             }
         }
-        while room(self.away, &self.runner) && more() {
-            let Some((name, work)) = self.fitting.next(&self.game) else {
+        warnings
+    }
+
+    /// Takes what the helpers have done. Where they can do no more, what they were at is
+    /// done here from now on.
+    fn hear(&mut self, warnings: &mut Vec<String>) {
+        let Some(help) = &mut self.help else {
+            return;
+        };
+        match help.answers(warnings) {
+            Ok(answers) => {
+                for (out, done) in answers {
+                    let Some(mut done) = done else {
+                        self.redo(out.task);
+                        continue;
+                    };
+                    let is_old =
+                        |(file, serial): (Arc<str>, u64)| self.game.serial(&file) != Some(serial);
+                    if out.putting.is_some_and(is_old) {
+                        done.0.clear();
+                    }
+                    self.keep(done, warnings);
+                }
+            }
+            Err(why) => {
+                warnings.push(format!("what is loaded is made ready more slowly: {why}"));
+                let lost = self.help.take().into_iter().flat_map(Help::lost);
+                for task in lost.collect::<Vec<Task>>() {
+                    self.redo(task);
+                }
+                for (piece, fetch) in self.fitting.lose() {
+                    self.request(piece, Use::Piece(fetch));
+                }
+            }
+        }
+    }
+
+    /// Has a task that was not done by a helper done after all.
+    fn redo(&mut self, task: Task) {
+        match task {
+            Task::Make {
+                id,
+                bytes,
+                uses,
+                file,
+            } => {
+                let id = if file { id } else { Form::Drawn.of(&id) };
+                self.uses
+                    .entry(id.as_str().into())
+                    .or_default()
+                    .extend(uses);
+                self.arrive(Loaded {
+                    id,
+                    result: Ok(bytes),
+                });
+            }
+            Task::Fit { name, .. } => self.fitting.again(&name),
+            Task::Hold { .. } | Task::LetGo(_) | Task::Clear => {}
+        }
+    }
+
+    /// Has the helpers hold what has come that garments are fitted by.
+    fn hold_pieces(&mut self) {
+        let Some(help) = &mut self.help else {
+            return;
+        };
+        let (uses, fitting) = (&mut self.uses, &mut self.fitting);
+        self.arrived.retain(|came| {
+            let (Some(of), Ok(bytes)) = (uses.get_mut(&*came.id), &came.result) else {
+                return true;
+            };
+            of.retain(|used| {
+                let Use::Piece(fetch) = *used else {
+                    return true;
+                };
+                help.tell(&Task::Hold {
+                    id: came.id.clone(),
+                    bytes: bytes.clone(),
+                    fetch,
+                });
+                fitting.take(&came.id, Piece::Away);
+                false
+            });
+            let is_done = of.is_empty();
+            if is_done {
+                uses.remove(&*came.id);
+            }
+            !is_done
+        });
+    }
+
+    /// Reads the meshes that have come that garments are fitted by. It takes next to no
+    /// time, and a garment is made of a good many: were each to wait for a turn, a script
+    /// that shows a new look as soon as Roblox would have fitted it shows it bare.
+    fn read_pieces(&mut self, warnings: &mut Vec<String>) {
+        const PIECE: Use = Use::Piece(Fetch::Mesh);
+        let mut done = Vec::new();
+        let (uses, at_once) = (&mut self.uses, &mut self.at_once);
+        self.arrived.retain(|came| {
+            let (Some(of), Ok(bytes)) = (uses.get_mut(&*came.id), &came.result) else {
+                return true;
+            };
+            if !of.contains(&PIECE) || bytes.len() > *at_once {
+                return true;
+            }
+            *at_once -= bytes.len();
+            of.retain(|used| *used != PIECE);
+            let (id, form) = Form::split(&came.id);
+            let bytes = Ok(bytes.clone());
+            done.push(make(id, bytes, &[PIECE], false, form.is_none()));
+            let is_done = of.is_empty();
+            if is_done {
+                uses.remove(&*came.id);
+            }
+            !is_done
+        });
+        for done in done {
+            self.keep(done, warnings);
+        }
+    }
+
+    /// Whether the runner is given another thing. Something large may hold it for a while,
+    /// so what is urgent has room of its own.
+    fn has_room(&self, is_urgent: bool) -> bool {
+        if let Some(help) = &self.help {
+            return help.free(is_urgent).is_some();
+        }
+        let runner = self.runner.as_ref();
+        runner.is_none_or(|(_, most)| self.away < most * if is_urgent { 2 } else { 1 })
+    }
+
+    /// Has garments fitted for as long as `more` says so.
+    fn fit(&mut self, more: &mut dyn FnMut() -> bool, warnings: &mut Vec<String>) {
+        loop {
+            let next = self.next_fit.take();
+            let Some((name, recipe)) = next.or_else(|| self.fitting.next(&self.game)) else {
                 break;
             };
+            // Sending it away takes no time worth counting.
+            if !self.has_room(true) || !(self.is_done_away() || more()) {
+                self.next_fit = Some((name, recipe));
+                break;
+            }
+            if let Some(help) = &mut self.help {
+                let made = made_of(&recipe).filter_map(|mesh| {
+                    let bytes = self.game.file(mesh)?;
+                    Some((mesh.clone(), bytes.to_vec()))
+                });
+                let task = Task::Fit {
+                    name,
+                    made: made.collect(),
+                    recipe: (*recipe).clone(),
+                };
+                help.give(help.free(true).unwrap_or_default(), task, None);
+                continue;
+            }
+            let work = self.fitting.work(&recipe, &self.game);
             let name = name.to_string();
             let failed = (vec![(name.clone(), Made::Mesh(None))], None);
             let make = move || {
@@ -621,19 +776,18 @@ impl ImageFeed {
                 (vec![(name, Made::Mesh(mesh))], None)
             };
             match &self.runner {
-                None => self.keep(make(), &mut warnings),
+                None => self.keep(make(), warnings),
                 Some((run, _)) => {
                     let back = self.back.0.clone();
                     self.away += 1;
                     run(Box::new(move || {
                         let make = std::panic::AssertUnwindSafe(make);
                         let done = std::panic::catch_unwind(make).unwrap_or(failed);
-                        let _ = back.send(done);
+                        let _ = back.send((done, None));
                     }));
                 }
             }
         }
-        warnings
     }
 
     fn keep(&mut self, (made, wrong): Done, warnings: &mut Vec<String>) {
@@ -651,7 +805,17 @@ impl ImageFeed {
                 Made::Piece(piece) => self.fitting.take(&name, piece),
                 Made::Again(used) => self.request(name.into(), used),
                 // What it was made for has changed since.
-                Made::Mesh(_) if is_fitted(&name) && !self.fitting.wants(&name) => {}
+                Made::Mesh(_) if is_fitted(&name) => {
+                    if self.fitting.wants(&name) {
+                        self.first.push_back((name, thing));
+                    }
+                }
+                // Before the images, as a part without its mesh is not drawn.
+                Made::Mesh(_) => {
+                    let is_mesh = |one: &&(String, Made)| matches!(one.1, Made::Mesh(_));
+                    let before = self.ready.iter().take_while(is_mesh).count();
+                    self.ready.insert(before, (name, thing));
+                }
                 thing => self.ready.push_back((name, thing)),
             }
         }
@@ -665,38 +829,52 @@ impl ImageFeed {
     /// As [`deliver`](Self::deliver), giving images for as long as `more` says so,
     /// asked before each, and the renderer has room. The rest wait for the next call.
     ///
-    /// What scripts drew and what videos show is given whatever `more` says, so that it
-    /// shows at once.
+    /// What scripts drew, what videos show, and the meshes the running game made or that
+    /// are fitted to a body are given whatever `more` says, so that they show at once.
     pub fn deliver_within(&mut self, renderer: &mut dyn Renderer, more: &mut dyn FnMut() -> bool) {
         self.drawn.deliver(&self.game, renderer);
         self.videos.deliver(renderer);
+        for (name, thing) in std::mem::take(&mut self.first) {
+            self.give(renderer, &name, thing);
+        }
         while !self.ready.is_empty() && renderer.has_room() && more() {
-            match self.ready.pop_front() {
-                Some((name, Made::Image(image))) => renderer.set_image(&name, &image),
-                Some((name, Made::Blocks(image))) => renderer.set_block_image(&name, image),
-                Some((name, Made::Mesh(mesh))) => {
-                    if is_fitted(&name) {
-                        self.fitting.given(&name, mesh.is_some());
-                    }
-                    renderer.set_mesh(&name, mesh);
-                }
-                Some((name, Made::Map(kind, map))) => renderer.set_map(&name, kind, map),
-                Some((name, Made::Gone)) => renderer.forget(&name),
-                Some((_, Made::Piece(_) | Made::Again(_))) | None => {}
+            if let Some((name, thing)) = self.ready.pop_front() {
+                self.give(renderer, &name, thing);
             }
+        }
+    }
+
+    fn give(&mut self, renderer: &mut dyn Renderer, name: &str, thing: Made) {
+        match thing {
+            Made::Image(image) => renderer.set_image(name, &image),
+            Made::Blocks(image) => renderer.set_block_image(name, image),
+            Made::Mesh(mesh) => {
+                if is_fitted(name) {
+                    self.fitting.given(name, mesh.is_some());
+                }
+                renderer.set_mesh(name, mesh);
+            }
+            Made::Map(kind, map) => renderer.set_map(name, kind, map),
+            Made::Gone => renderer.forget(name),
+            Made::Piece(_) | Made::Again(_) => {}
         }
     }
 
     /// How many things have come, are decoded and wait for [`deliver`](Self::deliver).
     pub fn ready(&self) -> usize {
-        self.ready.len()
+        self.first.len() + self.ready.len()
     }
 
     /// How many things are asked for and are not yet decoded: those still to come
     /// and those that have come and wait for [`poll_within`](Self::poll_within), with
     /// the garments still to be fitted.
     pub fn pending(&self) -> usize {
-        self.loader.pending() + self.arrived.len() + self.away + self.fitting.due()
+        self.loader.pending()
+            + self.arrived.len()
+            + self.away
+            + self.help.as_ref().map_or(0, Help::out)
+            + self.fitting.due()
+            + usize::from(self.next_fit.is_some())
     }
 
     /// How many things have been asked for in all.

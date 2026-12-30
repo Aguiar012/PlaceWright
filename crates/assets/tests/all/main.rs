@@ -1,5 +1,6 @@
 //! The assets crate's tests, in one program: each file is a module.
 
+mod helping;
 mod image_feed;
 mod layered;
 mod loader;

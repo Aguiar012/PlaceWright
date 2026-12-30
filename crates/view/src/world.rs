@@ -18,6 +18,11 @@ use crate::loading::IMAGE_WAIT;
 use crate::mouse::Mouse;
 use crate::work::{Budget, Work};
 
+/// The least time a frame gives to decoding what has come, and again to giving it to the
+/// renderer, in seconds. Scripts that keep a frame busy for long, as a game's do while it
+/// starts, would else leave a character plain for as long as they do. **Proposed.**
+const LEAST_FEEDING: f64 = 0.002;
+
 /// What is shown until there is a sky to draw, and behind a loading screen.
 const BACKGROUND: Color = Color::new(0.45, 0.62, 0.84);
 
@@ -289,11 +294,11 @@ impl WorldView {
             images.follow(&client.runtime.model().borrow());
             images.want_frame(&frame);
             warnings.extend(meter.part("images", || {
-                images.poll_within(now, &mut budget.in_turn(feeding))
+                images.poll_within(now, &mut budget.with_least(feeding, LEAST_FEEDING))
             }));
             let ready = images.ready();
             meter.part("images to the renderer", || {
-                images.deliver_within(renderer, &mut budget.in_turn(feeding))
+                images.deliver_within(renderer, &mut budget.with_least(feeding, LEAST_FEEDING))
             });
             self.images_given += ready - images.ready();
         }

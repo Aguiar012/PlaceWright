@@ -251,6 +251,8 @@ impl Layout {
     pub(super) fn follow(&mut self, stamps: &[u64]) -> Vec<usize> {
         let count = stamps.len();
         if count < self.looked.len() {
+            // What was looked at in this turn does not have them gone yet.
+            self.turn += 1;
             for gone in count..self.laid.len() {
                 self.settle(gone, &[]);
             }
@@ -1098,6 +1100,33 @@ mod tests {
             [(true, vec![2.0, 2.5]), (false, vec![20.0, 90.0])]
         );
         assert_eq!(seen.changed.pop(), Some(0..4));
+    }
+
+    #[test]
+    fn the_last_blocks_go_from_a_view_that_stays() {
+        let mut layout = Layout::default();
+        let sight = Sight {
+            eye: [0.0; 3],
+            sharp: 1.0,
+            parallel: false,
+            stud: 200.0,
+            least: 0.0,
+        };
+        let (mut seen, view) = (InView::default(), [[0.0; 4]; 4]);
+        // A frame of blocks with these stamps, and how many are then drawn.
+        let mut drawn = |stamps: &[u64]| -> usize {
+            layout.follow(stamps);
+            layout.begin();
+            for at in layout.due(stamps, &[], 0.0, |_| false) {
+                layout.settle(at, &[laid(at, 0, at as f32)]);
+            }
+            layout.look(&mut seen, &view, &sight, |_| true, |_| true);
+            let draws = seen.draws.iter();
+            draws.map(|draw| draw.instances.len()).sum()
+        };
+        assert_eq!(drawn(&[1, 2, 3]), 3);
+        assert_eq!(drawn(&[1, 2]), 2);
+        assert_eq!(drawn(&[]), 0);
     }
 
     #[test]

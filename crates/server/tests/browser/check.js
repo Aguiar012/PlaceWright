@@ -123,8 +123,9 @@ async function join() {
 
   const message = new Writer().str("placewright guest login 1").u64(GAME).raw(challenge).done();
   const signature = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key.privateKey, message));
+  const BY_GUEST = 1;
   const request = new Writer().str(BUILD).u64(GAME).u64(PLACE)
-    .u64(GAME).raw(publicKey).raw(challenge).raw(signature).done();
+    .u8(BY_GUEST).u64(GAME).raw(publicKey).raw(challenge).raw(signature).done();
   ({ kind, payload } = await ask(frame(2, request)));
   refused(kind, payload);
   if (kind !== 2) fail("not joined");

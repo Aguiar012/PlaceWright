@@ -47,10 +47,13 @@ A part of any other shape is drawn as a mesh made here (`scene/src/parts/made.rs
 
 ## Loading
 
-The `ImageFeed` asks for each mesh and image as a picture first names it, and has it read and decoded on the host's `Runner` where there is one, half the machine's threads at most, so the window's thread does not wait. A browser decodes on the page's thread, under its budget, so a place of many large images takes far longer there: the meshes place about 15 seconds, where the native player takes 3. An image wanted as two things is fetched once. Where the pack has them, a mesh with its lesser levels made and an image in blocks are [read as they are](../packs.md#ready-forms).
+The `ImageFeed` asks for each mesh and image as a picture first names it, and has it read and decoded on the host's `Runner` where there is one, half the machine's threads at most, so the window's thread does not wait. A browser has it done by [helpers](browser-client.md#helpers). An image wanted as two things is fetched once. Where the pack has them, a mesh with its lesser levels made and an image in blocks are [read as they are](../packs.md#ready-forms).
 
 - A part is not drawn until its mesh has come, nor, where an image cuts it out, until that has. **Proposed.**
 - A mesh that cannot be had is warned of once and its part drawn as its box. **Proposed.** An image that cannot be had is left out.
+- What a script puts in the place of something else counts on being drawn at once, so it goes before all else. A mesh the running game makes is read in the frame that first shows it, up to 1 MiB of them a frame, and is given with the fitted meshes whatever the budget; its lesser levels of detail follow. **Proposed.**
+- Work sent to another thread or a helper does not wait for the frame's budget, as sending it takes no time worth counting. The meshes a garment is fitted by are read as they come, up to 1 MiB of them a frame with those above. A script gives a new look a time to be fitted in before it shows it, as Roblox takes one, so a fit must not wait for turns. **Proposed.**
+- Of what has come, what garments are fitted by goes first, then meshes, then images, and no number of images waiting keeps a mesh from being taken from the loader.
 - Images over meshes are held at 1024 pixels a side at most, roughness and metalness at 512. **Proposed.**
 - The smaller copies of an image that cuts out keep the share of it that shows, so leaves do not thin out with distance.
 

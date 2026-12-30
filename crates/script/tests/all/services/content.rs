@@ -35,8 +35,12 @@ fn a_preload_ends_when_each_asset_has_come_or_failed() {
     );
     let runtime = &world.runtime;
     let wanted: Vec<String> = (1..4).map(|n| format!("rbxassetid://{n}")).collect();
-    assert_eq!(runtime.take_preloads(), wanted);
-    assert_eq!(runtime.take_preloads(), Vec::<String>::new());
+    let ids = || -> Vec<String> {
+        let preloads = runtime.take_preloads();
+        preloads.into_iter().map(|preload| preload.id).collect()
+    };
+    assert_eq!(ids(), wanted);
+    assert_eq!(ids(), Vec::<String>::new());
     for id in &wanted {
         runtime.content_fetched(id, None);
     }
@@ -74,7 +78,7 @@ fn a_preload_ends_when_each_asset_has_come_or_failed() {
         provider:Preload("rbxassetid://2")
         "#,
     );
-    assert_eq!(runtime.take_preloads(), ["rbxassetid://2"]);
+    assert_eq!(ids(), ["rbxassetid://2"]);
 }
 
 #[test]

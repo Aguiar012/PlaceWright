@@ -28,6 +28,7 @@ mod c_runtime;
 mod coordinator;
 mod devices;
 mod fetch;
+mod helpers;
 mod input;
 mod login;
 mod menu;
@@ -40,7 +41,7 @@ use coordinator::FetchCoordinator;
 use placewright_client::{limits, Client, Departure};
 use placewright_core::players;
 use placewright_login::{GuestKey, KeyStore, MemoryKeyStore, SEED_LEN};
-use placewright_pack::Index;
+use placewright_pack::{Index, Loader};
 use placewright_render::{Automatic, Presented, Renderer, WgpuRenderer};
 use placewright_roles::{CoordinatorLink, ServerAddress};
 use placewright_scene::images::ImageFeed;
@@ -129,6 +130,7 @@ pub struct BrowserClient {
     login: Option<(storage::LocalLoginStore, FetchCoordinator)>,
     /// The page's audio, started at the first key or button.
     audio: audio::PageAudio,
+    helpers: helpers::PageHelpers,
 }
 
 /// The page's clock, in seconds: `performance.now()`, the clock `requestAnimationFrame`
@@ -283,6 +285,13 @@ fn client_of(
     Ok(client)
 }
 
+/// What feeds the renderer from `loader`, with its slow work done beside the page.
+fn feed_of(loader: Loader, helpers: &helpers::PageHelpers) -> ImageFeed {
+    let mut feed = ImageFeed::new(loader);
+    feed.set_helpers(Box::new(helpers.clone()));
+    feed
+}
+
 /// Startup: makes the client and the renderer for `canvas`, and runs [`GREETING`].
 ///
 /// With `coordinator`, `https://host:port` or the empty string for the one that served
@@ -311,6 +320,8 @@ pub async fn start(
     // the page, which goes on while the game is joined.
     let (width, height) = (canvas.width().max(1), canvas.height().max(1));
     let renderer = WgpuRenderer::new(wgpu::SurfaceTarget::Canvas(canvas), width, height).await?;
+    // They start while the game is joined.
+    let helpers = helpers::PageHelpers::start();
     // What it asked the browser to compile is sent on its way before the rest is done.
     coordinator::sleep(0).await;
 
@@ -428,7 +439,7 @@ pub async fn start(
     let (scene, images) = match (joining, pack.as_deref()) {
         (true, Some(pack)) => {
             let loader = scene::loader(pack).report_to(client.fetches());
-            (None, Some(ImageFeed::new(loader)))
+            (None, Some(feed_of(loader, &helpers)))
         }
         (false, Some(pack)) => (Some(PackScene::open(pack)), None),
         (_, None) => (None, None),
@@ -458,6 +469,7 @@ pub async fn start(
         window,
         login,
         audio,
+        helpers,
     })
 }
 
@@ -771,7 +783,7 @@ impl BrowserClient {
         self.window.tell(&mut client);
         let loader = pack.map(|pack| scene::loader(pack).report_to(client.fetches()));
         self.client = Some(client);
-        self.world = WorldView::new(loader.map(ImageFeed::new));
+        self.world = WorldView::new(loader.map(|loader| feed_of(loader, &self.helpers)));
         self.world.set_detail(&self.quality.detail());
         self.scripts_started = false;
         self.loading = None;

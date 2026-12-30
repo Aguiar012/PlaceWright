@@ -16,6 +16,7 @@
 //! This crate is client-safe: no files, threads or clocks.
 
 mod bytes;
+mod carry;
 mod csg;
 mod draco;
 mod edit;
@@ -31,6 +32,7 @@ mod write;
 
 use std::fmt;
 
+pub use carry::Carry;
 pub use csg::{Join, Solid};
 pub use edit::{EditMesh, Given, Id, Kind, NewBone, Spot};
 pub use face::{FacePose, FACE_CONTROLS};
