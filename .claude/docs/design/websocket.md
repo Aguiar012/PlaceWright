@@ -61,7 +61,7 @@ This holds in both directions. The relay stops taking from QUIC while its player
 
 **To force one,** for finding what is wrong: `--route quic` or `--route websocket` on the player, and `?route=quic` or `?route=websocket` in the page's address. Each client writes which route it took.
 
-A [friend's game](roles.md#hosting-friends) offers no relay: the player that hosts it serves QUIC alone.
+A [friend's game](roles.md#taking-in-friends) offers no relay: the player that hosts it serves QUIC alone.
 
 ## Telling the host
 
