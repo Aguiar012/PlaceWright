@@ -11,7 +11,7 @@ use super::Solids;
 use crate::assembly::{self, Assembly, Weld};
 
 /// One joint or constraint that works.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Joint {
     pub(crate) id: InstanceId,
     /// The two parts; `None` for the world.
@@ -129,6 +129,12 @@ impl Joints {
     }
 
     fn read_one(&mut self, model: &DataModel, world: Option<InstanceId>, id: InstanceId) {
+        let (names, now) = joint(model, world, id);
+        // Most of what is written to one, as a force at every step, says nothing of what it
+        // joins.
+        if self.names.get(&id) == names.as_ref() && self.all.get(&id) == now.as_ref() {
+            return;
+        }
         for name in self.names.remove(&id).into_iter().flatten() {
             if let Some(joints) = self.named.get_mut(&name) {
                 joints.remove(&id);
@@ -148,41 +154,19 @@ impl Joints {
                 }
             }
         }
-        let inside = |id: InstanceId| world.is_some() && super::world_of(model, id) == world;
-        if !model.contains(id) || !inside(id) {
-            return;
+        if let Some(names) = names {
+            for name in &names {
+                self.named.entry(*name).or_default().insert(id);
+            }
+            self.names.insert(id, names);
         }
-        let read = model.read(id);
-        let link = link(model, id);
-        // An attachment that comes into a part, or a part into the world, may have it work.
-        let mut names: Vec<InstanceId> = ["Part0", "Part1", "Attachment0", "Attachment1"]
-            .into_iter()
-            .filter_map(|name| read.instance(name))
-            .chain(link.iter().flat_map(|link| link.parts).flatten())
-            .collect();
-        names.sort();
-        names.dedup();
-        for name in &names {
-            self.named.entry(*name).or_default().insert(id);
+        if let Some(joint) = now {
+            for part in joint.parts.into_iter().flatten() {
+                self.of.entry(part).or_default().insert(id);
+                self.loose.insert(part);
+            }
+            self.all.insert(id, joint);
         }
-        self.names.insert(id, names);
-        let Some(Link { parts, rigid }) = link else {
-            return;
-        };
-        if !parts.iter().flatten().all(|part| inside(*part)) {
-            return;
-        }
-        for part in parts.into_iter().flatten() {
-            self.of.entry(part).or_default().insert(id);
-            self.loose.insert(part);
-        }
-        let joint = Joint {
-            id,
-            parts,
-            rigid,
-            parts_only: model.is_a(id, PARTS_ONLY) == Ok(true),
-        };
-        self.all.insert(id, joint);
     }
 
     pub(super) fn forget_trees(&mut self) {
@@ -231,6 +215,36 @@ impl Joints {
             .flatten()
             .filter(move |other| *other != part)
     }
+}
+
+/// What a joint in the world names, and the joint itself if it works.
+fn joint(
+    model: &DataModel,
+    world: Option<InstanceId>,
+    id: InstanceId,
+) -> (Option<Vec<InstanceId>>, Option<Joint>) {
+    let inside = |id: InstanceId| world.is_some() && super::world_of(model, id) == world;
+    if !model.contains(id) || !inside(id) {
+        return (None, None);
+    }
+    let read = model.read(id);
+    let link = link(model, id);
+    // An attachment that comes into a part, or a part into the world, may have it work.
+    let mut names: Vec<InstanceId> = ["Part0", "Part1", "Attachment0", "Attachment1"]
+        .into_iter()
+        .filter_map(|name| read.instance(name))
+        .chain(link.iter().flat_map(|link| link.parts).flatten())
+        .collect();
+    names.sort();
+    names.dedup();
+    let works = |link: &Link| link.parts.iter().flatten().all(|part| inside(*part));
+    let joint = link.filter(works).map(|Link { parts, rigid }| Joint {
+        id,
+        parts,
+        rigid,
+        parts_only: model.is_a(id, PARTS_ONLY) == Ok(true),
+    });
+    (Some(names), joint)
 }
 
 fn is_joint(model: &DataModel, id: InstanceId) -> bool {

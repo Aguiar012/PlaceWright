@@ -35,7 +35,7 @@ impl Place {
         let part = self.parts[dice.roll(self.parts.len())];
         let weld = self.welds[dice.roll(self.welds.len())];
         // Each fails only for what was destroyed, which changes nothing.
-        let _ = match dice.roll(13) {
+        let _ = match dice.roll(15) {
             0 | 1 => {
                 let made = model.create("Part").unwrap();
                 self.parts.push(made);
@@ -69,6 +69,11 @@ impl Place {
                 self.pins.push(pin);
                 let _ = model.set_parent(pin, Some(part));
                 model.set_parent(made, Some(self.holders[0]))
+            }
+            13 | 14 => {
+                // As a wheel's weld turns at every step.
+                let at = CFrame::from_position([dice.roll(9) as f32, 0.0, 0.0]);
+                model.set(weld, "C0", Value::CFrame(at))
             }
             10 | 11 if !self.rods.is_empty() => {
                 let (rod, pin) = (dice.roll(self.rods.len()), dice.roll(self.pins.len()));
