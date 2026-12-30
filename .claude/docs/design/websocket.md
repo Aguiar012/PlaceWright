@@ -79,4 +79,4 @@ When at least 3 different players, and three quarters or more of the last 20 to 
 - `crates/server/tests/relay.rs` carries players to a server of `run` and to an agent's, over HTTPS, with a public certificate and over plain HTTP, and has a used pass, a made-up one, an address in place of one and pages of other origins refused.
 - `crates/player/src/tests/network.rs` joins with UDP that gets through, that is swallowed and that is refused.
 - `bash scripts/browser-check.sh` plays in Chrome over the WebSocket, on a page told to and on one with no WebTransport.
-- It has not been tried behind Cloudflare itself.
+- The [public demos](../release.md#the-demos) are behind Cloudflare's proxy. Chrome and the Windows client have each played there over the WebSocket.

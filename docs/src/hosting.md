@@ -41,9 +41,6 @@ To try it on your own machine with no certificate, set `plain-http = true` and o
 
 ## Behind Cloudflare
 
-> [!WARNING]
-> This has not been tried behind Cloudflare itself yet.
-
 You can put your server behind Cloudflare, or any proxy that carries HTTPS and WebSocket. It gives you the certificate that browsers need, and players do not see your server's address. Players then all come by WebSocket, as Cloudflare carries no UDP, so the game is less smooth than with the UDP ports open.
 
 1. Turn on the proxy for your domain name in Cloudflare, pointed at your server.

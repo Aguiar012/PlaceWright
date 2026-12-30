@@ -129,7 +129,7 @@ To find what is wrong, hold a client to one route: `placewright-player --join ..
 
 ## Behind a proxy such as Cloudflare
 
-A proxy that carries HTTPS and WebSocket is enough. This has not been tried behind Cloudflare itself.
+A proxy that carries HTTPS and WebSocket is enough. The [public demos](release.md#the-demos) are hosted so, behind Cloudflare and nginx.
 
 - **The port.** Cloudflare's proxy takes HTTPS on ports 443, 2053, 2083, 2087, 2096 and 8443 alone, so the coordinator's `--listen` port, and the one in the project's `coordinator`, must be one of them.
 - **The certificate** players see is the proxy's. Between the proxy and the coordinator, the game key's own certificate does for Cloudflare's "Full" mode; "Full (strict)" needs one the proxy trusts, by `--certificate`.
