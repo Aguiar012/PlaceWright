@@ -498,6 +498,24 @@ pub fn packaged_name(platform: &str, file: &str) -> String {
     }
 }
 
+/// Gives the browser client's page the game's name as its title, which the browser's tab
+/// shows, and the page itself while it loads and where players log in.
+fn name_page(page: &Path, name: &str) -> Result<(), String> {
+    let failed = |error| format!("cannot name the page `{}`: {error}", page.display());
+    let text = std::fs::read_to_string(page).map_err(failed)?;
+    std::fs::write(page, titled(&text, name)).map_err(failed)
+}
+
+/// A page with this name as its title, in place of the engine's.
+fn titled(page: &str, name: &str) -> String {
+    let name = name.replace('&', "&amp;").replace('<', "&lt;");
+    page.replacen(
+        "<title>PlaceWright</title>",
+        &format!("<title>{name}</title>"),
+        1,
+    )
+}
+
 /// The browser client's files and the client pack in a server's folder, if the
 /// project asks for them and the runtimes hold them: whether they were written.
 fn browser_files(
@@ -519,6 +537,7 @@ fn browser_files(
     };
     let to = folder.join(WEB_FOLDER);
     copy_folder(&web, &to)?;
+    name_page(&to.join("index.html"), &project.name)?;
     runtimes.notices(&to)?;
     placewright_assets::write_folder(built.browser(), &to.join(WEB_PACK))?;
     written.made.push((
@@ -1397,7 +1416,19 @@ fn copy_folder(from: &Path, to: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parts;
+    use super::{parts, titled};
+    use crate::project::file_name;
+
+    #[test]
+    fn a_page_is_titled_and_a_file_named_for_the_game() {
+        assert_eq!(
+            titled("<title>PlaceWright</title><p>PlaceWright", "Tom & <Jerry>"),
+            "<title>Tom &amp; &lt;Jerry></title><p>PlaceWright"
+        );
+        assert_eq!(file_name("Car Driving - A Demo"), "Car-Driving-A-Demo");
+        assert_eq!(file_name(" My  Game "), "My-Game");
+        assert_eq!(file_name("-"), "-");
+    }
 
     #[test]
     fn a_coordinator_address_gives_its_host_and_port() {

@@ -14,8 +14,8 @@ Not affiliated with Roblox Corporation.
 
 | Game | In your browser | Multiplayer client | Single-player |
 |---|---|---|---|
-| **Car Driving** | [Play](https://car.placewright.dev/) | [Windows and Linux](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Car-Driving-client.zip) | [Windows](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Car-Driving-single-player-windows.zip) · [Linux](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Car-Driving-single-player-linux.zip) |
-| **Baseplate** | [Play](https://baseplate.placewright.dev/) | [Windows and Linux](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Baseplate-client.zip) | [Windows](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Baseplate-single-player-windows.zip) · [Linux](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Baseplate-single-player-linux.zip) |
+| **Car Driving** | [Play](https://car.placewright.dev/) | [Windows and Linux](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Car-Driving-PlaceWright-Demo-client.zip) | [Windows](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Car-Driving-PlaceWright-Demo-single-player-windows.zip) · [Linux](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Car-Driving-PlaceWright-Demo-single-player-linux.zip) |
+| **Baseplate** | [Play](https://baseplate.placewright.dev/) | [Windows and Linux](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Baseplate-PlaceWright-Demo-client.zip) | [Windows](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Baseplate-PlaceWright-Demo-single-player-windows.zip) · [Linux](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Baseplate-PlaceWright-Demo-single-player-linux.zip) |
 
 The browser and the client join the same server, so you can play together. Choose **Play as guest** to try one without an account.
 

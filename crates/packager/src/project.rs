@@ -1103,9 +1103,12 @@ pub fn check_version(text: &str) -> Result<(), &'static str> {
 }
 
 /// A game's name as the files built have it: with a hyphen for each space, so that no
-/// file's name needs quotes in a command or changes in a link.
+/// file's name needs quotes in a command or changes in a link. A hyphen between spaces
+/// is one with them: `Race - Demo` is `Race-Demo`.
 pub fn file_name(name: &str) -> String {
-    name.split_whitespace().collect::<Vec<_>>().join("-")
+    let words: Vec<_> = name.split_whitespace().collect();
+    let said: Vec<_> = words.iter().copied().filter(|word| *word != "-").collect();
+    if said.is_empty() { words } else { said }.join("-")
 }
 
 /// Whether a game's name can name the files built: why not, if it cannot.

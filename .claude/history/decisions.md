@@ -593,3 +593,4 @@ A record of when things were decided. This is not guidance: the docs in `.claude
 - 2026-12-30: Proposed: welds hold in a `WorldModel` outside `Workspace`, placed by the rig with no physics, since the eyes of a character shown in a `ViewportFrame` stayed where they were as an animation moved its head.
 - 2026-12-30: As the owner asked: a name Steam does not give at a login is asked for again, and the server warns if none comes. Proposed: twice more, and not after 5 seconds, as the player is waiting.
 - 2026-12-30: As the owner asked, after Steam refused a login on this machine at port 80: the wizard, `check`, `build` and the server warn of an address Steam sends no player back to.
+- 2026-12-30: As the owner asked: the browser client's page has the game's name as its title, where every game's said PlaceWright, and two public demos are named and linked in the README. Proposed: one hyphen in a file's name for ` - ` in the game's.

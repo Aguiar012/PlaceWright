@@ -51,7 +51,7 @@ pub(crate) fn runtimes(dir: &Path, programs: &[(&str, &str)], web: bool) -> Runt
     }
     if web {
         std::fs::create_dir_all(folder.join("web/pkg")).unwrap();
-        std::fs::write(folder.join("web/index.html"), "<!doctype html>").unwrap();
+        std::fs::write(folder.join("web/index.html"), "<title>PlaceWright</title>").unwrap();
         std::fs::write(folder.join("web/pkg/module.wasm"), b"\0asm").unwrap();
     }
     std::fs::write(folder.join(outputs::BUILD_FILE), format!("{BUILD}\n")).unwrap();
@@ -134,6 +134,8 @@ fn every_output_is_laid_out_as_players_and_hosts_are_given_it() {
     ] {
         assert!(out.join(file).is_file(), "{file} is missing");
     }
+    let page = std::fs::read_to_string(out.join("server/web/index.html")).unwrap();
+    assert_eq!(page, "<title>Game</title>");
     // The runtime is not changed: the copy is the same bytes.
     assert_eq!(
         std::fs::read(out.join("single-player/windows/Game.exe")).unwrap(),
