@@ -59,7 +59,7 @@ extern "C" {
 }
 
 /// The page's clock, in seconds.
-fn now() -> f64 {
+pub(crate) fn now() -> f64 {
     performance_now() / 1000.0
 }
 

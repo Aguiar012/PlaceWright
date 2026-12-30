@@ -22,8 +22,10 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 
 use crate::close::{TIMED_OUT, UNREACHABLE};
+use crate::mux::DATAGRAM_AGE;
 use crate::stream::{close_record, cut_reason, message_header, Piece, StreamDecoder};
 use crate::stream::{MAX_MESSAGE, MAX_REASON, PREAMBLE};
+use crate::web_socket::now;
 use crate::{
     Channel, CloseInfo, ConnectError, Connection, ConnectionState, Connector, QuicAddress,
     SendError, Side, NETWORK_MAX_DATAGRAM,
@@ -80,6 +82,15 @@ extern "C" {
     fn set_timeout(handler: &js_sys::Function, ms: i32) -> JsValue;
 }
 
+/// How many datagrams the browser is asked to take before it says that one has gone. Left
+/// at its own 1, it takes the next once the page hears that the last has, which a page busy
+/// drawing does later than it sends.
+const BROWSER_TAKES: u32 = 64;
+
+/// The most datagrams handed to the browser that it has not said it took. The rest wait
+/// here, where an old one is dropped.
+const HANDED: usize = 2;
+
 /// How often a closing end looks whether the other has finished its stream.
 const LOOK_EVERY_MS: i32 = 20;
 
@@ -108,6 +119,10 @@ struct Shared {
     session: Option<WebTransport>,
     writer: Option<Writer>,
     datagrams: Option<Writer>,
+    /// The datagrams that wait for the browser to take those before them, each with when it
+    /// was sent, and how many it has.
+    outgoing: VecDeque<(f64, Vec<u8>)>,
+    handed: usize,
     /// Why the other end said it was closing, from its close record.
     peer_close: Option<CloseInfo>,
     /// The other end's stream has ended.
@@ -128,6 +143,39 @@ fn set_closed(shared: &SharedRef, why: CloseInfo) {
     let mut shared = shared.borrow_mut();
     if !matches!(shared.state, ConnectionState::Closed(_)) {
         shared.state = ConnectionState::Closed(why);
+    }
+}
+
+/// Hands the browser the datagrams it may have now. One that has waited for long is
+/// dropped: a newer one says more, and a page that sends more than its browser takes would
+/// else be further behind with each.
+fn hand_over(shared: &SharedRef) {
+    loop {
+        let written = {
+            let mut shared = shared.borrow_mut();
+            if shared.handed >= HANDED {
+                return;
+            }
+            let Some((at, bytes)) = shared.outgoing.pop_front() else {
+                return;
+            };
+            let Some(datagrams) = &shared.datagrams else {
+                return;
+            };
+            if now() - at > DATAGRAM_AGE {
+                continue;
+            }
+            let written = datagrams.write(&Uint8Array::from(bytes.as_slice()));
+            shared.handed += 1;
+            written
+        };
+        let shared = shared.clone();
+        spawn_local(async move {
+            // It fails only once the session has ended.
+            let _ = JsFuture::from(written).await;
+            shared.borrow_mut().handed -= 1;
+            hand_over(&shared);
+        });
     }
 }
 
@@ -180,8 +228,10 @@ impl Connection for WebTransportConnection {
             },
             Channel::Unreliable => {
                 // A datagram sent before the session opens is lost, as one may be.
-                if let Some(datagrams) = &shared.datagrams {
-                    ignore(datagrams.write(&Uint8Array::from(bytes)));
+                if shared.datagrams.is_some() {
+                    shared.outgoing.push_back((now(), bytes.to_vec()));
+                    drop(shared);
+                    hand_over(&self.shared);
                 }
             }
         }
@@ -249,6 +299,8 @@ impl Connector for WebTransportConnector {
             session: None,
             writer: None,
             datagrams: None,
+            outgoing: VecDeque::new(),
+            handed: 0,
             peer_close: None,
             stream_ended: false,
         }));
@@ -314,6 +366,12 @@ async fn open(address: QuicAddress, shared: SharedRef) {
     let writer = stream.writable().get_writer();
     ignore(writer.write(&Uint8Array::from(&PREAMBLE[..])));
     let datagrams = session.datagrams();
+    // A browser without it has its own way, and is handed few at a time.
+    let _ = Reflect::set(
+        &datagrams,
+        &"outgoingHighWaterMark".into(),
+        &BROWSER_TAKES.into(),
+    );
     {
         let mut shared = shared.borrow_mut();
         for message in std::mem::take(&mut shared.waiting) {
