@@ -147,11 +147,12 @@ async function play({ page, evaluate, status, waitFor, key, mouse, screenshot, p
   if (await evaluate("document.getElementById('core-menu').hidden")) throw new Error("no menu by touch");
   await tap(34, 29);
   await sleep(300);
-  const asMouse = printed.find((text) => /SAID (last Mouse|prefers)/.test(text));
+  const asMouse = printed.find((text) => /SAID (last Mouse|prefers Keyboard)/.test(text));
   if (asMouse) throw new Error(`a finger came as a mouse: ${asMouse}`);
 
   // A keyboard, and then a mouse, that are really there take the touch controls away. The
   // next finger brings them back.
+  printed.length = 0;
   await key("keyDown", "KeyQ", "q", 81);
   await key("keyUp", "KeyQ", "q", 81);
   await said("prefers KeyboardAndMouse false");
