@@ -15,13 +15,14 @@ const scale = () => window.devicePixelRatio || 1;
 /** Listens to every device for as long as the page is open. Returns what is to be done
  * before and after each frame. The core `menu` has first say of a key. */
 export function listen(canvas, client, menu, screen) {
-  const box = typingBox(canvas, client);
   const devices = tellDevices(client);
+  const box = typingBox(canvas, client, devices.touch);
   keys(client, box, devices, menu);
   const pointer = holdPointer(canvas, client, menu, screen);
-  mouse(canvas, client, pointer);
+  mouse(canvas, client, pointer, devices);
   fingers(canvas, client, box);
   sensors(client, devices);
+  holdStill();
   window.addEventListener("blur", () => client.focus(false));
   window.addEventListener("focus", () => client.focus(true));
   const pads = gamepads(client);
@@ -37,21 +38,48 @@ export function listen(canvas, client, menu, screen) {
 
 /** Tells the client what there is to play with, and again when more is found out. */
 function tellDevices(client) {
-  const is = (query) => window.matchMedia(query).matches;
-  const touch = is("(pointer: coarse)");
-  const mouse = is("(any-pointer: fine)");
-  // A page cannot ask whether there is a keyboard, so on a phone it waits for a key.
-  const has = { keyboard: mouse || !touch, sensors: false };
-  const tell = () =>
-    client.devices(has.keyboard, mouse, touch, touch || navigator.maxTouchPoints > 0, has.sensors);
+  const coarse = window.matchMedia("(pointer: coarse)").matches;
+  const feels = coarse || navigator.maxTouchPoints > 0;
+  // Made to be played by touch: its main pointer is a finger, or the browser says that it
+  // is a phone, whatever its pointers are said to be.
+  const touch = coarse || (feels && navigator.userAgentData?.mobile === true);
+  // Such a one has a mouse and a keyboard once they are used. Many phones say that a fine
+  // pointer is there (`any-pointer`) with nothing plugged in, and of a keyboard a page
+  // cannot ask at all.
+  const has = { keyboard: !touch, mouse: !touch, sensors: false };
+  const tell = () => client.devices(has.keyboard, has.mouse, touch, feels, has.sensors);
   tell();
+  // What the last pointer event came of: a browser makes mouse events of a finger's tap
+  // too, and those come after the finger's own.
+  let pointer = "mouse";
+  for (const name of ["pointerdown", "pointermove", "pointerup"]) {
+    window.addEventListener(name, (event) => { pointer = event.pointerType; }, true);
+  }
+  const found = (what) => {
+    if (has[what]) return;
+    has[what] = true;
+    tell();
+  };
   return {
-    found(what) {
-      if (has[what]) return;
-      has[what] = true;
-      tell();
+    touch,
+    found,
+    /** Whether the mouse event now heard is a mouse's or a pen's, and not a finger's. */
+    byMouse() {
+      if (pointer === "touch") return false;
+      if (pointer === "mouse") found("mouse");
+      return true;
     },
   };
+}
+
+/** Keeps the browser's own gestures from the page: a menu for a finger that rests, but on a
+ * box to write in, and an iPhone's zoom, which takes no notice of the style. The rest is in
+ * the page's style. */
+function holdStill() {
+  window.addEventListener("contextmenu", (event) => {
+    if (!event.target.closest?.("input")) event.preventDefault();
+  });
+  window.addEventListener("gesturestart", (event) => event.preventDefault());
 }
 
 /** The keyboard, heard on the whole window. */
@@ -64,7 +92,8 @@ function keys(client, box, devices, menu) {
     if (menu.takes(event, down)) return;
     // While the player types on the screen the letters come from the box.
     if (box.takes(event)) return;
-    if (event.code) devices.found("keyboard");
+    // An on-screen keyboard may name its keys as a real one does.
+    if (event.code && !box.isOnScreen()) devices.found("keyboard");
     if (event.metaKey && down && event.key !== "Meta") commanded.add(event.code);
     if (event.key === "Meta" && !down) {
       for (const code of commanded) client.key(code, false);
@@ -94,16 +123,19 @@ function keys(client, box, devices, menu) {
 }
 
 /** The mouse, heard on the canvas and in its pixels. */
-function mouse(canvas, client, pointer) {
+function mouse(canvas, client, pointer, devices) {
   canvas.addEventListener("mousedown", (event) => {
+    if (!devices.byMouse()) return;
     canvas.focus();
     client.button(event.button, true);
     event.preventDefault();
   });
   // A button let go outside the canvas still comes up.
-  window.addEventListener("mouseup", (event) => client.button(event.button, false));
+  window.addEventListener("mouseup", (event) => {
+    if (devices.byMouse()) client.button(event.button, false);
+  });
   window.addEventListener("mousemove", (event) => {
-    if (pointer.letGo()) return;
+    if (!devices.byMouse() || pointer.letGo()) return;
     const [x, y] = onCanvas(canvas, event);
     const s = scale();
     client.pointer_moved(x, y, event.movementX * s, event.movementY * s, pointer.locked());
@@ -114,7 +146,6 @@ function mouse(canvas, client, pointer) {
     else client.wheel(event.deltaY, event.deltaMode);
     event.preventDefault();
   }, { passive: false });
-  canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 }
 
 function onCanvas(canvas, at) {
@@ -162,7 +193,7 @@ const RETURNS = ["", "done", "go", "next", "search", "send"];
 /** The box, unseen, that has the focus while a text box of the game's is typed in. A
  * browser gives such a box alone an on-screen keyboard, an input method and the events of
  * the clipboard; what comes of them is handed to the client, which has the text. */
-function typingBox(canvas, client) {
+function typingBox(canvas, client, touch) {
   const input = document.createElement("input");
   input.id = "typing";
   input.type = "text";
@@ -274,6 +305,8 @@ function typingBox(canvas, client) {
   const unfollow = () => { input.style.left = input.style.top = input.style.height = ""; };
   return {
     isUp,
+    /** Whether a keyboard on the screen is what types in it. */
+    isOnScreen: () => isUp() && onScreen,
     /** Whether a key's event is the box's to turn into text. */
     takes(event) {
       if (!isUp() || !onScreen || event.ctrlKey || event.metaKey) return false;
@@ -307,9 +340,8 @@ function typingBox(canvas, client) {
       // A script, a click or a gamepad began it, or the canvas was clicked.
       if (!isUp()) {
         if (!document.hasFocus()) return;
-        const byTouch = window.matchMedia("(pointer: coarse)").matches;
-        if (byTouch) unfollow();
-        open(own, byTouch);
+        if (touch) unfollow();
+        open(own, touch);
       }
       fit(own);
       if (own[4] !== session) {

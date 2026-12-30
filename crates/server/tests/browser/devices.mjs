@@ -1,7 +1,8 @@
 // The browser client played as a phone would play it and then by gamepad, driven over
 // Chrome's DevTools protocol. Fingers are the protocol's own touch events. It has nothing
 // that makes a gamepad, so `navigator.getGamepads` is replaced before the page loads; the
-// page reads the replacement as it would read the browser's.
+// page reads the replacement as it would read the browser's. The phone is one that says a
+// fine pointer is there with nothing plugged in, as many do.
 //
 // Usage: node devices.mjs <coordinator url> <chrome> <work folder>
 //
@@ -28,10 +29,19 @@ const GAMEPADS = `
   };
 `;
 
-async function play({ page, evaluate, status, waitFor, screenshot, printed, say, result }) {
+const FINE_POINTER = `{
+  const real = window.matchMedia.bind(window);
+  window.matchMedia = (query) => {
+    const said = real(query);
+    if (query === "(any-pointer: fine)") Object.defineProperty(said, "matches", { value: true });
+    return said;
+  };
+}`;
+
+async function play({ page, evaluate, status, waitFor, key, mouse, screenshot, printed, say, result }) {
   await page("Emulation.setDeviceMetricsOverride", { ...SIZE, deviceScaleFactor: 1, mobile: true });
   await page("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
-  await page("Page.addScriptToEvaluateOnNewDocument", { source: GAMEPADS });
+  await page("Page.addScriptToEvaluateOnNewDocument", { source: GAMEPADS + FINE_POINTER });
   const said = async (what) => {
     const line = () => printed.find((text) => text.includes(`SAID ${what}`));
     await waitFor(`"${what}"; the page printed ${JSON.stringify(printed)}`, () => line() !== undefined, 10_000);
@@ -129,6 +139,29 @@ async function play({ page, evaluate, status, waitFor, screenshot, printed, say,
   await said('typed "hello you" true');
   await sleep(500);
   if ((await evaluate("document.activeElement.id")) !== "canvas") throw new Error("the keyboard stayed up");
+
+  // The core menu is the page's: a tap on it is no mouse to the game, though the browser
+  // makes a mouse's events of it.
+  await tap(34, 29);
+  await sleep(300);
+  if (await evaluate("document.getElementById('core-menu').hidden")) throw new Error("no menu by touch");
+  await tap(34, 29);
+  await sleep(300);
+  const asMouse = printed.find((text) => /SAID (last Mouse|prefers)/.test(text));
+  if (asMouse) throw new Error(`a finger came as a mouse: ${asMouse}`);
+
+  // A keyboard, and then a mouse, that are really there take the touch controls away. The
+  // next finger brings them back.
+  await key("keyDown", "KeyQ", "q", 81);
+  await key("keyUp", "KeyQ", "q", 81);
+  await said("prefers KeyboardAndMouse false");
+  await tap(600, 200);
+  await said("prefers Touch true");
+  printed.length = 0;
+  await mouse("mouseMoved", 500, 250);
+  await said("prefers KeyboardAndMouse false");
+  await tap(600, 200);
+  await said("prefers Touch true");
 
   // The gamepad: its stick, its button, its other stick, and its motors.
   await evaluate("window.plugIn()");

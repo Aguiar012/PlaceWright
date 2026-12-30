@@ -9,8 +9,8 @@ Each line is Built, Partial or Not built, as in the feature list. A line marked 
 | Member | Status | Note |
 |---|---|---|
 | `InputBegan`, `InputChanged`, `InputEnded` | Built | Keyboard, mouse, touch, gamepads and sensors |
-| `KeyboardEnabled`, `MouseEnabled`, `TouchEnabled`, `TouchScreenEnabled`, `GamepadEnabled`, `AccelerometerEnabled`, `GyroscopeEnabled` | Built | A browser cannot say whether a phone has a keyboard: it has one from its first key on |
-| `PreferredInput` | Built | |
+| `KeyboardEnabled`, `MouseEnabled`, `TouchEnabled`, `TouchScreenEnabled`, `GamepadEnabled`, `AccelerometerEnabled`, `GyroscopeEnabled` | Built | A browser cannot say whether a phone has a keyboard or a mouse: it has one once it is used |
+| `PreferredInput` | Built | [Which is preferred](../design/input-and-camera.md#the-preferred-input) |
 | `GetLastInputType`, `LastInputTypeChanged` | Built | |
 | `IsKeyDown`, `GetKeysPressed`, `IsMouseButtonPressed`, `GetMouseButtonsPressed` | Built | |
 | `GetMouseLocation`, `GetMouseDelta`, `MouseDeltaSensitivity` | Built | |

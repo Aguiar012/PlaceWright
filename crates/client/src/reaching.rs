@@ -32,9 +32,6 @@ impl Client {
         let view = self.view();
         self.interact
             .frame(self.runtime.model(), &view, input, passed);
-        if let Some(input) = self.interact.preferred() {
-            self.runtime.gui().surroundings.input = input;
-        }
     }
 
     /// The image a detector under the pointer has it wear: empty for the usual hand, and

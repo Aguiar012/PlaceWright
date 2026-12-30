@@ -205,6 +205,74 @@ fn what_a_phone_has_is_said_and_its_sensors_are_read() {
 }
 
 #[test]
+fn a_phone_is_played_by_touch_until_a_mouse_or_a_key_is_used_and_again_at_the_next_finger() {
+    let world = World::played();
+    world.run(
+        r#"
+        _G.UIS = game:GetService("UserInputService")
+        _G.UIS:GetPropertyChangedSignal("PreferredInput"):Connect(function() print(_G.UIS.PreferredInput.Name) end)
+        "#,
+    );
+    let phone = |desk| {
+        InputEvent::Devices(Devices {
+            keyboard: desk,
+            mouse: desk,
+            touch: true,
+            touch_screen: true,
+            accelerometer: false,
+            gyroscope: false,
+        })
+    };
+    let tap = [
+        touch(1, TouchPhase::Began, 300.0, 300.0),
+        touch(1, TouchPhase::Ended, 300.0, 300.0),
+    ];
+    let key = [InputEvent::KeyDown(Key::W), InputEvent::KeyUp(Key::W)];
+    world.frame(&[phone(false)]);
+    assert_eq!(world.lines(), ["Touch"]);
+    world.clear();
+    // A finger is what it is played with already.
+    world.frame(&tap);
+    assert_eq!(world.lines(), [""; 0]);
+    world.frame(&[phone(true)]);
+    world.frame(&key);
+    world.frame(&tap);
+    world.frame(&key);
+    assert_eq!(
+        world.lines(),
+        ["KeyboardAndMouse", "Touch", "KeyboardAndMouse"]
+    );
+    world.clear();
+    // Fingers do not take it from a gamepad, and the keyboard does.
+    world.frame(&[pad(PadKind::Xbox), press(PadButton::A, 1.0)]);
+    world.frame(&tap);
+    assert_eq!(world.lines(), ["Gamepad"]);
+    world.frame(&key);
+    assert_eq!(world.lines(), ["Gamepad", "KeyboardAndMouse"]);
+    world.assert_no_errors();
+}
+
+#[test]
+fn a_computer_with_a_touch_screen_is_played_by_keyboard_whatever_a_finger_does() {
+    let world = World::played();
+    world.frame(&[
+        InputEvent::Devices(Devices {
+            touch_screen: true,
+            ..Devices::default()
+        }),
+        touch(1, TouchPhase::Began, 300.0, 300.0),
+        touch(1, TouchPhase::Ended, 300.0, 300.0),
+    ]);
+    world.run(
+        r#"
+        local UIS = game:GetService("UserInputService")
+        print(UIS.PreferredInput.Name, UIS:GetLastInputType().Name)
+        "#,
+    );
+    assert_eq!(world.lines(), ["KeyboardAndMouse Touch"]);
+}
+
+#[test]
 fn the_selection_goes_about_with_a_gamepad() {
     let world = World::played();
     world.run(

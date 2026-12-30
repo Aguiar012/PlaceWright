@@ -34,6 +34,10 @@ Input.GamepadConnected:Connect(function(pad)
 end)
 Input.GamepadDisconnected:Connect(function(pad) print(`SAID gone {pad.Name}`) end)
 Input.LastInputTypeChanged:Connect(function(kind) print(`SAID last {kind.Name}`) end)
+Input:GetPropertyChangedSignal("PreferredInput"):Connect(function()
+	task.wait(0.1)
+	print(`SAID prefers {Input.PreferredInput.Name} {gui.TouchGui.Enabled}`)
+end)
 print(`SAID touch {Input.TouchEnabled} mouse {Input.MouseEnabled} keyboard {Input.KeyboardEnabled}`)
 
 -- What the page's audio plays, once a finger has let it, comes back measured.

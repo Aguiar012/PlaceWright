@@ -69,6 +69,10 @@ The host calls it once a frame, then runs the scheduler steps that are due, then
 - `KeyDown(Space)` also fires `JumpRequest`, once, unless the interface took it.
 - `FocusLost` releases every key and then every button held, each with its `InputEnded`, in the order they went down, and then fires `WindowFocusReleased`. `FocusGained` fires `WindowFocused`.
 
+## The preferred input
+
+`PreferredInput` is `Gamepad` with a gamepad and nothing else, or when it was used later than the keyboard and mouse; `KeyboardAndMouse` with either of those; and `Touch` with neither. On a device made for touch (`Devices::touch`), the first finger after a key or the mouse makes it `Touch` again. A computer whose screen also feels fingers stays `KeyboardAndMouse`. **Proposed:** the finger that brings `Touch` back.
+
 ## The script API
 
 - **`UserInputService`:** the signals above; `IsKeyDown(keyCode)`, `IsMouseButtonPressed(userInputType)`, `GetKeysPressed()`, `GetMouseButtonsPressed()`, `GetMouseLocation()`, `GetMouseDelta()`; and the properties `MouseBehavior` and `MouseIconEnabled`. `IsKeyDown` and `IsMouseButtonPressed` give false for anything that is not an item of their enum, and raise `Argument 1 missing or nil` for nil, as Studio does.
