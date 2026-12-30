@@ -30,7 +30,7 @@ PlaceWright-<version>-windows-x86_64.zip    that folder, under its name
 PlaceWright-<version>-setup.exe              the installer, when Inno Setup is found
 ```
 
-`<version>` is the workspace's version in `Cargo.toml`. The runtimes come from [`fill-runtimes.sh --dist`](packager.md#the-runtimes), with `--web` unless `--no-web` or `--web-from` gives the browser client built elsewhere; `--linux` builds the Linux server and player in WSL, and `--linux-server` and `--linux-player` each take one built elsewhere from the same commit. All the release's programs link the C runtime in (`+crt-static`).
+`<version>` is the workspace's version in `Cargo.toml`. The runtimes come from [`fill-runtimes.sh --dist`](packager.md#the-runtimes), with `--web` unless `--no-web` or `--web-from` gives the browser client built elsewhere; `--linux` builds the Linux server and player [in a container](#which-linux-systems), and `--linux-server` and `--linux-player` each take one built elsewhere from the same commit. All the release's programs link the C runtime in (`+crt-static`).
 
 `python scripts/release-check.py [<folder>]` checks a laid-out folder as a developer would use it: `PlaceWright.exe` read by its headers alone, never started (the window subsystem, an icon, version information naming PlaceWright at the version), `placewright-cli.exe` a console program; then that folder's `placewright-cli --version`, `check` on the Baseplate, `check` and `build` of a single-player project with no `--runtimes`, and the game it made played hidden for 150 frames with a bare environment. It writes only under `<target>/release-check`.
 
@@ -49,7 +49,7 @@ They are built twice, to be made for what runs most. The first build counts what
 - It needs `llvm-profdata` (`rustup component add llvm-tools`), Python 3, and somewhere to draw; `--gpu software` draws with no graphics card. Where one is missing or the play fails, it says `NO PROFILE` and why, and builds once without, or stops if given `--need-profile`. `--no-profile` asks for that; `--profile <file>` takes the counts of an earlier run from the same source.
 - Both builds must have the same settings and the same packages. A function's name holds a hash of them, and counts under another name are passed over in silence; what was never counted is built small and slow. So what a game does and no fixture place does is worth adding to `train.py`.
 - Only places in `fixtures/places/` are played, so the build is the same for everyone.
-- The browser client is built apart, for its size, and the Linux programs built in WSL have no profile; those of a tagged release do.
+- The browser client is built apart, for its size, and the Linux programs that `fill-runtimes.sh --linux` builds have no profile; those of a tagged release do.
 - `panic` stays `unwind` in every profile. The player catches a panic to end a run with its words, as do the renderer's work on other threads, the image reader and the script engine, and Lua errors unwind through Rust.
 
 What each is worth, as the player's own work for a frame in the constraints place, which is among those played (medians of 6 runs of 3000 frames): `release` 1.69 ms, the whole program as one 1.56, and with the counts 1.43. The two builds take 17 and 11 minutes on a busy machine of 16 cores, against 3 for the player with `release`.
@@ -59,6 +59,18 @@ What each is worth, as the player's own work for a frame in the constraints plac
 - **Newer processors only** (`-C target-cpu=x86-64-v3`): no gain that shows, and a processor without AVX2 could not start the game.
 - **clang for the C and C++ code**, with or without optimising it as one with the Rust: no gain that shows over the whole program as one, and one more tool to install.
 - **mimalloc committing pages as they are used** (`MIMALLOC_PAGE_COMMIT_ON_DEMAND=1` tries it with no build): 0.2 to 0.7 GB less memory held in a large world, for perhaps 5% more work a frame. Its other settings gained nothing: `PURGE_DELAY=0` holds about as much, and `ARENA_EAGER_COMMIT=1` holds 2 GB more.
+
+### Which Linux systems
+
+The Linux programs run on 64-bit x86 systems with glibc 2.28 or newer: Ubuntu 20.04, Debian 10, RHEL, Rocky and AlmaLinux 8, and all that came after. A Linux program asks for the C library of the system it was linked on, or a newer one, and does not start where it is older, so what they are linked on decides it and nothing in our code does.
+
+`scripts/linux-build.sh` therefore compiles in a container: an image of AlmaLinux 8 with a new GCC, `manylinux_2_28`, which the Python packagers keep up for this purpose. It needs Docker. `programs <profile> <folder>` builds the working tree on Windows or Linux, for `fill-runtimes.sh --linux`; `cargo ...` runs this machine's own cargo in the image, for `dist.sh --old-systems`, which plays with the first build outside it.
+
+- `python scripts/linux-needs.py <program>...` reads what a program asks of a system, and fails on a newer C or C++ library or on any library that a system may be without. The server needs only the C and C++ libraries; the player also `libasound.so.2` and `libudev.so.1`, which a desktop has.
+- `bash scripts/linux-try.sh <folder>` starts both on each distribution, old and new, in containers: the server until its game server is ready, the player for its usage alone, as a container has no display.
+- The release workflow runs both, so a release that would not start on one of them is not made.
+
+**Proposed:** AlmaLinux 8 as the oldest, over a glibc linked in (musl), with which the player could not load a system's graphics drivers, and over Ubuntu 22.04, which leaves out RHEL 9 and Debian 11.
 
 ## The installer
 
@@ -137,7 +149,7 @@ A test of exact pixels allows for the least a software adapter may differ by, st
 
 ## The workflow
 
-`.github/workflows/release.yml` runs on a tag `v*` or by hand, in four jobs. The first checks the version. Two then build at the same time: a Linux job builds the browser client, and the Linux server and player with [`dist.sh`](#the-programs-a-game-ships-with) under `xvfb-run`, with what the player needs to build and to draw in software as `LINUX_PACKAGES` and the WASI SDK and `wasm-bindgen` downloaded from their GitHub releases at pinned versions and checked against SHA-256 sums recorded from the first download; a Windows job runs `release.sh --folder-only --no-web`, which plays its places in software too. The last job adds what Linux built to the folder with `release.sh --package-only`, `--web-from`, `--linux-server` and `--linux-player`, signs, and attaches the zip and the installer to a draft prerelease. Publishing the draft is left to the owner. It runs no tests: CI does.
+`.github/workflows/release.yml` runs on a tag `v*` or by hand, in four jobs. The first checks the version. Two then build at the same time: a Linux job builds the browser client, and the Linux server and player with [`dist.sh --old-systems`](#the-programs-a-game-ships-with) under `xvfb-run`, checked for [the systems they run on](#which-linux-systems), with what the player needs to build and to draw in software as `LINUX_PACKAGES` and the WASI SDK and `wasm-bindgen` downloaded from their GitHub releases at pinned versions and checked against SHA-256 sums recorded from the first download; a Windows job runs `release.sh --folder-only --no-web`, which plays its places in software too. The last job adds what Linux built to the folder with `release.sh --package-only`, `--web-from`, `--linux-server` and `--linux-player`, signs, and attaches the zip and the installer to a draft prerelease. Publishing the draft is left to the owner. It runs no tests: CI does.
 
 A run on a tag builds the programs [twice](#the-programs-a-game-ships-with), for what runs most, and stops if that fails. A trial by hand builds them once, which is much faster and makes slower programs; its `profile` input, `gh workflow run release.yml -f profile=true`, has it build as a tag does, and is worth a run before a tag when `dist.sh`, `train.py` or the workflow has changed. Push no change to a workflow while a trial runs: GitHub then refuses it the draft, with a 403, as its commit's workflows are not `main`'s.
 

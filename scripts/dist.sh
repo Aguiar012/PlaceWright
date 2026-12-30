@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the programs a game ships with, as fast as the compiler makes them:
 #   bash scripts/dist.sh [--no-profile | --profile <file>] [--gpu low|software]
-#       [--need-profile] [--offline] [--locked]
+#       [--need-profile] [--offline] [--locked] [--old-systems]
 #
 # Writes placewright-player and placewright-server to <target>/dist-programs, where
 # <target> is CARGO_TARGET_DIR or target. They are built with the `dist` profile of
@@ -15,6 +15,9 @@
 #   - Python 3
 #   - a window system and something to draw with; --gpu software draws with none
 # --need-profile fails there instead, as a release should.
+# --old-systems, on Linux, compiles in an old system's image (linux-build.sh, which needs
+# Docker), so that the programs run on old and new distributions alike, as a release's do.
+# They are played with here, outside it.
 # --no-profile leaves the first build out; --profile takes the counts of an earlier run,
 # <target>/train/placewright.profdata, which only fit the source they were made from.
 set -euo pipefail
@@ -28,12 +31,14 @@ need=0
 profile=""
 gpu=()
 cargo_args=()
+cargo=(cargo)
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --no-profile) train=0 ;;
         --need-profile) need=1 ;;
         --profile) shift; train=0; profile="${1:?--profile needs a file}" ;;
         --gpu) shift; gpu=(--gpu "${1:?--gpu needs an adapter}") ;;
+        --old-systems) cargo=(bash scripts/linux-build.sh cargo) ;;
         --offline | --locked) cargo_args+=("$1") ;;
         *) echo "dist: unknown option $1" >&2; exit 2 ;;
     esac
@@ -56,7 +61,7 @@ build() {
     local folder="$1" all
     shift
     all="$(printf '%s\x1f' "${flags[@]}" "$@")"
-    CARGO_ENCODED_RUSTFLAGS="${all%$'\x1f'}" cargo build --profile dist --target "$host" \
+    CARGO_ENCODED_RUSTFLAGS="${all%$'\x1f'}" "${cargo[@]}" build --profile dist --target "$host" \
         --target-dir "$target/$folder" "${cargo_args[@]}" "${programs[@]}"
 }
 

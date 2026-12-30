@@ -15,6 +15,7 @@ Use the wizard, `PlaceWright.exe`, or the command, `placewright-cli`. It runs on
 **Known gaps**
 
 - The builds are not signed. Windows SmartScreen may warn on the first run: choose **More info**, then **Run anyway**.
+- The Linux games and servers it makes start only on the newest systems, such as Ubuntu 26.04. The next release's run on older ones too.
 - Payments have not been tried with PayPal's real service, nor Steam and Google Login with theirs. Test them yourself before players use them.
 - A game spread over several server machines has been tested only with every part on one computer.
 - What players write is not filtered unless you give the server a text filter.

@@ -16,6 +16,10 @@ To remove it, uninstall it from Settings, Apps.
 
 The builds are not signed yet, so Windows SmartScreen may stop the first run. Choose **More info**, then **Run anyway**.
 
+## Linux
+
+The games and servers you make run on 64-bit Linux from about 2019 on: Ubuntu 20.04, Debian 10, RHEL, Rocky and AlmaLinux 8, and anything newer, Fedora and Arch among them. A server needs nothing installed. A game or a client needs what a desktop already has: sound (ALSA) and a graphics driver with Vulkan.
+
 ## What is in it
 
 | File | What it is |

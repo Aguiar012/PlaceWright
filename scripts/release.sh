@@ -19,7 +19,7 @@
 # <version> is the workspace's version in Cargo.toml. The runtimes are those of
 # fill-runtimes.sh --dist, with --web unless --no-web; --web-from takes the browser client
 # build-web.sh made elsewhere (as CI does on Linux) in its place. --linux builds the Linux server and
-# player in WSL as fill-runtimes.sh does; --linux-server and --linux-player put ones built
+# player in a container as fill-runtimes.sh does; --linux-server and --linux-player put ones built
 # elsewhere (as CI does on Linux, from the same commit) in runtimes/linux-x86_64. Without
 # either a release lacks that program, and the packager says so when it skips it.
 #

@@ -1,7 +1,7 @@
 """The packaged outputs, checked from end to end: python scripts/outputs-check.py
 
 Builds the release runtimes (scripts/fill-runtimes.sh; pass --linux to build the Linux
-server and player in WSL too, --web for the browser client), then, from the saved Baseplate and a
+server and player in Docker too, --web for the browser client), then, from the saved Baseplate and a
 project file under <target>/outputs-check:
 
 1. builds every output with `placewright-cli build`;

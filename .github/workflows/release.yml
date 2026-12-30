@@ -76,7 +76,12 @@ jobs:
       - name: Build the Linux server and player
         run: |
           rustup component add llvm-tools
-          xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash scripts/dist.sh $DIST_ARGS
+          xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash scripts/dist.sh --old-systems $DIST_ARGS
+      # An older system than the one they were built on must be able to start them.
+      - name: Check which systems they run on
+        run: |
+          python3 scripts/linux-needs.py target/dist-programs/placewright-*
+          bash scripts/linux-try.sh target/dist-programs
       - name: Gather
         shell: bash
         run: |
