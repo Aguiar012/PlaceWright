@@ -22,6 +22,9 @@
 //!   [`CERTIFICATE_RENEWAL`]; a client checks it against the SHA-256 hash its address
 //!   carries. See [`ServerIdentity`].
 //!
+//! A coordinator that carries players to a game server itself reaches it with a
+//! [`Dialer`], on its own runtime rather than a thread for each.
+//!
 //! The design is in `.claude/docs/design/quic-and-webtransport.md`.
 
 mod certificate;
@@ -29,6 +32,7 @@ mod client;
 mod connection;
 mod driver;
 mod listener;
+mod relay;
 mod webtransport;
 
 use std::time::Duration;
@@ -37,9 +41,14 @@ pub use certificate::{
     hash_of, CertificateHash, ServerIdentity, CERTIFICATE_LIFETIME, CERTIFICATE_RENEWAL,
 };
 pub use connection::{QuicConnection, QuicConnector};
+pub use driver::Driver;
 pub use listener::QuicListener;
 pub use placewright_transport::address::{QuicAddress, SCHEME};
+pub use relay::{Dialer, RelayEnd};
 pub use webtransport::WebTransportClient;
+
+/// What an endpoint's thread is called.
+const THREAD: &str = "placewright-quic";
 
 /// The protocol name a native client offers in the TLS handshake.
 pub const ALPN: &[u8] = b"placewright/1";

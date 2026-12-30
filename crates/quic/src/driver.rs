@@ -7,22 +7,21 @@ use std::thread::JoinHandle;
 use placewright_transport::lock;
 use tokio::sync::oneshot;
 
-/// One thread, `placewright-quic`, running a current-thread runtime until its work is
-/// done. Dropping the driver tells the work to stop and waits for the thread to end.
+/// One thread running a current-thread runtime until its work is done. Dropping the driver tells the work to stop and waits for the thread to end.
 ///
 /// The runtime's own tasks never hold a driver, so the last one is always dropped
 /// outside the thread it would wait for.
-pub(crate) struct Driver {
+pub struct Driver {
     /// Dropped to say the driver is gone.
     shutdown: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Driver {
-    /// Starts the thread and runs `main` on it. `main` is given a receiver that
+    /// Starts a thread called `name` and runs `main` on it. `main` is given a receiver that
     /// completes when the driver is dropped. If the thread or the runtime cannot be
     /// made, `fail` is called with why, and `main` never runs.
-    pub fn start<M, F>(main: M, fail: impl FnOnce(String) + Send + 'static) -> Driver
+    pub fn start<M, F>(name: &str, main: M, fail: impl FnOnce(String) + Send + 'static) -> Driver
     where
         M: FnOnce(oneshot::Receiver<()>) -> F + Send + 'static,
         F: Future<Output = ()>,
@@ -33,7 +32,7 @@ impl Driver {
         let fail = std::sync::Arc::new(Mutex::new(Some(fail)));
         let thread_fail = fail.clone();
         let thread = std::thread::Builder::new()
-            .name("placewright-quic".to_owned())
+            .name(name.to_owned())
             .spawn(move || {
                 match tokio::runtime::Builder::new_current_thread()
                     .enable_all()

@@ -315,11 +315,13 @@ pub fn dropping_one_end_closes_it(pair: Pair) {
     );
 }
 
-/// Makes one test of each check, each given a fresh pair from `$pair`.
+/// Gives the names of every check to another macro, for a transport whose test needs
+/// more than a pair.
 #[macro_export]
-macro_rules! transport_conformance {
-    ($pair:expr) => {
-        $crate::transport_conformance!(@tests $pair;
+macro_rules! transport_checks {
+    ([$($with:tt)*] $(, $pair:expr)?) => {
+        $($with)*! {
+            $($pair;)?
             messages_round_trip_on_both_channels_and_both_directions,
             what_arrives_is_the_encoded_bytes,
             channels_are_separate,
@@ -331,9 +333,23 @@ macro_rules! transport_conformance {
             closing_one_end_is_seen_at_the_other,
             a_server_close_code_and_reason_reach_the_client,
             dropping_one_end_closes_it,
-        );
+        }
     };
-    (@tests $pair:expr; $($check:ident,)*) => {
+}
+
+/// Makes one test of each check, each given a fresh pair from `$pair`.
+#[macro_export]
+macro_rules! transport_conformance {
+    ($pair:expr) => {
+        $crate::transport_checks!([$crate::transport_conformance_tests], $pair);
+    };
+}
+
+/// The tests [`transport_conformance!`](crate::transport_conformance) makes.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! transport_conformance_tests {
+    ($pair:expr; $($check:ident,)*) => {
         $(
             #[test]
             fn $check() {

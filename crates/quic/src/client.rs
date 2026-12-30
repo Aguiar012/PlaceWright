@@ -14,7 +14,7 @@ use crate::connection::{
     info, run, set_closed, set_open, Command, Link, RecvHalf, SendHalf, Shared, SharedRef,
 };
 use crate::driver::Driver;
-use crate::{QuicConfig, QuicConnection};
+use crate::{QuicConfig, QuicConnection, THREAD};
 
 /// A client's own endpoint, kept until its last packets are sent.
 pub(crate) enum Endpoint {
@@ -58,6 +58,7 @@ pub(crate) fn connect(
     let task_shared = shared.clone();
     let fail_shared = shared.clone();
     let driver = Driver::start(
+        THREAD,
         async move |gone| {
             let established = establish(&parsed, &shown, &config);
             drive(established, &shown, config, task_shared, to_run, gone).await;

@@ -374,6 +374,8 @@ async fn read_stream(reader: Reader, shared: SharedRef) {
                 for piece in pieces {
                     match piece {
                         Piece::Message(bytes) => shared.reliable.push_back(bytes),
+                        // Only a relay writes one, and no relay speaks WebTransport.
+                        Piece::Hop(_) => {}
                         Piece::Close { code, reason } => {
                             shared.peer_close = Some(info(Side::Remote, code, reason));
                         }

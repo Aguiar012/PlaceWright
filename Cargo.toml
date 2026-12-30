@@ -43,6 +43,7 @@ placewright-ticket = { path = "crates/ticket" }
 placewright-login = { path = "crates/login" }
 placewright-identity = { path = "crates/identity" }
 placewright-quic = { path = "crates/quic" }
+placewright-websocket = { path = "crates/websocket" }
 placewright-server = { path = "crates/server" }
 placewright-http1 = { path = "crates/http1" }
 placewright-http = { path = "crates/http" }
@@ -143,9 +144,19 @@ bytes = "1.12.2"
 # WebTransport for browsers on the game server's QUIC endpoint. Not linked by the
 # browser client, which uses the browser's own WebTransport.
 wtransport = { version = "0.7.2", default-features = false, features = ["quinn", "ring"] }
+# WebSocket's handshake and frames, for game traffic that goes through the coordinator.
+# The browser client uses the browser's own. `tokio-tungstenite` is MIT and `tungstenite`
+# MIT or Apache-2.0; what else they need the tree has already.
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 # The coordinator's HTTP API. `axum` and `tokio-rustls` serve it and are linked by the
 # server executable alone; the client speaks it through `rustls` with no HTTP library.
 axum = { version = "0.8.9", default-features = false, features = ["tokio", "http1", "json"] }
+# What `axum` serves on, used by name where a connection becomes a WebSocket. MIT.
+hyper = { version = "1.13.1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+# The public authorities a client trusts for a coordinator with a name of its own: Mozilla's
+# list, as data. CDLA-Permissive-2.0; `ureq` links it already.
+webpki-roots = "1.0.12"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

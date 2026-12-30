@@ -1,0 +1,25 @@
+[package]
+name = "placewright-websocket"
+description = "The transport over a WebSocket through the coordinator: the native client's end, and the relay that carries it to a game server over QUIC."
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+placewright-transport.workspace = true
+placewright-quic.workspace = true
+placewright-http1.workspace = true
+rustls.workspace = true
+tokio = { workspace = true, features = ["sync", "time", "macros", "net"] }
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+futures-util = { workspace = true, features = ["sink"] }
+
+[dev-dependencies]
+placewright-transport = { workspace = true, features = ["conformance"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "io-util"] }
+
+[lints]
+workspace = true

@@ -212,12 +212,20 @@ const RULES: &[Rule] = &[
         instead: "ask the object you hold (a `GameServer` is the server; a script runtime knows \
                   its own side, which is how `RunService:IsServer()` answers), and name a \
                   predicate after what it tests, as `is_server_source` and `is_client_script` do",
-        allow: &[Allow {
-            path: "crates/http/src/client.rs",
-            item: Some("fn on_this_machine"),
-            why: "asks whether a coordinator's address is on this machine, which decides \
-                  whether plain HTTP may be spoken to it, not which tier this is",
-        }],
+        allow: &[
+            Allow {
+                path: "crates/http/src/client.rs",
+                item: Some("fn on_this_machine"),
+                why: "asks whether a coordinator's address is on this machine, which decides \
+                      whether plain HTTP may be spoken to it, not which tier this is",
+            },
+            Allow {
+                path: "crates/server/src/coordinator/agents.rs",
+                item: Some("fn whereabouts"),
+                why: "asks whether a proxy on this machine speaks for an agent, which decides \
+                      whether its word of where the agent is can be believed",
+            },
+        ],
     },
     Rule {
         id: "downcast",
@@ -270,6 +278,11 @@ const RULES: &[Rule] = &[
             Allow {
                 path: "crates/http/src/client.rs",
                 item: Some("fn send_failed"),
+                why: "reads the TLS error inside an I/O error, to say why a server was refused",
+            },
+            Allow {
+                path: "crates/websocket/src/client.rs",
+                item: Some("fn refusal"),
                 why: "reads the TLS error inside an I/O error, to say why a server was refused",
             },
             Allow {

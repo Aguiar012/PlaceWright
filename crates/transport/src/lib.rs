@@ -18,9 +18,13 @@ pub mod connection;
 pub mod control;
 pub mod frame;
 pub mod loopback;
+pub mod mux;
+pub mod routes;
 pub mod stream;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
+#[cfg(target_arch = "wasm32")]
+pub mod web_socket;
 
 pub use address::{CertificateHash, QuicAddress};
 pub use connection::{Channel, CloseInfo, ConnectError, Connection, ConnectionState, Connector};

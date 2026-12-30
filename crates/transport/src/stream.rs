@@ -9,6 +9,9 @@
 //!   length as a `u32` and the reason in UTF-8, at most [`MAX_REASON`] bytes. A server
 //!   cannot hand a browser a code and a reason any other way (see
 //!   `.claude/docs/design/quic-and-webtransport.md`, "WebTransport").
+//! - A relay between two ends writes a hop record now and then: [`HOP_MARK`] in place of
+//!   a length, then an `f32`, the seconds a message takes over the path on its far side
+//!   and back. The end that reads it adds that to its own path's.
 //!
 //! [`StreamDecoder`] cuts messages out of whatever pieces the stream arrives in, so a
 //! native end and a browser read it with the same code.
@@ -24,12 +27,26 @@ pub const MAX_MESSAGE: usize = MAX_PAYLOAD + FRAME_OVERHEAD;
 /// Stands in place of a length to start a close record.
 pub const CLOSE_MARK: u32 = u32::MAX;
 
+/// Stands in place of a length to start a hop record.
+pub const HOP_MARK: u32 = u32::MAX - 1;
+
 /// The longest reason a close record carries, in bytes: what WebTransport's own close
 /// carries.
 pub const MAX_REASON: usize = 1024;
 
 // A real length never meets the mark.
-const _: () = assert!(MAX_MESSAGE < CLOSE_MARK as usize);
+const _: () = assert!(MAX_MESSAGE < HOP_MARK as usize);
+
+/// The hop record for a path that takes `seconds` there and back.
+pub fn hop_record(seconds: f64) -> [u8; 8] {
+    let mut record = [0; 8];
+    record[..4].copy_from_slice(&HOP_MARK.to_le_bytes());
+    record[4..].copy_from_slice(&(seconds as f32).to_le_bytes());
+    record
+}
+
+/// The longest a hop record says, in seconds: a relay closes a path before that.
+const MOST_HOP: f32 = 60.0;
 
 /// The four bytes that go before a message of `len` bytes.
 pub fn message_header(len: usize) -> [u8; 4] {
@@ -60,9 +77,11 @@ pub fn close_record(code: u32, reason: &str) -> Vec<u8> {
 }
 
 /// What a [`StreamDecoder`] cut out.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Piece {
     Message(Vec<u8>),
+    /// A relay's hop record: how long its far side takes there and back, in seconds.
+    Hop(f64),
     /// The other end's close record: it is closing with this code and reason.
     Close {
         code: u32,
@@ -122,6 +141,16 @@ impl StreamDecoder {
                 self.closed = true;
                 at = self.buffer.len();
                 break;
+            }
+            if length == HOP_MARK {
+                let Some(seconds) = rest.get(4..8) else { break };
+                let seconds = f32::from_le_bytes(seconds.try_into().expect("four bytes"));
+                if !(0.0..=MOST_HOP).contains(&seconds) {
+                    return Err("a hop that takes no such time");
+                }
+                pieces.push(Piece::Hop(f64::from(seconds)));
+                at += 8;
+                continue;
             }
             let length = length as usize;
             if length > MAX_MESSAGE {
@@ -210,6 +239,25 @@ mod tests {
         long.extend(0u32.to_le_bytes());
         long.extend(((MAX_REASON + 1) as u32).to_le_bytes());
         assert!(decoder.push(&long).is_err(), "a reason over the limit");
+    }
+
+    #[test]
+    fn a_hop_is_read_between_messages() {
+        let mut bytes = stream(&[b"one"], None);
+        bytes.extend(hop_record(0.25));
+        bytes.extend(stream(&[b"two"], None));
+        for size in [1, 64] {
+            let mut decoder = StreamDecoder::new(false);
+            let chunks = bytes.chunks(size);
+            let pieces: Vec<Piece> = chunks.flat_map(|c| decoder.push(c).unwrap()).collect();
+            let one = Piece::Message(b"one".to_vec());
+            let two = Piece::Message(b"two".to_vec());
+            assert_eq!(pieces, [one, Piece::Hop(0.25), two]);
+        }
+        for wrong in [-1.0, 1e9, f64::NAN] {
+            let mut decoder = StreamDecoder::new(false);
+            assert!(decoder.push(&hop_record(wrong)).is_err(), "{wrong}");
+        }
     }
 
     #[test]

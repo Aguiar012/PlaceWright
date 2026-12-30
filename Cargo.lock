@@ -4233,6 +4233,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -4468,6 +4469,7 @@ dependencies = [
  "placewright-transport",
  "placewright-view",
  "placewright-web",
+ "placewright-websocket",
  "pollster",
  "rustls",
  "serde_json",
@@ -4606,6 +4608,8 @@ version = "0.0.1"
 dependencies = [
  "axum",
  "ctrlc",
+ "hyper",
+ "hyper-util",
  "mimalloc",
  "placewright-assets",
  "placewright-character",
@@ -4630,11 +4634,13 @@ dependencies = [
  "placewright-ticket",
  "placewright-transport",
  "placewright-web",
+ "placewright-websocket",
  "rcgen",
  "rustls",
  "serde_json",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "toml_edit",
 ]
 
@@ -4795,6 +4801,20 @@ dependencies = [
  "toml_edit",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "placewright-websocket"
+version = "0.0.1"
+dependencies = [
+ "futures-util",
+ "placewright-http1",
+ "placewright-quic",
+ "placewright-transport",
+ "rustls",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
 ]
 
 [[package]]
@@ -6349,6 +6369,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokio-tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "17a073bfed563fa236697a068031408a93cd9522e08abf9933ead3e73411bd71"
+dependencies = [
+ "futures-util",
+ "log",
+ "tokio",
+ "tungstenite",
+]
+
+[[package]]
 name = "tokio-util"
 version = "0.7.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6473,6 +6505,22 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+
+[[package]]
+name = "tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand",
+ "sha1",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "twox-hash"

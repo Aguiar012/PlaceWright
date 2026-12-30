@@ -8,14 +8,14 @@ use std::time::Duration;
 use bytes::Bytes;
 use placewright_transport::close::{HANDSHAKE_FAILED, PROTOCOL, TIMED_OUT, UNREACHABLE};
 use placewright_transport::stream::{
-    close_record, message_header, Piece, StreamDecoder, MAX_MESSAGE, PREAMBLE,
+    close_record, hop_record, message_header, Piece, StreamDecoder, MAX_MESSAGE, PREAMBLE,
 };
 use placewright_transport::{
     lock, Channel, CloseInfo, ConnectError, Connection, ConnectionState, Connector, QuicAddress,
     SendError, Side,
 };
 use quinn::{ConnectionError, RecvStream, SendStream, TransportErrorCode, VarInt};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, Notify};
 
 use crate::certificate::{provider, CertificateHash, PinnedCertificate};
 use crate::client::{self, resolve, Endpoint, Established};
@@ -40,6 +40,12 @@ pub(crate) struct Shared {
     peer_close: Option<CloseInfo>,
     /// The connection once it is open, for its round trip.
     open: Option<quinn::Connection>,
+    /// The bytes of reliable messages that are not yet handed to `quinn`.
+    unsent: usize,
+    /// How long the far side of a relay at the other end takes, in seconds.
+    beyond: f64,
+    /// Told of everything that arrives, of room to send and of the close.
+    changed: Arc<Notify>,
 }
 
 pub(crate) type SharedRef = Arc<Mutex<Shared>>;
@@ -53,8 +59,86 @@ impl Shared {
             path_max_datagram: None,
             peer_close: None,
             open: None,
+            unsent: 0,
+            beyond: 0.0,
+            changed: Arc::default(),
         }))
     }
+
+    /// What is told of every change.
+    pub fn changed(&self) -> Arc<Notify> {
+        self.changed.clone()
+    }
+
+    pub fn state(&self) -> &ConnectionState {
+        &self.state
+    }
+
+    /// The next message that has arrived on a channel.
+    pub fn next(&mut self, channel: Channel) -> Option<Vec<u8>> {
+        match channel {
+            Channel::Reliable => self.reliable.pop_front(),
+            Channel::Unreliable => self.unreliable.pop_front(),
+        }
+    }
+
+    pub fn unsent(&self) -> usize {
+        self.unsent
+    }
+
+    /// How long a message takes to the far end and back, in seconds.
+    pub fn round_trip(&self) -> Option<f64> {
+        let here = self.open.as_ref()?.rtt().as_secs_f64();
+        Some(here + self.beyond)
+    }
+}
+
+/// Hands a message to a connection's tasks, if it may be sent.
+pub(crate) fn queue(
+    shared: &SharedRef,
+    commands: &mpsc::UnboundedSender<Command>,
+    channel: Channel,
+    bytes: &[u8],
+) -> Result<(), SendError> {
+    let max = match channel {
+        Channel::Reliable => MAX_MESSAGE,
+        Channel::Unreliable => QUIC_MAX_DATAGRAM,
+    };
+    if bytes.len() > max {
+        let size = bytes.len();
+        return Err(SendError::TooLarge { size, max });
+    }
+    let command = {
+        let mut shared = lock(shared);
+        if matches!(shared.state, ConnectionState::Closed(_)) {
+            return Err(SendError::Closed);
+        }
+        match channel {
+            Channel::Reliable => {
+                shared.unsent += bytes.len();
+                Command::Reliable(bytes.to_vec())
+            }
+            Channel::Unreliable => Command::Unreliable(Bytes::copy_from_slice(bytes)),
+        }
+    };
+    commands.send(command).map_err(|_| SendError::Closed)
+}
+
+/// Closes a connection from this end, unless it is closed already.
+pub(crate) fn close(
+    shared: &SharedRef,
+    commands: &mpsc::UnboundedSender<Command>,
+    code: u32,
+    reason: &str,
+) {
+    if matches!(lock(shared).state, ConnectionState::Closed(_)) {
+        return;
+    }
+    set_closed(shared, info(Side::Local, code, reason));
+    let _ = commands.send(Command::Close {
+        code,
+        reason: reason.to_owned(),
+    });
 }
 
 /// Closes the connection's state, unless it is closed already.
@@ -62,6 +146,7 @@ pub(crate) fn set_closed(shared: &SharedRef, info: CloseInfo) {
     let mut shared = lock(shared);
     if !matches!(shared.state, ConnectionState::Closed(_)) {
         shared.state = ConnectionState::Closed(info);
+        shared.changed.notify_one();
     }
 }
 
@@ -174,7 +259,12 @@ impl RecvHalf {
 pub(crate) enum Command {
     Reliable(Vec<u8>),
     Unreliable(Bytes),
-    Close { code: u32, reason: String },
+    /// A relay's word on its far side, in seconds.
+    Hop(f64),
+    Close {
+        code: u32,
+        reason: String,
+    },
 }
 
 /// One end of a connection, native QUIC or WebTransport. Every call returns at once.
@@ -214,32 +304,11 @@ impl QuicConnection {
 
 impl Connection for QuicConnection {
     fn send(&mut self, channel: Channel, bytes: &[u8]) -> Result<(), SendError> {
-        let max = match channel {
-            Channel::Reliable => MAX_MESSAGE,
-            Channel::Unreliable => QUIC_MAX_DATAGRAM,
-        };
-        if bytes.len() > max {
-            return Err(SendError::TooLarge {
-                size: bytes.len(),
-                max,
-            });
-        }
-        if self.is_closed() {
-            return Err(SendError::Closed);
-        }
-        let command = match channel {
-            Channel::Reliable => Command::Reliable(bytes.to_vec()),
-            Channel::Unreliable => Command::Unreliable(Bytes::copy_from_slice(bytes)),
-        };
-        self.commands.send(command).map_err(|_| SendError::Closed)
+        queue(&self.shared, &self.commands, channel, bytes)
     }
 
     fn recv(&mut self, channel: Channel) -> Option<Vec<u8>> {
-        let mut shared = lock(&self.shared);
-        match channel {
-            Channel::Reliable => shared.reliable.pop_front(),
-            Channel::Unreliable => shared.unreliable.pop_front(),
-        }
+        lock(&self.shared).next(channel)
     }
 
     fn state(&self) -> ConnectionState {
@@ -247,14 +316,7 @@ impl Connection for QuicConnection {
     }
 
     fn close(&mut self, code: u32, reason: &str) {
-        if self.is_closed() {
-            return;
-        }
-        set_closed(&self.shared, info(Side::Local, code, reason));
-        let _ = self.commands.send(Command::Close {
-            code,
-            reason: reason.to_owned(),
-        });
+        close(&self.shared, &self.commands, code, reason);
     }
 
     fn max_datagram_size(&self) -> usize {
@@ -266,8 +328,7 @@ impl Connection for QuicConnection {
     }
 
     fn round_trip(&self) -> Option<f64> {
-        let shared = lock(&self.shared);
-        shared.open.as_ref().map(|open| open.rtt().as_secs_f64())
+        lock(&self.shared).round_trip()
     }
 }
 
@@ -355,6 +416,7 @@ pub(crate) fn handshake_info(address: &str, error: &ConnectionError) -> CloseInf
 
 enum Write {
     Message(Vec<u8>),
+    Hop(f64),
     /// The close record, then the end of the stream (WebTransport).
     Close(u32, String),
     Finish,
@@ -392,7 +454,7 @@ pub(crate) async fn run(
     let (session_closed, mut session_ended) = oneshot::channel();
     let datagrams = tokio::spawn(read_datagrams(link.clone(), shared.clone(), session_closed));
     let (writes, to_write) = mpsc::unbounded_channel();
-    let writer = tokio::spawn(write_stream(send, to_write));
+    let writer = tokio::spawn(write_stream(send, to_write, shared.clone()));
 
     let mut peer_has_finished = false;
     let mut session_open = true;
@@ -403,6 +465,9 @@ pub(crate) async fn run(
                     let _ = writes.send(Write::Message(bytes));
                 }
                 Some(Command::Unreliable(bytes)) => link.send_datagram(bytes),
+                Some(Command::Hop(seconds)) => {
+                    let _ = writes.send(Write::Hop(seconds));
+                }
                 Some(Command::Close { code, reason }) => break Some((code, reason)),
                 None => break Some((0, String::new())),
             },
@@ -472,7 +537,12 @@ async fn read_stream(
                 Ok(pieces) => {
                     for piece in pieces {
                         match piece {
-                            Piece::Message(bytes) => lock(&shared).reliable.push_back(bytes),
+                            Piece::Message(bytes) => {
+                                let mut shared = lock(&shared);
+                                shared.reliable.push_back(bytes);
+                                shared.changed.notify_one();
+                            }
+                            Piece::Hop(seconds) => lock(&shared).beyond = seconds,
                             Piece::Close { code, reason } => {
                                 set_peer_close(&shared, info(Side::Remote, code, reason));
                             }
@@ -499,7 +569,11 @@ async fn read_stream(
 async fn read_datagrams(link: Link, shared: SharedRef, session_closed: oneshot::Sender<()>) {
     loop {
         match link.read_datagram().await {
-            Ok(bytes) => lock(&shared).unreliable.push_back(bytes),
+            Ok(bytes) => {
+                let mut shared = lock(&shared);
+                shared.unreliable.push_back(bytes);
+                shared.changed.notify_one();
+            }
             Err(Some(said)) => {
                 set_peer_close(&shared, said);
                 let _ = session_closed.send(());
@@ -510,7 +584,11 @@ async fn read_datagrams(link: Link, shared: SharedRef, session_closed: oneshot::
     }
 }
 
-async fn write_stream(mut send: SendHalf, mut writes: mpsc::UnboundedReceiver<Write>) {
+async fn write_stream(
+    mut send: SendHalf,
+    mut writes: mpsc::UnboundedReceiver<Write>,
+    shared: SharedRef,
+) {
     while let Some(write) = writes.recv().await {
         let stream = send.quic();
         match write {
@@ -519,6 +597,14 @@ async fn write_stream(mut send: SendHalf, mut writes: mpsc::UnboundedReceiver<Wr
                 if stream.write_all(&length).await.is_err()
                     || stream.write_all(&bytes).await.is_err()
                 {
+                    return;
+                }
+                let mut shared = lock(&shared);
+                shared.unsent -= bytes.len();
+                shared.changed.notify_one();
+            }
+            Write::Hop(seconds) => {
+                if stream.write_all(&hop_record(seconds)).await.is_err() {
                     return;
                 }
             }
@@ -584,6 +670,25 @@ async fn establish(
     let (target, local) = resolve(address).await?;
     let endpoint = quinn::Endpoint::client(local)
         .map_err(|e| unreachable(format!("cannot open a socket: {e}")))?;
+    let (connection, send, recv) = reach(&endpoint, target, address, text, config).await?;
+    Ok(Established {
+        endpoint: Endpoint::Quic(endpoint),
+        link: Link::Quic(connection),
+        send: SendHalf::Quic(send),
+        recv: RecvHalf::Quic(recv),
+    })
+}
+
+/// Connects an endpoint to the game server at `target`, which must hold the address's
+/// certificate, and opens the stream. `text` is the address as errors name it.
+pub(crate) async fn reach(
+    endpoint: &quinn::Endpoint,
+    target: std::net::SocketAddr,
+    address: &QuicAddress,
+    text: &str,
+    config: &QuicConfig,
+) -> Result<(quinn::Connection, SendStream, RecvStream), CloseInfo> {
+    let unreachable = |why: String| info(Side::Local, UNREACHABLE, why);
     let client_config = client_config(address.certificate, config)
         .map_err(|why| info(Side::Local, HANDSHAKE_FAILED, why))?;
     let connection = endpoint
@@ -598,12 +703,7 @@ async fn establish(
     send.write_all(&PREAMBLE)
         .await
         .map_err(|e| info(Side::Local, UNREACHABLE, format!("{text}: {e}")))?;
-    Ok(Established {
-        endpoint: Endpoint::Quic(endpoint),
-        link: Link::Quic(connection),
-        send: SendHalf::Quic(send),
-        recv: RecvHalf::Quic(recv),
-    })
+    Ok((connection, send, recv))
 }
 
 fn client_config(

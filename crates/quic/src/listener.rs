@@ -18,7 +18,7 @@ use crate::certificate::{provider, CertificateHash, ServerIdentity};
 use crate::connection::{run, transport, Command, Link, QuicConnection, RecvHalf, SendHalf};
 use crate::connection::{Shared, SharedRef};
 use crate::driver::Driver;
-use crate::{webtransport, QuicConfig, ALPN, WEBTRANSPORT_ALPN};
+use crate::{webtransport, QuicConfig, ALPN, THREAD, WEBTRANSPORT_ALPN};
 
 /// A connection whose handshake is done and whose stream has arrived, waiting for
 /// [`QuicListener::accept_quic`].
@@ -96,6 +96,7 @@ impl QuicListener {
             presented: presented.clone(),
         };
         let driver = Driver::start(
+            THREAD,
             move |gone| serve(socket, server, serving, listener_gone, gone),
             move |why| {
                 let _ = failed.send(Err(why));

@@ -19,6 +19,9 @@ use std::time::Duration;
 
 pub use answer::{Answer, ReadError};
 
+/// Who we say asks. A proxy in front of a server may refuse a request that does not say.
+pub const USER_AGENT: &str = concat!("PlaceWright/", env!("CARGO_PKG_VERSION"));
+
 /// The host and the port's text, if it has one, of a URL's authority:
 /// `<host>[:<port>]`, an IPv6 address in brackets, which the host is given without. Why
 /// not, if it is not one.
@@ -112,8 +115,10 @@ pub fn request_head(
     path: &str,
     headers: &[(&str, String)],
 ) -> String {
-    let mut head =
-        format!("{method} {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n");
+    let mut head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\
+                 User-Agent: {USER_AGENT}\r\n"
+    );
     for (name, value) in headers {
         let _ = write!(head, "{name}: {value}\r\n");
     }

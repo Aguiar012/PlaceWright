@@ -9,6 +9,10 @@
 //! and port, and a browser opens a WebTransport session to
 //! [`QuicAddress::webtransport_url`] with the hash as its `serverCertificateHashes`.
 //! The game server tells the two apart on its one port by the protocol each offers.
+//!
+//! A coordinator that also carries players' traffic itself puts a pass after the
+//! address, `?relay=<pass>`: whoever connects over QUIC leaves it unread, and a
+//! WebSocket to the coordinator is opened with it ([`relay_path`]).
 
 use std::fmt;
 
@@ -16,6 +20,35 @@ use std::fmt;
 pub const SCHEME: &str = "quic://";
 
 const HASH_PREFIX: &str = "sha256:";
+
+/// What goes between a game server's address and the pass of the relay to it.
+const RELAY: &str = "?relay=";
+
+/// The path of the coordinator's API that game traffic is carried through, before the
+/// pass: `GET`, answered by turning the connection into a WebSocket.
+pub const PLAY_PATH: &str = "/v1/play/";
+
+/// A game server's address with the pass of the relay to it. `None` for an address that
+/// is not one a relay reaches.
+pub fn with_relay(address: &str, pass: &str) -> Option<String> {
+    QuicAddress::parse(address).map(|_| format!("{address}{RELAY}{pass}"))
+}
+
+/// An address in its two parts: the game server's own, and the relay's pass if it has
+/// one.
+pub fn split_relay(address: &str) -> (&str, Option<&str>) {
+    match address.split_once(RELAY) {
+        Some((direct, pass)) => (direct, Some(pass)),
+        None => (address, None),
+    }
+}
+
+/// The path of the coordinator's API that opens the relay a pass is for. `None` if the
+/// pass has anything in it but letters and digits.
+pub fn relay_path(pass: &str) -> Option<String> {
+    let plain = !pass.is_empty() && pass.bytes().all(|b| b.is_ascii_alphanumeric());
+    plain.then(|| format!("{PLAY_PATH}{pass}"))
+}
 
 /// The SHA-256 hash of a certificate, as DER.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -60,8 +93,10 @@ pub struct QuicAddress {
 }
 
 impl QuicAddress {
-    /// Reads an address. `None` if it is not one.
+    /// Reads an address, without the relay's pass if it has one. `None` if it is not
+    /// one.
     pub fn parse(text: &str) -> Option<QuicAddress> {
+        let (text, _) = split_relay(text);
         let rest = text.strip_prefix(SCHEME)?;
         let (authority, path) = rest.split_once('/')?;
         let certificate = CertificateHash::from_hex(path.strip_prefix(HASH_PREFIX)?)?;
@@ -145,5 +180,18 @@ mod tests {
         let name = QuicAddress::parse(&format!("quic://game.example:9/sha256:{hash}")).unwrap();
         assert_eq!(name.webtransport_url(), "https://game.example:9/");
         assert_eq!(name.certificate.0, [0xab; 32]);
+    }
+
+    #[test]
+    fn a_relay_goes_beside_the_address_and_is_no_part_of_it() {
+        let direct = format!("quic://127.0.0.1:4433/sha256:{}", "ab".repeat(32));
+        let both = with_relay(&direct, "0f1e").unwrap();
+        assert_eq!(split_relay(&both), (direct.as_str(), Some("0f1e")));
+        assert_eq!(split_relay(&direct), (direct.as_str(), None));
+        assert_eq!(QuicAddress::parse(&both), QuicAddress::parse(&direct));
+        assert_eq!(relay_path("0f1e").as_deref(), Some("/v1/play/0f1e"));
+        for wrong in ["", "../join", "a b", "a?b", "a\r\n"] {
+            assert_eq!(relay_path(wrong), None, "{wrong:?}");
+        }
     }
 }
