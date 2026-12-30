@@ -1,6 +1,9 @@
 //! Steps the world and writes what moved back to the tree: places, velocities, what hangs
 //! from a moved part, what fell out of the world and what touched.
 
+use std::collections::HashSet;
+
+use placewright_core::ownership::Ownership;
 use placewright_core::value::CFrame;
 use placewright_core::world::PartContact;
 use placewright_core::{DataModel, InstanceId, Value};
@@ -49,6 +52,8 @@ impl<W: PhysicsWorld> Physics<W> {
     /// it does for any other change.
     pub fn step(&mut self, model: &mut DataModel, dt: f64) {
         self.solids.refresh(model);
+        self.carried =
+            Ownership::of(model).map_or_else(HashSet::new, |owners| owners.take_carried());
         for motor in std::mem::take(&mut self.solids.turning) {
             if turn_motor(model, motor) {
                 self.solids.turning.insert(motor);
@@ -90,6 +95,7 @@ impl<W: PhysicsWorld> Physics<W> {
         if let Followed::Only(given) = &self.follows {
             due.extend(given);
         }
+        let leapt = std::mem::take(&mut self.leapt);
         for id in &due {
             let Some(tracked) = self.tracked.get_mut(id) else {
                 continue;
@@ -119,8 +125,10 @@ impl<W: PhysicsWorld> Physics<W> {
                 continue;
             };
             if now != tracked.placed && model.place_quietly(*id, "CFrame", now).is_ok() {
-                self.touches
-                    .fly(*id, tracked.placed, now, tracked.desc.size);
+                if !leapt.contains(id) {
+                    self.touches
+                        .fly(*id, tracked.placed, now, tracked.desc.size);
+                }
                 tracked.placed = now;
             }
             tracked.desc.cframe = now;

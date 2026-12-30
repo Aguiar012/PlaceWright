@@ -1,7 +1,7 @@
 //! [`Physics`]: a physics world, and bringing it up to date with the parts under
 //! `Workspace`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 
 use placewright_core::value::CFrame;
@@ -118,6 +118,11 @@ pub struct Physics<W: PhysicsWorld = RapierWorld> {
     /// Those that were put in their place by what they are welded to, for the step to
     /// write.
     pub(crate) unsettled: BTreeSet<InstanceId>,
+    /// The parts whose owner on another side said where they went, since the last step.
+    pub(crate) carried: HashSet<InstanceId>,
+    /// The parts that go along with one a script put elsewhere, which pass nothing on their
+    /// way.
+    pub(crate) leapt: BTreeSet<InstanceId>,
     /// None until the first sync, and when everything is to be looked at again.
     pub(crate) arranged: Option<Arranged>,
     /// The parts to look at again though the tree says nothing of them, with what they are
@@ -207,6 +212,8 @@ impl<W: PhysicsWorld> Physics<W> {
             tracked: BTreeMap::new(),
             moving: BTreeSet::new(),
             unsettled: BTreeSet::new(),
+            carried: HashSet::new(),
+            leapt: BTreeSet::new(),
             arranged: None,
             stirred: BTreeSet::new(),
             terrain: None,

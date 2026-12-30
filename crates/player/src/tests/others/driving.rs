@@ -2,6 +2,7 @@
 //! wins the round.
 
 use placewright_script::Key;
+use placewright_testkit::links::{Bunched, Lossy};
 
 use super::*;
 
@@ -170,5 +171,58 @@ fn a_car_stays_on_its_wheels_at_any_frame_rate() {
             // The pedal is held for whole frames, so not for quite as long.
             assert!((slow.gone - smooth.gone).abs() < 40.0, "{what}");
         }
+    }
+}
+
+/// The place with Ada in the red car, over a link `wrap` puts round theirs.
+fn driving_over(wrap: impl FnOnce(LoopbackConnection) -> Box<dyn Connection>) -> Game {
+    let mut game = Game::new(places::load(PLACE_FILE));
+    game.join_with("Ada", wrap);
+    game.frames(60);
+    game.server.run_source(
+        "sit",
+        "workspace.Cars['Red Car'].DriverSeat:Sit(workspace.Ada.Humanoid)",
+    );
+    game.frames(30);
+    game
+}
+
+/// How many of nine coins in a row the red car takes, over a link `wrap` puts round its
+/// driver's, on a client whose frames run so many steps each.
+fn taken(steps: u32, wrap: impl FnOnce(LoopbackConnection) -> Box<dyn Connection>) -> String {
+    let mut game = driving_over(wrap);
+    game.server.run_source(
+        "row",
+        "local ahead = workspace.Cars['Red Car']:GetPivot()
+        for index, coin in workspace.Coins:GetChildren() do
+            if index <= 9 then
+                coin.CFrame = ahead * CFrame.new(0, 3, -20 - index * 11)
+            else
+                coin.Position += Vector3.new(0, 200, 0)
+            end
+        end",
+    );
+    game.push_input(0, InputEvent::KeyDown(Key::W));
+    for _ in 0..240 / steps {
+        for _ in 0..steps {
+            game.server.pump_steps(1);
+        }
+        let client = &mut game.clients[0].client;
+        client.frame(steps, f64::from(steps) / 60.0).unwrap();
+    }
+    game.frames(5);
+    ask_server(&game, "print(game.Players.Ada.leaderstats.Coins.Value)")
+}
+
+#[test]
+fn a_car_takes_the_coins_it_drives_through_at_any_frame_rate_and_over_any_link() {
+    // How many of the client's words the link lets go together, in turn.
+    const BUNCHES: [usize; 4] = [1, 6, 2, 9];
+    for steps in [1, 8] {
+        assert_eq!(taken(steps, |link| Box::new(link)), "9", "{steps} steps");
+        let poor = taken(steps, |link| {
+            Box::new(Lossy::new(Bunched::new(link, &BUNCHES)))
+        });
+        assert_eq!(poor, "9", "{steps} steps, over a poor link");
     }
 }

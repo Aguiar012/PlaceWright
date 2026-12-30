@@ -134,7 +134,7 @@ A part whose `Touched` or `TouchEnded` something listens to holds a `TouchTransm
 `Physics::touch` runs once a step, after the world has moved and limbs are where their joints put them, and before `PostSimulation`:
 
 - A pair counts if one of the two is listened to, both have `CanTouch`, they are not of one assembly and not both held still. With `Workspace.TouchesUseCollisionGroups` their groups must collide too.
-- It begins when the two are within 0.02 studs, 0.1 for a limb, whose capsule and not itself is what stands on the floor. It begins too when they struck and parted within the step, or when a fast part went through the other.
+- It begins when the two are within 0.02 studs, 0.1 for a limb, whose capsule and not itself is what stands on the floor. It begins too when they struck and parted within the step, or when a fast part went through the other. A part another side simulates goes from where it was to where that side's word puts it, and touches what is between. One a script puts elsewhere, and what is welded to it, touches nothing on the way.
 - It ends when a step in which either moved finds them apart, or when one is gone.
 - Both parts are told, then the `Humanoid` of a limb.
 - **Proposed:** a client finds touches of its own among all the parts it sees move, its server's too, so a local script on a falling crate hears of it; parts a `NoCollisionConstraint` keeps apart still touch; a part listened to while it is already in contact is told of that contact.

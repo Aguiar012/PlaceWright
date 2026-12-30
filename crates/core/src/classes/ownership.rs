@@ -31,6 +31,8 @@ pub struct Ownership {
     /// The characters that are no player's and that a client was given: on the server
     /// all of them, on a client its own.
     given: RefCell<HashSet<InstanceId>>,
+    /// The parts whose owner said where they went, until the physics takes them.
+    carried: RefCell<HashSet<InstanceId>>,
     /// How many times something was asked, and whether that was since the last turn.
     asked: Cell<u64>,
     fresh: Cell<bool>,
@@ -64,6 +66,17 @@ impl Ownership {
     /// Whether something was asked since this was last called.
     pub fn take_asked(&self) -> bool {
         self.fresh.replace(false)
+    }
+
+    /// Notes that a part is where the client that simulates it said it went, and not where
+    /// a script put it.
+    pub fn carry(&self, part: InstanceId) {
+        self.carried.borrow_mut().insert(part);
+    }
+
+    /// The parts that were carried since this was last called.
+    pub fn take_carried(&self) -> HashSet<InstanceId> {
+        self.carried.take()
     }
 
     /// Says which characters that are no player's a client simulates.

@@ -91,17 +91,17 @@ A `Level` is only a name for a `Detail`, plain numbers. The host gives them to `
 | 9 | 288 | 26, 300 | 28, 120, 420 | 48 | 30 to 110 | 20 | all | 0.6 | 1.5 | all |
 | 8 | 224 | 26, 240 | 28, 120, 330 | 48 | 30 to 110 | 20 | all | 0.75 | 2 | all |
 | 7 | 192 | 22, 190 | 28, 110, 260 | 48 | 30 to 110 | 16 | all | 1 | 2.5 | all |
-| 6 | 160 | 18, 150 | 26, 90, 210 | 9 | 20 to 80 | 12 | all | 1.25 | 3 | all |
-| 5 | 128 | 14, 120 | 24, 80, 180 | 9 | 20 to 60 | 8 | all | 1.5 | 4 | 0.9 |
-| 4 | 128 | 11, 100 | 24, 70, 150 | 9 | 15 to 40 | 0 | sky mirror | 2 | 5 | 0.8 |
-| 3 | 128 | 9, 80 | 24, 60, 120 | 9 | none | 0 | sky mirror | 2.5 | 7 | 0.7 |
-| 2 | 128 | 7, 60 | 20, 50, 100 | 9 | none | 0 | sky mirror | 3 | 9 | 0.6 |
-| 1 | 128 | none | 20, 45, 80 | 9 | none | 0 | flat | 4 | 12 | 0.5 |
+| 6 | 160 | 18, 150 | 26, 90, 210 | 9 | 20 to 80 | 12 | all | 1 | 3 | all |
+| 5 | 128 | 14, 120 | 24, 80, 180 | 9 | 20 to 60 | 8 | all | 1 | 4 | 0.9 |
+| 4 | 128 | 11, 100 | 24, 70, 150 | 9 | 15 to 40 | 0 | sky mirror | 1 | 5 | 0.8 |
+| 3 | 128 | 9, 80 | 24, 60, 120 | 9 | none | 0 | sky mirror | 1 | 7 | 0.7 |
+| 2 | 128 | 7, 60 | 20, 50, 100 | 9 | none | 0 | sky mirror | 1 | 9 | 0.6 |
+| 1 | 128 | none | 20, 45, 80 | 9 | none | 0 | flat | 1 | 12 | 0.5 |
 
 What a level gives particles, lights and post effects is in [effects](effects.md#what-a-quality-level-gives).
 
 - Distances are in studs. Terrain is meshed from voxels twice as wide from the distance given, four times from twice it and eight times from four times it. With 0 mirror steps the water mirrors the sky alone. "Drawn at" is the [resolution](#resolution) of a level a player fixed; an automatic level has one picked for it.
-- "Meshes stray" is how many pixels a [mesh drawn with fewer triangles](meshes.md) may be from its full surface. "Smallest mesh" is how many pixels across the box round a mesh may be before it is no longer drawn; its shadow still is.
+- "Meshes stray" is how many pixels a [mesh drawn with fewer triangles](meshes.md) may be from its full surface. No level has more than one: with three, a wheel 20 studs off is a hexagon, which seems to throw its car up and down as it turns, and small parts such as lamps lose their shape. **Proposed.** "Smallest mesh" is how many pixels across the box round a mesh may be before it is no longer drawn; its shadow still is.
 - The numbers this file gives elsewhere are level 10's.
 - Blades of grass always take all 48 taps: the choice alone, made in their vertex shader, takes an integrated adapter half as long again. The same is why a shadow's edge is all its taps or nine, and not some number between.
 - **A change of level** makes no pipeline. The renderer's numbers go to the shaders with the next frame, and where the resolution changes what the picture is drawn into is made anew at its new size, as on a resize. Chunks whose detail changes are meshed again and grass is grown under the same budgets as when the camera moves. The antialiasing is the same at every level, since another would need every pipeline made twice.

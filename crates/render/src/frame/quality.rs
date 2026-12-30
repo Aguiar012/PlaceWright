@@ -34,7 +34,8 @@ pub struct Detail {
     /// wide, in studs.
     pub coarse_terrain: [f32; 3],
     /// How many pixels the surface of a mesh drawn with fewer triangles may be from where
-    /// all of them would have it.
+    /// all of them would have it. With more than one, wheels are no longer round, and rock
+    /// up and down as they turn.
     pub mesh_strays: f32,
     /// How many pixels across the smallest mesh is that is drawn.
     pub mesh_least: f32,
@@ -152,7 +153,7 @@ impl Level {
         let coarse = |from: f32| [from, from * 2.0, from * 4.0];
         match self.0 {
             1 => Detail {
-                mesh_strays: 4.0,
+                mesh_strays: 1.0,
                 mesh_least: 12.0,
                 resolution: 0.5,
                 shadow_reach: [20.0, 45.0, 80.0],
@@ -173,7 +174,6 @@ impl Level {
                 cloud_steps: 3,
             },
             2 => Detail {
-                mesh_strays: 3.0,
                 mesh_least: 9.0,
                 resolution: 0.6,
                 particles: 8_000,
@@ -185,7 +185,6 @@ impl Level {
                 ..Level(1).detail()
             },
             3 => Detail {
-                mesh_strays: 2.5,
                 mesh_least: 7.0,
                 resolution: 0.7,
                 particles: 12_000,
@@ -199,7 +198,6 @@ impl Level {
                 ..Level(2).detail()
             },
             4 => Detail {
-                mesh_strays: 2.0,
                 mesh_least: 5.0,
                 resolution: 0.8,
                 post: true,
@@ -214,7 +212,6 @@ impl Level {
                 ..Level(3).detail()
             },
             5 => Detail {
-                mesh_strays: 1.5,
                 mesh_least: 4.0,
                 resolution: 0.9,
                 particles: 24_000,
@@ -230,7 +227,7 @@ impl Level {
                 ..Level(4).detail()
             },
             6 => Detail {
-                mesh_strays: 1.25,
+                mesh_strays: 1.0,
                 mesh_least: 3.0,
                 resolution: 1.0,
                 shadow_reach: [26.0, 90.0, 210.0],
@@ -251,7 +248,6 @@ impl Level {
                 cloud_steps: 8,
             },
             7 => Detail {
-                mesh_strays: 1.0,
                 mesh_least: 2.5,
                 shadow_reach: [28.0, 110.0, 260.0],
                 shadow_edges: true,
@@ -365,6 +361,8 @@ mod tests {
             let detail = Level(number).detail();
             assert!(detail.shadow_reach.is_sorted() && detail.coarse_terrain.is_sorted());
             assert!((0.5..=1.0).contains(&detail.resolution));
+            // Or what is round no longer looks it.
+            assert!(detail.mesh_strays <= 1.0, "{number}");
             // From here up the picture is drawn at its full size.
             assert_eq!(detail.resolution == 1.0, number >= 6, "{number}");
             assert_eq!(detail.grass_reach > 0.0, number >= 2, "{number}");

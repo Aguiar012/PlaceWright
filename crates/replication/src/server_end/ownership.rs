@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use placewright_core::humanoid::{self, HumanoidState};
+use placewright_core::ownership::Ownership;
 use placewright_core::value::vector::length;
 use placewright_core::value::CFrame;
 use placewright_core::{DataModel, InstanceId, Value};
@@ -33,7 +34,7 @@ pub struct PartLimits {
     /// The most a part may move or, in radians per second, turn.
     pub most_speed: f32,
     /// The distance allowed is the part's speed, or this if it is slower, times this
-    /// factor and the time since it was last heard of, and `slack` on top.
+    /// factor and the time it has not yet used, at most `most_elapsed`, and `slack` on top.
     pub least_speed: f32,
     pub factor: f32,
     pub slack: f32,
@@ -73,6 +74,9 @@ struct Body {
     angular: [f32; 3],
     sequence: Option<u32>,
     heard: f64,
+    /// The seconds since then, and those before that its way has not taken: words sent apart
+    /// that come together are each allowed the time between them.
+    spare: f32,
 }
 
 #[derive(Debug)]
@@ -143,6 +147,7 @@ impl Body {
             character,
             sequence: None,
             heard: now,
+            spare: 0.0,
         })
     }
 
@@ -163,8 +168,9 @@ impl Body {
         })
     }
 
-    /// Whether the client may have the body where it says, by the server's clock.
-    fn may_go(&self, from: &CFrame, to: &PartReport, now: f64, limits: &PartLimits) -> bool {
+    /// Whether the client may have the body where it says, by the server's clock. If it may,
+    /// the time the way there takes is spent.
+    fn may_go(&mut self, from: &CFrame, to: &PartReport, now: f64, limits: &PartLimits) -> bool {
         let finite = to
             .cframe
             .position
@@ -181,9 +187,16 @@ impl Body {
             return false;
         }
         let speed = speed.max(length(self.linear)).max(limits.least_speed);
-        let elapsed = ((now - self.heard) as f32).clamp(0.0, limits.most_elapsed);
+        let elapsed = ((now - self.heard) as f32).max(0.0);
+        let spare = (self.spare + elapsed).min(limits.most_elapsed);
         let went = [0, 1, 2].map(|axis| to.cframe.position[axis] - from.position[axis]);
-        length(went) <= speed * limits.factor * elapsed + limits.slack
+        let (went, reach) = (length(went), speed * limits.factor);
+        if went > reach * spare + limits.slack {
+            return false;
+        }
+        self.spare = (spare - went / reach).max(0.0);
+        self.heard = now;
+        true
     }
 }
 
@@ -269,11 +282,13 @@ impl ClientView {
             self.give_anew(model, part, now);
             return None;
         }
-        body.heard = now;
         body.said = part;
         body.cframe = report.cframe;
         body.linear = report.linear;
         body.angular = report.angular;
+        if let Some(ownership) = Ownership::of(model) {
+            ownership.carry(part);
+        }
         // The physics takes the rest of the body along.
         write(model, part, PLACE, Value::CFrame(report.cframe));
         for part in body.led() {

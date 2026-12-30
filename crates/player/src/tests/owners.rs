@@ -73,6 +73,56 @@ fn a_part_near_a_player_is_that_players_and_both_sides_agree_where_it_lands() {
 }
 
 #[test]
+fn what_a_client_simulates_touches_what_it_flies_through_and_not_what_a_script_lifts_it_past() {
+    let mut pair = pair();
+    pair.on_server(
+        r#"
+        -- One part alone, and one with another welded to it.
+        local rider = Instance.new("Part")
+        rider.Name, rider.Size = "Rider", Vector3.new(1, 1, 1)
+        rider.CFrame = workspace.Near.CFrame * CFrame.new(0, 2.5, 0)
+        local weld = Instance.new("WeldConstraint")
+        weld.Part0, weld.Part1, weld.Parent = workspace.Near, rider, rider
+        rider.Parent = workspace
+        local ball = Instance.new("Part")
+        ball.Name, ball.Size = "Ball", Vector3.new(1, 1, 1)
+        ball.Position = Vector3.new(-12, 1, 0)
+        ball.Parent = workspace
+        _G.touched = {}
+        for name, height in { Low = 40, High = 200 } do
+            local ring = Instance.new("Part")
+            ring.Anchored, ring.CanCollide = true, false
+            ring.Size = Vector3.new(60, 0.2, 60)
+            ring.Position = Vector3.new(0, height, 0)
+            ring.Parent = workspace
+            ring.Touched:Connect(function(part) _G.touched[part.Name .. name] = true end)
+        end
+        "#,
+    );
+    pair.frames(60);
+    let told = r#"
+        local names = {}
+        for name in _G.touched do table.insert(names, name) end
+        table.sort(names)
+        _G.touched = {}
+        print(table.concat(names, " "))"#;
+    assert_eq!(
+        pair.on_server("print(workspace.Near:GetNetworkOwner(), workspace.Ball:GetNetworkOwner())"),
+        ["Ada Ada"]
+    );
+    pair.on_server("workspace.Near.CFrame += Vector3.new(0, 100, 0)");
+    pair.frames(2);
+    assert_eq!(pair.on_server(told), [""]);
+    // 15 studs a step, through the first and not as far as the second.
+    pair.client.runtime.run_source(
+        "throw",
+        "workspace.Ball.AssemblyLinearVelocity = Vector3.new(0, 900, 0)",
+    );
+    pair.frames(8);
+    assert_eq!(pair.on_server(told), ["BallLow"]);
+}
+
+#[test]
 fn a_server_script_moves_pushes_and_takes_back_what_a_client_simulates() {
     let mut pair = pair();
     pair.frames(120);

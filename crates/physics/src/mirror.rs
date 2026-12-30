@@ -52,6 +52,7 @@ impl<W: PhysicsWorld> Physics<W> {
                 }
             })
         });
+        let carried = members.iter().any(|(id, _)| self.carried.contains(id));
         let known = self.tracked.get(&root);
         let origin = moved
             .or_else(|| known.map(|root| root.desc.cframe))
@@ -86,6 +87,11 @@ impl<W: PhysicsWorld> Physics<W> {
         }
         for (((id, offset), wanted), part) in members.iter().zip(&wanted).zip(&parts) {
             let placed = part.desc.cframe;
+            if let Some(last) = self.tracked.get(id).filter(|_| carried) {
+                self.touches.fly(*id, last.placed, placed, part.desc.size);
+            } else if moved.is_some() && placed != wanted.desc.cframe {
+                self.leapt.insert(*id);
+            }
             let tracked = self.tracked.entry(*id).or_insert(Tracked {
                 desc: wanted.desc,
                 massless: wanted.massless,

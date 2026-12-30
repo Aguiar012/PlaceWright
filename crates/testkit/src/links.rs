@@ -233,3 +233,42 @@ impl Connection for Vanished {
 
     forward!(rest);
 }
+
+/// A connection whose datagrams go in bunches: so many are held back and then all go
+/// together, as a radio link's do.
+pub struct Bunched<C> {
+    inner: C,
+    /// How many go together, in turn.
+    of: Vec<usize>,
+    turn: usize,
+    held: Vec<Vec<u8>>,
+}
+
+impl<C: Connection> Bunched<C> {
+    pub fn new(inner: C, of: &[usize]) -> Bunched<C> {
+        Bunched {
+            inner,
+            of: of.to_vec(),
+            turn: 0,
+            held: Vec::new(),
+        }
+    }
+}
+
+impl<C: Connection> Connection for Bunched<C> {
+    fn send(&mut self, channel: Channel, bytes: &[u8]) -> Result<(), SendError> {
+        if channel == Channel::Reliable {
+            return self.inner.send(channel, bytes);
+        }
+        self.held.push(bytes.to_vec());
+        if self.held.len() >= self.of[self.turn % self.of.len()] {
+            self.turn += 1;
+            for bytes in self.held.drain(..) {
+                self.inner.send(channel, &bytes)?;
+            }
+        }
+        Ok(())
+    }
+
+    forward!(recv state rest);
+}
