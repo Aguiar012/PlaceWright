@@ -39,6 +39,8 @@ struct StandIn {
     /// Whether Steam does not confirm an assertion, and whether its profiles are away.
     steam_denies: Mutex<bool>,
     profiles_away: Mutex<bool>,
+    /// What Steam says of a profile before it gives it.
+    first: Mutex<Vec<Result<String, String>>>,
 }
 
 impl StandIn {
@@ -71,6 +73,9 @@ impl Outside for StandIn {
         );
         if *self.profiles_away.lock().unwrap() {
             return Err("away".to_owned());
+        }
+        if let Some(first) = self.first.lock().unwrap().pop() {
+            return first;
         }
         Ok("<profile><steamID><![CDATA[Ada of Steam]]></steamID></profile>".to_owned())
     }
@@ -310,6 +315,32 @@ fn a_steam_login_is_the_account_steam_confirms_and_is_good_once() {
     let trip = s.trip(Provider::Steam, &format!("{PAGE}/index.html"));
     let again = s.sign_in(trip.sign_in(&assertion(&trip)).unwrap()).unwrap();
     assert_eq!(again.user, ada.user);
+}
+
+#[test]
+fn a_name_steam_does_not_give_at_once_is_asked_for_again() {
+    let mut s = setup(every_way());
+    let nameless = "<response><error>Try again</error></response>";
+    *s.outside.first.lock().unwrap() = vec![Err("busy".to_owned()), Ok(nameless.to_owned())];
+    let trip = s.trip(Provider::Steam, "http://127.0.0.1:5000/signed-in");
+    let ada = s.sign_in(trip.sign_in(&assertion(&trip)).unwrap()).unwrap();
+    assert_eq!(ada.user.name, "Ada of Steam");
+    assert_eq!(s.outside.asked("/profiles/").len(), 3);
+}
+
+#[test]
+fn a_player_whose_name_steam_does_not_give_is_let_in_and_named_at_the_next_login() {
+    let mut s = setup(every_way());
+    *s.outside.profiles_away.lock().unwrap() = true;
+    let trip = s.trip(Provider::Steam, "http://127.0.0.1:5000/signed-in");
+    let first = s.sign_in(trip.sign_in(&assertion(&trip)).unwrap()).unwrap();
+    assert_eq!(first.user.name, format!("Player{}", first.user.user));
+    assert_eq!(s.outside.asked("/profiles/").len(), 3);
+    *s.outside.profiles_away.lock().unwrap() = false;
+    let trip = s.trip(Provider::Steam, "http://127.0.0.1:5000/signed-in");
+    let next = s.sign_in(trip.sign_in(&assertion(&trip)).unwrap()).unwrap();
+    assert_eq!(next.user.user, first.user.user);
+    assert_eq!(next.user.name, "Ada of Steam");
 }
 
 #[test]

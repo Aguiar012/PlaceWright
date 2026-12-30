@@ -1,6 +1,8 @@
 //! Steam's sign-in page, which is OpenID 2.0: what it sends back is an assertion, that
 //! Steam itself is asked to confirm.
 
+use std::time::{Duration, Instant};
+
 use placewright_login::pages::{field, origin, write_query, STEAM_PAGE};
 use placewright_roles::{hex, Challenge, Credential, LoginError, LoginRefusal};
 
@@ -9,6 +11,12 @@ use crate::outside::Outside;
 
 /// What a Steam user's claimed id starts with, before the SteamID64.
 const CLAIMED: &str = "https://steamcommunity.com/openid/id/";
+
+/// How long to wait before each time a name is asked for again.
+const WAITS: [Duration; 2] = [Duration::from_millis(250), Duration::from_secs(1)];
+
+/// After how long a name is not asked for again: the player is waiting to be let in.
+const LONGEST_ASKING: Duration = Duration::from_secs(5);
 
 /// The fields Steam has to have signed for the rest to be believed.
 const SIGNED: [&str; 5] = [
@@ -71,13 +79,38 @@ pub(crate) fn verify(
     if !answer.lines().any(|line| line.trim() == "is_valid:true") {
         return Err(unproven());
     }
-    // The profile is public, and has the name even when the rest is private. With no
-    // answer the player is let in without it.
-    let profile = outside.get(&format!("https://steamcommunity.com/profiles/{id}?xml=1"));
     Ok(Proved {
         credential: Credential::Steam(id.to_owned()),
-        name: profile.ok().as_deref().and_then(persona),
+        name: name(id, outside),
     })
+}
+
+/// What Steam calls a user, from their profile. It is public, and has the name even when
+/// the rest is private. Steam is asked again if it does not give one; if it still does not,
+/// the player is let in without it.
+fn name(id: &str, outside: &dyn Outside) -> Option<String> {
+    let address = format!("https://steamcommunity.com/profiles/{id}?xml=1");
+    let began = Instant::now();
+    let mut waits = WAITS.iter();
+    loop {
+        let why = match outside.get(&address) {
+            Ok(profile) => match persona(&profile) {
+                Some(name) => return Some(name),
+                None => format!("no name in its answer of {} bytes", profile.len()),
+            },
+            Err(why) => why,
+        };
+        match waits.next().filter(|_| began.elapsed() < LONGEST_ASKING) {
+            Some(wait) => std::thread::sleep(*wait),
+            None => {
+                eprintln!(
+                    "warning: Steam did not give the name of a player who logged in: {why}. \
+                     It is asked for again at their next Steam login"
+                );
+                return None;
+            }
+        }
+    }
 }
 
 /// The name in a Steam profile's XML.
