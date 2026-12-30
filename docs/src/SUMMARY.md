@@ -4,6 +4,7 @@
 
 # Start here
 
+- [Try a demo](demos.md)
 - [Install](install.md)
 - [Use the wizard](wizard.md)
 - [Use the command line](command-line.md)

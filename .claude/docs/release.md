@@ -74,7 +74,7 @@ The Linux programs run on 64-bit x86 systems with glibc 2.28 or newer: Ubuntu 20
 
 ## The demos
 
-Two fixture places are played in public, [Baseplate](https://baseplate.placewright.dev/) and [Car Driving](https://car.placewright.dev/), and the [README](../../README.md) links to them and to their downloads. Each is built with all four outputs, and its client and single-player zips are the files of the GitHub release `demos`, a pre-release so that it is never the latest. No place, zip or key of theirs is in the repository.
+Two fixture places are played in public, [Baseplate](https://baseplate.placewright.dev/) and [Car Driving](https://car.placewright.dev/), and the [README](../../README.md) and the documentation site's `demos.md` link to them and to their downloads. Each is built with all four outputs, and its client and single-player zips are the files of the GitHub release `demos`, a pre-release so that it is never the latest. No place, zip or key of theirs is in the repository.
 
 A client joins only a server of its own build, so the servers and the files of `demos` are always replaced together. A build that is handed out keeps its game key: with a new one, players need a new client. `<Game>-server.zip` is never uploaded, as it holds that key.
 

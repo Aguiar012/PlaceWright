@@ -7,7 +7,7 @@ PlaceWright is a Roblox-compatible game engine. It runs your places and their Lu
 </div>
 <div class="pw-actions">
 
-[Get started](install.md) [Try a demo](https://github.com/PlaceWright/PlaceWright#try-it) [What works](what-works.md)
+[Get started](install.md) [Try a demo](demos.md) [What works](what-works.md)
 
 </div>
 
@@ -30,6 +30,7 @@ Keep the tools you already use: Studio, Rojo, roblox-ts or your own editor. If i
 
 <div class="pw-cards">
 
+- [**Try a demo**<br>Play a game made with PlaceWright, in your browser or as a download.](demos.md)
 - [**Use the wizard**<br>Make a game in a window, with nothing to type.](wizard.md)
 - [**Use the command line**<br>Build from a terminal or a script.](command-line.md)
 - [**Bring your assets**<br>Get your images, sounds and meshes into the game.](assets.md)
