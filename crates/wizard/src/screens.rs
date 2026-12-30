@@ -1022,15 +1022,15 @@ fn game(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
                  button in the top bar open it. Turned off, the game has no list and no button, \
                  and scripts cannot bring it back.",
                 );
-            });
-            option(
-                ui,
-                &mut choose,
-                "Players choose their look",
-                "The first time a player is in the game it asks how they want to look: hair, \
+                option(
+                    &mut sides[1],
+                    &mut choose,
+                    "Players choose their look",
+                    "The first time a player is in the game it asks how they want to look: hair, \
                  face, clothes, skin, height and width. They can change it in the core menu. \
                  A place with a StarterCharacter of its own does not ask.",
-            );
+                );
+            });
         },
     );
     wizard.set_options(options);
