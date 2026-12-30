@@ -30,6 +30,7 @@ mod pose;
 mod rig;
 mod sent;
 mod text;
+mod welds;
 
 pub use animator::{Animator, Track, TrackEvent, TrackId, DEFAULT_FADE};
 pub use channel::{turn_of, Channel, JointCurves, NumberChannel, NumberKey, Turn};
@@ -38,7 +39,7 @@ pub use clip_tree::{
     axis_curves, build_sequence, find_animation, float_keys, marker_keys, read_clip, rotation_keys,
     rotation_order, ClipReport, KEYS_PROPERTY,
 };
-pub use joints::{apply_pose, assemble, assemble_under, Posed};
+pub use joints::{apply_pose, assemble, assemble_under, reseat, Posed};
 pub use pose::JointPose;
 pub use rig::{Rig, RigImage, RigJoint, RigPart, RigShape};
 pub use sent::{pack_clip, unpack_clip};

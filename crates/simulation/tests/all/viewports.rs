@@ -63,6 +63,85 @@ fn an_animation_plays_on_a_rig_in_a_world_model() {
     assert_eq!(world.printed(), ["done"]);
 }
 
+/// The drag that turns a character in a creator while its idle plays.
+#[test]
+fn a_rig_that_moves_stays_whole_however_often_it_is_turned() {
+    let world = playing();
+    let source = r#"
+        local world = Instance.new("WorldModel")
+        world.Parent = frame
+        local model, arm = rig(world)
+        local root = model.PrimaryPart
+        local joint = root:FindFirstChildOfClass("Motor6D")
+        for turn = 1, 400 do
+            joint.Transform = CFrame.Angles(0, 0, math.sin(turn))
+            model:PivotTo(CFrame.Angles(0, math.rad(turn * 0.7), 0))
+            if turn % 4 == 0 then task.wait() end
+        end
+        joint.Transform = CFrame.identity
+        model:PivotTo(CFrame.Angles(0, 0.3, 0))
+        task.wait()
+        near("the root's side", root.CFrame.RightVector, CFrame.Angles(0, 0.3, 0).RightVector, 1e-4)
+        near("the root's top", root.CFrame.UpVector, Vector3.yAxis, 1e-4)
+        near("the arm", arm.Position, Vector3.new(0, 4, 0), 1e-3)
+        near("the arm's top", arm.CFrame.UpVector, Vector3.yAxis, 1e-4)
+        print("done")
+    "#;
+    run(&world, &format!("{FRAME}{source}"), 120);
+    assert_eq!(world.printed(), ["done"]);
+}
+
+#[test]
+fn what_is_welded_to_a_limb_goes_with_it_in_a_world_model() {
+    let world = playing();
+    let source = r#"
+        local world = Instance.new("WorldModel")
+        world.Parent = frame
+        local model, arm = rig(world)
+        arm.Position = Vector3.new(0, 54, 0)
+        local function eye(name, at)
+            return part({ Name = name, Position = at, Parent = model })
+        end
+        -- The limb is the first part of one and the second of another.
+        local left, right = eye("Left", Vector3.new(-1, 54, 1)), eye("Right", Vector3.new(1, 54, 1))
+        local one, two = Instance.new("WeldConstraint"), Instance.new("WeldConstraint")
+        one.Part0, one.Part1, one.Parent = arm, left, left
+        two.Part0, two.Part1, two.Parent = right, arm, right
+        local lid = eye("Lid", Vector3.zero)
+        local weld = Instance.new("Weld")
+        weld.Part0, weld.Part1, weld.C0, weld.Parent = left, lid, CFrame.new(0, 1, 0), lid
+        local hat = eye("Hat", Vector3.zero)
+        local seats = { Instance.new("Attachment", arm), Instance.new("Attachment", hat) }
+        seats[1].Position = Vector3.new(0, 2, 0)
+        local rigid = Instance.new("RigidConstraint")
+        rigid.Attachment0, rigid.Attachment1, rigid.Parent = seats[1], seats[2], hat
+        local fixed = part({ Name = "Fixed", Anchored = true, Position = Vector3.new(9, 9, 9), Parent = model })
+        local three = Instance.new("WeldConstraint")
+        three.Part0, three.Part1, three.Parent = arm, fixed, fixed
+        task.wait()
+        local joint = model.PrimaryPart:FindFirstChildOfClass("Motor6D")
+        joint.Transform = CFrame.new(0, 0, 3)
+        task.wait()
+        near("the left", left.Position, Vector3.new(-1, 54, 4), 1e-3)
+        near("the right", right.Position, Vector3.new(1, 54, 4), 1e-3)
+        near("the lid", lid.Position, Vector3.new(-1, 55, 4), 1e-3)
+        near("the hat", hat.Position, Vector3.new(0, 56, 3), 1e-3)
+        near("the fixed one", fixed.Position, Vector3.new(9, 9, 9), 1e-3)
+        -- One moved by its Position alone is held where it was put.
+        right.Position = Vector3.new(2, 54, 4)
+        joint.Transform = CFrame.identity
+        task.wait()
+        near("the right again", right.Position, Vector3.new(2, 54, 1), 1e-3)
+        local seen = right.Position
+        joint.Transform = CFrame.new(0, 1, 0)
+        task.wait()
+        near("the right after", right.Position, seen + Vector3.yAxis, 1e-3)
+        print("done")
+    "#;
+    run(&world, &format!("{FRAME}{source}"), 120);
+    assert_eq!(world.printed(), ["done"]);
+}
+
 #[test]
 fn a_viewport_keeps_where_its_camera_is_for_the_other_side() {
     let world = playing();

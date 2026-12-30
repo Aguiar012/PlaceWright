@@ -162,16 +162,17 @@ fn place(model: &mut DataModel, id: InstanceId, frame: CFrame) -> Result<(), Err
 }
 
 /// Moves an instance, with every part and model under it, so that its pivot is at
-/// `target`. A target scripts work out from where the instance is now brings what is wrong
-/// with its rotation back twofold, and tens of moves later that is all there is, so the
-/// rotation is put right first.
+/// `target`. What is wrong with a rotation comes back twofold in the next move that is
+/// worked out from it, and tens of moves later that is all there is. So each rotation is
+/// put right first: of a target scripts work out from where the instance is now, and of the
+/// pivot, which the parts are placed by afresh whenever an animation has moved them.
 pub fn pivot_to(model: &mut DataModel, id: InstanceId, target: CFrame) -> Result<(), Error> {
     if model.read(id).is("Camera") {
         return model.set(id, "CFrame", Value::CFrame(target));
     }
     let target = target.kept_rigid();
     let moved = parts(model, id);
-    let from = pivot(model, id).inverse();
+    let from = pivot(model, id).kept_rigid().inverse();
     let kept = model.attached::<RefCell<Placed>>(id)?;
     let mut kept = kept.borrow_mut();
     let still = kept.basis == Some(basis(model, id))
@@ -186,7 +187,7 @@ pub fn pivot_to(model: &mut DataModel, id: InstanceId, target: CFrame) -> Result
     for part in moved {
         let offset = match kept.parts.get(&part) {
             Some((offset, _)) => *offset,
-            None => from.times(&frame_of(model, part)),
+            None => from.times(&frame_of(model, part)).kept_rigid(),
         };
         let at = target.times(&offset);
         place(model, part, at)?;
@@ -199,7 +200,7 @@ pub fn pivot_to(model: &mut DataModel, id: InstanceId, target: CFrame) -> Result
             continue;
         }
         if let Some(own) = model.read(inner).cframe(WORLD_PIVOT) {
-            let own = target.times(&from.times(&own));
+            let own = target.times(&from.times(&own)).kept_rigid();
             model.set(inner, WORLD_PIVOT, Value::CFrame(own))?;
         }
     }

@@ -90,7 +90,7 @@ A `Collection`, from `CollectionService:CreateCollection(selector)`, keeps a jou
 `placewright_core::model` works on the tree alone, so scripts, tests and other crates share it.
 
 - A part's pivot is its `CFrame` times `PivotOffset`. A model's is its `PrimaryPart`'s, or else its `WorldPivot`, which is the middle of its bounding box until something sets it.
-- `pivot_to` remembers where each part is from the pivot for as long as nothing else moves the part, so moving a model many times adds up no rounding.
+- `pivot_to` remembers where each part is from the pivot for as long as nothing else moves the part, so moving a model many times adds up no rounding. Where something does, as an animation moves a rig's limbs between one move and the next, the places are worked out afresh, and the turn of the pivot, of each place and of the target is put right first: what is wrong with a rotation doubles in each move worked out from it, and tens of moves later the rig has no rotation left.
 - `scale::scale_to` multiplies the lengths under a model, and what follows from them, by the change of its `Scale`, and remembers each value at scale 1 so that scaling back is exact. **Proposed:** forces go by the fourth power, torques by the fifth and spring stiffness and damping by the third, which moves a scaled model as the first moved.
 
 ## The end of a game

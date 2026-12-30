@@ -11,6 +11,7 @@ use placewright_core::value::{vector, CFrame};
 use placewright_core::{DataModel, InstanceId, Value};
 
 use crate::pose::JointPose;
+use crate::welds::{place_welded, welds_where, Took};
 
 /// The class of the joints this module places.
 pub const JOINT_CLASS: &str = "Motor6D";
@@ -64,7 +65,7 @@ fn joined_parts(model: &DataModel, id: InstanceId) -> Option<(InstanceId, Instan
     (part0 != part1).then_some((part0, part1))
 }
 
-fn place(model: &DataModel, part: InstanceId) -> CFrame {
+pub(crate) fn place(model: &DataModel, part: InstanceId) -> CFrame {
     model.place(part, "CFrame").unwrap_or(CFrame::IDENTITY)
 }
 
@@ -124,14 +125,18 @@ fn place_joined<'a>(
     moved
 }
 
+/// A `Motor6D`: the instance, how many changes it had, and the joint it then was.
+type Read = (InstanceId, u32, Option<Joint>);
+
 /// The joints of the worlds of a tree, as they were last read. Which there are, and the
 /// parts they name, stay so until something moves in the tree.
 #[derive(Default)]
 struct Kept {
     moves: Option<u64>,
-    /// Of each world, its `Motor6D`s: the instance, how many changes it had, and the
-    /// joint it then was.
-    worlds: Vec<Vec<(InstanceId, u32, Option<Joint>)>>,
+    /// Of each world, its `Motor6D`s and its welds. The welds of `Workspace` are the
+    /// simulation's, and are not here.
+    worlds: Vec<(Vec<Read>, Vec<InstanceId>)>,
+    took: Took,
 }
 
 impl Kept {
@@ -141,7 +146,7 @@ impl Kept {
             self.find(model);
             return;
         }
-        for (id, edits, joint_then) in self.worlds.iter_mut().flatten() {
+        for (id, edits, joint_then) in self.worlds.iter_mut().flat_map(|(joints, _)| joints) {
             let now = model.edits(*id).unwrap_or_default();
             if *edits != now {
                 *edits = now;
@@ -161,17 +166,30 @@ impl Kept {
         let worlds = workspace.into_iter().chain(apart).map(|world| {
             let under = |id: &InstanceId| model.is_descendant_of(*id, world) == Ok(true);
             let joints = model.instances_of(JOINT_CLASS).filter(under);
-            joints
+            let joints = joints
                 .map(|id| (id, model.edits(id).unwrap_or_default(), joint(model, id)))
-                .collect()
+                .collect();
+            let welds = if Some(world) == workspace {
+                Vec::new()
+            } else {
+                welds_where(model, under)
+            };
+            (joints, welds)
         });
         self.worlds = worlds.collect();
+        let held: BTreeSet<InstanceId> = self
+            .worlds
+            .iter()
+            .flat_map(|(_, welds)| welds)
+            .copied()
+            .collect();
+        self.took.retain(|weld, _| held.contains(weld));
     }
 }
 
-/// Places every jointed part under `Workspace`, and under each `WorldModel` outside it,
-/// such as one a `ViewportFrame` shows; see [`assemble_under`]. The host does this once a
-/// step, after the simulation has moved the root parts.
+/// Places every jointed part under `Workspace`, and every jointed or welded one under each
+/// `WorldModel` outside it, such as one a `ViewportFrame` shows; see [`assemble_under`]. The
+/// host does this once a step, after the simulation has moved the root parts.
 pub fn assemble(model: &mut DataModel) -> usize {
     // Fails only for a root that is gone, which a tree always has.
     let Ok(kept) = model.attached::<RefCell<Kept>>(model.root()) else {
@@ -179,10 +197,27 @@ pub fn assemble(model: &mut DataModel) -> usize {
     };
     let mut kept = kept.borrow_mut();
     kept.refresh(model);
-    let worlds = kept.worlds.iter();
+    let Kept { worlds, took, .. } = &mut *kept;
     worlds
-        .map(|joints| place_joined(model, joints.iter().filter_map(|(_, _, one)| one.as_ref())))
+        .iter()
+        .map(|(joints, welds)| {
+            let joints = joints.iter().filter_map(|(_, _, one)| one.as_ref());
+            if welds.is_empty() {
+                return place_joined(model, joints);
+            }
+            let joints: Vec<Joint> = joints.copied().collect();
+            place_welded(model, &joints, welds, took)
+        })
         .sum()
+}
+
+/// Says a script moved a part and not what it is joined to: a `WeldConstraint` in a
+/// `WorldModel` outside `Workspace` holds it where it now is.
+pub fn reseat(model: &DataModel, part: InstanceId) {
+    if let Ok(kept) = model.attached::<RefCell<Kept>>(model.root()) {
+        let took = &mut kept.borrow_mut().took;
+        took.retain(|_, (parts, _)| !parts.contains(&part));
+    }
 }
 
 /// Lets the part of a joint go on as an animation was moving it: gives `Part1` the

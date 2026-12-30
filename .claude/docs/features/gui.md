@@ -180,7 +180,7 @@ Each line is Built, Partial or Not built, as in the feature list. The lists hold
 
 - It shows every part in it, a mesh, a union, a dressed character and what is in a model or a `WorldModel` among them, with their materials, decals and textures.
 - A `Sky` in it is what shiny things mirror. It is not itself shown, as Roblox documents.
-- An `Animator` in a `WorldModel` in it moves its rig. Nothing in it is simulated.
+- An `Animator` in a `WorldModel` in it moves its rig, with what is welded to it. Nothing in it is simulated.
 - Particles, beams, trails, lights, terrain, highlights and interfaces in it are not shown. Roblox documents that only parts and what is on them are.
 - It works on a `SurfaceGui` and a `BillboardGui` as on a screen.
 

@@ -232,6 +232,7 @@ pub(crate) fn set(s: &Shared, id: InstanceId, key: &str, value: &Value) -> mlua:
         }
         ("Position" | "Orientation" | "Rotation", _) => {
             or_fail(s.model.borrow_mut().set(id, key, value.clone()))?;
+            placewright_rig::reseat(&s.model.borrow(), id);
             if let Some(world) = s.world.host() {
                 world.reseat(id);
             }
