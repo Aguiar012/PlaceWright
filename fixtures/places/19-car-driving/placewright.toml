@@ -1,0 +1,6 @@
+[game]
+name = "Car Driving"
+
+[[places]]
+id = 1
+file = "CarDriving.rbxlx"

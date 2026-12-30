@@ -16,6 +16,7 @@ mod chatting;
 mod coming;
 mod cost;
 mod death;
+mod driving;
 mod heard;
 mod playing;
 mod walking;

@@ -510,3 +510,19 @@ fn every_asset_of_the_assets_place_reaches_its_packs() {
         }
     }
 }
+
+/// The place in `fixtures/places/19-car-driving` has its meshes, sounds and image beside it.
+#[test]
+fn every_asset_of_the_car_driving_place_reaches_its_packs() {
+    let path = placewright_testkit::places::path("19-car-driving/placewright.toml");
+    let built = bake(&project::read(&path).unwrap());
+    let said = assets::report(&built.assets);
+    assert_eq!(said, ["assets: 31 of the project's own in the pack"]);
+    // The interface's font is the engine's own.
+    for asset in built.assets.iter().filter(|asset| asset.id().is_some()) {
+        for used in &asset.uses {
+            let found = built.client.index.resolve(&used.reference);
+            assert!(found.is_some(), "{asset}");
+        }
+    }
+}
