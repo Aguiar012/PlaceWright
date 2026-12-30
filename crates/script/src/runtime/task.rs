@@ -6,7 +6,7 @@ use mlua::thread::ThreadStatus;
 use mlua::{Lua, Table, Thread, Value as LuaValue, Variadic};
 
 use crate::runtime::call::{fail, guard, Args};
-use crate::runtime::Shared;
+use crate::runtime::{Outcome, Shared};
 
 /// The shortest time the legacy `wait` waits, in seconds.
 const LEGACY_WAIT_MINIMUM: f64 = 1.0 / 30.0;
@@ -67,6 +67,9 @@ impl Shared {
     }
 }
 
+/// How a thread that a script spawns is resumed.
+type Resume = fn(&Shared, &Thread, Vec<LuaValue>) -> Outcome;
+
 /// Adds the task functions to the table the glue wraps.
 pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Result<()> {
     // The two waits schedule the calling thread; the glue then yields it.
@@ -90,16 +93,23 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
         wait("wait", || ResumeWith::WaitedAndTime, LEGACY_WAIT_MINIMUM)?,
     )?;
 
-    let s = shared.clone();
-    raw.raw_set(
-        "spawn",
-        guard(lua, "spawn", move |lua, args| {
-            let thread = s.thread_to_start(lua, &args, 0)?;
-            s.unschedule(&thread);
-            s.resume(&thread, args.rest(1));
-            Ok(thread)
-        })?,
-    )?;
+    // The glue calls the first for scripts, and stops who spawned a thread that was stopped.
+    let spawns: [(_, Resume); 2] = [
+        ("spawn", Shared::resume_spawned),
+        ("spawn_whole", Shared::resume),
+    ];
+    for (name, resume) in spawns {
+        let s = shared.clone();
+        raw.raw_set(
+            name,
+            guard(lua, "spawn", move |lua, args| {
+                let thread = s.thread_to_start(lua, &args, 0)?;
+                s.unschedule(&thread);
+                resume(&s, &thread, args.rest(1));
+                Ok(thread)
+            })?,
+        )?;
+    }
 
     let s = shared.clone();
     raw.raw_set(
@@ -143,13 +153,13 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
             let thread = args.thread(0)?;
             s.unschedule(&thread);
             match thread.status() {
-                ThreadStatus::Resumable => {
+                ThreadStatus::Resumable if !s.turns.has_stopped(&thread) => {
                     // Closing the thread also stops a later event from resuming it.
                     s.close.call::<Variadic<LuaValue>>(&thread)?;
                     s.finish_cancelled(&thread);
                     Ok(())
                 }
-                ThreadStatus::Running | ThreadStatus::Normal => {
+                ThreadStatus::Running | ThreadStatus::Normal | ThreadStatus::Resumable => {
                     fail("cannot cancel thread: it is running")
                 }
                 ThreadStatus::Finished | ThreadStatus::Error => Ok(()),

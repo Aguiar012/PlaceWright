@@ -187,8 +187,14 @@ fn visitor(connection: Box<dyn Connection>) -> (Client, Output) {
 fn let_in(server: &mut GameServer, client: &mut Client, user: &User) -> InstanceId {
     client.join(&ticket(user)).unwrap();
     server.pump_steps(0);
-    client.receive().unwrap();
-    client.local_player().expect("the server named a player")
+    // A client whose clock moves on may take the place in over several frames.
+    for _ in 0..1000 {
+        client.receive().unwrap();
+        if let Some(player) = client.local_player() {
+            return player;
+        }
+    }
+    panic!("the server named no player");
 }
 
 /// A frame of a client, a step long, by its parts and with none of what its loaders bring.

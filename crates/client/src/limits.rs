@@ -24,10 +24,18 @@ pub const SLOW_ANSWER: Duration = Duration::from_secs(3);
 /// is read whatever it takes, and another only within this.
 pub const ANIMATIONS_A_FRAME: f64 = 0.002;
 
+/// How many seconds of a frame a client may spend reading sounds that have come. A game may
+/// name a hundred at once.
+pub const SOUNDS_A_FRAME: f64 = 0.004;
+
 /// How many seconds of a frame a client in play may spend taking what the server sent
 /// before it leaves the rest for the next. A game that sends thousands of calls at once
 /// would else hold one frame up for them all.
 pub const RECEIVING_A_FRAME: f64 = 0.004;
+
+/// The same for one that has not been let in yet, and shows a loading screen: the whole place
+/// arrives at once, which is thousands of instances to make.
+pub const JOINING_A_FRAME: f64 = 0.02;
 
 /// How many remote calls are taken before the scripts hear them and the time is looked at.
 pub const CALLS_AT_ONCE: usize = 64;

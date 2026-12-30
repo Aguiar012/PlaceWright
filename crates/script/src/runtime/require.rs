@@ -267,7 +267,7 @@ fn begin(lua: &Lua, shared: &Rc<Shared>, copy: Copy) {
                 .threads
                 .borrow_mut()
                 .insert(address, (thread.clone(), copy));
-            shared.resume(&thread, Vec::new());
+            shared.resume_module(&thread);
         }
         Err(error) => {
             shared.report(&error);

@@ -50,6 +50,7 @@ pub(crate) struct Shared {
     pub(crate) shared_tables: crate::values::shared_table::SharedTables,
     pub(crate) flush_depth: Cell<u32>,
     pub(super) native_depth: Cell<u32>,
+    pub(crate) turns: super::turns::Turns,
     /// Set while events are dropped at the re-entrancy limit: a listener that is a
     /// script function then reports the drop instead of running.
     pub(crate) refusing: Cell<bool>,

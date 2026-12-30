@@ -21,6 +21,14 @@ local function check(ok, ...)
 	error((...), 3)
 end
 
+-- Gives what `raw.spawn` gave. A host that gives scripts turns may stop the thread part way;
+-- the one that spawned it is then stopped here, until that has gone on to its end or a wait.
+local held, raw_spawn = raw.held, raw.spawn
+local function spawned(thread)
+	held()
+	return thread
+end
+
 local function wrap(f)
 	return function(...)
 		return check(f(...))
@@ -475,7 +483,9 @@ local globals = {
 			check(task_wait(seconds))
 			return yield()
 		end,
-		spawn = wrap(raw.spawn),
+		spawn = function(...)
+			return spawned(check(raw_spawn(...)))
+		end,
 		defer = wrap(raw.defer),
 		delay = wrap(raw.delay),
 		cancel = wrap(raw.cancel),

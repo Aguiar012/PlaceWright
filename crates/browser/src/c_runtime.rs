@@ -13,12 +13,42 @@
 
 use std::alloc::{GlobalAlloc, Layout};
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Once;
 
 extern "C" {
     fn posix_memalign(out: *mut *mut c_void, align: usize, size: usize) -> i32;
+    fn malloc(size: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
     fn __wasm_call_ctors();
+}
+
+/// The bytes of a page of memory.
+const PAGE: usize = 1 << 16;
+
+/// How much memory is asked of the browser at once: an eighth of what there is, within
+/// these. Each time costs as long as going over all the memory there is, some milliseconds
+/// of a large game, however little is asked for; and the C runtime asks for no more than it
+/// is short of.
+const LEAST_GROWTH: usize = 1 << 20;
+const MOST_GROWTH: usize = 64 << 20;
+
+/// The memory there was, in pages, when some was last set aside.
+static PAGES: AtomicUsize = AtomicUsize::new(0);
+
+/// Sets memory aside for what comes next, if the C runtime has just had to ask for more.
+fn set_aside() {
+    let pages = core::arch::wasm32::memory_size::<0>();
+    if pages == PAGES.load(Relaxed) {
+        return;
+    }
+    let size = (pages * PAGE / 8).clamp(LEAST_GROWTH, MOST_GROWTH);
+    // SAFETY: what `malloc` gives, null or not, `free` takes. The C runtime gives no memory
+    // back to the browser, so it has this at hand from now on.
+    //
+    // Out of the compiler's sight, or it leaves out what is let go of unused.
+    unsafe { free(std::hint::black_box(malloc(size))) };
+    PAGES.store(core::arch::wasm32::memory_size::<0>(), Relaxed);
 }
 
 struct CAllocator;
@@ -35,6 +65,7 @@ unsafe impl GlobalAlloc for CAllocator {
         if unsafe { posix_memalign(&mut pointer, align, layout.size()) } != 0 {
             return std::ptr::null_mut();
         }
+        set_aside();
         pointer.cast()
     }
 

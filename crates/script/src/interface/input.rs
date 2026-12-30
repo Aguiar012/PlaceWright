@@ -131,10 +131,15 @@ impl InputState {
         self.keys.borrow().iter().any(|(held, _)| *held == key)
     }
 
-    /// Starts a frame: takes the queued events and forgets the last frame's movement.
-    pub(crate) fn begin_frame(&self) -> VecDeque<InputEvent> {
+    /// Starts a frame: forgets the last one's movement, and says how many events are queued.
+    pub(crate) fn begin_frame(&self) -> usize {
         self.delta.set([0.0; 2]);
-        std::mem::take(&mut *self.queue.borrow_mut())
+        self.queue.borrow().len()
+    }
+
+    /// Takes the event that was queued first.
+    pub(crate) fn next(&self) -> Option<InputEvent> {
+        self.queue.borrow_mut().pop_front()
     }
 }
 
@@ -460,7 +465,7 @@ fn sensitivity(shared: &Shared) -> f32 {
 
 /// Calls every function bound to the render step, lowest priority number first and,
 /// among equals, the one bound first. One that an earlier one unbound is skipped.
-pub(crate) fn run_render_bindings(shared: &Shared, lua: &Lua, dt: f64) {
+pub(crate) fn run_render_bindings(shared: &Rc<Shared>, lua: &Lua, dt: f64) {
     let mut order: Vec<(i64, u64, Function)> = shared
         .input
         .bindings
@@ -470,10 +475,12 @@ pub(crate) fn run_render_bindings(shared: &Shared, lua: &Lua, dt: f64) {
         .collect();
     order.sort_by_key(|(priority, id, _)| (*priority, *id));
     for (_, id, function) in order {
-        let bound = shared.input.bindings.borrow().iter().any(|b| b.id == id);
-        if bound {
-            shared.call_in_thread(lua, &function, &[Value::Number(dt)]);
-        }
+        shared.in_turn(lua, move |shared, lua| {
+            let bound = shared.input.bindings.borrow().iter().any(|b| b.id == id);
+            if bound {
+                shared.call_in_thread(lua, &function, &[Value::Number(dt)]);
+            }
+        });
     }
 }
 

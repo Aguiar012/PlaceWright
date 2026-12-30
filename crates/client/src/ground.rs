@@ -26,8 +26,9 @@ impl Client {
     /// [`frame`](Self::frame). From its first call the building is the host's, and
     /// until the terrain has first been built whole a frame runs no steps: the world
     /// stands still, under the loading screen, rather than a character falling
-    /// through ground that is not there yet. A host that never calls it has the steps
-    /// build the terrain, as a game server's do.
+    /// through ground that is not there yet. Terrain that only the game's own scripts
+    /// build here holds nothing: they are at work, and it is theirs to wait for. A host
+    /// that never calls it has the steps build the terrain, as a game server's do.
     pub fn build_terrain(&mut self, more: &mut dyn FnMut() -> bool) -> usize {
         let waiting = {
             let model = self.runtime.model().borrow();
@@ -56,6 +57,21 @@ impl Client {
     /// Whether frames run no steps because the terrain's body has not yet been
     /// built whole; see [`build_terrain`](Self::build_terrain).
     pub fn holds_steps(&self) -> bool {
-        self.ground == Ground::Building && self.terrain_waiting() > 0
+        self.ground == Ground::Building && self.ground_sent && self.terrain_waiting() > 0
+    }
+
+    /// Whether there is any terrain now. A place that does not stream comes with its own.
+    pub(crate) fn has_terrain(&self) -> bool {
+        let model = self.runtime.model().borrow();
+        let terrain = model
+            .service("Workspace")
+            .and_then(|workspace| model.find_first_child_of_class(workspace, "Terrain").ok()?)
+            .and_then(|terrain| placewright_replication::terrain::live(&model, terrain));
+        terrain.is_some_and(|live| !live.borrow().grid().is_empty())
+    }
+
+    /// Whether the server has sent any terrain.
+    pub fn ground_sent(&self) -> bool {
+        self.ground_sent
     }
 }

@@ -123,6 +123,8 @@ pub struct Scheduler<T> {
     /// The depth given to a task deferred now.
     defer_depth: u32,
     defer_limit: u32,
+    /// The rounds of signals a resumption point had had when the host held it.
+    held: Option<u32>,
 }
 
 impl<T> Default for Scheduler<T> {
@@ -144,6 +146,7 @@ impl<T> Scheduler<T> {
             deferred: VecDeque::new(),
             defer_depth: 0,
             defer_limit: DEFAULT_DEFER_LIMIT,
+            held: None,
         }
     }
 
@@ -347,6 +350,11 @@ pub trait StepHost<T> {
     fn resume_due(&mut self, due: Due<T>);
     /// Resumes a deferred task.
     fn resume_deferred(&mut self, deferred: Deferred<T>);
+    /// Whether nothing more is to run for now. A resumption point is then left where it is,
+    /// and the next one goes on with it, up to the same limits.
+    fn is_held(&mut self) -> bool {
+        false
+    }
     /// Flushes deferred signals. Returns true if any listener ran.
     fn flush_signals(&mut self) -> bool;
     /// Drops the signals still queued, because listeners kept firing more for as
@@ -413,11 +421,21 @@ pub fn run_resumption_point<T, H: StepHost<T>>(
     host: &mut H,
     report: &mut StepReport,
 ) {
-    scheduler.borrow_mut().begin_resumption_point();
+    if host.is_held() {
+        return;
+    }
+    let held = scheduler.borrow_mut().held.take();
+    if held.is_none() {
+        scheduler.borrow_mut().begin_resumption_point();
+    }
     let limit = scheduler.borrow().defer_limit();
-    let mut rounds: u32 = 0;
+    let mut rounds = held.unwrap_or(0);
     loop {
         loop {
+            if host.is_held() {
+                scheduler.borrow_mut().held = Some(rounds);
+                return;
+            }
             let next = scheduler.borrow_mut().next_deferred();
             match next {
                 Ok(Some(deferred)) => {

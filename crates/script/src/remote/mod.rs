@@ -423,9 +423,20 @@ pub(crate) fn connected(shared: &Rc<Shared>, id: InstanceId, signal: &Signal) {
         return;
     }
     let signal = Signal::named(name.clone());
-    let task = Task::Host(Box::new(move |shared: &Rc<Shared>| loop {
-        if !shared.model.borrow().is_listened(id, &signal) {
-            return;
+    let task = Task::Host(Box::new(move |shared: &Rc<Shared>| {
+        deliver_waiting(shared, id, signal);
+    }));
+    shared.schedule(task, |scheduler, task| scheduler.defer(task));
+}
+
+/// Delivers what waited for a listener on a signal, for as long as anything listens. What
+/// the host's turn is too short for waits for the next: a loop of `Wait` listens again
+/// only once it has run.
+fn deliver_waiting(shared: &Rc<Shared>, id: InstanceId, signal: Signal) {
+    while shared.model.borrow().is_listened(id, &signal) {
+        if shared.turns.is_behind() {
+            let later = move |shared: &Rc<Shared>, _: &Lua| deliver_waiting(shared, id, signal);
+            return shared.turns.put_off(later);
         }
         let next = {
             let mut waiting = shared.remote.waiting.borrow_mut();
@@ -441,8 +452,7 @@ pub(crate) fn connected(shared: &Rc<Shared>, id: InstanceId, signal: &Signal) {
         let args = [arguments.into_value()];
         let _ = shared.model.borrow_mut().fire(id, &signal, &args);
         flush_round(shared);
-    }));
-    shared.schedule(task, |scheduler, task| scheduler.defer(task));
+    }
 }
 
 /// Fails unless this side has the signal, which `OnServerEvent` and `OnClientEvent` say

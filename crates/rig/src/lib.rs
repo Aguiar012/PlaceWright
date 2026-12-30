@@ -28,6 +28,7 @@ pub mod graph;
 pub mod joints;
 mod pose;
 mod rig;
+mod sent;
 mod text;
 
 pub use animator::{Animator, Track, TrackEvent, TrackId, DEFAULT_FADE};
@@ -40,4 +41,5 @@ pub use clip_tree::{
 pub use joints::{apply_pose, assemble, assemble_under, Posed};
 pub use pose::JointPose;
 pub use rig::{Rig, RigImage, RigJoint, RigPart, RigShape};
+pub use sent::{pack_clip, unpack_clip};
 pub use text::ParseError;

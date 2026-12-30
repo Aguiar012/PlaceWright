@@ -551,3 +551,43 @@ fn an_unreadable_message_after_joining_is_only_dropped() {
         "a joined client is not turned away"
     );
 }
+
+/// A place comes whole, and one that has no time to take it in at once does so over frames.
+#[test]
+fn a_place_is_taken_in_over_frames() {
+    let everything = |client: &Client| -> Vec<String> {
+        let model = client.runtime.model().borrow();
+        let all = model.descendants(model.root()).unwrap();
+        all.into_iter()
+            .map(|id| model.full_name(id).unwrap())
+            .collect()
+    };
+    let (_server, at_once) = joined(place());
+
+    let network = LoopbackNetwork::new();
+    let listener = network.listen("game").unwrap();
+    let (mut server, _) = serve(place(), Box::new(listener), door());
+    let connection = network.connect("game").unwrap();
+    // A clock that moves on 5 ms each time it is read.
+    let now = std::cell::Cell::new(0.0);
+    let clock = move || {
+        now.set(now.get() + 0.005);
+        now.get()
+    };
+    let mut client = Client::new(Box::new(connection), quiet, clock).unwrap();
+    client.join(&ticket(&user())).unwrap();
+    server.pump_steps(0);
+    let mut frames = 0;
+    let mut had = 0;
+    while client.local_player().is_none() {
+        client.receive().unwrap();
+        let has = everything(&client).len();
+        assert!(has >= had);
+        had = has;
+        frames += 1;
+        assert!(frames < 10_000, "it is never let in");
+    }
+    assert!(frames > 3, "{frames}");
+    client.receive().unwrap();
+    assert_eq!(everything(&client), everything(&at_once));
+}

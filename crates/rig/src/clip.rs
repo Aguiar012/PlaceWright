@@ -115,6 +115,21 @@ pub enum Easing {
 }
 
 impl Easing {
+    /// Every easing.
+    pub(crate) const ALL: [Easing; 11] = [
+        Easing::Linear,
+        Easing::Constant,
+        Easing::CubicIn,
+        Easing::CubicOut,
+        Easing::CubicInOut,
+        Easing::ElasticIn,
+        Easing::ElasticOut,
+        Easing::ElasticInOut,
+        Easing::BounceIn,
+        Easing::BounceOut,
+        Easing::BounceInOut,
+    ];
+
     fn from_name(name: &str) -> Option<Easing> {
         Some(match name {
             "linear" => Easing::Linear,
@@ -195,8 +210,8 @@ pub struct Clip {
     pub authored_hip_height: Option<f64>,
     /// The points a track reports when it passes them, in time order.
     pub markers: Vec<Marker>,
-    channels: BTreeMap<Rc<str>, Channel>,
-    numbers: BTreeMap<Rc<str>, NumberChannel>,
+    pub(crate) channels: BTreeMap<Rc<str>, Channel>,
+    pub(crate) numbers: BTreeMap<Rc<str>, NumberChannel>,
 }
 
 /// A clip on its way from the thread that read it to the one that plays it: a [`Clip`]

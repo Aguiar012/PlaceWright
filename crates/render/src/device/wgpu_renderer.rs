@@ -31,7 +31,7 @@ use crate::parts::block_pipelines::Blocks;
 use crate::post::PostPainter;
 use crate::terrain::terrain_painter::TerrainPainter;
 use crate::{
-    BlockTexture, Detail, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Overlay,
+    BlockTexture, Detail, Frame, Image, Left, LiveImage, MapKind, ModelMap, ModelMesh, Overlay,
     PassTimes, Patch, Presented, RenderError, Renderer,
 };
 
@@ -384,7 +384,7 @@ impl Renderer for WgpuRenderer {
         &mut self,
         frame: &Frame,
         more: &mut dyn FnMut() -> bool,
-    ) -> Result<usize, RenderError> {
+    ) -> Result<Left, RenderError> {
         self.host_prepares = true;
         self.effects.want(frame.effects.as_ref());
         self.want_patterned(None, frame);
@@ -422,7 +422,10 @@ impl Renderer for WgpuRenderer {
         let grass = self
             .terrain
             .follow_grass(&self.device, terrain, eye, reach, Some(more));
-        Ok(pipelines + chunks + grass)
+        Ok(Left {
+            pipelines,
+            ground: chunks + grass,
+        })
     }
 
     fn finish(&mut self) {

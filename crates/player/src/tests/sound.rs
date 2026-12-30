@@ -299,13 +299,13 @@ fn a_clip_read_away_from_the_frames_is_the_same() {
         let load = Command::Load {
             content: CHARACTER_SOUNDS[0].0.to_owned(),
         };
-        let mut turn = sounds.run(vec![load], 0.0);
+        let mut turn = sounds.run(vec![load], 0.0, &|| false);
         for _ in 0..100 {
             if !turn.loaded.is_empty() {
                 break;
             }
             assert!(sounds.pending() > 0 && turn.warnings.is_empty());
-            turn = sounds.run(Vec::new(), 0.0);
+            turn = sounds.run(Vec::new(), 0.0, &|| false);
         }
         assert_eq!(sounds.pending(), 0);
         turn.loaded

@@ -170,6 +170,15 @@ const LOADING_WORK: f64 = 0.030;
 /// The same, once the world is shown, for what still comes.
 const PLAYING_WORK: f64 = 0.008;
 
+/// How far into a frame under the loading screen scripts may run, in seconds, before what
+/// they are at waits for the next frame: a page that is held for longer seems to have
+/// locked up.
+const LOADING_TURN: f64 = 0.050;
+
+/// The same, once the world is shown. It leaves time to draw a frame that scripts were just
+/// in time for.
+const PLAYING_TURN: f64 = 0.025;
+
 /// Where the client's output goes: the console. A script's error is a console error.
 fn console(level: OutputLevel, text: &str) {
     let text = JsValue::from_str(text);
@@ -503,6 +512,16 @@ impl BrowserClient {
         let now = now / 1000.0;
         let clock = page_clock()?;
         let began = clock();
+        let turn = if self.playing {
+            PLAYING_TURN
+        } else {
+            LOADING_TURN
+        };
+        // What scripts had no time for in the last frame is done before anything else is.
+        let caught_up = |client: &Client| client.runtime.begin_turn(turn);
+        if !self.client.as_ref().is_none_or(caught_up) {
+            return Ok(());
+        }
         let interval = now - self.last_frame.replace(now).unwrap_or(now);
         let error = |error: String| JsError::new(&error);
         let Some(client) = &mut self.client else {
@@ -559,6 +578,10 @@ impl BrowserClient {
             // the client's, as in the native player.
             client.start_scripts(Wanted::ALL).map_err(error)?;
             client.runtime.set_shop_back(shop_back());
+        }
+        if client.runtime.is_behind() {
+            // Scripts are in the middle of something, which no picture shows half done.
+            return Ok(());
         }
         let shot = Shot {
             camera: placewright_view::camera(client).unwrap_or_default(),

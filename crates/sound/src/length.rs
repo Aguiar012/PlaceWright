@@ -5,7 +5,7 @@
 use nanomp3::VbrTag;
 
 use crate::mp3;
-use crate::ogg::Ogg;
+use crate::ogg::{self, Ogg};
 use crate::read;
 
 /// How long the sound in a file is, in seconds.
@@ -23,15 +23,9 @@ pub fn seconds(bytes: &[u8]) -> Result<f64, String> {
     }
 }
 
-/// The last page of an Ogg file says how many frames there are up to its end.
 fn of_ogg(bytes: &[u8]) -> Result<Option<f64>, String> {
     let rate = Ogg::open(bytes.to_vec())?.rate();
-    let last = bytes.windows(4).rposition(|four| four == b"OggS");
-    let end = last.and_then(|at| bytes.get(at + 6..at + 14));
-    let frames = end.map(|end| i64::from_le_bytes(std::array::from_fn(|i| end[i])));
-    // A file whose last page ends no packet says less than nothing.
-    let frames = frames.filter(|frames| *frames > 0);
-    Ok(frames.map(|frames| frames as f64 / f64::from(rate)))
+    Ok(ogg::frames(bytes).map(|frames| frames as f64 / f64::from(rate)))
 }
 
 /// Every frame of an MP3 file says how long it is.

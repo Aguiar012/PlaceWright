@@ -198,24 +198,34 @@ pub(crate) fn step(s: &Rc<Shared>, lua: &Lua, phase: Phase, seconds: f64) {
     due.sort_by_key(|(order, ..)| *order);
     for ((in_parallel, ..), id, period, times) in due {
         for _ in 0..times {
-            let found = {
-                let all = s.fixed.bound.borrow();
-                let bound = all.iter().find(|bound| bound.id == id);
-                bound.map(|bound| (bound.function.clone(), bound.run))
-            };
-            let Some((function, run)) = found else { break };
-            let args = [Value::Number(period)];
-            if in_parallel {
-                s.parallel.call_later(Call {
-                    function,
-                    run,
-                    args: args.to_vec(),
-                    source: Source::Bound(id),
-                });
-            } else {
-                s.call_of_run(lua, run, &function, &args);
-            }
+            s.in_turn(lua, move |s, lua| call(s, lua, id, in_parallel, period));
         }
     }
-    parallel::finish(s, lua);
+    // What the host's turn left comes first, and then the phases of a resumption point.
+    if !s.turns.is_behind() {
+        parallel::finish(s, lua);
+    }
+}
+
+/// Calls a bound function, if it still is bound.
+fn call(s: &Rc<Shared>, lua: &Lua, id: u64, in_parallel: bool, period: f64) {
+    let found = {
+        let all = s.fixed.bound.borrow();
+        let bound = all.iter().find(|bound| bound.id == id);
+        bound.map(|bound| (bound.function.clone(), bound.run))
+    };
+    let Some((function, run)) = found else {
+        return;
+    };
+    let args = [Value::Number(period)];
+    if in_parallel {
+        s.parallel.call_later(Call {
+            function,
+            run,
+            args: args.to_vec(),
+            source: Source::Bound(id),
+        });
+    } else {
+        s.call_of_run(lua, run, &function, &args);
+    }
 }

@@ -71,6 +71,7 @@ impl Runtime {
             shared_tables: crate::values::shared_table::SharedTables::new(&lua)?,
             flush_depth: Cell::new(0),
             native_depth: Cell::new(0),
+            turns: Default::default(),
             refusing: Cell::new(false),
             watchdog: Watchdog::new(),
             native: Default::default(),

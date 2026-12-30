@@ -9,7 +9,7 @@
 //! handing it a connection, a clock and where its output goes.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use placewright_character::Follower;
@@ -72,7 +72,9 @@ pub struct Client {
     connection: Box<dyn Connection>,
     mirror: Mirror,
     /// The changes of a list that has not wholly arrived.
-    waiting: Vec<Change>,
+    waiting: VecDeque<Change>,
+    /// Whether all of those have come and are being applied, some to a frame.
+    applying: bool,
     player: Option<InstanceId>,
     /// The states the characters this client moves entered, since they were last
     /// told.
@@ -81,6 +83,8 @@ pub struct Client {
     world: simulation::World,
     /// Who builds the terrain's body, and whether it has been built whole yet.
     ground: Ground,
+    /// Whether any of the terrain came from the server.
+    ground_sent: bool,
     /// The sequence number of the last movement told.
     sequence: u32,
     /// The last correction the server sent, which every movement names.
@@ -220,11 +224,13 @@ impl Client {
             sink,
             connection,
             mirror,
-            waiting: Vec::new(),
+            waiting: VecDeque::new(),
+            applying: false,
             player: None,
             entered,
             world,
             ground: Ground::Steps,
+            ground_sent: false,
             sequence: 0,
             correction: 0,
             told_movement: None,

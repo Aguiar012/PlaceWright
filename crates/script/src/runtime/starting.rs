@@ -61,6 +61,8 @@ pub(crate) struct ScriptState {
     watched: RefCell<HashSet<InstanceId>>,
     /// The settings each script last started with.
     started: RefCell<HashMap<InstanceId, Option<u32>>>,
+    /// The scripts that are due to start and wait for the host's next turn.
+    waiting: RefCell<HashSet<InstanceId>>,
 }
 
 impl ScriptState {
@@ -238,7 +240,7 @@ pub(crate) fn settings_written(shared: &Shared, id: InstanceId) {
 }
 
 /// Starts the instance if it is a script that is to run here and does not yet. Returns
-/// whether it was started.
+/// whether it was started, or waits for the host's next turn to be.
 fn consider(shared: &Rc<Shared>, lua: &Lua, id: InstanceId) -> bool {
     {
         let model = shared.model.borrow();
@@ -272,6 +274,17 @@ fn consider(shared: &Rc<Shared>, lua: &Lua, id: InstanceId) -> bool {
             enabled_kind(&model, id).flatten(),
         )
     };
+    if shared.scripts.waiting.borrow().contains(&id) {
+        return false;
+    }
+    if shared.turn_is_over() {
+        shared.scripts.waiting.borrow_mut().insert(id);
+        shared.turns.put_off(move |shared, lua| {
+            shared.scripts.waiting.borrow_mut().remove(&id);
+            consider(shared, lua, id);
+        });
+        return true;
+    }
     shared.scripts.started.borrow_mut().insert(id, kind);
     shared.start(lua, &name, &source, Some(id));
     true

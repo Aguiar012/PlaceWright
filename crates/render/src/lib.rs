@@ -96,6 +96,27 @@ impl std::fmt::Display for RenderError {
 
 impl std::error::Error for RenderError {}
 
+/// How many pieces of what a frame needs are still to be readied.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Left {
+    /// The pipelines and the models: without them the picture is not as it should look.
+    pub pipelines: usize,
+    /// Chunks of the terrain and of its grass, which are missing from the picture.
+    pub ground: usize,
+}
+
+impl Left {
+    /// Before a renderer has said.
+    pub const UNKNOWN: Left = Left {
+        pipelines: 1,
+        ground: 0,
+    };
+
+    pub fn total(self) -> usize {
+        self.pipelines + self.ground
+    }
+}
+
 /// What became of a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presented {
@@ -216,7 +237,7 @@ pub trait Renderer {
 
     /// Readies what drawing `frame` needs, for as long as `more` says so, asked
     /// before each piece: its pipelines, its terrain's chunks on the device and the
-    /// grass near the camera. Returns how many pieces still wait. A host spreads this
+    /// grass near the camera. Returns what still waits. A host spreads this
     /// over its frames under a budget of its own clock.
     ///
     /// From the first call the readying is the host's: [`render`](Self::render)
@@ -230,9 +251,9 @@ pub trait Renderer {
         &mut self,
         frame: &Frame,
         more: &mut dyn FnMut() -> bool,
-    ) -> Result<usize, RenderError> {
+    ) -> Result<Left, RenderError> {
         let _ = (frame, more);
-        Ok(0)
+        Ok(Left::default())
     }
 
     /// Draws frames with this much detail from now on; until told, with all there is.

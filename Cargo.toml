@@ -304,6 +304,10 @@ opt-level = 3
 opt-level = 3
 [profile.web.package.fdeflate]
 opt-level = 3
+[profile.web.package.lewton]
+opt-level = 3
+[profile.web.package.nanomp3]
+opt-level = 3
 [profile.web.package.miniz_oxide]
 opt-level = 3
 [profile.web.package.sha2]

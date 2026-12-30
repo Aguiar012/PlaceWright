@@ -10,7 +10,7 @@ use std::rc::Rc;
 use placewright_classdata::attributes;
 use placewright_core::{ClassDb, DataModel, InstanceId};
 use placewright_replication::snapshot;
-use placewright_rig::{find_animation, graph, read_clip, Clip, ClipReport};
+use placewright_rig::{find_animation, graph, pack_clip, read_clip, Clip, ClipReport};
 
 use crate::{detect, load_model, Error, Format};
 
@@ -141,7 +141,8 @@ pub fn read_animation_names(bytes: &[u8]) -> Result<Vec<String>, AnimationError>
 }
 
 /// An animation file as a game's pack holds it: its animation's instances, alone in a
-/// tree, as a baked place's are. `placewright_simulation::animations` reads it.
+/// tree, as a baked place's are, behind the clip they stand for. A graph has no clip, and is
+/// its instances alone. `placewright_simulation::animations` reads it.
 pub fn pack_animation(bytes: &[u8]) -> Result<Vec<u8>, AnimationError> {
     let classes = Rc::new(placewright_classdata::class_db());
     let file = read_animation_file(bytes, &classes)?;
@@ -154,8 +155,16 @@ pub fn pack_animation(bytes: &[u8]) -> Result<Vec<u8>, AnimationError> {
         .map_err(Error::Tree)?;
     alone.set_parent(copy, Some(holder)).map_err(Error::Tree)?;
     let encode_other = Some(placewright_classdata::wire::encode_other as _);
-    snapshot::write_whole(&mut alone, encode_other).map_err(|error| AnimationError::Malformed {
-        format: detect(bytes).unwrap_or(Format::Binary),
-        message: error.to_string(),
+    let instances = snapshot::write_whole(&mut alone, encode_other).map_err(|error| {
+        AnimationError::Malformed {
+            format: detect(bytes).unwrap_or(Format::Binary),
+            message: error.to_string(),
+        }
+    })?;
+    let is_graph = file.model.read(file.instance).is(graph::GRAPH_CLASS);
+    Ok(if is_graph {
+        instances
+    } else {
+        pack_clip(&file.clip, &instances)
     })
 }

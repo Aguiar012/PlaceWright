@@ -162,6 +162,7 @@ pub(crate) fn register_globals(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> m
         Ok(())
     })?;
     raw.raw_set("adopt", adopt)?;
+    crate::direct::pace::register(lua, raw)?;
     let s = shared.clone();
     let has = lua.create_function(move |_, ()| {
         s.has_finalizers.set(true);

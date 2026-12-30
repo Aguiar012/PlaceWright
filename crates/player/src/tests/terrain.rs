@@ -165,3 +165,24 @@ fn a_crater_the_server_digs_reaches_the_client() {
     assert!((1.0..=4.0).contains(&deep), "{deep}");
     assert_eq!(theirs, ours);
 }
+
+/// Terrain that only the client's own scripts build does not stop the steps that they need
+/// to go on.
+#[test]
+fn terrain_that_scripts_build_here_holds_no_steps() {
+    let mut place = place();
+    let workspace = place.service("Workspace").unwrap();
+    tree::named(&mut place, "Terrain", "Terrain", workspace);
+    let (_server, mut client) = joined(place);
+    assert!(!client.ground_sent());
+    client.build_terrain(&mut || false);
+    client.runtime.run_source(
+        "build",
+        "workspace.Terrain:FillBlock(CFrame.new(), Vector3.new(300, 8, 300), Enum.Material.Grass)",
+    );
+    assert!(client.build_terrain(&mut || false) > 0);
+    assert!(!client.holds_steps());
+    let time = client.runtime.time();
+    client.frame(3, 0.05).unwrap();
+    assert!(client.runtime.time() > time);
+}

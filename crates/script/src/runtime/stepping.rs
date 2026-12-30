@@ -160,7 +160,15 @@ impl Runtime {
         self.shared.frames.set(self.shared.frames.get() + 1);
         self.shared.tweens.begin(dt);
         crate::interface::begin_frame(&self.shared, dt);
-        for event in self.shared.input.begin_frame() {
+        for _ in 0..self.shared.input.begin_frame() {
+            // An event is heard while what is held and where the pointer is are as it says,
+            // so the others wait for the next frame if this one was too much for its turn.
+            if self.is_behind() {
+                break;
+            }
+            let Some(event) = self.shared.input.next() else {
+                break;
+            };
             input::deliver(&self.shared, event);
             self.resumption_point();
         }
@@ -323,6 +331,17 @@ impl StepHost<Task> for StepDriver<'_> {
     fn flush_signals(&mut self) -> bool {
         // In turn: the threads that went back to serial, the events, and what is parallel.
         parallel::run_serial(self.shared) || signal::flush_round(self.shared) || self.run_parallel()
+    }
+
+    fn is_held(&mut self) -> bool {
+        let held = self.shared.turns.is_behind();
+        let phases = &self.shared.turns.phases;
+        if held {
+            phases.set(phases.get().max(self.phases));
+        } else {
+            self.phases = self.phases.max(phases.take());
+        }
+        held
     }
 
     fn drop_signals(&mut self) -> bool {

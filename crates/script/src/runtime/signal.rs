@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use mlua::{AnyUserData, Function, Lua, Table, UserData, UserDataFields, UserDataMethods};
 use mlua::{Value as LuaValue, Variadic};
-use placewright_core::{ConnectionId, DataModel, InstanceId, Listener, Signal, Value};
+use placewright_core::{ConnectionId, DataModel, InstanceId, Listener, PendingCall, Signal, Value};
 
 use crate::runtime::call::{fail, guard, not_its_method, or_fail, Args};
 use crate::runtime::parallel::{Call, Source};
@@ -113,10 +113,22 @@ pub(crate) fn flush_round(shared: &Shared) -> bool {
     crate::interface::styles::tell_rules(shared);
     let calls = shared.model.borrow_mut().take_pending();
     let mut ran = false;
-    for call in &calls {
-        ran |= call.invoke();
+    for call in calls {
+        if shared.turn_is_over() {
+            put_off(shared, call);
+            ran = true;
+        } else {
+            ran |= call.invoke();
+        }
     }
     ran
+}
+
+/// Leaves a call for the host's next turn, where it is made if it is still live by then.
+fn put_off(shared: &Shared, call: PendingCall) {
+    shared.turns.put_off(move |_, _| {
+        call.invoke();
+    });
 }
 
 /// Drops everything queued, because listeners kept firing more events up to the
@@ -166,10 +178,15 @@ pub(crate) fn flush_if_immediate(shared: &Shared) {
     if shared.parallel.is_now() || !shared.model.borrow().has_pending() || !is_immediate(shared) {
         return;
     }
+    if shared.turns.is_behind() {
+        // Nor before what the host's turn left has been done.
+        let calls = shared.model.borrow_mut().take_pending();
+        return calls.into_iter().for_each(|call| put_off(shared, call));
+    }
     let depth = shared.flush_depth.get();
     let mut rounds = 0;
     shared.flush_depth.set(depth + 1);
-    while shared.model.borrow().has_pending() {
+    while shared.model.borrow().has_pending() && !shared.turns.is_behind() {
         rounds += 1;
         if depth >= NESTING_LIMIT || rounds > ROUND_LIMIT {
             refuse_pending(shared);
@@ -192,7 +209,10 @@ pub(crate) fn change_foretold<T>(
         return change();
     }
     foretell(&mut shared.model.borrow_mut());
+    // They are to be done before the change is made, so none may wait for the next turn.
+    let inside = shared.enter();
     flush_if_immediate(shared);
+    drop(inside);
     let made = change();
     shared.model.borrow_mut().foretold();
     made

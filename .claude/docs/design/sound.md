@@ -81,7 +81,7 @@ A `Reading` goes back: the seconds rendered, how loud each voice is, and each an
 
 ## The outputs
 
-`placewright_client::Sounds` holds a loader over the game's pack and the host's output, and `Client::set_sounds` gives it to the client at startup. At the end of each frame it takes the runtime's commands: it fetches clips and has them read on the host's other threads, or with no runner (`Sounds::set_runner`), as in a browser, reads a stretch of each itself, tells the runtime how long each is, hands clips and mixes to the output, and gives what the output measures back. A clip that cannot be had is warned of once.
+`placewright_client::Sounds` holds a loader over the game's pack and the host's output, and `Client::set_sounds` gives it to the client at startup. At the end of each frame it takes the runtime's commands: it fetches clips and has them read on the host's other threads, or with no runner (`Sounds::set_runner`), as in a browser, reads them itself, a stretch of one after another for 4 ms of a frame (`SOUNDS_A_FRAME`), tells the runtime how long each is, hands clips and mixes to the output, and gives what the output measures back. A clip that cannot be had is warned of once.
 
 ```rust
 pub trait Output {
@@ -115,7 +115,7 @@ A server hears nothing but its scripts are told of ends, so its pack has a list 
 
 ## Clips in a pack
 
-A `sound` asset is a WAV file (PCM samples of 8, 16, 24 or 32 bits, or 32-bit floats) or an Ogg Vorbis file, in any number of channels, at any rate, or an MP3 file of one or two channels. The packager makes a WAV of a FLAC file ([assets](../features/assets.md)), and the client refuses one. It writes a sound again as Ogg Vorbis where [the project's compression](../packager.md#images-meshes-and-sounds) says. A file whose rate or channels change part way is not read. Where there is no other thread, an Ogg or an MP3 file is read a stretch at each turn, so a long one holds up no frame.
+A `sound` asset is a WAV file (PCM samples of 8, 16, 24 or 32 bits, or 32-bit floats) or an Ogg Vorbis file, in any number of channels, at any rate, or an MP3 file of one or two channels. The packager makes a WAV of a FLAC file ([assets](../features/assets.md)), and the client refuses one. It writes a sound again as Ogg Vorbis where [the project's compression](../packager.md#images-meshes-and-sounds) says. A file whose rate or channels change part way is not read. Where there is no other thread, an Ogg or an MP3 file is read a stretch at a time, so a long one holds up no frame, and room for all of it is made at the start.
 
 | Dependency | For | Licence |
 |---|---|---|

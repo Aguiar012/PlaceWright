@@ -49,7 +49,7 @@ impl Answers {
             }
         };
         self.given.replace(None);
-        shared.call_of_run(lua, run, &wrapped, args);
+        shared.call_at_once(lua, run, &wrapped, args);
         self.given.take()
     }
 }

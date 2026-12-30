@@ -184,8 +184,74 @@ impl Sown {
     }
 }
 
-/// A blade as it is found: its cell, its rank, its root and its bytes.
-type Found = ([i32; 3], u8, [f32; 3], [u8; BLADE_BYTES]);
+/// How many ranks there are.
+const RANKS: usize = 256;
+
+/// Blades as they are found, and then put in order of their cells and ranks. A chunk may
+/// have a hundred thousand, too many to sort within a frame, but they are of few cells: each
+/// is put straight where the number of those before it says.
+#[derive(Default)]
+struct Finding {
+    cells: Vec<([i32; 3], Cell)>,
+    /// Which of the cells each blade is in, its rank, and its bytes.
+    blades: Vec<(u32, u8, [u8; BLADE_BYTES])>,
+}
+
+impl Finding {
+    fn add(&mut self, rank: u8, root: [f32; 3], bytes: [u8; BLADE_BYTES]) {
+        let place = root.map(|v| (v / CELL_STUDS).floor() as i32);
+        // The last found is the likeliest.
+        let known = self.cells.iter().rposition(|(at, _)| *at == place);
+        let which = known.unwrap_or_else(|| {
+            let cell = Cell {
+                first: 0,
+                count: 0,
+                low: root,
+                high: root,
+            };
+            self.cells.push((place, cell));
+            self.cells.len() - 1
+        });
+        let (_, cell) = &mut self.cells[which];
+        cell.count += 1;
+        for (a, v) in root.iter().enumerate() {
+            cell.low[a] = cell.low[a].min(*v);
+            cell.high[a] = cell.high[a].max(*v);
+        }
+        self.blades.push((which as u32, rank, bytes));
+    }
+
+    /// The blades by cell, in order of place, and then by rank. Those alike in both stay in
+    /// the order they were found in.
+    fn sown(self, kept: u16) -> Sown {
+        let mut order: Vec<usize> = (0..self.cells.len()).collect();
+        order.sort_unstable_by_key(|which| self.cells[*which].0);
+        // How many there are of each rank of each cell, then where the next of them goes.
+        let mut next = vec![0u32; self.cells.len() * RANKS];
+        let spot = |which: u32, rank: u8| which as usize * RANKS + usize::from(rank);
+        for (which, rank, _) in &self.blades {
+            next[spot(*which, *rank)] += 1;
+        }
+        let mut before = 0;
+        let mut cells = Vec::with_capacity(order.len());
+        for which in order {
+            cells.push(Cell {
+                first: before,
+                ..self.cells[which].1.clone()
+            });
+            for count in &mut next[which * RANKS..][..RANKS] {
+                before += std::mem::replace(count, before);
+            }
+        }
+        let mut bytes = vec![0; self.blades.len() * BLADE_BYTES];
+        for (which, rank, blade) in &self.blades {
+            let at = &mut next[spot(*which, *rank)];
+            bytes[*at as usize * BLADE_BYTES..][..BLADE_BYTES].copy_from_slice(blade);
+            *at += 1;
+        }
+        Sown { bytes, cells, kept }
+    }
+}
 
 /// The ranks a chunk `distance` studs from the camera draws: those below this, out of
 /// 256.
@@ -199,7 +265,7 @@ pub(crate) fn ranks_wanted(distance: f32, reach: Reach) -> u16 {
 /// tufts on each triangle of grass no steeper than 45 degrees, as many as its
 /// area holds, wherever the corner nearest them is grass too.
 pub(crate) fn blades(triangles: &TerrainTriangles, kept: u16) -> Sown {
-    let mut found: Vec<Found> = Vec::new();
+    let mut found = Finding::default();
     for (t, corners) in triangles.indices.chunks_exact(3).enumerate() {
         if triangles.triangle_materials.get(t).copied() != Some(GRASS_MATERIAL) {
             continue;
@@ -276,38 +342,11 @@ pub(crate) fn blades(triangles: &TerrainTriangles, kept: u16) -> Sown {
                     byte(0x3333_0002),
                     byte(0x1111_0003),
                 ]);
-                let cell = at.map(|v| (v / CELL_STUDS).floor() as i32);
-                found.push((cell, rank, at, bytes));
+                found.add(rank, at, bytes);
             }
         }
     }
-    found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-    let mut sown = Sown {
-        bytes: Vec::with_capacity(found.len() * BLADE_BYTES),
-        cells: Vec::new(),
-        kept,
-    };
-    let mut last = None;
-    for (i, (cell, _, root, bytes)) in found.iter().enumerate() {
-        if last != Some(*cell) {
-            last = Some(*cell);
-            sown.cells.push(Cell {
-                first: i as u32,
-                count: 0,
-                low: *root,
-                high: *root,
-            });
-        }
-        if let Some(c) = sown.cells.last_mut() {
-            c.count += 1;
-            for (a, v) in root.iter().enumerate() {
-                c.low[a] = c.low[a].min(*v);
-                c.high[a] = c.high[a].max(*v);
-            }
-        }
-        sown.bytes.extend_from_slice(bytes);
-    }
-    sown
+    found.sown(kept)
 }
 
 /// The share of blades drawn `distance` studs from the camera: those whose reach is
@@ -351,6 +390,12 @@ struct Patch<T> {
     kept: u16,
     made: Option<T>,
 }
+
+/// A chunk that wants its grass made: how far it is, where it is, and what it is.
+type Wanted<'a> = (f32, [i32; 3], &'a Arc<TerrainChunk>);
+
+/// How many of the nearest are put in order at a time.
+const AT_A_TIME: usize = 32;
 
 /// The grass kept for the chunks near the camera, each made from its chunk's ground
 /// and made again only when the chunk changes or the camera comes near enough to want
@@ -405,7 +450,7 @@ impl<T> Lawn<T> {
             mesh.chunk(*at).is_some_and(|now| now.level == 0)
                 && box_distance(low, high, eye) < reach.most + 64.0
         });
-        let mut wanted: Vec<(f32, [i32; 3], &Arc<TerrainChunk>)> = Vec::new();
+        let mut wanted: Vec<Wanted> = Vec::new();
         for (at, chunk) in mesh.chunks() {
             if chunk.level != 0 {
                 continue;
@@ -421,23 +466,35 @@ impl<T> Lawn<T> {
                 wanted.push((distance, at, chunk));
             }
         }
-        wanted.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let nearer = |a: &Wanted, b: &Wanted| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
+        // As the camera moves on, thousands may want theirs, of which a frame makes a few:
+        // the nearest are found a handful at a time, and the rest are never put in order.
         let mut left = wanted.len();
-        for (distance, at, chunk) in wanted {
-            if !more() {
-                break;
+        let mut rest = &mut wanted[..];
+        'made: while !rest.is_empty() {
+            let count = rest.len().min(AT_A_TIME);
+            if count < rest.len() {
+                rest.select_nth_unstable_by(count, nearer);
             }
-            left -= 1;
-            let kept = ranks_wanted((distance - BUILD_AHEAD).max(0.0), reach).max(1);
-            let made = make(at, chunk, kept);
-            self.patches.insert(
-                at,
-                Patch {
-                    from: Arc::clone(chunk),
-                    kept,
-                    made,
-                },
-            );
+            let (nearest, others) = rest.split_at_mut(count);
+            nearest.sort_unstable_by(nearer);
+            for &mut (distance, at, chunk) in nearest {
+                if !more() {
+                    break 'made;
+                }
+                left -= 1;
+                let kept = ranks_wanted((distance - BUILD_AHEAD).max(0.0), reach).max(1);
+                let made = make(at, chunk, kept);
+                self.patches.insert(
+                    at,
+                    Patch {
+                        from: Arc::clone(chunk),
+                        kept,
+                        made,
+                    },
+                );
+            }
+            rest = others;
         }
         left
     }

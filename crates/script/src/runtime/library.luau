@@ -147,7 +147,15 @@ local function finish(thread, ...)
 	end
 end
 
+-- A host that gives scripts turns may stop a thread part way. Whoever resumed it is then
+-- stopped in `leave`, and resumes it again in the next turn, so neither can tell.
+local enter, leave = raw.enter, raw.leave
+
 local function resumed(thread, ok, ...)
+	if leave(thread) == nil then
+		enter(thread)
+		return resumed(thread, resume(thread))
+	end
 	if finalizers[thread] and status(thread) == "dead" then
 		local fine, problem = pcall(finish, thread, if ok then "finished" else "error", ...)
 		if not fine then
@@ -158,6 +166,7 @@ local function resumed(thread, ok, ...)
 end
 
 coroutine.resume = function(thread, ...)
+	enter(thread)
 	return resumed(thread, resume(thread, ...))
 end
 

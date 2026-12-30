@@ -31,21 +31,31 @@ impl Client {
         // Before the player is let in nobody plays, and what a server says as it closes is
         // all heard now.
         let in_play = self.player.is_some() && !self.holds_steps() && self.connected();
+        // No script runs yet that could see a place half made.
+        let joining = self.player.is_none() && self.connected();
+        let until = joining.then_some(began + limits::JOINING_A_FRAME);
         let (mut calls, mut left) = (0, false);
-        while let Some(message) = self
-            .connection
-            .recv_message::<ToClient>(Channel::Reliable)
-            .or_else(|| {
-                self.connection
-                    .recv_message::<ToClient>(Channel::Unreliable)
-            })
-        {
+        loop {
+            let message = if self.applying {
+                // The rest of what came whole comes before anything said since.
+                Some(Ok(ToClient::Changes {
+                    changes: Vec::new(),
+                    last: true,
+                }))
+            } else {
+                let reliable = self.connection.recv_message(Channel::Reliable);
+                reliable.or_else(|| self.connection.recv_message(Channel::Unreliable))
+            };
+            let Some(message) = message else {
+                break;
+            };
             match message {
                 Ok(ToClient::Changes { changes, last }) => {
                     self.waiting.extend(changes);
                     if last {
                         self.runtime.model().borrow_mut().record_places();
-                        let later = self.apply(now);
+                        let later = self.apply(now, until);
+                        self.applying = !self.waiting.is_empty();
                         self.take_told();
                         if !later.is_empty() {
                             // The scripts hear of the new players before their
@@ -83,6 +93,8 @@ impl Client {
                         .map_err(|error| error.to_string())?;
                     self.player = Some(player);
                     self.known_to_streaming(player);
+                    // None of the client's scripts has run yet.
+                    self.ground_sent |= self.has_terrain();
                     applied = true;
                 }
                 Ok(ToClient::Correct {
@@ -123,6 +135,7 @@ impl Client {
                     applied = true;
                 }
                 Ok(ToClient::Terrain { terrain, chunks }) => {
+                    self.ground_sent |= !chunks.is_empty();
                     let model = self.runtime.model().borrow();
                     if !self.mirror.apply_terrain(&model, terrain, &chunks) {
                         drop(model);
@@ -173,6 +186,9 @@ impl Client {
             }
             if in_play && (self.clock)() - began > time {
                 left = true;
+                break;
+            }
+            if until.is_some_and(|until| (self.clock)() > until) {
                 break;
             }
         }
@@ -308,12 +324,12 @@ impl Client {
     /// for the caller to announce once `PlayerAdded` has been heard. Where the place has
     /// events heard at once, scripts hear each change as it is made, with those after it
     /// still to come.
-    fn apply(&mut self, now: f64) -> Vec<(InstanceId, Value)> {
+    fn apply(&mut self, now: f64, until: Option<f64>) -> Vec<(InstanceId, Value)> {
         let tree = std::rc::Rc::clone(self.runtime.model());
         let mut made = std::collections::HashSet::new();
         let step = self.runtime.step_count();
         let mut later = Vec::new();
-        for change in std::mem::take(&mut self.waiting) {
+        while let Some(change) = self.waiting.pop_front() {
             let mut model = tree.borrow_mut();
             if let Change::Remove { id } = &change {
                 if let Some(instance) = self.mirror.instance(*id) {
@@ -367,6 +383,9 @@ impl Client {
             }
             drop(model);
             self.runtime.deliver_if_immediate();
+            if until.is_some_and(|until| (self.clock)() > until) {
+                break;
+            }
         }
         self.smooth
             .finish(&mut tree.borrow_mut(), &self.mirror, now);

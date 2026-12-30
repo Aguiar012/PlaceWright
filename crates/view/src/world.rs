@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use placewright_client::Client;
 use placewright_render::{
-    Automatic, Camera, Color, Detail, Frame, FrameTimes, Image, Lighting, Pointer, Post, Quality,
-    Renderer, Runner, Transform,
+    Automatic, Camera, Color, Detail, Frame, FrameTimes, Image, Left, Lighting, Pointer, Post,
+    Quality, Renderer, Runner, Transform,
 };
 use placewright_scene::cursors::{ARROW, HAND};
 use placewright_scene::gui::GuiPainter;
@@ -91,7 +91,7 @@ pub struct WorldView {
     arriving_since: Option<f64>,
     /// How many pieces of what the last picture needed the renderer had still to
     /// ready.
-    graphics_left: usize,
+    graphics_left: Left,
     /// How many images have been given to the renderer.
     images_given: usize,
     /// The pointers of our own, each with the pixel that is its point, as large as this
@@ -118,7 +118,7 @@ impl WorldView {
             arrived: false,
             arriving_since: None,
             // Not known to be ready until a picture has been.
-            graphics_left: 1,
+            graphics_left: Left::UNKNOWN,
             images_given: 0,
             cursors_for: Display::default(),
             cursors: placewright_scene::cursors::all(1.0),
@@ -171,7 +171,7 @@ impl WorldView {
         let since = *self.arriving_since.get_or_insert(now);
         let images = self.images_left() > 0 && now - since <= IMAGE_WAIT;
         let held = self.held || client.holds_steps();
-        let ready = !images && !held && self.terrain_left(client) == 0 && self.graphics_left == 0;
+        let ready = !images && !held && self.terrain_left(client) == 0 && self.graphics_left() == 0;
         // Twice in turn, as a renderer that draws beside the host says what waited after the
         // frame before.
         if std::mem::replace(&mut self.arrived, ready) && ready {
@@ -365,7 +365,7 @@ impl WorldView {
             Work::Body => client.terrain_waiting() > 0,
             Work::Mesh => self.terrain.waiting() > 0,
             Work::Images => self.images_left() > 0,
-            Work::Graphics => self.graphics_left > 0,
+            Work::Graphics => self.graphics_left() > 0,
         }
     }
 
@@ -450,7 +450,13 @@ impl WorldView {
     /// How many pieces of what the last picture needed the renderer had still to
     /// ready.
     pub fn graphics_left(&self) -> usize {
-        self.graphics_left
+        self.graphics_left.total()
+    }
+
+    /// Whether all that draws the last picture is ready, though ground may still be missing
+    /// from it.
+    pub fn draws(&self) -> bool {
+        self.graphics_left.pipelines == 0
     }
 }
 

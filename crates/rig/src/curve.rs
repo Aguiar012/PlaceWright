@@ -25,6 +25,13 @@ pub enum Interpolation {
 }
 
 impl Interpolation {
+    /// Every mode.
+    pub(crate) const ALL: [Interpolation; 3] = [
+        Interpolation::Constant,
+        Interpolation::Linear,
+        Interpolation::Cubic,
+    ];
+
     /// The number of the `KeyInterpolationMode` item.
     pub fn number(self) -> u32 {
         match self {
@@ -36,13 +43,9 @@ impl Interpolation {
 
     /// The mode of that `KeyInterpolationMode` item.
     pub fn from_number(number: u32) -> Option<Interpolation> {
-        [
-            Interpolation::Constant,
-            Interpolation::Linear,
-            Interpolation::Cubic,
-        ]
-        .into_iter()
-        .find(|mode| mode.number() == number)
+        Interpolation::ALL
+            .into_iter()
+            .find(|mode| mode.number() == number)
     }
 }
 
@@ -219,6 +222,11 @@ impl RotationOrder {
     /// The order of that `RotationOrder` item. An unknown number is `XYZ`.
     pub fn from_number(number: u32) -> RotationOrder {
         RotationOrder(if number < 6 { number } else { 0 })
+    }
+
+    /// The number of the `RotationOrder` item.
+    pub(crate) fn number(self) -> u32 {
+        self.0
     }
 
     /// The axes, 0 for X, in the order their turns are written: `XYZ` is

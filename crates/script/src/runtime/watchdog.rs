@@ -44,6 +44,9 @@ pub(super) struct Watchdog {
     /// Set once the current run is over the limit. From then on every check fails,
     /// so a script that catches the error is stopped again at once.
     expired: Cell<bool>,
+    /// How long the thread that runs next has run before it was stopped, in seconds: that
+    /// counts too.
+    carried: Cell<f64>,
     /// What makes Luau interrupt, and whether the host does that now and then. Where it
     /// does not, the pacer does so once the time is up.
     interrupts: RefCell<Option<(InterruptHandle, Pacer)>>,
@@ -61,6 +64,7 @@ impl Watchdog {
             limit: Cell::new(DEFAULT_SCRIPT_TIMEOUT),
             started: Cell::new(None),
             expired: Cell::new(false),
+            carried: Cell::new(0.0),
             interrupts: RefCell::new(None),
             paced: Cell::new(false),
             before: Cell::new(None),
@@ -77,7 +81,9 @@ impl Watchdog {
         self.trace.take();
         self.expired.set(false);
         let limited = self.limit.get() > 0.0;
-        self.started.set(if limited { self.now() } else { None });
+        let carried = self.carried.take();
+        let started = self.now().filter(|_| limited);
+        self.started.set(started.map(|started| started - carried));
         if self.paced.get() {
             return;
         }
@@ -98,6 +104,17 @@ impl Watchdog {
         if !self.paced.get() {
             pace::end(self.before.take());
         }
+    }
+
+    /// Has the next run counted as so many seconds longer.
+    pub(super) fn carry(&self, seconds: f64) {
+        self.carried.set(seconds);
+    }
+
+    /// How long the current run has gone on, in seconds.
+    pub(super) fn ran(&self) -> f64 {
+        let started = self.started.get().zip(self.now());
+        started.map_or(0.0, |(started, now)| now - started)
     }
 
     /// What an interrupt finds: whether the run is over the limit.

@@ -13,8 +13,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::{
-    Beside, BlockTexture, Detail, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Overlay,
-    PassTimes, Patch, Presented, RenderError, Renderer, Runner,
+    Beside, BlockTexture, Detail, Frame, Image, Left, LiveImage, MapKind, ModelMap, ModelMesh,
+    Overlay, PassTimes, Patch, Presented, RenderError, Renderer, Runner,
 };
 
 /// The most images and meshes given that wait to be taken in before a host is told that
@@ -75,7 +75,7 @@ struct Now {
     passes: Vec<PassTimes>,
     /// How many pieces of what the last frame needed wait, if that is known, or why it cannot
     /// be drawn.
-    left: Option<usize>,
+    left: Option<Left>,
     fault: Option<RenderError>,
     beside: Option<Beside>,
     /// How long the drawing of a frame takes of late, in seconds.
@@ -450,7 +450,7 @@ impl Renderer for Threaded {
         &mut self,
         frame: &Frame,
         more: &mut dyn FnMut() -> bool,
-    ) -> Result<usize, RenderError> {
+    ) -> Result<Left, RenderError> {
         if self.readies.is_some() {
             self.ready = Some(more());
             let mut now = self.shared.now();
@@ -459,7 +459,7 @@ impl Renderer for Threaded {
             }
             return match now.fault.take() {
                 Some(fault) => Err(fault),
-                None => Ok(now.left.unwrap_or(1)),
+                None => Ok(now.left.unwrap_or(Left::UNKNOWN)),
             };
         }
         let any = more();
@@ -633,7 +633,7 @@ mod tests {
             &mut self,
             _: &Frame,
             more: &mut dyn FnMut() -> bool,
-        ) -> Result<usize, RenderError> {
+        ) -> Result<Left, RenderError> {
             let mut made = 0;
             while more() {
                 made += 1;
@@ -641,7 +641,10 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(1));
             }
             self.note("prepare");
-            Ok(made)
+            Ok(Left {
+                pipelines: made,
+                ground: 0,
+            })
         }
         fn capture(&mut self, _: &Frame) -> Result<Image, RenderError> {
             Err(RenderError::Capture("none".to_owned()))
@@ -769,9 +772,15 @@ mod tests {
             // Until the first thing is made, however long that takes.
             waits_for("the first thing to be made");
             let mut more = || notes.0.lock().unwrap().is_empty();
-            assert!(renderer.prepare(&frame(0.0), &mut more).unwrap() > 0);
+            assert!(renderer.prepare(&frame(0.0), &mut more).unwrap().total() > 0);
             waits_for("the answer to a budget of nothing");
-            assert_eq!(renderer.prepare(&frame(0.0), &mut || false).unwrap(), 0);
+            assert_eq!(
+                renderer
+                    .prepare(&frame(0.0), &mut || false)
+                    .unwrap()
+                    .total(),
+                0
+            );
             waits_for("the drawing to end");
         });
     }
@@ -790,7 +799,7 @@ mod tests {
                 asked == 1
             };
             waits_for("the drawing, and then something to be made");
-            assert!(renderer.prepare(&frame(2.0), &mut more).unwrap() > 0);
+            assert!(renderer.prepare(&frame(2.0), &mut more).unwrap().total() > 0);
             waits_for("the drawing to end");
         });
     }
@@ -802,7 +811,10 @@ mod tests {
             let mut renderer = threaded(&notes);
             renderer.ready_beside(Some(0.0));
             // Not known yet, and nothing done until the frame is drawn.
-            assert_eq!(renderer.prepare(&frame(1.0), &mut || true).unwrap(), 1);
+            assert_eq!(
+                renderer.prepare(&frame(1.0), &mut || true).unwrap().total(),
+                1
+            );
             assert_eq!(*notes.0.lock().unwrap(), Vec::<String>::new());
             waits_for("the first frame to be finished");
             renderer.show(frame(1.0));
@@ -813,11 +825,23 @@ mod tests {
             );
             assert_eq!(renderer.beside().unwrap().work.len(), 3);
             // Nothing of the next may be made.
-            assert_eq!(renderer.prepare(&frame(2.0), &mut || false).unwrap(), 1);
+            assert_eq!(
+                renderer
+                    .prepare(&frame(2.0), &mut || false)
+                    .unwrap()
+                    .total(),
+                1
+            );
             waits_for("the second frame to be finished");
             renderer.show(frame(2.0));
             renderer.finish();
-            assert_eq!(renderer.prepare(&frame(3.0), &mut || false).unwrap(), 0);
+            assert_eq!(
+                renderer
+                    .prepare(&frame(3.0), &mut || false)
+                    .unwrap()
+                    .total(),
+                0
+            );
             let done = notes.0.lock().unwrap().join(", ");
             assert_eq!(done, "made, prepare, render 1, prepare, render 2");
             waits_for("the drawing to end");

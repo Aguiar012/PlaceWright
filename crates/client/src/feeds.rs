@@ -222,7 +222,9 @@ impl Client {
             return;
         };
         let commands = self.runtime.take_sound_commands();
-        let turn = sounds.run(commands, (self.clock)());
+        let began = (self.clock)();
+        let more = || (self.clock)() - began < limits::SOUNDS_A_FRAME;
+        let turn = sounds.run(commands, began, &more);
         for (content, seconds) in turn.loaded {
             self.runtime.sound_loaded(&content, seconds);
         }

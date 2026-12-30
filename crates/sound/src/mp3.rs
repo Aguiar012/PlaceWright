@@ -9,7 +9,7 @@ use nanomp3::{Channels, Decoder, VbrTag, MAX_SAMPLES_PER_FRAME};
 use crate::Clip;
 
 /// How many frames one step reads, each a fortieth of a second or so.
-const FRAMES: usize = 64;
+const FRAMES: usize = 16;
 
 /// How much of the file is searched for a frame at once.
 const WINDOW: usize = 16 * 1024;

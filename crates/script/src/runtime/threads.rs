@@ -9,10 +9,12 @@ use mlua::{Function, Lua, MultiValue, Table, Thread, Value as LuaValue};
 use placewright_core::scheduler::{Scheduler, TaskHandle};
 use placewright_core::{InstanceId, Value};
 
+use crate::direct::pace;
 use crate::runtime::call::error_message;
 use crate::runtime::running::RunId;
 use crate::runtime::sandbox::SHARED_TABLES;
 use crate::runtime::task::{ResumeWith, Task};
+use crate::runtime::turns::By;
 use crate::runtime::{actors, compiler, require, Code, Optimised, Shared};
 
 /// How a thread started by the host ended its first run.
@@ -31,7 +33,20 @@ impl Shared {
     /// resume nested too deep on the native stack is put off to the next resumption
     /// point.
     pub(crate) fn resume(&self, thread: &Thread, args: Vec<LuaValue>) -> Outcome {
-        self.resume_for(thread, self.run_of_thread(thread), args, &mut |_| {})
+        let run = self.run_of_thread(thread);
+        self.resume_for(thread, run, args, By::Host, &mut |_| {})
+    }
+
+    /// The same for the thread of a module that a script requires.
+    pub(super) fn resume_module(&self, thread: &Thread) -> Outcome {
+        let run = self.run_of_thread(thread);
+        self.resume_for(thread, run, Vec::new(), By::Asker, &mut |_| {})
+    }
+
+    /// The same for a thread that a script spawns.
+    pub(super) fn resume_spawned(&self, thread: &Thread, args: Vec<LuaValue>) -> Outcome {
+        let run = self.run_of_thread(thread);
+        self.resume_for(thread, run, args, By::Spawner, &mut |_| {})
     }
 
     /// Resumes a thread made just now for a function of a run. Most end in this one
@@ -41,9 +56,10 @@ impl Shared {
         thread: &Thread,
         run: Option<RunId>,
         args: Vec<LuaValue>,
+        by: By,
         returned: &mut dyn FnMut(&MultiValue),
     ) {
-        if self.resume_for(thread, run, args, returned) == Outcome::Suspended {
+        if self.resume_for(thread, run, args, by, returned) == Outcome::Suspended {
             self.running.own(thread, run);
         }
     }
@@ -55,12 +71,28 @@ impl Shared {
         thread: &Thread,
         run: Option<RunId>,
         args: Vec<LuaValue>,
+        by: By,
         returned: &mut dyn FnMut(&MultiValue),
     ) -> Outcome {
         if thread.status() != ThreadStatus::Resumable {
             return Outcome::Finished;
         }
-        let Some(_nested) = self.enter() else {
+        if by == By::Host && self.turn_is_over() {
+            self.running.own(thread, run);
+            let thread = thread.clone();
+            self.turns.put_off(move |shared, _| {
+                shared.resume(&thread, args);
+            });
+            return Outcome::Suspended;
+        }
+        let lua = self.lua.try_upgrade();
+        let stops_at = lua.and_then(|lua| self.stops_at(&lua, by));
+        if by == By::Asker && stops_at.is_some() && self.time_is_up() {
+            self.turns.stop(thread, self.watchdog.ran());
+            return Outcome::Suspended;
+        }
+        self.begins();
+        let Some(nested) = self.enter() else {
             self.running.own(thread, run);
             let task = Task::Thread {
                 thread: thread.clone(),
@@ -74,7 +106,17 @@ impl Shared {
         let ran = self.as_its_script(thread, run, || {
             // Only the listeners themselves are refused, not what a resumed thread does.
             let refusing = self.refusing.replace(false);
-            let result = thread.resume::<MultiValue>(MultiValue::from_vec(args));
+            let (result, stopped) = pace::stopping(thread, stops_at, || {
+                thread.resume::<MultiValue>(MultiValue::from_vec(args))
+            });
+            if stopped {
+                self.turns.stop(thread, self.watchdog.ran());
+            } else if self.turns.is_behind() {
+                pace::go_on();
+            }
+            if by == By::Spawner && stops_at.is_some() && self.turns.is_behind() {
+                pace::hold();
+            }
             self.refusing.set(refusing);
             if result.is_err() {
                 self.keep_locals(thread);
@@ -98,7 +140,7 @@ impl Shared {
             Ok(_) => Outcome::Finished,
             Err(_) => Outcome::Failed,
         };
-        require::thread_ran(self, thread, result.ok());
+        self.ending(nested, || require::thread_ran(self, thread, result.ok()));
         outcome
     }
 
@@ -174,6 +216,22 @@ impl Shared {
         function: &Function,
         args: &[Value],
     ) {
+        self.call_by(lua, run, function, args, By::Host);
+    }
+
+    /// The same, up to the end of the function or where it waits, though the host's turn
+    /// may be over by then: for who needs what it does at once.
+    pub(crate) fn call_at_once(
+        &self,
+        lua: &Lua,
+        run: Option<RunId>,
+        function: &Function,
+        args: &[Value],
+    ) {
+        self.call_by(lua, run, function, args, By::Caller);
+    }
+
+    fn call_by(&self, lua: &Lua, run: Option<RunId>, function: &Function, args: &[Value], by: By) {
         if run.is_some_and(|run| self.is_stopped(run)) {
             return;
         }
@@ -183,7 +241,7 @@ impl Shared {
             Ok((lua.create_thread(function.clone())?, args))
         })();
         match started {
-            Ok((thread, args)) => self.resume_new(&thread, run, args, &mut |_| {}),
+            Ok((thread, args)) => self.resume_new(&thread, run, args, by, &mut |_| {}),
             Err(error) => self.report(&error),
         }
     }
@@ -209,7 +267,7 @@ impl Shared {
         match started {
             Ok((thread, args)) => {
                 let mut given = None;
-                self.resume_new(&thread, run, args, &mut |values| {
+                self.resume_new(&thread, run, args, By::Caller, &mut |values| {
                     given = Some(values.iter().cloned().collect());
                 });
                 given
@@ -272,6 +330,10 @@ impl Shared {
 
     /// Runs a task the scheduler handed back.
     pub(super) fn run_task(self: &Rc<Self>, task: Task, waited: f64) {
+        if self.turn_is_over() {
+            let later = move |shared: &Rc<Self>, _: &Lua| shared.run_task(task, waited);
+            return self.turns.put_off(later);
+        }
         if let Some(address) = task.thread_address() {
             self.scheduled.borrow_mut().remove(&address);
         }

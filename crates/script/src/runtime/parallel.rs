@@ -154,7 +154,8 @@ pub(super) fn run_serial(shared: &Rc<Shared>) -> bool {
 pub(super) fn finish(shared: &Rc<Shared>, lua: &Lua) {
     for _ in 0..TURN_LIMIT {
         let ran = run_phase(shared, lua);
-        if !run_serial(shared) && !ran {
+        // What is left once the host's turn is over waits for a resumption point.
+        if (!run_serial(shared) && !ran) || shared.turns.is_behind() {
             break;
         }
     }

@@ -171,14 +171,18 @@ impl Shared {
     ) -> Option<R> {
         let running = &self.running;
         let run = run.or(running.current.get());
-        if run.is_some_and(|run| self.is_stopped(run)) {
+        // One that stopped its own script runs on until it waits, over as many turns.
+        let goes_on = self.turns.goes_on_with(thread);
+        if !goes_on && run.is_some_and(|run| self.is_stopped(run)) {
             self.close_thread(thread);
             return None;
         }
         let before = running.current.replace(run);
         let result = resume();
         running.current.set(before);
-        if thread.status() == ThreadStatus::Resumable && run.is_some_and(|run| self.is_stopped(run))
+        if thread.status() == ThreadStatus::Resumable
+            && run.is_some_and(|run| self.is_stopped(run))
+            && !self.turns.has_stopped(thread)
         {
             self.unschedule(thread);
             self.close_thread(thread);

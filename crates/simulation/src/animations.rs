@@ -1,10 +1,11 @@
 //! The animations of a game's own, by asset id: read from its pack as something first
 //! names each, on a game server and on a client alike.
 //!
-//! A pack holds an animation as a clip's text, which the engine's own are, or as the
-//! instances of a `KeyframeSequence`, a `CurveAnimation` or an
-//! `AnimationGraphDefinition` in a tree of their own, which
-//! `placewright_place::pack_animation` writes.
+//! A pack holds an animation as a clip's text, which the engine's own are, or as
+//! `placewright_place::pack_animation` writes it: the clip of a `KeyframeSequence` or a
+//! `CurveAnimation` with its instances behind it, or the instances of an
+//! `AnimationGraphDefinition`. The instances are made only for a graph, and for a script
+//! that asks for them: a long animation has thousands.
 
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -13,8 +14,7 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use placewright_core::{ClassDb, DataModel, InstanceId};
 use placewright_pack::{Loaded, Loader};
 use placewright_replication::snapshot;
-use placewright_rig::graph::GRAPH_CLASS;
-use placewright_rig::{find_animation, read_clip, Clip, SentClip};
+use placewright_rig::{find_animation, unpack_clip, Clip, SentClip};
 use placewright_script::{AnimationAsset, ClipTree, Runtime};
 
 use crate::meshes::Runner;
@@ -27,6 +27,9 @@ pub fn read(bytes: &[u8], classes: &Rc<ClassDb>) -> Result<AnimationAsset, Strin
     if bytes.starts_with(CLIP_TEXT) {
         return Ok(read_text(bytes)?.into());
     }
+    if let Some((clip, instances)) = unpack_clip(bytes) {
+        return Ok(with_tree(clip, instances, classes));
+    }
     let (model, instance) = read_tree(bytes, classes)?;
     AnimationAsset::read(&model, instance, Some(tree_of(bytes, classes)))
 }
@@ -34,6 +37,14 @@ pub fn read(bytes: &[u8], classes: &Rc<ClassDb>) -> Result<AnimationAsset, Strin
 fn read_text(bytes: &[u8]) -> Result<Clip, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "it is not text".to_owned())?;
     Clip::parse(text).map_err(|error| error.to_string())
+}
+
+fn with_tree(clip: Clip, instances: &[u8], classes: &Rc<ClassDb>) -> AnimationAsset {
+    AnimationAsset {
+        clip,
+        graph: None,
+        tree: Some(tree_of(instances, classes)),
+    }
 }
 
 /// What makes an animation's instances again each time a script asks for them, which few
@@ -47,7 +58,7 @@ fn tree_of(bytes: &[u8], classes: &Rc<ClassDb>) -> ClipTree {
 enum Away {
     /// A clip's text.
     Text(SentClip),
-    /// A clip from its instances, and the bytes they were read from.
+    /// A clip, and the bytes of its instances.
     Tree(SentClip, Vec<u8>),
     /// A graph, whose values are one thread's own: it is read where it is played.
     Graph(Vec<u8>),
@@ -55,15 +66,13 @@ enum Away {
 
 type ReadAway = Vec<(String, Result<Away, String>)>;
 
-fn read_away(bytes: Vec<u8>, classes: &Rc<ClassDb>) -> Result<Away, String> {
+fn read_away(bytes: Vec<u8>) -> Result<Away, String> {
     if bytes.starts_with(CLIP_TEXT) {
         return Ok(Away::Text(read_text(&bytes)?.into()));
     }
-    let (model, instance) = read_tree(&bytes, classes)?;
-    Ok(if model.read(instance).is(GRAPH_CLASS) {
-        Away::Graph(bytes)
-    } else {
-        Away::Tree(read_clip(&model, instance).0.into(), bytes)
+    Ok(match unpack_clip(&bytes) {
+        Some((clip, instances)) => Away::Tree(clip.into(), instances.to_vec()),
+        None => Away::Graph(bytes),
     })
 }
 
@@ -71,11 +80,7 @@ impl Away {
     fn finish(self, classes: &Rc<ClassDb>) -> Result<AnimationAsset, String> {
         match self {
             Away::Text(clip) => Ok(Clip::from(clip).into()),
-            Away::Tree(clip, bytes) => Ok(AnimationAsset {
-                clip: clip.into(),
-                graph: None,
-                tree: Some(tree_of(&bytes, classes)),
-            }),
+            Away::Tree(clip, instances) => Ok(with_tree(clip.into(), &instances, classes)),
             Away::Graph(bytes) => read(&bytes, classes),
         }
     }
@@ -179,14 +184,9 @@ fn run_away(
     let come = std::mem::take(come);
     let (sender, coming) = channel();
     runner(Box::new(move || {
-        thread_local! {
-            /// Kept by the thread for the next that come.
-            static CLASSES: Rc<ClassDb> = Rc::new(placewright_classdata::class_db());
-        }
         let read = come.into_iter().map(|loaded| {
             let bytes = loaded.result.map_err(|error| error.to_string());
-            let away = bytes.and_then(|bytes| CLASSES.with(|classes| read_away(bytes, classes)));
-            (loaded.id, away)
+            (loaded.id, bytes.and_then(read_away))
         });
         // A feed that is gone wants nothing.
         let _ = sender.send(read.collect());

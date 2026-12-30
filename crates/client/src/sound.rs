@@ -32,8 +32,8 @@ pub struct Sounds {
     /// The clips that cannot be had, each warned of once.
     failed: HashSet<String>,
     asked: HashSet<String>,
-    /// The clips that have come and are being read, a stretch of each to a turn.
-    reading: Vec<(String, Reader)>,
+    /// The clips that have come and are being read, a stretch of one after another.
+    reading: VecDeque<(String, Reader)>,
     /// What reads them away from the frames, if the host has something that can.
     runner: Option<Runner>,
     /// The clips that have come and wait to be read there, and those being read.
@@ -100,7 +100,7 @@ impl Sounds {
             clips: HashMap::new(),
             failed: HashSet::new(),
             asked: HashSet::new(),
-            reading: Vec::new(),
+            reading: VecDeque::new(),
             runner: None,
             waiting: VecDeque::new(),
             away: Vec::new(),
@@ -111,13 +111,18 @@ impl Sounds {
     }
 
     /// Has clips read by `runner`: minutes of music take far longer than a frame. With
-    /// none they are read a stretch to a turn.
+    /// none they are read a stretch at a time, as far as each turn has time.
     pub fn set_runner(&mut self, runner: Runner) {
         self.runner = Some(runner);
     }
 
-    /// Reads on in the clips that have come, and gives each that is read whole.
-    fn read(&mut self, come: Vec<Loaded>) -> Vec<(String, Result<Clip, String>)> {
+    /// Reads on in the clips that have come, a stretch of one after another while there is
+    /// `more` time and one at least, and gives each that is read whole.
+    fn read(
+        &mut self,
+        come: Vec<Loaded>,
+        more: &dyn Fn() -> bool,
+    ) -> Vec<(String, Result<Clip, String>)> {
         let mut read = Vec::new();
         self.waiting.extend(come);
         if let Some(runner) = &self.runner {
@@ -153,18 +158,19 @@ impl Sounds {
         for loaded in self.waiting.drain(..) {
             let bytes = loaded.result.map_err(|error| error.to_string());
             match bytes.and_then(|bytes| Reader::open(bytes.to_vec())) {
-                Ok(reader) => self.reading.push((loaded.id, reader)),
+                Ok(reader) => self.reading.push_back((loaded.id, reader)),
                 Err(why) => read.push((loaded.id, Err(why))),
             }
         }
-        self.reading
-            .retain_mut(|(content, reader)| match reader.step().transpose() {
-                None => true,
-                Some(clip) => {
-                    read.push((std::mem::take(content), clip));
-                    false
-                }
-            });
+        while let Some((content, mut reader)) = self.reading.pop_front() {
+            match reader.step().transpose() {
+                None => self.reading.push_back((content, reader)),
+                Some(clip) => read.push((content, clip)),
+            }
+            if !more() {
+                break;
+            }
+        }
         read
     }
 
@@ -187,8 +193,9 @@ impl Sounds {
     }
 
     /// Carries out `commands` in order, then hands the output the clips that have come.
-    /// `now` is the host's clock in seconds.
-    pub fn run(&mut self, commands: Vec<Command>, now: f64) -> Turn {
+    /// `now` is the host's clock in seconds, and `more` says whether there is time to read
+    /// on in them.
+    pub fn run(&mut self, commands: Vec<Command>, now: f64, more: &dyn Fn() -> bool) -> Turn {
         for command in commands {
             match command {
                 Command::Load { content } => self.ask(&content),
@@ -217,7 +224,7 @@ impl Sounds {
 
         let mut turn = Turn::default();
         let come = self.loader.poll(now);
-        for (content, clip) in self.read(come) {
+        for (content, clip) in self.read(come, more) {
             match clip {
                 Ok(clip) => {
                     let clip = Arc::new(clip);
