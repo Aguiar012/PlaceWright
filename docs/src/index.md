@@ -7,7 +7,7 @@ PlaceWright is a Roblox-compatible game engine. It runs your places and their Lu
 </div>
 <div class="pw-actions">
 
-[Get started](install.md) [What works](what-works.md)
+[Get started](install.md) [Try a demo](https://github.com/PlaceWright/PlaceWright#try-it) [What works](what-works.md)
 
 </div>
 

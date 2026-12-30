@@ -10,6 +10,19 @@ Not affiliated with Roblox Corporation.
 
 > PlaceWright is in early development. Expect bugs, and expect things to change between versions.
 
+## Try it
+
+| Game | In your browser | Multiplayer client | Single-player |
+|---|---|---|---|
+| **Car Driving** | [Play](https://car.placewright.dev/) | [Windows and Linux](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Car-Driving-client.zip) | [Windows](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Car-Driving-single-player-windows.zip) · [Linux](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Car-Driving-single-player-linux.zip) |
+| **Baseplate** | [Play](https://baseplate.placewright.dev/) | [Windows and Linux](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Baseplate-client.zip) | [Windows](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Baseplate-single-player-windows.zip) · [Linux](https://github.com/PlaceWright/PlaceWright/releases/download/demos/Baseplate-single-player-linux.zip) |
+
+The browser and the client join the same server, so you can play together. Choose **Play as guest** to try one without an account.
+
+- The browser needs WebGPU. Chrome has been tested; Firefox and Safari have not.
+- To play a download, unzip it and open the `.exe`. On Linux, start the file ending in `-linux`. The builds are not signed yet, so if Windows says it protected your PC, choose **More info**, then **Run anyway**.
+- An email account works for that one game. No email is ever sent, so a forgotten password cannot be reset: use one you use nowhere else.
+
 ## Quick start
 
 1. Download the installer from [Releases](https://github.com/PlaceWright/PlaceWright/releases) and run it. It needs 64-bit Windows 10 or 11. The builds are not signed yet, so if Windows says it protected your PC, choose **More info**, then **Run anyway**.

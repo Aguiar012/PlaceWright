@@ -72,6 +72,12 @@ The Linux programs run on 64-bit x86 systems with glibc 2.28 or newer: Ubuntu 20
 
 **Proposed:** AlmaLinux 8 as the oldest, over a glibc linked in (musl), with which the player could not load a system's graphics drivers, and over Ubuntu 22.04, which leaves out RHEL 9 and Debian 11.
 
+## The demos
+
+Two fixture places are played in public, [Baseplate](https://baseplate.placewright.dev/) and [Car Driving](https://car.placewright.dev/), and the [README](../../README.md) links to them and to their downloads. Each is built with all four outputs, and its client and single-player zips are the files of the GitHub release `demos`, a pre-release so that it is never the latest. No place, zip or key of theirs is in the repository.
+
+A client joins only a server of its own build, so the servers and the files of `demos` are always replaced together. A build that is handed out keeps its game key: with a new one, players need a new client. `<Game>-server.zip` is never uploaded, as it holds that key.
+
 ## The installer
 
 `installer/placewright.iss`, for [Inno Setup](https://jrsoftware.org/isinfo.php) 6, which the `windows-latest` runner has; `release.sh` compiles it with `ISCC` when it finds it. It installs for the user alone, with no administrator, to `%LOCALAPPDATA%\Programs\PlaceWright`, with a Start menu shortcut to `PlaceWright.exe`, the folder added to the user's `PATH` (a task, on by default) and an optional desktop shortcut; a new version replaces `runtimes` whole. The uninstaller, listed in Apps, removes the files, the shortcuts and the `PATH` entry. Its `AppId` stays the same in every version.
