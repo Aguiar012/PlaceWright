@@ -284,6 +284,13 @@ pub struct Posed {
     found: Option<Found>,
 }
 
+impl Posed {
+    /// The joints the last step posed.
+    pub fn joints(&self) -> &[InstanceId] {
+        &self.joints
+    }
+}
+
 /// What an animation can move under an instance, for as long as the instance's
 /// [`below_revision`](DataModel::below_revision) stays the same.
 #[derive(Clone, Debug)]

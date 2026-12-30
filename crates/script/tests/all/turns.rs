@@ -1,8 +1,10 @@
 //! A host's turns: script code stopped at the end of one goes on in the next, and no script
 //! can tell.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+use placewright_core::Signal;
 
 use crate::support::World;
 
@@ -657,4 +659,68 @@ fn many_askers_that_waited_do_not_hold_the_turn() {
     w.assert_no_errors();
     assert_eq!(w.lines(), ["13"]);
     assert!((15.0..35.0).contains(&longest), "{longest}");
+}
+
+/// Runs a frame of 15 steps in a turn of 25 ms, where the engine takes 5 ms to simulate one
+/// and a script `takes` so many seconds each time it is told of one. Returns what the script
+/// and the simulation did, in order.
+fn slow_frame(takes: f64) -> (World, String) {
+    let w = World::real_with("Immediate");
+    let now = Rc::new(Cell::new(0.0));
+    let clock = Rc::clone(&now);
+    w.runtime.set_clock(move || clock.get());
+    let done = Rc::new(RefCell::new(String::new()));
+    {
+        let (now, done) = (Rc::clone(&now), Rc::clone(&done));
+        w.runtime.set_simulation(move |_, _| {
+            now.set(now.get() + 0.005);
+            done.borrow_mut().push('s');
+        });
+    }
+    // Something of the host's that takes time each time a script is told.
+    w.run(
+        r#"
+        game:GetService("RunService").PreSimulation:Connect(function()
+            workspace.Gravity += 1
+        end)
+        "#,
+    );
+    {
+        let mut model = w.runtime.model().borrow_mut();
+        let workspace = model.service("Workspace").unwrap();
+        let done = Rc::clone(&done);
+        model
+            .connect(
+                workspace,
+                Signal::PropertyChanged("Gravity".into()),
+                Rc::new(move |_| {
+                    now.set(now.get() + takes);
+                    done.borrow_mut().push('t');
+                }),
+            )
+            .unwrap();
+    }
+    assert!(w.runtime.begin_turn(0.025));
+    let mut step = w.runtime.open_step(0.25, 15);
+    for _ in 0..15 {
+        w.runtime.simulate(&mut step);
+    }
+    w.runtime.close_step(step);
+    let done = done.borrow().clone();
+    (w, done)
+}
+
+#[test]
+fn a_slow_frame_tells_scripts_of_each_step_however_long_the_engine_takes() {
+    let (w, done) = slow_frame(0.001);
+    assert_eq!(done, "ts".repeat(15));
+    assert!(!w.runtime.is_behind());
+}
+
+#[test]
+fn a_slow_frame_lets_steps_go_that_scripts_have_no_time_for() {
+    let (w, done) = slow_frame(0.020);
+    // The turn has room for the first, and the second is too much.
+    assert_eq!(done, "ts".repeat(2));
+    assert!(!w.runtime.is_behind());
 }

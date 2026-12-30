@@ -42,7 +42,7 @@ pub use library::{AnimationAsset, ClipTree};
 pub(crate) use pins::was_set;
 pub(crate) use providers::register_yielding;
 pub use tracks::TrackMirror;
-pub(crate) use tracks::{mirror, step, tracks_of, AnimationState, Whose};
+pub(crate) use tracks::{mirror, poses, step, tracks_of, AnimationState, Whose};
 
 const ANIMATOR: &str = "Animator";
 const CONTROLLER: &str = "AnimationController";

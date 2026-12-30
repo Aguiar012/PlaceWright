@@ -28,7 +28,17 @@ In step 4 the runtime also does the engine's own work of the step: animation bef
 
 ### A frame owed several steps
 
-Physics steps 60 times a second whatever the frame rate. A frame, or a server's turn, that is owed several steps runs one step of the list above for all of them: the host calls `simulation::open(runtime, steps)`, `Runtime::simulate` once for each, and `simulation::close`. The simulation and the joints run once for each 1/60 of a second, and everything else once, with a `dt` of all of them together. This is as Roblox does, where `Heartbeat` fires once a frame with the time the frame took. A game that gives its `Heartbeat` a share of each frame then spends that share once: told of each step, a frame that fell behind would run it several times over and stay behind. `step_count` counts each 1/60 of a second.
+Physics steps 60 times a second whatever the frame rate. A frame, or a server's turn, that is owed several steps runs one step of the list above for all of them: the host calls `simulation::open(runtime, steps)`, `Runtime::simulate` once for each, and `simulation::close`.
+
+- **Once for each 1/60 of a second:** `PreSimulation`, `Stepped`, what `BindToSimulation` bound, the simulation, the joints, `PostSimulation`, and between two of them a resumption point. The `dt` told is 1/60.
+- **Once for all of them,** with a `dt` of all of them together: the threads that are due, tweens, `PreAnimation` and animation, the server's step, and `Heartbeat`, as Roblox fires it once a frame with the time the frame took. A game that gives its `Heartbeat` a share of each frame then spends that share once: told of each step, a frame that fell behind would run it several times over and stay behind.
+
+`step_count` counts each 1/60 of a second.
+
+**Proposed:** telling `PreSimulation`, `Stepped` and `PostSimulation` of each step. Roblox documents that they fire once a frame. A script that works out the springs of a car sets its forces there, and a force held for a frame of 4 steps or more throws a car on such springs over; our frames may owe 15. Heard at each step, it drives the same at any frame rate. Forces that a script sets in `Heartbeat` are still held for the whole frame.
+
+- A joint an animation posed has that pose again before each of the steps, so a script that turns it further in `Stepped` does so once and not on top of itself.
+- Where the host gives scripts turns, as the browser does, each of the steps gives them at least 8 ms (`PART_TURN`), and the engine's own simulating is not taken from the turn. If a step's scripts take longer than that once the turn is over, the steps that are left are let go: the game runs slow, and nothing is simulated with old forces. **Proposed.**
 
 ## The Luau binding
 

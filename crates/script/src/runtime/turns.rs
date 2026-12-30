@@ -156,6 +156,24 @@ impl Shared {
         self.turns.goes.set(false);
     }
 
+    /// Does work of the engine's own, whose time is not taken from the scripts' turn.
+    pub(super) fn beside_the_turn(&self, work: impl FnOnce()) {
+        let began = self.turns.until.get().and_then(|_| self.watchdog.now());
+        work();
+        if let (Some(until), Some(began), Some(now)) =
+            (self.turns.until.get(), began, self.watchdog.now())
+        {
+            self.turns.until.set(Some(until + (now - began).max(0.0)));
+        }
+    }
+
+    /// Has the turn, if the host gives any, last for at least so many seconds from now.
+    pub(super) fn lengthen_turn(&self, seconds: f64) {
+        if let (Some(until), Some(now)) = (self.turns.until.get(), self.watchdog.now()) {
+            self.turns.until.set(Some(until.max(now + seconds)));
+        }
+    }
+
     pub(super) fn time_is_up(&self) -> bool {
         let until = self.turns.until.get();
         until.is_some_and(|until| self.watchdog.now().is_some_and(|now| now >= until))

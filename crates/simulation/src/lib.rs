@@ -108,10 +108,11 @@ pub fn step(runtime: &Runtime, own: &dyn Fn(InstanceId) -> bool) {
     close(runtime, step, own);
 }
 
-/// Begins the `steps` that one frame owes, as [`step`] does one. Scripts are told of them
-/// all at once, as Roblox tells them once a frame however long it was: work a script
-/// gives each `Heartbeat` is then not done over and over by a frame that is behind, which
-/// would keep it behind. The caller runs [`Runtime::simulate`] once for each, and
+/// Begins the `steps` that one frame owes, as [`step`] does one. `Heartbeat` and what waits
+/// are told of them all at once, as Roblox tells them once a frame however long it was: work
+/// a script gives each `Heartbeat` is then not done over and over by a frame that is behind,
+/// which would keep it behind. What sets forces is told of each: see
+/// [`Runtime::simulate`]. The caller runs [`Runtime::simulate`] once for each, and
 /// [`close`].
 pub fn open(runtime: &Runtime, steps: u32) -> OpenStep {
     let seconds = Pace::step_length() * f64::from(steps);

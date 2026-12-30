@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use placewright_core::value::asset::canonical;
+use placewright_core::value::CFrame;
 use placewright_core::{DataModel, InstanceId, Value};
 use placewright_rig::{
     Animator, Clip, Marker, Posed, Priority, Track, TrackEvent, TrackId, DEFAULT_FADE,
@@ -308,6 +309,16 @@ pub(crate) fn step(shared: &Shared, dt: f64) {
     if steps >= SWEEP {
         sweep(shared);
     }
+}
+
+/// The joints the animations posed in the last step, each with its `Transform`.
+pub(crate) fn poses(shared: &Shared) -> Vec<(InstanceId, CFrame)> {
+    let model = shared.model.borrow();
+    let players = shared.animation.players.borrow();
+    let joints = players.values().flat_map(|player| player.posed.joints());
+    joints
+        .filter_map(|joint| Some((*joint, model.place(*joint, "Transform")?)))
+        .collect()
 }
 
 /// Lets `dt` seconds pass for the tracks of one `Animator`, and poses its rig.

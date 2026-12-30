@@ -102,3 +102,73 @@ fn the_tenth_coin_wins_and_the_round_starts_again() {
     let left = "print(workspace.Cars['Red Car'].DriverSeat.Occupant, workspace.Ada.Humanoid.Sit)";
     assert_eq!(ask_server(&game, left), "nil false");
 }
+
+/// How the red car rode, as its driver's client has it.
+#[derive(Debug)]
+struct Ride {
+    /// The least its up vector pointed up.
+    upright: f32,
+    /// How fast it ever rose or fell, in studs a second.
+    bounce: f32,
+    gone: f32,
+    /// How fast it moves at the end.
+    speed: f32,
+}
+
+/// The red car with its driver in it, driven for a second, which keeps it off the barriers,
+/// and let go for five, or never driven, on a client whose frames owe the steps `owed` gives
+/// in turn. The server keeps its own pace.
+fn ride(owed: &[u32], driven: bool) -> Ride {
+    let mut game = driving(&[("Ada", "Red Car")]);
+    let start = chassis(&game.model(0), "Red Car");
+    let mut ride = Ride {
+        upright: 1.0,
+        bounce: 0.0,
+        gone: 0.0,
+        speed: 0.0,
+    };
+    let mut owed = owed.iter().copied().cycle();
+    if driven {
+        game.push_input(0, InputEvent::KeyDown(Key::W));
+    }
+    let mut ran = 0;
+    while ran < 360 {
+        if ran >= 60 {
+            game.push_input(0, InputEvent::KeyUp(Key::W));
+        }
+        let passed = owed.next().unwrap();
+        for _ in 0..passed {
+            game.server.pump_steps(1);
+        }
+        // As `Pace` has it: a client goes on from a long stall and does not catch up.
+        let steps = passed.min(15);
+        let client = &mut game.clients[0].client;
+        client.frame(steps, f64::from(steps) / 60.0).unwrap();
+        ran += steps;
+        let model = game.model(0);
+        let part = model.read(find(&model, "Workspace.Cars.Red Car.Chassis").unwrap());
+        let velocity = part.vector("AssemblyLinearVelocity").unwrap();
+        ride.upright = (ride.upright).min(part.cframe("CFrame").unwrap().rotation[1][1]);
+        ride.bounce = ride.bounce.max(velocity[1].abs());
+        ride.speed = velocity.iter().map(|v| v * v).sum::<f32>().sqrt();
+    }
+    ride.gone = across(chassis(&game.model(0), "Red Car"), start);
+    ride
+}
+
+#[test]
+fn a_car_stays_on_its_wheels_at_any_frame_rate() {
+    for driven in [false, true] {
+        let smooth = ride(&[1], driven);
+        // 15 and 4 frames a second, uneven ones, and stalls of a second and a half.
+        for owed in [&[4][..], &[15], &[6, 30, 9, 14, 7, 11], &[8, 6, 90, 12]] {
+            let slow = ride(owed, driven);
+            let what = format!("driven {driven}, {owed:?}: {slow:?}, and at 60: {smooth:?}");
+            assert!(slow.upright > 0.99, "{what}");
+            assert!(slow.bounce < 1.0, "{what}");
+            assert!(slow.speed < 1.0, "{what}");
+            // The pedal is held for whole frames, so not for quite as long.
+            assert!((slow.gone - smooth.gone).abs() < 40.0, "{what}");
+        }
+    }
+}

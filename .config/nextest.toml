@@ -30,6 +30,7 @@ priority = 100
 filter = '''
 (package(=placewright-packager) & kind(=test))
 | (package(=placewright-player) & test(a_recording_works_the_mouse))
+| (package(=placewright-player) & test(a_car_stays_on_its_wheels))
 | (package(=placewright-wizard) & kind(=test))
 | (package(=placewright-physics) & test(piles_and_a_pegboard))
 | (package(=placewright-starter) & test(a_character_of_any_rig_fades))

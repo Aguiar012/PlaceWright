@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use placewright_core::scheduler::{open_step, run_resumption_point, Deferred, Due, DueKind};
 use placewright_core::scheduler::{StepHost, StepReport};
-use placewright_core::{DataModel, Value};
+use placewright_core::value::CFrame;
+use placewright_core::{DataModel, InstanceId, Value};
 
 use crate::interface::input;
 use crate::runtime::simulating::{self, Phase};
@@ -20,6 +21,8 @@ pub struct OpenStep {
     seconds: f64,
     parts: u32,
     left: u32,
+    /// How the animations posed the joints, for each part to begin from.
+    poses: Vec<(InstanceId, CFrame)>,
 }
 
 impl Runtime {
@@ -80,10 +83,10 @@ impl Runtime {
         self.close_step(step)
     }
 
-    /// Runs what a step of `dt` seconds has before the simulation, up to `Stepped`. The
-    /// caller then runs [`simulate`](Self::simulate) `parts` times and ends with
+    /// Runs what a step of `dt` seconds has before the simulation, up to `PreSimulation`.
+    /// The caller then runs [`simulate`](Self::simulate) `parts` times and ends with
     /// [`close_step`](Self::close_step), so that a frame which is owed several steps
-    /// simulates each and tells scripts of all of them once.
+    /// simulates each and has everything else once.
     pub fn open_step(&self, dt: f64, parts: u32) -> OpenStep {
         let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
         let shared = &self.shared;
@@ -102,32 +105,73 @@ impl Runtime {
         crate::runtime::actors::sweep(&self.shared);
         let mut host = StepDriver::new(&self.shared);
         let report = open_step(&self.shared.scheduler, &mut host, dt, parts);
-        host.before_simulation(dt);
+        host.animate(dt);
+        let poses = if parts > 1 {
+            crate::playback::animation::poses(&self.shared)
+        } else {
+            Vec::new()
+        };
         OpenStep {
             report,
             seconds: dt,
             parts,
             left: parts,
+            poses,
         }
     }
 
-    /// Runs the simulation for the next part of an open step. Once it has none left it
-    /// does nothing.
+    /// Runs the next part of an open step: tells scripts that it is about to be simulated,
+    /// which is when they set the forces it is simulated with, and simulates it. Once it
+    /// has none left it does nothing.
+    ///
+    /// Each part gives scripts some time even where their [turn](Self::begin_turn) is over.
+    /// Where that is too little, the parts that are left are let go, and the game runs
+    /// slow: simulated with the forces of a moment long past, a car on springs that a script
+    /// works out is thrown over.
     pub fn simulate(&self, step: &mut OpenStep) {
         if step.left == 0 {
             return;
         }
+        if step.left < step.parts {
+            if self.shared.turns.is_behind() {
+                step.left = 0;
+                return;
+            }
+            // A script that turns a joint from its pose does it once, not on top of what
+            // it did for the part before.
+            let mut model = self.shared.model.borrow_mut();
+            for (joint, pose) in &step.poses {
+                if model.place(*joint, "Transform") != Some(*pose) {
+                    // Fails only for a joint that is gone.
+                    let _ = model.place_quietly(*joint, "Transform", *pose);
+                }
+            }
+        }
         step.left -= 1;
         let part = step.seconds / f64::from(step.parts);
         let now = self.shared.scheduler.borrow().time() - part * f64::from(step.left);
-        StepDriver::new(&self.shared).run_simulation(now, part);
+        let mut host = StepDriver::new(&self.shared);
+        if step.parts > 1 {
+            self.shared.lengthen_turn(PART_TURN);
+        }
+        host.before_simulation(now, part);
+        let too_little = step.left > 0 && self.shared.time_is_up();
+        host.run_simulation(now, part);
+        if too_little {
+            step.left = 0;
+        }
+        if step.left > 0 {
+            host.tell("PostSimulation", &[Value::Number(part)]);
+            // Where events are deferred, the forces for the next part are set here.
+            run_resumption_point(&self.shared.scheduler, &mut host, &mut step.report);
+        }
     }
 
     /// Runs what a step has after the simulation: the server's turn, `PostSimulation`,
     /// `Heartbeat` and the resumption point.
     pub fn close_step(&self, mut step: OpenStep) -> StepReport {
         let mut host = StepDriver::new(&self.shared);
-        host.after_simulation(step.seconds);
+        host.after_simulation(step.seconds / f64::from(step.parts.max(1)), step.seconds);
         run_resumption_point(&self.shared.scheduler, &mut host, &mut step.report);
         self.report_limit(&step.report);
         step.report
@@ -218,6 +262,11 @@ impl Runtime {
     }
 }
 
+/// The least time scripts have before each part of a step of several, in seconds, where the
+/// host gives them turns: enough for what works out forces, and half of what the part
+/// stands for, so that a frame that is behind is not kept behind by it.
+const PART_TURN: f64 = 0.008;
+
 /// How many parallel phases one resumption point may have. It is well under the
 /// scheduler's own limit of rounds, past which the events still queued would be dropped;
 /// what is left waits for the next resumption point.
@@ -267,9 +316,8 @@ impl StepDriver<'_> {
         }
     }
 
-    /// What a step of `seconds` does before it simulates.
-    fn before_simulation(&mut self, seconds: f64) {
-        let now = self.shared.scheduler.borrow().time();
+    /// What a step of `seconds` does once, before any of it is simulated.
+    fn animate(&mut self, seconds: f64) {
         let given = self.shared.given_primary.take();
         placewright_core::model::forget_strays(&mut self.shared.model.borrow_mut(), given);
         let dt = Value::Number(seconds);
@@ -279,6 +327,11 @@ impl StepDriver<'_> {
         self.call_fixed(Phase::Animation, seconds);
         crate::playback::animation::step(self.shared, seconds);
         crate::playback::sound::step(self.shared, seconds);
+    }
+
+    /// What comes before `seconds` are simulated, up to the time `now`.
+    fn before_simulation(&mut self, now: f64, seconds: f64) {
+        let dt = Value::Number(seconds);
         self.tell("PreSimulation", std::slice::from_ref(&dt));
         self.tell("Stepped", &[Value::Number(now), dt]);
         self.call_fixed(Phase::Simulation, seconds);
@@ -289,7 +342,8 @@ impl StepDriver<'_> {
         // Taken out while it runs, so it may not be replaced from inside.
         let simulation = self.shared.simulation.borrow_mut().take();
         if let Some(mut simulation) = simulation {
-            simulation(&self.shared.model, seconds);
+            self.shared
+                .beside_the_turn(|| simulation(&self.shared.model, seconds));
             if let Some(lua) = self.shared.lua.try_upgrade() {
                 crate::world::contacts::step(self.shared, &lua, now - seconds);
             }
@@ -303,14 +357,14 @@ impl StepDriver<'_> {
         placewright_rig::assemble(&mut self.shared.model.borrow_mut());
     }
 
-    /// What a step of `seconds` does once it has simulated them.
-    fn after_simulation(&mut self, seconds: f64) {
+    /// What a step of `seconds` does once it has simulated them, the last `part` of them
+    /// just now.
+    fn after_simulation(&mut self, part: f64, seconds: f64) {
         // The server's turn: health, death and respawning.
         crate::characters::players::step(self.shared, seconds);
         signal::flush_if_immediate(self.shared);
-        let dt = [Value::Number(seconds)];
-        self.tell("PostSimulation", &dt);
-        self.tell("Heartbeat", &dt);
+        self.tell("PostSimulation", &[Value::Number(part)]);
+        self.tell("Heartbeat", &[Value::Number(seconds)]);
     }
 }
 
@@ -349,8 +403,10 @@ impl StepHost<Task> for StepDriver<'_> {
     }
 
     fn fire_step_signals(&mut self, dt: f64) {
-        self.before_simulation(dt);
-        self.run_simulation(self.shared.scheduler.borrow().time(), dt);
-        self.after_simulation(dt);
+        let now = self.shared.scheduler.borrow().time();
+        self.animate(dt);
+        self.before_simulation(now, dt);
+        self.run_simulation(now, dt);
+        self.after_simulation(dt, dt);
     }
 }

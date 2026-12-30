@@ -237,6 +237,35 @@ fn a_script_may_pose_a_joint_after_the_animation_and_before_the_parts_are_placed
 }
 
 #[test]
+fn a_joint_turned_on_from_its_pose_is_turned_once_in_a_frame_of_several_steps() {
+    let world = World::with_behavior("Immediate");
+    world.run(
+        r#"
+        local track = load("idle")
+        track:Play(0)
+        track:AdjustSpeed(0)
+        local shoulder = rig.LeftUpperArm.LeftShoulder
+        game:GetService("RunService").Stepped:Connect(function()
+            shoulder.Transform *= CFrame.Angles(math.rad(20), 0, 0)
+        end)
+        game:GetService("RunService").Heartbeat:Connect(function()
+            print(at("LeftHand"))
+        end)
+    "#,
+    );
+    world.steps(2);
+    let mut step = world.runtime.open_step(5.0 / 60.0, 5);
+    for _ in 0..5 {
+        world.runtime.simulate(&mut step);
+    }
+    world.runtime.close_step(step);
+    world.assert_no_errors();
+    let prints = world.prints();
+    assert_eq!(prints.len(), 3);
+    assert_eq!(prints[1], prints[2]);
+}
+
+#[test]
 fn an_unknown_animation_warns_and_gives_an_empty_track() {
     let world = World::new();
     world.run(
