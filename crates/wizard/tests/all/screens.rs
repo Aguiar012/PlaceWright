@@ -556,13 +556,13 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
         assert!(theirs[file] == *bytes, "{file} differs from the command's");
     }
     assert_eq!(report.build, built.game.index.build);
-    let name = &expected_name;
+    let name = &placewright_packager::project::file_name(&expected_name);
     for file in [
         format!("single-player/windows/{name}.exe"),
         format!("single-player/windows/{name}.pwpack"),
-        format!("{name} windows.zip"),
+        format!("{name}-single-player-windows.zip"),
         format!("single-player/linux/{name}-linux"),
-        format!("{name} linux.zip"),
+        format!("{name}-single-player-linux.zip"),
         format!("client/{name}.exe"),
         format!("client/{name}-linux"),
         "client/join.toml".to_owned(),
@@ -585,7 +585,7 @@ fn a_developer_picks_a_place_answers_the_questions_and_builds() {
             .expect("the exe has version information");
         assert_eq!(
             (shown.description.as_str(), shown.version.as_str()),
-            (name.as_str(), "1.2")
+            (expected_name.as_str(), "1.2")
         );
     }
     let config = String::from_utf8(ours["server/server.toml"].clone()).unwrap();

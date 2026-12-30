@@ -508,8 +508,8 @@ fn the_secret_is_in_the_files_of_the_game_servers_alone() {
                 let file = b"/payments.toml";
                 let has = bytes.windows(file.len()).any(|part| part == file);
                 let expected = match hosting {
-                    "run" => "Game server.zip",
-                    _ => "Game host.zip",
+                    "run" => "Game-server.zip",
+                    _ => "Game-host.zip",
                 };
                 assert_eq!(has, name.ends_with(&expected["Game".len()..]), "{name}");
             }

@@ -114,11 +114,14 @@ fn attached(dir: &Path, project: &Path) -> (PathBuf, placewright_packager::Built
     let out = dir.join("out");
     outputs::write(&project, &built, &runtimes(dir), &out).unwrap();
     let (platform, file) = if cfg!(windows) {
-        (outputs::WINDOWS_FOLDER, format!("{}.exe", project.name))
+        (
+            outputs::WINDOWS_FOLDER,
+            format!("{}.exe", project.file_name()),
+        )
     } else {
         (
             outputs::LINUX_FOLDER,
-            outputs::packaged_name(outputs::LINUX, &project.name),
+            outputs::packaged_name(outputs::LINUX, &project.file_name()),
         )
     };
     let program = out
@@ -167,7 +170,7 @@ fn a_packaged_baseplate_plays_as_the_place_file_does() {
     built.game.index.options.chat = false;
     built.game.index.options.player_list = false;
     let beside = folder("beside");
-    let program = beside.join("Packed Baseplate.exe");
+    let program = beside.join("Packed-Baseplate.exe");
     std::fs::copy(player, &program).unwrap();
     std::fs::write(program.with_extension("pwpack"), built.game.bundle()).unwrap();
     let bare = play(&beside, &program, &[]);

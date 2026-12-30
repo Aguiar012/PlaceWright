@@ -448,15 +448,17 @@ A test cuts both from a baked place and checks the server pack holds no `image` 
                                  the player runtime, renamed: single player
 <out>/single-player/windows/<Game>.pwpack
                                  both sides' pack, as a bundle
-<out>/<Game> windows.zip         that folder, zipped as <Game>/, for players
+<out>/<Game>-single-player-windows.zip
+                                 that folder, zipped as <Game>/, for players
 <out>/single-player/linux/<Game>-linux
                                  the Linux player runtime, both sides' pack attached
-<out>/<Game> linux.zip           that folder, zipped as <Game>/, for players
+<out>/<Game>-single-player-linux.zip
+                                 that folder, zipped as <Game>/, for players
 <out>/client/<Game>.exe          the player runtime, renamed: the client
 <out>/client/<Game>.pwpack       the client pack, as a bundle
 <out>/client/<Game>-linux        the Linux player runtime, the client pack attached
 <out>/client/join.toml           where to join, and the game key's public half
-<out>/<Game> client.zip          that folder, zipped as <Game>/, for players
+<out>/<Game>-client.zip          that folder, zipped as <Game>/, for players
 <out>/server/placewright-server.exe, placewright-server-linux
                                  the server runtime for each platform there is one for
 <out>/server/server.toml         the settings of `run`, and `command = "run"`
@@ -464,7 +466,7 @@ A test cuts both from a baked place and checks the server pack holds no `image` 
 <out>/server/server-pack/        the server pack, as a folder
 <out>/server/game-key/           the game key: game-key.pem and game-key.pub
 <out>/server/web/                the browser client's files, with the client pack in pack/
-<out>/<Game> server.zip          that folder, zipped as <Game> server/, for the host
+<out>/<Game>-server.zip          that folder, zipped as <Game>-server/, for the host
 ```
 
 The single-player folder is `single-player`, beside `client` and `server`, whatever the game's name, with a folder in it for each platform the project asks for, `windows` and `linux`. The program in each and its zip carry the game's name, and each zip unpacks to a folder named for the game, as a player receives it, holding that platform's files alone. A Linux runtime's name in the outputs ends with `-linux`, so it is told from the Windows one, which is beside it in the client's folder; the runtimes folder keeps the plain name. **Proposed:** the folder's name `single-player`, a folder and a zip for each platform, and the `-linux` suffix.
@@ -479,9 +481,11 @@ With `hosting = "agents"`, the server output is two folders in place of `server/
                                  server.toml for `coordinator`, and README.txt
 <out>/server/host/               for each host machine: the server runtimes, the server pack,
                                  game-key/game-key.pub alone, server.toml for `agent`, README.txt
-<out>/<Game> coordinator.zip     the first, zipped as <Game> coordinator/
-<out>/<Game> host.zip            the second, zipped as <Game> host/
+<out>/<Game>-coordinator.zip     the first, zipped as <Game>-coordinator/
+<out>/<Game>-host.zip            the second, zipped as <Game>-host/
 ```
+
+`<Game>` is the game's name with a hyphen for each space (`Project::file_name`), so no file or folder built has a space in its name; players are shown the name as the project has it. **Proposed:** the hyphen.
 
 Each output's folder is emptied before it is written, so nothing of an earlier build is left in it.
 

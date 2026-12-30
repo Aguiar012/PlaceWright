@@ -6,14 +6,14 @@
 //! ```text
 //! <out>/single-player/windows/<Game>.exe     the player, renamed  (single player)
 //! <out>/single-player/windows/<Game>.pwpack  both sides' pack
-//! <out>/<Game> windows.zip       that folder, zipped, as <Game>/
+//! <out>/<Game>-single-player-windows.zip    that folder, zipped, as <Game>/
 //! <out>/single-player/linux/<Game>-linux     the Linux player, both sides' pack attached
-//! <out>/<Game> linux.zip         that folder, zipped, as <Game>/
+//! <out>/<Game>-single-player-linux.zip      that folder, zipped, as <Game>/
 //! <out>/client/<Game>.exe        the player, renamed       (client)
 //! <out>/client/<Game>.pwpack     the client pack
 //! <out>/client/<Game>-linux      the Linux player, the client pack attached
 //! <out>/client/join.toml         where to join, and the game key's public half
-//! <out>/<Game> client.zip        that folder, zipped, as <Game>/
+//! <out>/<Game>-client.zip        that folder, zipped, as <Game>/
 //! <out>/server/placewright-server.exe, placewright-server-linux   (server, per platform)
 //! <out>/server/server.toml       the `run` command's settings, and the command
 //! <out>/server/payments.toml     how players pay, for a game that takes payments
@@ -21,8 +21,10 @@
 //! <out>/server/server-pack/      the server pack
 //! <out>/server/game-key/         the game key, both halves
 //! <out>/server/web/              the browser client's files and its pack (browser)
-//! <out>/<Game> server.zip        that folder, zipped, as <Game> server/
+//! <out>/<Game>-server.zip        that folder, zipped, as <Game>-server/
 //! ```
+//!
+//! `<Game>` is the game's [name in files](Project::file_name), in which no space is left.
 //!
 //! Every folder with one of our programs in it, and `web`, also holds
 //! `THIRD-PARTY-NOTICES.txt`: the licences of what the programs are made with, which ask
@@ -36,8 +38,8 @@
 //!                                the server pack, both halves of the game key, web/
 //! <out>/server/host/             the executables, server.toml for `agent`, the
 //!                                server pack, the game key's public half alone
-//! <out>/<Game> coordinator.zip   the first, zipped, as <Game> coordinator/
-//! <out>/<Game> host.zip          the second, zipped, as <Game> host/
+//! <out>/<Game>-coordinator.zip   the first, zipped, as <Game>-coordinator/
+//! <out>/<Game>-host.zip          the second, zipped, as <Game>-host/
 //! ```
 
 use std::fmt::Write as _;
@@ -325,7 +327,7 @@ fn write_outputs(
         zips: zips(project),
         zipped: 0,
     };
-    let name = &project.name;
+    let name = &project.file_name();
     let players = runtimes.programs(PLAYER);
     disk::make_folder(out)?;
 
@@ -392,7 +394,7 @@ fn write_outputs(
                 folder.clone(),
                 format!("the client, build {}", built.client.index.build),
             ));
-            let zip = out.join(format!("{name} client.zip"));
+            let zip = out.join(format!("{name}-client.zip"));
             let what = "the client's folder, zipped, for players";
             zip_folder(&folder, name, zip, what, built.effort, &mut written, say)?;
         }
@@ -542,7 +544,7 @@ fn run_folder(
     written: &mut Written,
     say: &mut Teller<'_>,
 ) -> Result<(), String> {
-    let name = &project.name;
+    let name = &project.file_name();
     let folder = out.join("server");
     server_folder(
         &folder,
@@ -561,7 +563,7 @@ fn run_folder(
     written
         .made
         .push((folder.clone(), format!("the server, build {build}")));
-    let prefix = format!("{name} server");
+    let prefix = format!("{name}-server");
     let zip = out.join(format!("{prefix}.zip"));
     let what = "the server's folder, zipped, for the host: it holds the game key";
     zip_folder(&folder, &prefix, zip, what, built.effort, written, say)
@@ -587,7 +589,7 @@ fn agents_folders(
             project.path.display()
         ));
     }
-    let name = &project.name;
+    let name = &project.file_name();
     let build = &built.server.index.build;
     let root = out.join("server");
     fresh_folder(&root)?;
@@ -609,7 +611,7 @@ fn agents_folders(
         folder.clone(),
         format!("the coordinator, for its machine, build {build}"),
     ));
-    let prefix = format!("{name} coordinator");
+    let prefix = format!("{name}-coordinator");
     let zip = out.join(format!("{prefix}.zip"));
     let what = "the coordinator's folder, zipped, for its machine: it holds the game key";
     zip_folder(&folder, &prefix, zip, what, built.effort, written, say)?;
@@ -624,7 +626,7 @@ fn agents_folders(
         folder.clone(),
         format!("the host, for each machine that runs game servers, build {build}"),
     ));
-    let prefix = format!("{name} host");
+    let prefix = format!("{name}-host");
     let zip = out.join(format!("{prefix}.zip"));
     let what = "the host's folder, zipped, for each host machine: the game key's public half alone";
     zip_folder(&folder, &prefix, zip, what, built.effort, written, say)
@@ -642,7 +644,7 @@ fn standalone(
     written: &mut Written,
     say: &mut Teller<'_>,
 ) -> Result<(), String> {
-    let name = &project.name;
+    let name = &project.file_name();
     let root = out.join(STANDALONE_FOLDER);
     fresh_folder(&root)?;
     let build = &built.game.index.build;
@@ -682,7 +684,7 @@ fn standalone(
             folder.clone(),
             format!("the single-player game for {shown}, build {build}"),
         ));
-        let zip = out.join(format!("{name} {short}.zip"));
+        let zip = out.join(format!("{name}-{STANDALONE_FOLDER}-{short}.zip"));
         let what = format!("the single-player game's folder for {shown}, zipped");
         zip_folder(&folder, name, zip, &what, built.effort, written, say)?;
     }
@@ -702,7 +704,7 @@ fn game_program(
     attach: bool,
     folder: &Path,
 ) -> Result<PathBuf, String> {
-    let name = &project.name;
+    let name = &project.file_name();
     let windows = platform == WINDOWS;
     let (file, mut bytes) = if windows {
         (format!("{name}.exe"), player_exe(project, player, built)?)

@@ -16,7 +16,7 @@ file = "My Game.rbxl"
 
 | Field | Default | What it is |
 |---|---|---|
-| `name` | Required | Names the game and its files |
+| `name` | Required | Names the game and its files, where each space becomes a hyphen |
 | `id` | `0` | The game id that saved data is kept under |
 | `version` | `"1.0"` | One to four numbers with dots, shown on the exe |
 | `icon` | None | A square PNG, best at 256 by 256 |

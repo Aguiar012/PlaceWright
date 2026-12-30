@@ -1102,6 +1102,12 @@ pub fn check_version(text: &str) -> Result<(), &'static str> {
     parse_version(text).map(|_| ())
 }
 
+/// A game's name as the files built have it: with a hyphen for each space, so that no
+/// file's name needs quotes in a command or changes in a link.
+pub fn file_name(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join("-")
+}
+
 /// Whether a game's name can name the files built: why not, if it cannot.
 pub fn check_name(name: &str) -> Result<(), &'static str> {
     if name.trim().is_empty() || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {
@@ -1114,6 +1120,11 @@ pub fn check_name(name: &str) -> Result<(), &'static str> {
 }
 
 impl Project {
+    /// The game's name as the files built have it; see [`file_name`].
+    pub fn file_name(&self) -> String {
+        file_name(&self.name)
+    }
+
     /// A new project with no file behind it yet: the game's name, no places and the
     /// default outputs. [`Project::to_toml`] writes it as a new file; `path` is where it
     /// is to be saved, from which its places' files are read.

@@ -8,7 +8,7 @@
 use editpe::types::VersionU32;
 use editpe::{VersionInfo, VersionStringTable};
 
-use crate::project::parse_version;
+use crate::project::{file_name, parse_version};
 use crate::shipping::exe;
 
 /// The language and code page of the string table: US English, Unicode.
@@ -53,7 +53,7 @@ pub fn set_exe_version(exe: &[u8], name: &str, version: &str) -> Result<Vec<u8>,
         ("FileDescription", name.to_owned()),
         ("FileVersion", version.to_owned()),
         ("InternalName", name.to_owned()),
-        ("OriginalFilename", format!("{name}.exe")),
+        ("OriginalFilename", format!("{}.exe", file_name(name))),
         ("ProductName", name.to_owned()),
         ("ProductVersion", version.to_owned()),
     ] {

@@ -108,16 +108,22 @@ fn every_combination_of_outputs_offered_builds() {
             has("single-player/windows/Game.pwpack"),
             single == Standalone::Beside
         );
-        assert_eq!(has("Game windows.zip"), single == Standalone::Beside);
-        assert_eq!(has("Game linux.zip"), single == Standalone::Beside);
+        assert_eq!(
+            has("Game-single-player-windows.zip"),
+            single == Standalone::Beside
+        );
+        assert_eq!(
+            has("Game-single-player-linux.zip"),
+            single == Standalone::Beside
+        );
         assert_eq!(has("client/join.toml"), client);
         assert_eq!(has("client/Game-linux"), client);
-        assert_eq!(has("Game client.zip"), client);
+        assert_eq!(has("Game-client.zip"), client);
         assert_eq!(has("server/server.toml"), one);
         assert_eq!(has("server/placewright-server-linux"), one);
         assert_eq!(has("server/README.txt"), one);
         assert_eq!(has("server/web/index.html"), browser && one);
-        assert_eq!(has("Game server.zip"), one);
+        assert_eq!(has("Game-server.zip"), one);
         for folder in ["coordinator", "host"] {
             assert_eq!(has(&format!("server/{folder}/server.toml")), many);
             assert_eq!(
@@ -125,7 +131,7 @@ fn every_combination_of_outputs_offered_builds() {
                 many
             );
             assert_eq!(has(&format!("server/{folder}/README.txt")), many);
-            assert_eq!(has(&format!("Game {folder}.zip")), many);
+            assert_eq!(has(&format!("Game-{folder}.zip")), many);
         }
         assert_eq!(has("server/coordinator/web/index.html"), browser && many);
         assert!(!has("server/host/game-key/game-key.pem"));

@@ -56,7 +56,7 @@ WINDOWS_DLLS = {
     "advapi32.dll", "bcrypt.dll", "bcryptprimitives.dll", "comctl32.dll", "comdlg32.dll",
     "crypt32.dll", "d3d11.dll", "d3d12.dll", "d3dcompiler_47.dll", "dwmapi.dll",
     "dxgi.dll", "gdi32.dll", "hid.dll", "imm32.dll", "kernel32.dll", "msvcrt.dll",
-    "ncrypt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "opengl32.dll",
+    "mmdevapi.dll", "ncrypt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "opengl32.dll",
     "powrprof.dll", "propsys.dll", "secur32.dll", "setupapi.dll", "shell32.dll",
     "shlwapi.dll", "user32.dll", "userenv.dll", "uxtheme.dll", "version.dll",
     "winmm.dll", "ws2_32.dll", "dbghelp.dll", "iphlpapi.dll", "mswsock.dll",
@@ -274,7 +274,7 @@ def many_machines(placewright, place, runtimes, env):
     if (host_folder / "agent-secret").exists() or (coordinator_folder / "agent-secret").exists():
         fail("the build made an agents' secret; the coordinator makes it")
     tar = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "tar.exe"
-    listing = run([tar, "-tf", many / "Packed Baseplate host.zip"]).stdout
+    listing = run([tar, "-tf", many / "Packed-Baseplate-host.zip"]).stdout
     if "game-key.pem" in listing or "game-key.pub" not in listing:
         fail(f"the host's zip should hold the game key's public half alone:\n{listing}")
 
@@ -309,7 +309,7 @@ def many_machines(placewright, place, runtimes, env):
         say("a host with a wrong secret was refused: "
             + [l for l in done.stderr.splitlines() if refusal in l][0])
 
-        client = many / "client" / "Packed Baseplate.exe"
+        client = many / "client" / "Packed-Baseplate.exe"
         done = play(client, WORK / "save-client-many", env)
         if done.returncode != 0:
             fail(f"the many-machines client did not join:\n{done.stderr}")
@@ -361,7 +361,7 @@ def main():
 
     env = bare_env()
     # 3. The single-player game: beside, then attached with a signature after it.
-    game = first / "single-player" / "windows" / "Packed Baseplate.exe"
+    game = first / "single-player" / "windows" / "Packed-Baseplate.exe"
     done = play(game, WORK / "save-single", env)
     if done.returncode != 0:
         fail(f"the single-player game did not play:\n{done.stderr}")
@@ -373,7 +373,7 @@ def main():
     attached_project.parent.mkdir()
     attached_project.write_text(text)
     build(placewright, attached_project, attached, runtimes)
-    exe = attached / "single-player" / "windows" / "Packed Baseplate.exe"
+    exe = attached / "single-player" / "windows" / "Packed-Baseplate.exe"
     add_certificate_table(exe)
     done = play(exe, WORK / "save-attached", env)
     if done.returncode != 0:
@@ -382,23 +382,23 @@ def main():
 
     # The server's zip, as a Linux host unpacks it: the program keeps its mode.
     tar = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "tar.exe"
-    listing = run([tar, "-tvf", first / "Packed Baseplate server.zip"]).stdout
+    listing = run([tar, "-tvf", first / "Packed-Baseplate-server.zip"]).stdout
     say("the server's zip holds:\n" + listing.rstrip())
     linux = [l for l in listing.splitlines() if l.rstrip().endswith("/placewright-server-linux")]
     if linux and not linux[0].startswith("-rwxr-xr-x"):
         fail(f"the Linux server in the zip is not runnable: {linux[0]}")
     # The players' zips: the Linux program, if there is a runtime for it, keeps its mode.
     linux_player = (runtimes / "linux-x86_64" / "placewright-player").is_file()
-    if (first / "Packed Baseplate linux.zip").is_file() != linux_player:
+    if (first / "Packed-Baseplate-single-player-linux.zip").is_file() != linux_player:
         fail("the single-player game has a zip for Linux only if there is a runtime for it")
-    zips = ["Packed Baseplate windows.zip", "Packed Baseplate client.zip"]
+    zips = ["Packed-Baseplate-single-player-windows.zip", "Packed-Baseplate-client.zip"]
     if linux_player:
-        zips.append("Packed Baseplate linux.zip")
+        zips.append("Packed-Baseplate-single-player-linux.zip")
     for zip_name in zips:
         listing = run([tar, "-tvf", first / zip_name]).stdout
         if not listing.strip():
             fail(f"{zip_name} is empty")
-        linux = [l for l in listing.splitlines() if l.rstrip().endswith("/Packed Baseplate-linux")]
+        linux = [l for l in listing.splitlines() if l.rstrip().endswith("/Packed-Baseplate-linux")]
         if bool(linux) != (linux_player and "windows" not in zip_name):
             fail(f"{zip_name} should hold the Linux player only if there is a runtime:\n{listing}")
         if linux and not linux[0].startswith("-rwxr-xr-x"):
@@ -415,12 +415,12 @@ def main():
         if not line.startswith("coordinator "):
             fail(f"the server output did not start: {line}\n{server.stderr.read()}")
         say(f"the server output serves: {line}")
-        client = first / "client" / "Packed Baseplate.exe"
+        client = first / "client" / "Packed-Baseplate.exe"
         done = play(client, WORK / "save-client", env)
         if done.returncode != 0:
             fail(f"the client output did not join:\n{done.stderr}")
         say("the client output joined the server output from its join file")
-        other = second / "client" / "Packed Baseplate.exe"
+        other = second / "client" / "Packed-Baseplate.exe"
         done = play(other, WORK / "save-other", env)
         if done.returncode == 0 or "different version" not in done.stderr:
             fail(f"a client of another build was not refused:\n{done.stderr}")

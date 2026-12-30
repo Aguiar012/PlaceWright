@@ -43,7 +43,7 @@ The log, on standard error, has a line for each game server started and stopped,
 
 One machine runs the coordinator alone; each host machine runs an agent that joins it and starts the game servers it is told to. Players reach the coordinator as before, and are sent to a server on whichever machine runs it.
 
-The packager makes both sides with `hosting = "agents"` in the project file: copy `server/coordinator` (or `<Game> coordinator.zip`) to the coordinator's machine and start `placewright-server` in it with no arguments (`./placewright-server-linux` on Linux, or a double-click on Windows), which runs `coordinator` as its `server.toml` says, then copy `server/host` (or `<Game> host.zip`) to each host machine, put the coordinator's `save/agent-secret` in it beside `server.toml`, set `server-host` there to that machine's own host, and start it the same way, which runs `agent`. Each folder's `README.txt` says the same. By hand:
+The packager makes both sides with `hosting = "agents"` in the project file: copy `server/coordinator` (or `<Game>-coordinator.zip`) to the coordinator's machine and start `placewright-server` in it with no arguments (`./placewright-server-linux` on Linux, or a double-click on Windows), which runs `coordinator` as its `server.toml` says, then copy `server/host` (or `<Game>-host.zip`) to each host machine, put the coordinator's `save/agent-secret` in it beside `server.toml`, set `server-host` there to that machine's own host, and start it the same way, which runs `agent`. Each folder's `README.txt` says the same. By hand:
 
 On the coordinator's machine:
 

@@ -4,8 +4,8 @@
 
 | Folder | What to do with it |
 |---|---|
-| `single-player/windows/`, `single-player/linux/` | Give players the zip for their system, `<Game> windows.zip` or `<Game> linux.zip` |
-| `client/` | Give players of your hosted game `<Game> client.zip`. Opening the program for their system joins your server |
+| `single-player/windows/`, `single-player/linux/` | Give players the zip for their system, `<Game>-single-player-windows.zip` or `<Game>-single-player-linux.zip` |
+| `client/` | Give players of your hosted game `<Game>-client.zip`. Opening the program for their system joins your server |
 | `server/` | Copy it to your server machine and [start it there](hosting.md). **Keep it and its zip to yourself:** it holds the private half of your game key |
 
 `build-report.txt`, written by the wizard, lists what was made, what was skipped and which assets are missing.

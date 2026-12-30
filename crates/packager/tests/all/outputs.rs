@@ -108,10 +108,10 @@ fn every_output_is_laid_out_as_players_and_hosts_are_given_it() {
         "single-player/windows/Game.exe",
         "single-player/windows/Game.pwpack",
         "single-player/linux/Game-linux",
-        "Game windows.zip",
-        "Game linux.zip",
-        "Game client.zip",
-        "Game server.zip",
+        "Game-single-player-windows.zip",
+        "Game-single-player-linux.zip",
+        "Game-client.zip",
+        "Game-server.zip",
         "client/Game.exe",
         "client/Game.pwpack",
         "client/Game-linux",
@@ -140,12 +140,12 @@ fn every_output_is_laid_out_as_players_and_hosts_are_given_it() {
         b"MZ a runtime"
     );
     // A zip for each platform, each holding its folder under the game's name.
-    let zip = std::fs::read(out.join("Game windows.zip")).unwrap();
+    let zip = std::fs::read(out.join("Game-single-player-windows.zip")).unwrap();
     assert!(zip.starts_with(b"PK\x03\x04"));
     assert!(zip.windows(13).any(|name| name == b"Game/Game.exe"));
     assert_eq!(mode(&zip, "Game/Game-linux"), None);
     assert!(mode(&zip, "Game/THIRD-PARTY-NOTICES.txt").is_some());
-    let linux_zip = std::fs::read(out.join("Game linux.zip")).unwrap();
+    let linux_zip = std::fs::read(out.join("Game-single-player-linux.zip")).unwrap();
     assert_eq!(mode(&linux_zip, "Game/Game.exe"), None);
     // The Linux player carries its pack, and is runnable where the zip is unpacked.
     for (program, pack) in [
@@ -159,16 +159,16 @@ fn every_output_is_laid_out_as_players_and_hosts_are_given_it() {
     assert_eq!(index(&out.join("server/web/pack/index")).build, *build);
     // The server's zip keeps the Linux program runnable, and the client's holds the
     // client under the game's name.
-    let server_zip = std::fs::read(out.join("Game server.zip")).unwrap();
+    let server_zip = std::fs::read(out.join("Game-server.zip")).unwrap();
     assert_eq!(
-        mode(&server_zip, "Game server/placewright-server-linux"),
+        mode(&server_zip, "Game-server/placewright-server-linux"),
         Some(0o100_755)
     );
     assert_eq!(
-        mode(&server_zip, "Game server/server.toml"),
+        mode(&server_zip, "Game-server/server.toml"),
         Some(0o100_644)
     );
-    let client_zip = std::fs::read(out.join("Game client.zip")).unwrap();
+    let client_zip = std::fs::read(out.join("Game-client.zip")).unwrap();
     assert!(mode(&client_zip, "Game/join.toml").is_some());
     assert_eq!(mode(&client_zip, "Game/Game-linux"), Some(0o100_755));
     assert_eq!(index(&out.join("server/server-pack/index")).build, *build);
@@ -312,15 +312,15 @@ fn a_players_game_is_made_for_the_platforms_there_is_a_player_for() {
         }
         let windows = missing == outputs::LINUX;
         let (single, single_zip) = if windows {
-            ("single-player/windows", "Game windows.zip")
+            ("single-player/windows", "Game-single-player-windows.zip")
         } else {
-            ("single-player/linux", "Game linux.zip")
+            ("single-player/linux", "Game-single-player-linux.zip")
         };
         // The platform with no player has no folder and no zip.
         let other = if windows { "linux" } else { "windows" };
         assert!(!out.join("single-player").join(other).exists());
-        assert!(!out.join(format!("Game {other}.zip")).exists());
-        for (folder, zip) in [(single, single_zip), ("client", "Game client.zip")] {
+        assert!(!out.join(format!("Game-single-player-{other}.zip")).exists());
+        for (folder, zip) in [(single, single_zip), ("client", "Game-client.zip")] {
             let zip = std::fs::read(out.join(zip)).unwrap();
             for (file, is_there) in [
                 (made, true),
@@ -361,9 +361,9 @@ fn the_single_player_game_is_made_for_the_platforms_the_project_asks_for() {
         let written = outputs::write(&project, built, &runtimes(&dir, &ALL, false), &out).unwrap();
         assert!(written.skipped.is_empty(), "{:?}", written.skipped);
         assert!(out.join("single-player").join(made).is_dir());
-        assert!(out.join(format!("Game {made}.zip")).is_file());
+        assert!(out.join(format!("Game-single-player-{made}.zip")).is_file());
         assert!(!out.join("single-player").join(left).exists());
-        assert!(!out.join(format!("Game {left}.zip")).exists());
+        assert!(!out.join(format!("Game-single-player-{left}.zip")).exists());
 
         // With no runtime for the one asked for, only that one is said to be missing.
         let missing = dir.join("runtimes").join(format!("{made}-x86_64"));
@@ -479,7 +479,10 @@ fn the_attached_exe_is_signed_by_the_projects_command() {
     // The runtime, and the pack after it.
     assert!(bytes.starts_with(b"MZ a runtime"));
     assert_eq!(&bytes["MZ a runtime".len()..], built.game.bundle());
-    assert!(!out.join("Game windows.zip").exists() && !out.join("Game linux.zip").exists());
+    assert!(
+        !out.join("Game-single-player-windows.zip").exists()
+            && !out.join("Game-single-player-linux.zip").exists()
+    );
     // The Linux program has its pack attached as ever, and is not the one signed.
     assert_attached(&out.join("single-player/linux/Game-linux"), &built.game);
     let signed = std::fs::read_to_string(dir.join("signed.txt")).unwrap();
@@ -808,8 +811,8 @@ fn a_server_for_many_machines_is_a_coordinator_folder_and_a_host_folder() {
         "server/host/README.txt",
         "server/host/server-pack/index",
         "server/host/game-key/game-key.pub",
-        "Game coordinator.zip",
-        "Game host.zip",
+        "Game-coordinator.zip",
+        "Game-host.zip",
         "client/join.toml",
     ] {
         assert!(out.join(file).is_file(), "{file} is missing");
@@ -821,19 +824,19 @@ fn a_server_for_many_machines_is_a_coordinator_folder_and_a_host_folder() {
         "server/host/agent-secret",
         "server/coordinator/agent-secret",
         "server/server.toml",
-        "Game server.zip",
+        "Game-server.zip",
     ] {
         assert!(!out.join(file).exists(), "{file} should not be there");
     }
-    let host_zip = std::fs::read(out.join("Game host.zip")).unwrap();
-    assert!(mode(&host_zip, "Game host/game-key/game-key.pub").is_some());
-    assert!(mode(&host_zip, "Game host/game-key/game-key.pem").is_none());
+    let host_zip = std::fs::read(out.join("Game-host.zip")).unwrap();
+    assert!(mode(&host_zip, "Game-host/game-key/game-key.pub").is_some());
+    assert!(mode(&host_zip, "Game-host/game-key/game-key.pem").is_none());
     assert_eq!(
-        mode(&host_zip, "Game host/placewright-server-linux"),
+        mode(&host_zip, "Game-host/placewright-server-linux"),
         Some(0o100_755)
     );
-    let coordinator_zip = std::fs::read(out.join("Game coordinator.zip")).unwrap();
-    assert!(mode(&coordinator_zip, "Game coordinator/game-key/game-key.pem").is_some());
+    let coordinator_zip = std::fs::read(out.join("Game-coordinator.zip")).unwrap();
+    assert!(mode(&coordinator_zip, "Game-coordinator/game-key/game-key.pem").is_some());
 
     let build = &built.server.index.build;
     let coordinator = std::fs::read_to_string(out.join("server/coordinator/server.toml")).unwrap();
@@ -928,4 +931,11 @@ fn a_server_for_many_machines_is_a_coordinator_folder_and_a_host_folder() {
         why.contains("a server for many machines needs the address"),
         "{why}"
     );
+}
+
+#[test]
+fn a_name_with_spaces_makes_files_with_none() {
+    let name = placewright_packager::project::file_name;
+    assert_eq!(name("My  Great Game "), "My-Great-Game");
+    assert_eq!(name("Game"), "Game");
 }
