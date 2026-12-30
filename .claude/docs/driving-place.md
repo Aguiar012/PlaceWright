@@ -14,6 +14,7 @@ cargo run --release -p placewright-cli -- build fixtures/places/19-car-driving/p
 ## Playing it
 
 - Walk to a car and press E, or jump into its seat. W, A, S and D drive, Space gets out, and R or the button at the right puts the car back in the middle of the track.
+- By touch: walk with the thumbstick, tap a car's prompt to get in, drive with the thumbstick, and get out with the jump button. The button at the right is the same.
 - Each car takes one driver, so each player can have a car of their own, and one passenger.
 - A coin counts for whoever drives the car that touches it, and is back after 15 seconds.
 - The first player with 10 coins sees "You win", the others who won. After 5 seconds the coins, the counts, the cars and the players are back at the start.
@@ -31,6 +32,8 @@ cargo run --release -p placewright-cli -- build fixtures/places/19-car-driving/p
 | `ServerScriptService.Cars`, `.Coins` | Who sits where and who simulates the car; the coins and the rounds |
 | `StarterPlayerScripts.Drive`, `.CarSounds`, `.SpinCoins` | The player's own car, every car's wheels and sounds, and the coins' turning |
 | `StarterGui.Hud` | The count, the hint, the reset button and who won |
+
+The interface is as large on a computer as it is laid out in Studio, and smaller on a screen whose shorter side is under 640 pixels, down to 0.6. `StarterGui.Hud.Show` sets the `UIScale`s, and its hint and button say what the `PreferredInput` of the moment does.
 
 The driver's client simulates the car it drives; the server simulates one that nobody drives, so its springs still hold it up.
 
