@@ -41,4 +41,4 @@ if [[ -f "$baseplate" ]]; then
 else
     echo "browser-check: no Baseplate at $baseplate, so the game server runs a small place" >&2
 fi
-cargo nextest run -p placewright-server --test browser --run-ignored only --no-capture
+cargo nextest run -p placewright-server --test browser --run-ignored only --no-capture --no-fail-fast

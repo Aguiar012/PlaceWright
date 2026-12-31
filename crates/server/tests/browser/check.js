@@ -53,6 +53,12 @@ class Writer {
   u8(v) { this.parts.push(new Uint8Array([v])); return this; }
   u32(v) { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v, true); this.parts.push(b); return this; }
   u64(v) { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(v), true); this.parts.push(b); return this; }
+  // Seven bits a byte, lowest first, as every NetId crosses.
+  varint(v) {
+    let left = BigInt(v);
+    for (; left > 0x7fn; left >>= 7n) this.u8(Number(left & 0x7fn) | 0x80);
+    return this.u8(Number(left));
+  }
   f32(v) { const b = new Uint8Array(4); new DataView(b.buffer).setFloat32(0, v, true); this.parts.push(b); return this; }
   raw(bytes) { this.parts.push(new Uint8Array(bytes)); return this; }
   bytes(bytes) { return this.u32(bytes.length).raw(bytes); }
@@ -78,6 +84,15 @@ class Reader {
   u8() { this.need(1); return this.b[this.at++]; }
   u32() { this.need(4); const v = this.view.getUint32(this.at, true); this.at += 4; return v; }
   u64() { this.need(8); const v = this.view.getBigUint64(this.at, true); this.at += 8; return v; }
+  varint() {
+    let v = 0n;
+    for (let shift = 0n; shift < 64n; shift += 7n) {
+      const byte = this.u8();
+      v |= BigInt(byte & 0x7f) << shift;
+      if (!(byte & 0x80)) return v;
+    }
+    fail("a number that is too long");
+  }
   f32() { this.need(4); const v = this.view.getFloat32(this.at, true); this.at += 4; return v; }
   raw(n) { this.need(n); const v = this.b.slice(this.at, this.at + n); this.at += n; return v; }
   bytes() { return this.raw(this.u32()); }
@@ -267,7 +282,7 @@ function skipValue(r) {
     case 8: return readCFrame(r);
     case 9: r.skip(12); return null;
     case 10: r.str(); r.skip(4); return null;
-    case 11: return r.u8() ? { instance: r.u64() } : { instance: null };
+    case 11: return r.u8() ? { instance: r.varint() } : { instance: null };
     case 12: r.skip(8); return null;
     case 13: r.skip(16); return null;
     case 14: r.skip(8); return null;
@@ -276,16 +291,32 @@ function skipValue(r) {
     case 17: r.skip(16 * r.u32()); return null;
     case 18: if (r.u8()) r.str(); return null;
     case 19: r.str(); r.skip(5); return null;
-    case 20: if (r.u8()) r.skip(20); return null;
+    case 20: if (r.u8()) r.skip(24); return null;
     case 21: r.str(); r.bytes(); return null;
     default: fail("a value of tag " + tag);
   }
 }
 
+// A position, and the rotation as the bytes it came in, which are sent back as they are:
+// a kind, then nine numbers (0) or a packed quaternion (1).
 function readCFrame(r) {
-  const values = [];
-  for (let i = 0; i < 12; i++) values.push(r.f32());
-  return values;
+  const position = [r.f32(), r.f32(), r.f32()];
+  const kind = r.u8();
+  if (kind > 1) fail("a rotation of kind " + kind);
+  return { position, rotation: concat([new Uint8Array([kind]), r.raw(kind === 1 ? 8 : 36)]) };
+}
+
+// The properties that cross as one byte, counted from one: OFTEN in message.rs.
+const OFTEN = [
+  "CFrame", "AssemblyLinearVelocity", "AssemblyAngularVelocity", "Position", "Orientation",
+  "Size", "Color", "Transparency", "Name", "Value", "Text", "Visible", "Enabled", "Anchored",
+  "CanCollide", "C0", "C1", "Force", "Torque", "ThrottleFloat", "SteerFloat", "MoveDirection",
+  "FloorMaterial", "Health",
+];
+
+function readProperty(r) {
+  const at = r.u8();
+  return at === 0 ? r.str() : OFTEN[at - 1] ?? fail("a property of number " + at);
 }
 
 // What a client knows of the tree: names, parents, a few properties.
@@ -307,27 +338,27 @@ class View {
       const count = r.u32();
       for (let i = 0; i < count; i++) {
         const change = r.u8();
-        const id = r.u64();
+        const id = r.varint();
         if (change === 1 || change === 2) r.str();
         else if (change === 3) {
-          const property = r.str();
+          const property = readProperty(r);
           const value = skipValue(r);
           if (property === "Name") this.names.set(id, value);
           if (property === "CFrame") this.cframes.set(id, value);
           if (property === "Character") this.characters.set(id, value.instance);
-        } else if (change === 4) this.parents.set(id, r.u64());
-        else if (change !== 5) fail("a change of kind " + change);
+        } else if (change === 4) this.parents.set(id, r.varint());
+        else if (change !== 5 && change !== 6) fail("a change of kind " + change);
       }
     } else if (kind === 2) {
-      this.player = r.u64();
+      this.player = r.varint();
     } else if (kind === 3) {
       this.correction = r.u32();
-      const root = r.u64();
+      const root = r.varint();
       this.cframes.set(root, readCFrame(r));
     } else if (kind === 4 && datagram) {
       r.u32();
       r.skip(8);
-      const root = r.u64();
+      const root = r.varint();
       this.moved.set(root, (this.moved.get(root) ?? 0) + 1);
     }
     return kind;
@@ -367,8 +398,9 @@ async function client(label) {
 }
 
 function moved(sequence, correction, root, cframe) {
-  const w = new Writer().u32(sequence).u32(correction).u64(root);
-  for (const v of cframe) w.f32(v);
+  const w = new Writer().u32(sequence).u32(correction).varint(root);
+  for (const v of cframe.position) w.f32(v);
+  w.raw(cframe.rotation);
   for (let i = 0; i < 6; i++) w.f32(0);
   return frame(2, w.done());
 }
@@ -387,9 +419,9 @@ async function check() {
   let sent = 0;
   for (let i = 1; i <= 40 && !a.view.moved.get(root); i++) {
     b.pump();
-    const position = cframe.slice();
-    position[0] += 0.05 * i;
-    b.link.sendDatagram(moved(i, b.view.correction, root, position));
+    const [x, y, z] = cframe.position;
+    const there = { position: [x + 0.05 * i, y, z], rotation: cframe.rotation };
+    b.link.sendDatagram(moved(i, b.view.correction, root, there));
     sent = i;
     await sleep(33);
     a.pump();
