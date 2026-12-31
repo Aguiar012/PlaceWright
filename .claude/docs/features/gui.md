@@ -31,7 +31,7 @@ Each line is Built, Partial or Not built, as in the feature list. The lists hold
 
 | Property | Status | Note |
 |---|---|---|
-| `Position`, `Size`, `AnchorPoint`, `Rotation`, `SizeConstraint` | Built | |
+| `Position`, `Size`, `AnchorPoint`, `Rotation`, `SizeConstraint` | Built | A negative `Size` goes left or up, as in Studio |
 | `AutomaticSize`, `LayoutOrder` | Built | |
 | `Visible`, `ZIndex`, `ClipsDescendants` | Built | |
 | `BackgroundColor3`, `BackgroundTransparency` | Built | |

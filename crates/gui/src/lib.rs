@@ -410,6 +410,7 @@ impl Gui {
             let place = Placed {
                 position: origin,
                 size,
+                back: [false; 2],
                 rotation: 0.0,
                 scale: node.parts.scale,
                 clip: UNCLIPPED,
@@ -497,11 +498,11 @@ impl Gui {
             {
                 continue;
             }
-            if before.map(|b| b.position) != Some(place.position) {
-                say(id, "AbsolutePosition", Value::Vector2(place.position));
+            if before.map(|b| b.corner()) != Some(place.corner()) {
+                say(id, "AbsolutePosition", Value::Vector2(place.corner()));
             }
-            if before.map(|b| b.size) != Some(place.size) {
-                say(id, "AbsoluteSize", Value::Vector2(place.size));
+            if before.map(|b| b.signed_size()) != Some(place.signed_size()) {
+                say(id, "AbsoluteSize", Value::Vector2(place.signed_size()));
             }
             if before.map(|b| b.rotation) != Some(place.rotation) {
                 let rotation = Value::Number(f64::from(place.rotation));

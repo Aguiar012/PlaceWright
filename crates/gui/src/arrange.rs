@@ -153,7 +153,7 @@ impl Solver<'_> {
                         measured.size
                     };
                     for axis in [0, 1] {
-                        let end = at[axis] + reach[axis];
+                        let end = at[axis] + reach[axis].max(0.0);
                         arranged.extent[axis] = arranged.extent[axis].max(end);
                     }
                 }
@@ -298,7 +298,7 @@ impl Solver<'_> {
         // Each line's items grow or shrink into the room along it.
         let mut thick: Vec<f32> = Vec::with_capacity(lines.len());
         let mut before: Vec<(f32, f32)> = Vec::with_capacity(lines.len());
-        let mut longest = 0.0_f32;
+        let mut longest = f32::NEG_INFINITY;
         for line in &lines {
             let count = line.len();
             let gaps = gap * (count.saturating_sub(1)) as f32;
@@ -406,7 +406,7 @@ impl Solver<'_> {
             at_cross += thick + gap + between;
         }
         let mut content = [0.0; 2];
-        content[main] = longest;
+        content[main] = if lines.is_empty() { 0.0 } else { longest };
         content[cross] = total;
         let arranged = Arranged {
             items,

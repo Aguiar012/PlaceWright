@@ -523,7 +523,8 @@ impl Gui {
     fn anchor_point(&self, index: usize) -> [f32; 2] {
         let place = self.tree.get(index).place;
         let anchor = self.tree.object(index).map_or([0.0; 2], |o| o.anchor);
-        [0, 1].map(|axis| place.position[axis] + anchor[axis] * place.size[axis])
+        let (corner, size) = (place.corner(), place.signed_size());
+        [0, 1].map(|axis| corner[axis] + anchor[axis] * size[axis])
     }
 
     /// Marks a detector as one whose motion scripts have their say on: from then on it

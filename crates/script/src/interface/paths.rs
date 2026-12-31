@@ -77,7 +77,10 @@ fn area(s: &Shared, id: InstanceId) -> mlua::Result<[f32; 2]> {
     super::gui::refresh(s);
     let model = s.model.borrow();
     match model.parent(id).ok().flatten() {
-        Some(parent) => Ok(model.read(parent).pair("AbsoluteSize").unwrap_or_default()),
+        Some(parent) => {
+            let size = model.read(parent).pair("AbsoluteSize");
+            Ok(size.unwrap_or_default().map(f32::abs))
+        }
         None => fail("Attempting to use Path2D with invalid parent"),
     }
 }

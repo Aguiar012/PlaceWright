@@ -18,9 +18,12 @@ use crate::wardrobe::Wardrobe;
 /// Where something is, in its layer's pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Placed {
-    /// The top left corner before it is turned about its centre: `AbsolutePosition`.
+    /// The top left corner before it is turned about its centre.
     pub position: [f32; 2],
     pub size: [f32; 2],
+    /// The sides whose `Size` is negative, so that they go left or up from the corner
+    /// scripts are told of.
+    pub back: [bool; 2],
     /// Degrees clockwise.
     pub rotation: f32,
     /// How much larger than its pixels say everything in it is, from `UIScale`.
@@ -37,6 +40,28 @@ impl Placed {
             self.position[0] + self.size[0] / 2.0,
             self.position[1] + self.size[1] / 2.0,
         ]
+    }
+
+    /// The corner its size goes from: `AbsolutePosition`.
+    pub fn corner(&self) -> [f32; 2] {
+        [0, 1].map(|axis| {
+            if self.back[axis] {
+                self.position[axis] + self.size[axis]
+            } else {
+                self.position[axis]
+            }
+        })
+    }
+
+    /// Its size with its sign: `AbsoluteSize`.
+    pub fn signed_size(&self) -> [f32; 2] {
+        [0, 1].map(|axis| {
+            if self.back[axis] {
+                -self.size[axis]
+            } else {
+                self.size[axis]
+            }
+        })
     }
 }
 

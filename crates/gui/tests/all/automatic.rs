@@ -519,17 +519,37 @@ fn a_cell_of_a_table_is_as_wide_as_the_widest_line_in_it() {
 }
 
 #[test]
-fn a_negative_size_offers_wrapped_text_the_room_on_the_side_it_grows_into() {
-    let positive = lay(at(
-        words(LONG, px(1, 0), XY, vec![]),
-        px(1000, 0),
-        [1.0, 0.0],
-    ))[0];
-    let negative = lay(at(
-        words(LONG, px(-1, 0), XY, vec![]),
-        px(1000, 0),
-        [0.0, 0.0],
-    ))[0];
-    assert!(positive[2] > 100.0, "{positive:?}");
-    assert_eq!(negative, positive);
+fn an_automatic_side_is_not_negative() {
+    let spot = |piece| at(piece, px(100, 50), [0.0, 0.0]);
+    let back = |automatic, inside| spot(frame(px(-40, -20), automatic, inside));
+    check(back(XY, vec![]), &[[100.0, 50.0, 0.0, 0.0]]);
+    check(
+        back(XY, vec![plain(px(30, 10)), plain(dim2(0.5, 0, 0.5, 0))]),
+        &[
+            [100.0, 50.0, 30.0, 10.0],
+            [100.0, 50.0, 30.0, 10.0],
+            [100.0, 50.0, 15.0, 5.0],
+        ],
+    );
+    check(
+        back(X, vec![plain(px(30, 10))]),
+        &[[100.0, 50.0, 30.0, -20.0], [100.0, 30.0, 30.0, 10.0]],
+    );
+}
+
+#[test]
+fn an_automatic_parent_reaches_to_the_corner_of_a_negative_size() {
+    let back = |inside| at(frame(px(-20, -10), 0, inside), px(50, 40), [0.0, 0.0]);
+    check(
+        auto(vec![back(vec![])]),
+        &[[0.0, 0.0, 50.0, 40.0], [50.0, 40.0, -20.0, -10.0]],
+    );
+    check(
+        auto(vec![back(vec![plain(px(60, 60))])]),
+        &[
+            [0.0, 0.0, 110.0, 100.0],
+            [50.0, 40.0, -20.0, -10.0],
+            [30.0, 30.0, 60.0, 60.0],
+        ],
+    );
 }

@@ -194,7 +194,12 @@ fn middle_of(shared: &Shared, object: InstanceId) -> Result<[f32; 2], &'static s
     }
     let pair = |name: &str| model.read(object).pair(name).unwrap_or_default();
     let (from, size) = (pair("AbsolutePosition"), pair("AbsoluteSize"));
-    let from = [from[0], from[1] + INSET];
+    // A negative size goes left or up from the corner.
+    let from = [
+        from[0] + size[0].min(0.0),
+        from[1] + size[1].min(0.0) + INSET,
+    ];
+    let size = size.map(f32::abs);
     let screen = super::navigation::screen(&model);
     if (0..2).any(|axis| from[axis] < 0.0 || from[axis] + size[axis] > screen[axis]) {
         return Err("it is off the screen");

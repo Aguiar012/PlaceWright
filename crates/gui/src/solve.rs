@@ -69,6 +69,7 @@ impl Offer {
 /// How large an object is, and what its insides are laid out in.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Measured {
+    /// Less than nothing along a side that goes back from its corner: left, or up.
     pub size: [f32; 2],
     /// How far right and down it and what is in it reach, from its corner.
     pub reach: [f32; 2],
@@ -113,14 +114,14 @@ impl Space {
     }
 }
 
-/// An object's `UISizeConstraint` in pixels.
+/// An object's `UISizeConstraint` in pixels. One that has it is never of a negative size.
 pub(crate) fn limits(parts: &Parts, scale: f32) -> ([f32; 2], [f32; 2]) {
     match parts.limits {
         Some((least, most)) => (
             least.map(|n| n.max(0.0) * scale),
             most.map(|n| n.max(0.0) * scale),
         ),
-        None => ([0.0; 2], [f32::INFINITY; 2]),
+        None => ([f32::NEG_INFINITY; 2], [f32::INFINITY; 2]),
     }
 }
 
@@ -179,15 +180,19 @@ pub fn turn(point: [f32; 2], about: [f32; 2], degrees: f32) -> [f32; 2] {
     [about[0] + x * cos - y * sin, about[1] + x * sin + y * cos]
 }
 
-/// The size an aspect ratio gives.
+/// The size an aspect ratio gives. Both sides take the sign of the one it goes by, and a
+/// size cut down to the parent's is never negative, as in Studio.
 pub(crate) fn with_aspect(aspect: Option<Aspect>, size: [f32; 2], parent: [f32; 2]) -> [f32; 2] {
     let Some(aspect) = aspect else {
         return size;
     };
     let ratio = aspect.ratio;
     let fit = |most: [f32; 2]| {
-        let width = most[0].min(most[1] * ratio);
-        [width, width / ratio]
+        if most[0].abs() <= most[1].abs() * ratio {
+            [most[0], most[0] / ratio]
+        } else {
+            [most[1] * ratio, most[1]]
+        }
     };
     if !aspect.with_parent {
         return fit(size);
@@ -197,8 +202,9 @@ pub(crate) fn with_aspect(aspect: Option<Aspect>, size: [f32; 2], parent: [f32; 
     } else {
         [size[0], size[0] / ratio]
     };
-    if wanted[0] > parent[0] || wanted[1] > parent[1] {
-        fit([wanted[0].min(parent[0]), wanted[1].min(parent[1])])
+    let long = wanted.map(f32::abs);
+    if long[0] > parent[0] || long[1] > parent[1] {
+        fit([long[0].min(parent[0]), long[1].min(parent[1])])
     } else {
         wanted
     }
@@ -347,7 +353,7 @@ impl Solver<'_> {
             2 => [offer.room[1]; 2],
             _ => offer.room,
         };
-        let size = lengths(object.size, basis, scale).map(|n| (n * own).abs());
+        let size = lengths(object.size, basis, scale).map(|n| n * own);
         let size = [0, 1].map(|axis| offer.fixed[axis].unwrap_or(size[axis]));
         let (least, most) = limits(parts, inner);
         let limit = |axis: usize, n: f32| {
@@ -373,14 +379,21 @@ impl Solver<'_> {
             if open[axis] {
                 (offer.avail[axis] * own).min(most[axis])
             } else {
-                size[axis]
+                size[axis].abs()
             }
         });
-        let mut room = size;
+        // What is in a side that goes back is laid out in its box all the same.
+        let mut room = [0, 1].map(|axis| {
+            if automatic[axis] {
+                size[axis].max(0.0)
+            } else {
+                size[axis].abs()
+            }
+        });
         let mut reach = size;
         if open != [false; 2] || (offer.reach && !scrolls) {
             if has_words {
-                let edges = padding(&self.tree.get(index).parts, size, inner);
+                let edges = padding(&self.tree.get(index).parts, room, inner);
                 let bounds = within(avail, edges);
                 if let Some(words) = self.words(index, bounds, inner, false) {
                     for axis in [0, 1] {
@@ -432,7 +445,7 @@ impl Solver<'_> {
             let fitted = with_aspect(aspect, size, offer.room);
             if fitted != size {
                 size = fitted;
-                room = fitted;
+                room = fitted.map(f32::abs);
                 reach = [0, 1].map(|axis| reach[axis].max(size[axis]));
             }
         }
@@ -471,6 +484,9 @@ impl Solver<'_> {
             inputs.position[1] + size[1] / 2.0,
         ];
         let centre = turn(middle, inputs.pivot, inputs.rotation);
+        // The box itself, whichever way its size goes from its corner.
+        let back = size.map(|n| n < 0.0);
+        let size = size.map(f32::abs);
         let position = [centre[0] - size[0] / 2.0, centre[1] - size[1] / 2.0];
         let rotation = inputs.rotation + object.rotation;
         let scale = inputs.scale * node.parts.scale;
@@ -515,6 +531,7 @@ impl Solver<'_> {
         let place = Placed {
             position,
             size,
+            back,
             rotation,
             scale,
             clip: inputs.clip,
@@ -562,7 +579,7 @@ impl Solver<'_> {
                 if settled.size[axis] == size[axis] {
                     of[axis]
                 } else {
-                    size[axis]
+                    size[axis].abs()
                 }
             };
             let inputs = Inputs {
@@ -642,31 +659,12 @@ impl Solver<'_> {
     /// room, and what it measures.
     pub fn own_box(&mut self, index: usize, space: Space, scale: f32) -> ([f32; 2], Measured) {
         let Some(Object {
-            position,
-            size,
-            size_constraint,
-            anchor,
-            ..
+            position, anchor, ..
         }) = self.tree.object(index)
         else {
             return ([0.0; 2], Measured::default());
         };
-        let (position, object_size, size_constraint, anchor) =
-            (*position, *size, *size_constraint, *anchor);
-        let own = self.tree.get(index).parts.scale;
-        let basis = match size_constraint {
-            1 => [space.room[0]; 2],
-            2 => [space.room[1]; 2],
-            _ => space.room,
-        };
-        let raw = lengths(object_size, basis, scale).map(|n| n * own);
-        let anchor = [0, 1].map(|axis| {
-            if raw[axis] < 0.0 {
-                1.0 - anchor[axis]
-            } else {
-                anchor[axis]
-            }
-        });
+        let (position, anchor) = (*position, *anchor);
         // What it may take grows from its anchor: to the far side, to the near one, or
         // so much of each.
         let at = lengths(position, space.avail, scale);

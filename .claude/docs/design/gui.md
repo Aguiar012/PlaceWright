@@ -54,6 +54,7 @@ Each object is worked out from its parent's box:
 4. A layout among the children places them in place of their `Position`. It skips an object that is not `Visible`.
 5. `Rotation` adds to the parent's and turns about the object's middle.
 
+- **A negative `Size`** goes left or up from the object's corner. `AbsolutePosition` and `AbsoluteSize` tell of that corner and the negative size, a list takes the size off its line, and `AnchorPoint` counts along it, as in Studio. The solver keeps the sign; `Placed` holds the box itself, with `back` for the sides that go back, so drawing, clicks and what is inside meet only an upright box. A `UISizeConstraint` or an automatic side makes a size positive or nothing. Studio lays what is in a negative `ScrollingFrame` out as if it had no width; ours lies in its box.
 - A folder between two objects is passed through: what is in it is laid out against the nearest GUI object above, but no layout places it.
 - Boxes are kept in fractions and drawn on whole pixels, unless they are turned.
 - **Clipping** is by upright boxes. A turned object clips nothing, as Roblox documents of `ClipsDescendants`.

@@ -326,6 +326,7 @@ fn pages_slide_and_stop() {
     assert_eq!(w.lies(pages[1])[0], 0.0);
 }
 
+/// The numbers of this test and of those after it are what Studio made of the same objects.
 #[test]
 fn a_negative_size_extends_the_opposite_way_from_its_position() {
     let mut w = World::new();
@@ -358,10 +359,10 @@ fn a_negative_size_extends_the_opposite_way_from_its_position() {
             ("AnchorPoint", v2(0.5, 1.0)),
         ],
     );
-    assert_eq!(w.lies(top_right), [190.0, 20.0, 20.0, 20.0]);
-    assert_eq!(w.lies(bottom_left), [10.0, 100.0, 20.0, 20.0]);
-    assert_eq!(w.lies(bottom_right), [190.0, 100.0, 20.0, 20.0]);
-    assert_eq!(w.lies(anchored), [90.0, 70.0, 40.0, 20.0]);
+    assert_eq!(w.lies(top_right), [210.0, 20.0, -20.0, 20.0]);
+    assert_eq!(w.lies(bottom_left), [10.0, 120.0, 20.0, -20.0]);
+    assert_eq!(w.lies(bottom_right), [210.0, 120.0, -20.0, -20.0]);
+    assert_eq!(w.lies(anchored), [130.0, 90.0, -40.0, -20.0]);
 }
 
 #[test]
@@ -396,7 +397,7 @@ fn a_negative_parent_scales_its_children_in_its_own_box() {
             ("Size", dim2(0.625, 0, 1.0, 0)),
         ],
     );
-    assert_eq!(w.lies(right), [120.0, 0.0, 80.0, 20.0]);
+    assert_eq!(w.lies(right), [200.0, 0.0, -80.0, 20.0]);
     assert_eq!(w.lies(right_a), [120.0, 0.0, 30.0, 20.0]);
     assert_eq!(w.lies(right_b), [150.0, 0.0, 50.0, 20.0]);
 
@@ -427,7 +428,7 @@ fn a_negative_parent_scales_its_children_in_its_own_box() {
             ("Size", dim2(0.625, 0, 1.0, 0)),
         ],
     );
-    assert_eq!(w.lies(half), [60.0, 0.0, 40.0, 20.0]);
+    assert_eq!(w.lies(half), [100.0, 0.0, -40.0, 20.0]);
     assert_eq!(w.lies(full), [60.0, 0.0, 80.0, 20.0]);
     assert_eq!(w.lies(center_a), [60.0, 0.0, 30.0, 20.0]);
     assert_eq!(w.lies(center_b), [90.0, 0.0, 50.0, 20.0]);
@@ -442,5 +443,104 @@ fn a_negative_remainder_past_the_parent_extends_back() {
         "Frame",
         &[("Position", px(0, 0)), ("Size", dim2(1.0, -100, 0.0, 20))],
     );
-    assert_eq!(w.lies(inner), [-20.0, 0.0, 20.0, 20.0]);
+    assert_eq!(w.lies(inner), [0.0, 0.0, -20.0, 20.0]);
+}
+
+#[test]
+fn a_negative_size_takes_from_a_list() {
+    // `HorizontalAlignment` left, centre and right, and where each item starts across.
+    for (align, across) in [
+        (1, [0.0, 0.0, 0.0, 0.0]),
+        (0, [75.0, 130.0, 75.0, 75.0]),
+        (2, [150.0, 260.0, 150.0, 150.0]),
+    ] {
+        let mut w = World::new();
+        let host = w.put(w.screen, "Frame", &[("Size", px(200, 100))]);
+        let align = w.item("HorizontalAlignment", align);
+        let list = [("HorizontalAlignment", align), ("Padding", dim(0.0, 4))];
+        w.put(host, "UIListLayout", &list);
+        let sizes = [(50, 20), (-60, 20), (50, -10), (50, 20)];
+        let items = sizes.map(|(x, y)| w.put(host, "Frame", &[("Size", px(x, y))]));
+        let down = [0.0, 24.0, 48.0, 42.0];
+        for (at, item) in items.into_iter().enumerate() {
+            let size = [sizes[at].0 as f32, sizes[at].1 as f32];
+            assert_eq!(w.lies(item), [across[at], down[at], size[0], size[1]]);
+        }
+    }
+}
+
+#[test]
+fn limits_and_ratios_of_a_negative_size() {
+    let limit = |least: [f32; 2], most: [f32; 2]| {
+        let props = vec![
+            ("MinSize", v2(least[0], least[1])),
+            ("MaxSize", v2(most[0], most[1])),
+        ];
+        ("UISizeConstraint", props)
+    };
+    let ratio = |ratio: f64, with_parent: u32, by_height: u32| {
+        let props = vec![
+            ("AspectRatio", Value::Number(ratio)),
+            ("AspectType", Value::enum_item("AspectType", with_parent)),
+            ("DominantAxis", Value::enum_item("DominantAxis", by_height)),
+        ];
+        ("UIAspectRatioConstraint", props)
+    };
+    let far = [f32::INFINITY; 2];
+    let scale = ("UIScale", vec![("Scale", Value::Number(2.0))]);
+    for (size, (class, props), wanted) in [
+        ((-40, -20), limit([0.0; 2], far), [0.0, 0.0]),
+        ((-40, -20), limit([50.0, 5.0], far), [50.0, 5.0]),
+        ((-40, 20), limit([0.0; 2], [10.0; 2]), [0.0, 10.0]),
+        ((-40, -20), ratio(1.0, 0, 0), [-20.0, -20.0]),
+        ((-40, 30), ratio(2.0, 0, 0), [-40.0, -20.0]),
+        ((40, -30), ratio(2.0, 0, 0), [40.0, 20.0]),
+        ((-40, 10), ratio(2.0, 0, 0), [20.0, 10.0]),
+        ((40, -10), ratio(2.0, 0, 0), [-20.0, -10.0]),
+        ((-40, 30), ratio(2.0, 1, 0), [-40.0, -20.0]),
+        ((40, -30), ratio(2.0, 1, 1), [-60.0, -30.0]),
+        ((-300, 30), ratio(2.0, 1, 0), [200.0, 100.0]),
+        ((-40, -20), scale, [-80.0, -40.0]),
+    ] {
+        let mut w = World::new();
+        let host = w.put(w.screen, "Frame", &[("Size", px(200, 100))]);
+        let props_of = [("Position", px(100, 50)), ("Size", px(size.0, size.1))];
+        let object = w.put(host, "Frame", &props_of);
+        w.put(object, class, &props);
+        let found = w.lies(object);
+        assert_eq!(
+            found,
+            [100.0, 50.0, wanted[0], wanted[1]],
+            "{class} {size:?}"
+        );
+    }
+}
+
+#[test]
+fn what_is_in_a_negative_size_lies_in_its_box() {
+    let mut w = World::new();
+    let host = w.put(w.screen, "Frame", &[("Size", px(200, 100))]);
+    let props = [("Position", px(150, 80)), ("Size", px(-100, -60))];
+    let padded = w.put(host, "Frame", &props);
+    let edges = [("PaddingLeft", dim(0.0, 5)), ("PaddingTop", dim(0.1, 0))];
+    w.put(padded, "UIPadding", &edges);
+    let right = w.item("HorizontalAlignment", 2);
+    w.put(padded, "UIListLayout", &[("HorizontalAlignment", right)]);
+    let first = w.put(padded, "Frame", &[("Size", px(20, 10))]);
+    let half = w.put(padded, "Frame", &[("Size", dim2(0.5, 0, 0.0, 10))]);
+    assert_eq!(w.lies(first), [130.0, 26.0, 20.0, 10.0]);
+    assert_eq!(w.lies(half), [102.5, 36.0, 47.5, 10.0]);
+
+    let turned = w.put(
+        host,
+        "Frame",
+        &[
+            ("Position", px(100, 50)),
+            ("Size", px(-40, -20)),
+            ("Rotation", Value::Number(90.0)),
+        ],
+    );
+    let inside = w.put(turned, "Frame", &[("Size", px(10, 10))]);
+    assert_eq!(w.lies(turned), [100.0, 50.0, -40.0, -20.0]);
+    assert_eq!(w.lies(inside), [80.0, 20.0, 10.0, 10.0]);
 }
