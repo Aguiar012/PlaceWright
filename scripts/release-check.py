@@ -181,7 +181,7 @@ def main():
         fail("the single-player game has no THIRD-PARTY-NOTICES.txt")
 
     # 3. The single-player game, hidden.
-    games = [out / "single-player" / "windows" / f"{GAME}.exe"]
+    games = [out / "single-player" / "windows" / f"{GAME.replace(' ', '-')}.exe"]
     game = next((g for g in games if g.is_file()), None)
     if game is None:
         fail(f"no single-player game in {out}: {sorted(p.name for p in out.iterdir())}")
