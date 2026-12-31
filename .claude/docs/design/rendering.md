@@ -12,7 +12,7 @@ A `Frame` is plain data describing one picture, with no `wgpu` type in it. Space
 
 | Part of a frame | Holds |
 |---|---|
-| `clear` | The colour behind everything, where there is no sky image |
+| `clear` | The colour behind everything by day, where there is no sky image; it fades into the night sky as the sun sets |
 | `camera` | A `Transform` and the vertical field of view in degrees, as `Camera.CFrame` and `Camera.FieldOfView`. The camera looks along its own -Z. The field of view is held to 1 to 120. `parallel`, half the picture's height in studs, makes it [orthographic](#an-orthographic-camera), and `takes_in` says how many times as much it takes in across and up for being stretched |
 | `lighting` | The directions towards the sun and the moon, and the `Lighting` properties as a script writes them: `Brightness`, `Ambient`, `OutdoorAmbient`, `ColorShift_Top`, `ColorShift_Bottom`, `GlobalShadows`, `ShadowSoftness`, `ExposureCompensation`, `EnvironmentDiffuseScale` and `EnvironmentSpecularScale`; an optional `Atmosphere` and an optional `Sky` |
 | The lighting's `sky` | The names of the six face images and of the sun and moon images, the angular sizes in degrees, `StarCount` and `CelestialBodiesShown` |
@@ -201,7 +201,7 @@ Lighting is worked out in linear light and bent to the screen by a tone curve in
 - **`ColorShift_Bottom`** is a light of its own from the other side of the sun, a quarter as strong, with no shadow. **Proposed.**
 - **Older fog.** With no `Atmosphere`, `FogColor` covers what is from `FogStart` to `FogEnd` studs away, in a straight line between, and the sky where it ends within view.
 - **Voxel edges.** A `Technology` older than `ShadowMap`, or a `LightingStyle` of `Soft` that does not `PrioritizeLightingQuality`, gives shadows edges six studs wide. **Proposed.** All else of those three is one renderer.
-- **Sky.** Drawn after everything solid and behind it, only where the depth is still as cleared, at the far plane, so a pixel something solid covers costs it nothing: the six face images, the sun and the moon added on top where `CelestialBodiesShown` is true, each spanning its angular size, and stars from a hash, as many as `StarCount`. As the sun sets the images fade to a near-black blue and the stars come out. A face with no image shows `clear`. Seen from inside, the four side images stand upright; the up image's bottom edge meets the top of the front image, and the down image's top edge meets its bottom. `sky::SkyFace` is this mapping. `SkyboxOrientation` turns the images, and not the sun, moon and stars.
+- **Sky.** Drawn after everything solid and behind it, only where the depth is still as cleared, at the far plane, so a pixel something solid covers costs it nothing: the six face images, the sun and the moon added on top where `CelestialBodiesShown` is true, each spanning its angular size, and stars from a hash, as many as `StarCount`. As the sun sets the images fade to a near-black blue and the stars come out. A face with no image shows `clear` by day and fades into the night sky by night; a place with no `Sky` shows the default 3,000 stars at night. Seen from inside, the four side images stand upright; the up image's bottom edge meets the top of the front image, and the down image's top edge meets its bottom. `sky::SkyFace` is this mapping. `SkyboxOrientation` turns the images, and not the sun, moon and stars.
 - `ExposureCompensation` doubles the light for each step, before the tone curve.
 
 ## Terrain

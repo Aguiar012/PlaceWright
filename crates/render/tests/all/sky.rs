@@ -16,6 +16,7 @@ fn the_haze_and_the_clouds_are_as_studios() {
     };
     boards_go_into_the_haze_as_studios_do(&mut renderer);
     clouds_close_the_sky_as_their_cover_grows(&mut renderer);
+    a_sky_with_no_images_is_dark_at_night(&mut renderer);
 }
 
 /// A frame of nothing under a sky of one colour, which is the horizon's too.
@@ -138,4 +139,29 @@ fn clouds_close_the_sky_as_their_cover_grows(renderer: &mut WgpuRenderer) {
     assert!((0.4..0.8).contains(&shares[2]), "{shares:?}");
     assert!((0.005..0.25).contains(&shares[3]), "{shares:?}");
     assert_eq!(shares[4..], [0.0, 0.0]);
+}
+
+/// A place with no `Sky` has a day and a night too: one colour by day, less of it as the
+/// sun sets, and stars on a dark sky by night.
+fn a_sky_with_no_images_is_dark_at_night(renderer: &mut WgpuRenderer) {
+    renderer.resize(160, 160);
+    let mut wanted = frame(Color::new(0.45, 0.62, 0.84));
+    let mut at = |sun: [f32; 3]| {
+        wanted.lighting.sun_direction = sun;
+        wanted.lighting.moon_direction = sun.map(|n| -n);
+        let image = renderer.capture(&wanted).unwrap();
+        let mut seen: Vec<[u8; 3]> = (0..160 * 160)
+            .map(|n| rgb(&image, n % 160, n / 160))
+            .collect();
+        seen.sort_by_key(|colour| colour.iter().map(|&n| u32::from(n)).sum::<u32>());
+        (seen[seen.len() / 2], seen[seen.len() - 1])
+    };
+    let (noon, brightest) = at([0.0, 1.0, 0.0]);
+    assert!(near(noon, [115, 158, 214], 3), "{noon:?}");
+    assert!(near(brightest, noon, 1), "no star by day: {brightest:?}");
+    let (dusk, _) = at([1.0, -0.04, 0.0]);
+    let (night, star) = at([0.0, -1.0, 0.0]);
+    assert!(dusk[2] < noon[2] && night[2] < dusk[2], "{dusk:?}");
+    assert!(night.iter().all(|&n| n < 20), "{night:?}");
+    assert!(star[1] > night[1] + 15, "{star:?} on {night:?}");
 }
