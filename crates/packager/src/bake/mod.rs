@@ -125,7 +125,7 @@ pub fn add(
                 // In place of its file, and as a file: its length is still to be read.
                 baked.sounds += 1;
                 let bytes = match piece.encoding {
-                    Encoding::None => Some(piece.bytes),
+                    Encoding::None => Some(std::sync::Arc::unwrap_or_clone(piece.bytes)),
                     Encoding::Deflate => miniz_oxide::inflate::decompress_to_vec(&piece.bytes).ok(),
                 };
                 if let Some(bytes) = bytes {
@@ -254,7 +254,7 @@ fn keep(path: &Path, piece: Option<&Stored>) -> std::io::Result<()> {
         });
         out.extend(piece.size.to_le_bytes());
         out.extend(Hash::of(&piece.bytes).to_string().as_bytes());
-        out.extend(&piece.bytes);
+        out.extend(piece.bytes.iter());
     }
     // Named whole at once, so a build that is stopped leaves no half of one.
     let part = path.with_extension("part");
@@ -280,7 +280,7 @@ fn read_kept(path: &Path) -> Option<Option<Stored>> {
         return None;
     }
     Some(Some(Stored {
-        bytes: rest.to_vec(),
+        bytes: rest.to_vec().into(),
         encoding,
         size: u64::from_le_bytes(*size),
     }))
@@ -335,7 +335,7 @@ mod tests {
                 let piece = &pack.index.pieces[&asset.piece];
                 let stored = &pack.pieces[&asset.piece];
                 match piece.encoding {
-                    Encoding::None => stored.clone(),
+                    Encoding::None => stored.to_vec(),
                     Encoding::Deflate => miniz_oxide::inflate::decompress_to_vec(stored).unwrap(),
                 }
             };
@@ -398,7 +398,7 @@ mod tests {
             let asset = &pack.index.assets[&Form::Drawn.of("placewright://m")];
             let stored = &pack.pieces[&asset.piece];
             let drawn = match pack.index.pieces[&asset.piece].encoding {
-                Encoding::None => stored.clone(),
+                Encoding::None => stored.to_vec(),
                 Encoding::Deflate => miniz_oxide::inflate::decompress_to_vec(stored).unwrap(),
             };
             (baked.sounds, sounds, drawn, stored.len())
