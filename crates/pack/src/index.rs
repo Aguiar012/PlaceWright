@@ -517,8 +517,17 @@ impl Index {
     /// holds [in blocks alone](Self::images_in_blocks_alone) is named by its own id too,
     /// and its blocks are what is given.
     pub fn resolve<'a>(&'a self, id: &'a str) -> Option<(&'a str, &'a Asset)> {
+        self.resolve_exact(id).or_else(|| {
+            let trimmed = id.trim();
+            (trimmed.len() != id.len())
+                .then(|| self.resolve_exact(trimmed))
+                .flatten()
+        })
+    }
+
+    fn resolve_exact<'a>(&'a self, id: &'a str) -> Option<(&'a str, &'a Asset)> {
         if let (of, Some(form)) = Form::split(id) {
-            let own = self.resolve(of)?;
+            let own = self.resolve_exact(of)?;
             // What is held ready alone is named by its form already.
             let (file, _) = Form::split(own.0);
             return self.named(&form.of(file)).or(Some(own));
