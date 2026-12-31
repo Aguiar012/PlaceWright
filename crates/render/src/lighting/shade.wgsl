@@ -27,11 +27,11 @@ struct VertexOut {
     @location(11) @interpolate(flat) half_size: vec4<f32>,
 }
 
-// How high plastic's grain stands at a point, in studs along the block's axes: small
-// bumps with smaller ones on them.
-fn grain_height(at: vec3<f32>) -> f32 {
-    return smooth_value(at * GRAIN_PER_STUD)
-        + 0.5 * smooth_value(at * (GRAIN_PER_STUD * 2.3) + vec3<f32>(17.0, 5.0, 11.0));
+// How plastic's grain rises at a point, in studs along the block's axes, for each bump's width:
+// small bumps with smaller ones on them.
+fn grain_rise(at: vec3<f32>) -> vec3<f32> {
+    return smooth_rise(at * GRAIN_PER_STUD)
+        + (0.5 * 2.3) * smooth_rise(at * (GRAIN_PER_STUD * 2.3) + vec3<f32>(17.0, 5.0, 11.0));
 }
 
 // How many bumps of grain there are to a stud.
@@ -48,13 +48,7 @@ fn grained(normal: vec3<f32>, local: vec4<f32>, axis_x: vec3<f32>, axis_y: vec3<
     if shown <= 0.0 {
         return normal;
     }
-    let step = 0.25 / GRAIN_PER_STUD;
-    let here = grain_height(local.xyz);
-    let slope = vec3<f32>(
-        grain_height(local.xyz + vec3<f32>(step, 0.0, 0.0)) - here,
-        grain_height(local.xyz + vec3<f32>(0.0, step, 0.0)) - here,
-        grain_height(local.xyz + vec3<f32>(0.0, 0.0, step)) - here,
-    ) / 0.25;
+    let slope = grain_rise(local.xyz);
     let uphill = axis_x * slope.x + axis_y * slope.y + axis_z * slope.z;
     let along = uphill - normal * dot(uphill, normal);
     return normalize(normal - along * (GRAIN_TILT * shown));
@@ -76,8 +70,8 @@ struct Made {
     glow: f32,
 }
 
-// A face's pattern and relief. The pattern is worked out at three points a little
-// apart, which gives the slope its relief tips the face by. It fades out where a
+// A face's pattern and relief. The pattern is made at three points a little apart, of the
+// noises at the first, which gives the slope its relief tips the face by. It fades out where a
 // pixel covers more than a few of its finest marks.
 fn made(in: VertexOut, flat_normal: vec3<f32>, fine: f32) -> Made {
     let kind = in.look.x;
@@ -107,15 +101,16 @@ fn made(in: VertexOut, flat_normal: vec3<f32>, fine: f32) -> Made {
             // The three points are taken in a loop, not written out, so the pattern's
             // code is in the shader once: a browser's shader compiler on Windows takes
             // seconds over each copy.
+            let worked = noises(kind, at, salt);
             var taken: array<Pattern, 3>;
             for (var i = 0; i < 3; i++) {
-                var point = at;
+                var off = vec2<f32>(0.0);
                 if i == 1 {
-                    point = at + vec2<f32>(step, 0.0);
+                    off.x = step;
                 } else if i == 2 {
-                    point = at + vec2<f32>(0.0, step);
+                    off.y = step;
                 }
-                taken[i] = pattern(kind, point, salt);
+                taken[i] = pattern(kind, at + off, salt, worked, off);
             }
             let here = taken[0];
             slope = vec2<f32>(
@@ -198,8 +193,8 @@ fn lit(in: VertexOut, stuff: Stuff) -> vec4<f32> {
         if kind == M_FORCEFIELD {
             alpha *= clamp(max(0.05 + 0.7 * pow(1.0 - seen, 3.0), stuff.field), 0.0, 1.0);
         }
-        color = tonemap(hazed(color, to_eye) * globals.eye.w);
-        return vec4<f32>(to_target(color), alpha);
+        color = light_to_target(hazed(color, to_eye) * globals.eye.w);
+        return vec4<f32>(color, alpha);
     }
 
     let ahead = dot(-to_eye, globals.eye_look.xyz);
@@ -277,8 +272,8 @@ fn lit(in: VertexOut, stuff: Stuff) -> vec4<f32> {
         alpha = whole;
     }
 
-    color = tonemap(hazed(color, to_eye) * globals.eye.w);
-    return vec4<f32>(to_target(color), alpha);
+    color = light_to_target(hazed(color, to_eye) * globals.eye.w);
+    return vec4<f32>(color, alpha);
 }
 
 // How much less is seen through glass at the shallowest glance.

@@ -8,7 +8,6 @@
 
 struct ShadowIn {
     @location(0) position: vec3<f32>,
-    @location(1) uv: vec2<f32>,
     // As `model.wgsl` has them.
     @location(5) axis_x: vec4<f32>,
     @location(6) axis_y: vec4<f32>,
@@ -22,12 +21,21 @@ struct ShadowOut {
     @location(0) uv: vec2<f32>,
 }
 
-@vertex
-fn vertex(in: ShadowIn, @builtin(vertex_index) corner: u32) -> ShadowOut {
+fn placed(in: ShadowIn, corner: u32) -> vec4<f32> {
     let none = vec3<f32>(0.0);
     let at = bent(in.position, none, none, corner, in.more.y).position;
-    let world = model_world(at, in.axis_x, in.axis_y, in.axis_z, in.place);
-    return ShadowOut(to_map * vec4<f32>(world, 1.0), in.uv);
+    return to_map * vec4<f32>(model_world(at, in.axis_x, in.axis_y, in.axis_z, in.place), 1.0);
+}
+
+@vertex
+fn vertex(in: ShadowIn, @location(1) uv: vec2<f32>, @builtin(vertex_index) corner: u32) -> ShadowOut {
+    return ShadowOut(placed(in, corner), uv);
+}
+
+// What is solid all over, of which nothing but the place is read.
+@vertex
+fn vertex_solid(in: ShadowIn, @builtin(vertex_index) corner: u32) -> @builtin(position) vec4<f32> {
+    return placed(in, corner);
 }
 
 // Leaves out what the colour image cuts out.

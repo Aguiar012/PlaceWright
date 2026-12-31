@@ -101,11 +101,19 @@ fn in_clip(world: vec3<f32>) -> vec4<f32> {
     return clip_from_eye(world - globals.eye.xyz);
 }
 
+// `encode_srgb` of the square of a colour from 0 to 1, by a curve fitted to within a fifth of a
+// step of what 8 bits hold: a power costs a phone as much as a dozen of these sums.
+fn encoded_near(root: vec3<f32>) -> vec3<f32> {
+    let over = ((355.249 * root + 1.96942) * root + 0.0891633) * root - 0.00068;
+    let under = ((43.8901 * root + 316.323) * root - 3.66233) * root + 1.0;
+    return clamp(over / under, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 // A linear colour as the target wants it.
 fn to_target(linear: vec3<f32>) -> vec3<f32> {
     let held = clamp(linear, vec3<f32>(0.0), vec3<f32>(1.0));
     if globals.ambient.w > 0.5 {
-        return encode_srgb(held);
+        return encoded_near(sqrt(held));
     }
     return held;
 }

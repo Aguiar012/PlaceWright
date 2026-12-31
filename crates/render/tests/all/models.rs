@@ -747,3 +747,43 @@ fn what_is_far_from_the_middle_of_the_world_is_drawn_as_finely_as_what_is_near()
     let apart = differs(&near, &far);
     assert!(apart < 100, "{apart} pixels differ");
 }
+
+/// A target that does not encode sRGB is given its numbers by a curve fitted to what one that
+/// does works out.
+#[test]
+fn a_target_that_does_not_encode_shows_what_one_that_does_shows() {
+    let (Some(mut encodes), Some(mut plain)) =
+        (renderer(SIZE, SIZE, true), renderer(SIZE, SIZE, false))
+    else {
+        return;
+    };
+    let ball = |n: u16| {
+        let (column, row) = (f32::from(n % 6), f32::from(n / 6));
+        let bright = (f32::from(n) / 35.0).powi(2);
+        Block {
+            transform: Transform {
+                position: [column * 1.6 - 4.0, row * 1.6 - 4.0, -5.0],
+                ..Transform::IDENTITY
+            },
+            shape: Shape::Ball,
+            color: Color::new(bright, bright * 0.7, bright * 0.4),
+            // Half of them far brighter than white.
+            material: [Material::SmoothPlastic, Material::Neon][usize::from(n % 2)],
+            model: None,
+            ..block("", [1.5; 3])
+        }
+    };
+    let wanted = frame((0..36).map(ball).collect(), Vec::new());
+    let (encoded, fitted) = (draw(&mut encodes, &wanted), draw(&mut plain, &wanted));
+    let all = (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y)));
+    // An edge's samples are mixed as light by the one and as numbers by the other.
+    let apart = all
+        .filter(|(x, y)| !near(rgb(&encoded, *x, *y), rgb(&fitted, *x, *y), 2))
+        .count();
+    assert!(apart < 6_000, "{apart} pixels differ");
+    for n in 0..36 {
+        let [x, y] = [n % 6, n / 6].map(|at| (200.0 + 40.0 * (at as f32 * 1.6 - 4.0)) as u32);
+        let y = SIZE - y;
+        close(rgb(&fitted, x, y), rgb(&encoded, x, y), 2);
+    }
+}

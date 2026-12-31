@@ -573,7 +573,8 @@ impl ModelPainter {
             };
             if new {
                 bound.0 = Some(draw.mesh);
-                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..mesh.rest));
+                pass.set_vertex_buffer(2, mesh.vertices.slice(mesh.rest..));
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
                 if let Some(bones) = &self.bones {
                     pass.set_bind_group(bend, bones.bound(mesh), &[]);

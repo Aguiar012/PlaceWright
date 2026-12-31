@@ -1,5 +1,7 @@
 //! A chunk's blades of grass on the device.
 
+use std::ops::Range;
+
 use wgpu::util::DeviceExt;
 
 use crate::terrain::grass::{blades, Cell, Sown, BLADE_BYTES, BLADE_STUDS};
@@ -18,6 +20,13 @@ pub(super) struct Blades {
 /// How many corners a blade of grass is drawn with, as a strip: two at each of three
 /// heights and its tip.
 pub(super) const BLADE_CORNERS: u32 = 7;
+
+/// The corners of a blade far off: two at its root and its tip. A blade narrows evenly, so all it
+/// loses is its bend, which from there on is less than a pixel.
+pub(super) const FAR_BLADE: Range<u32> = BLADE_CORNERS..BLADE_CORNERS + 3;
+
+/// How far off a cell's blades are drawn with those, in studs.
+pub(super) const FAR_BLADES_FROM: f32 = 45.0;
 
 /// The box round the blades of a cell: round their roots, as high as the tallest and
 /// as wide as the most a blade leans.

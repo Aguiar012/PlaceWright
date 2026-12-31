@@ -14,7 +14,7 @@ use crate::device::later::{Away, Later};
 use crate::device::make::{bind, bytes, group_layout, image_entry, samples_entry, uniform_buffer};
 use crate::lighting::shadow::{Moved, Moves};
 use crate::math::{Mat4, Sides};
-use crate::terrain::blades::{blade_box, plant, Blades, BLADE_CORNERS};
+use crate::terrain::blades::{blade_box, plant, Blades, BLADE_CORNERS, FAR_BLADE, FAR_BLADES_FROM};
 use crate::terrain::chunks::{Buffers, Part, Slot};
 use crate::terrain::grass::{box_distance, grass_floats, Lawn, Reach, WindClock};
 use crate::terrain::group::{group, ripple_texture, terrain_layout, Made, TERRAIN_FLOATS};
@@ -546,10 +546,13 @@ impl TerrainPainter {
             if !sides.hold(blades.low, blades.high) {
                 continue;
             }
-            let (mut runs, mut run) = (Vec::new(), None::<Range<u32>>);
+            // Each with whether it is far off.
+            let (mut runs, mut run) = (Vec::new(), None::<(Range<u32>, bool)>);
             for cell in &blades.sown.cells {
                 let (low, high) = blade_box(cell);
-                let count = blades.sown.drawn(cell, box_distance(low, high, eye), reach);
+                let distance = box_distance(low, high, eye);
+                let count = blades.sown.drawn(cell, distance, reach);
+                let far = distance >= FAR_BLADES_FROM;
                 if count == 0 || !sides.hold(low, high) {
                     continue;
                 }
@@ -560,10 +563,12 @@ impl TerrainPainter {
                 }
                 // Cells one after another whose blades are all drawn are drawn as one.
                 match &mut run {
-                    Some(run) if run.end == cell.first => run.end = cell.first + count,
+                    Some((run, away)) if run.end == cell.first && *away == far => {
+                        run.end = cell.first + count;
+                    }
                     _ => {
                         runs.extend(run.take());
-                        run = Some(cell.first..cell.first + count);
+                        run = Some((cell.first..cell.first + count, far));
                     }
                 }
             }
@@ -571,8 +576,8 @@ impl TerrainPainter {
             if !runs.is_empty() {
                 pass.set_vertex_buffer(0, blades.buffer.slice(..));
             }
-            for run in runs {
-                pass.draw(0..BLADE_CORNERS, run);
+            for (run, far) in runs {
+                pass.draw(if far { FAR_BLADE } else { 0..BLADE_CORNERS }, run);
             }
         }
     }

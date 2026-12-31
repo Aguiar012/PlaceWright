@@ -47,7 +47,7 @@ An `Explosion` goes off once, on the scheduler step after it enters `Workspace`,
 
 ## Post effects and clouds
 
-- A frame that asks for none is drawn straight into its picture. One that does is drawn into a picture of the painter's own and goes through only the passes it needs: a half-size blurred copy for blur and depth of field, a quarter-size one for bloom and one for the sun's rays, then a last pass that puts them together and corrects the colours. Depth of field and the rays read the depth.
+- A frame that asks for none is drawn straight into its picture. One that does is drawn into a picture of the painter's own and goes through only the passes it needs: a half-size blurred copy for blur and depth of field, a quarter-size one for bloom and one for the sun's rays, then a last pass that puts them together and corrects the colours. Depth of field and the rays read the depth. The sun's rays are left out of a frame whose picture they do not reach, and with them the keeping of its depth.
 - They work on the picture after the tone curve, 8 bits a channel, as [there is no bright intermediate picture](rendering.md#light-shadow-and-sky). So a bloom's threshold is met by how near white a thing is shown, worked back to a brightness, and everything past white glows alike.
 - Every `ColorCorrectionEffect` is a matrix, and several are multiplied into one.
 - Words and images in the world are part of the picture and blur with it; the interface on the screen and the pointer are not.

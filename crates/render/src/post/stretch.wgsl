@@ -19,6 +19,9 @@
 // cubic is from a plain mix.
 const SHARPENING: f32 = 1.0;
 
+// How far apart two numbers of a picture are that look alike.
+const LEAST_SEEN: f32 = 2.5 / 255.0;
+
 @fragment
 fn fragment(in: Corner) -> @location(0) vec4<f32> {
     let size = vec2<f32>(textureDimensions(picture));
@@ -38,6 +41,12 @@ fn fragment(in: Corner) -> @location(0) vec4<f32> {
     let mixed = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
     let darkest = min(min(a, b), min(c, d));
     let brightest = max(max(a, b), max(c, d));
+
+    // The rest can only bring out what differs among the four, which over most of a picture is
+    // nothing that shows.
+    if all(brightest - darkest < vec3<f32>(LEAST_SEEN)) {
+        return vec4<f32>(mixed, 1.0);
+    }
 
     // What each of four pixels in a row weighs, the middle two together.
     let before = f * (-0.5 + f * (1.0 - 0.5 * f));

@@ -54,6 +54,10 @@ const LEAN_LAST: f32 = 1.4;
 const BLADE_GREEN = vec3<f32>(0.66, 0.76, 0.68);
 const BLADE_YELLOW = vec3<f32>(0.86, 0.8, 0.6);
 
+// How light a blade of only a root and a tip is at its root, so that all of it is as light as one
+// that is darkest there and lightens quickly.
+const FAR_ROOT: f32 = 0.59;
+
 // The grass's widest patches at a root, from the top image's brightness against its
 // mean, or 1 with no image.
 fn grass_patches(root: vec3<f32>) -> f32 {
@@ -129,7 +133,9 @@ fn grass_vertex(in: BladeIn) -> BladeOut {
     let widen = clamp(sqrt(distance / full), 1.0, FAR_WIDEN);
     let width = BLADE_WIDTH * (0.7 + 0.6 * way_own) * widen * shown;
 
-    let level = min(in.corner / 2u, 3u);
+    // Past the seventh are the corners of a blade far off, which has but a root and a tip.
+    let far_blade = in.corner >= 7u;
+    let level = select(min(in.corner / 2u, 3u), select(0u, 3u, in.corner == 9u), far_blade);
     let h = f32(level) / 3.0;
     let side = select(-0.5, 0.5, (in.corner & 1u) == 1u) * BLADE_WIDTHS[level];
     let turn = in.own.y * 6.2831853;
@@ -174,7 +180,7 @@ fn grass_vertex(in: BladeIn) -> BladeOut {
     let hue = mix(BLADE_GREEN, BLADE_YELLOW, hue_own);
     // Darker near the root, where the blades shade each other, lighter at the tip.
     let albedo = terrain.colors[0].rgb * hue * grass_patches(in.root)
-        * (0.5 + 0.55 * in.own.w) * mix(0.32, 1.22, sqrt(h));
+        * (0.5 + 0.55 * in.own.w) * mix(select(0.32, FAR_ROOT, far_blade), 1.22, sqrt(h));
     let to_eye = way_to_eye(world);
     // Always with every tap: the choice alone makes blades take some devices half as
     // long again.

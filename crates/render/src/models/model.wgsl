@@ -45,32 +45,92 @@ struct ModelInstance {
     @location(14) more: vec4<f32>,
 }
 
+// What goes from a corner to the pixels. A device that draws in tiles writes all of it out for
+// every corner and reads it back, so what is alike all over a triangle is packed in few bits,
+// and `shown` unpacks it.
 struct ModelOut {
     @invariant @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) normal: vec3<f32>,
     @location(3) tangent: vec4<f32>,
-    // The point in studs along the part's own axes.
     @location(4) local: vec3<f32>,
-    @location(5) shade: vec4<f32>,
-    @location(6) @interpolate(flat) color: vec4<f32>,
+    @location(5) shade: vec3<f32>,
+    // The colour, then the tint, in halves.
+    @location(6) @interpolate(flat) colors: vec4<u32>,
+    // The X and Y axes, and the look, with `ON_FACE` and `LEFT_HANDED`.
+    @location(7) @interpolate(flat) axes: vec4<u32>,
+    // The glow in halves, and the width of a copy.
+    @location(8) @interpolate(flat) glow: vec3<u32>,
+}
+
+// What a pixel is told of a mesh.
+struct Shown {
+    clip: vec4<f32>,
+    world: vec3<f32>,
+    uv: vec2<f32>,
+    normal: vec3<f32>,
+    // The way the images run across in the world. w: which side of that their up is.
+    tangent: vec4<f32>,
+    // The point in studs along the part's own axes.
+    local: vec3<f32>,
+    shade: vec3<f32>,
+    color: vec4<f32>,
     // w: how visible an image mixed into the part's colour is.
-    @location(7) @interpolate(flat) tint: vec4<f32>,
-    // w: the face an image lies on.
-    @location(8) @interpolate(flat) axis_x: vec4<f32>,
-    @location(9) @interpolate(flat) axis_y: vec3<f32>,
-    @location(10) @interpolate(flat) axis_z: vec3<f32>,
-    @location(11) @interpolate(flat) look: u32,
-    @location(12) @interpolate(flat) lay_u: vec4<f32>,
-    @location(13) @interpolate(flat) lay_v: vec4<f32>,
-    @location(14) @interpolate(flat) glow: vec4<f32>,
+    tint: vec4<f32>,
+    axis_x: vec3<f32>,
+    axis_y: vec3<f32>,
+    axis_z: vec3<f32>,
+    look: u32,
+    // The face an image lies on.
+    face: u32,
+    // How wide a copy of a repeated image is, in studs.
+    copy: f32,
+    glow: vec4<f32>,
+}
+
+// Beside the look, whose bits end below these: what the number of the face an image lies on is
+// multiplied by, and whether the Z axis is the other way from where the X and Y axes have it.
+const ON_FACE: u32 = 16777216u;
+const LEFT_HANDED: u32 = 134217728u;
+
+fn halves(told: vec4<f32>) -> vec2<u32> {
+    let most = vec4<f32>(65504.0);
+    let held = clamp(told, -most, most);
+    return vec2<u32>(pack2x16float(held.xy), pack2x16float(held.zw));
+}
+
+fn from_halves(told: vec2<u32>) -> vec4<f32> {
+    return vec4<f32>(unpack2x16float(told.x), unpack2x16float(told.y));
+}
+
+fn shown(in: ModelOut) -> Shown {
+    var out: Shown;
+    out.clip = in.clip;
+    out.world = in.world;
+    out.uv = in.uv;
+    out.normal = in.normal;
+    out.tangent = in.tangent;
+    out.local = in.local;
+    out.shade = in.shade;
+    out.color = from_halves(in.colors.xy);
+    out.tint = from_halves(in.colors.zw);
+    let second = unpack2x16snorm(in.axes.y);
+    out.axis_x = vec3<f32>(unpack2x16snorm(in.axes.x), second.x);
+    out.axis_y = vec3<f32>(second.y, unpack2x16snorm(in.axes.z));
+    out.axis_z = cross(out.axis_x, out.axis_y) * select(1.0, -1.0, (in.axes.w & LEFT_HANDED) != 0u);
+    out.look = in.axes.w;
+    out.face = (in.axes.w / ON_FACE) & 7u;
+    out.glow = from_halves(in.glow.xy);
+    out.copy = bitcast<f32>(in.glow.z);
+    return out;
 }
 
 @vertex
 fn vertex(in: ModelIn, instance: ModelInstance, @builtin(vertex_index) corner: u32) -> ModelOut {
     let placed = bent(in.position, in.normal.xyz, in.tangent.xyz, corner, instance.more.y);
     let stretch = vec3<f32>(instance.axis_x.w, instance.axis_y.w, instance.axis_z.w);
+    let axes = mat3x3<f32>(instance.axis_x.xyz, instance.axis_y.xyz, instance.axis_z.xyz);
     let local = model_local(placed.position, instance.axis_x, instance.axis_y, instance.axis_z);
     let world = model_world(
         placed.position,
@@ -79,8 +139,6 @@ fn vertex(in: ModelIn, instance: ModelInstance, @builtin(vertex_index) corner: u
         instance.axis_z,
         instance.position,
     );
-    let tipped = placed.normal / stretch;
-    let along = placed.tangent * stretch;
     var out: ModelOut;
     out.clip = clip_from_eye(model_world(
         placed.position,
@@ -91,24 +149,35 @@ fn vertex(in: ModelIn, instance: ModelInstance, @builtin(vertex_index) corner: u
     ));
     out.world = world;
     out.uv = in.uv;
-    out.normal = normalize(instance.axis_x.xyz * tipped.x
-        + instance.axis_y.xyz * tipped.y
-        + instance.axis_z.xyz * tipped.z);
-    out.tangent = vec4<f32>(
-        instance.axis_x.xyz * along.x + instance.axis_y.xyz * along.y + instance.axis_z.xyz * along.z,
-        in.tangent.w,
-    );
+    out.normal = normalize(axes * (placed.normal / stretch));
+    out.tangent = vec4<f32>(axes * (placed.tangent * stretch), in.tangent.w);
     out.local = local;
-    out.shade = in.color;
-    out.color = instance.color;
-    out.tint = vec4<f32>(instance.tint.rgb, instance.more.z);
-    out.axis_x = vec4<f32>(instance.axis_x.xyz, instance.more.x);
-    out.axis_y = instance.axis_y.xyz;
-    out.axis_z = instance.axis_z.xyz;
-    out.look = u32(instance.position.w + 0.5);
-    out.lay_u = instance.lay_u;
-    out.lay_v = instance.lay_v;
-    out.glow = instance.glow;
+    out.shade = in.color.rgb;
+    out.colors = vec4<u32>(halves(instance.color), halves(vec4<f32>(instance.tint.rgb, instance.more.z)));
+    var look = u32(instance.position.w + 0.5);
+    let face = u32(instance.more.x + 0.5);
+    if ((look / LAY) & 3u) == LAY_FACE {
+        // An image on a face lies straight over it, so its corners say where all of it is.
+        out.uv = vec2<f32>(
+            dot(instance.lay_u.xyz, local) + instance.lay_u.w,
+            dot(instance.lay_v.xyz, local) + instance.lay_v.w,
+        );
+        let right = axes * instance.lay_u.xyz;
+        let up = -(axes * instance.lay_v.xyz);
+        let side = dot(cross(axes * face_out(face), right), up);
+        out.tangent = vec4<f32>(right, select(-1.0, 1.0, side >= 0.0));
+        look += face * ON_FACE;
+    }
+    if determinant(axes) < 0.0 {
+        look += LEFT_HANDED;
+    }
+    out.axes = vec4<u32>(
+        pack2x16snorm(axes[0].xy),
+        pack2x16snorm(vec2<f32>(axes[0].z, axes[1].x)),
+        pack2x16snorm(axes[1].yz),
+        look,
+    );
+    out.glow = vec3<u32>(halves(instance.glow), bitcast<u32>(instance.lay_u.x));
     return out;
 }
 
@@ -127,8 +196,8 @@ struct Laid {
 }
 
 // The face of the part's box a point's surface is turned to most.
-fn face_towards(normal: vec3<f32>, in: ModelOut) -> u32 {
-    let along = vec3<f32>(dot(normal, in.axis_x.xyz), dot(normal, in.axis_y), dot(normal, in.axis_z));
+fn face_towards(normal: vec3<f32>, in: Shown) -> u32 {
+    let along = vec3<f32>(dot(normal, in.axis_x), dot(normal, in.axis_y), dot(normal, in.axis_z));
     let turned = abs(along);
     var face = 0u;
     var way = along.x;
@@ -145,11 +214,11 @@ fn face_towards(normal: vec3<f32>, in: ModelOut) -> u32 {
     return face;
 }
 
-fn in_world(in: ModelOut, local: vec3<f32>) -> vec3<f32> {
-    return in.axis_x.xyz * local.x + in.axis_y * local.y + in.axis_z * local.z;
+fn in_world(in: Shown, local: vec3<f32>) -> vec3<f32> {
+    return in.axis_x * local.x + in.axis_y * local.y + in.axis_z * local.z;
 }
 
-fn laid(in: ModelOut) -> Laid {
+fn laid(in: Shown) -> Laid {
     var out: Laid;
     out.uv = in.uv;
     out.right = in.tangent;
@@ -160,17 +229,10 @@ fn laid(in: ModelOut) -> Laid {
     out.across = uv_across;
     out.down = uv_down;
     let lay = (in.look / LAY) & 3u;
-    if lay == LAY_FACE {
-        out.uv = vec2<f32>(dot(in.lay_u.xyz, in.local) + in.lay_u.w, dot(in.lay_v.xyz, in.local) + in.lay_v.w);
-        out.across = vec2<f32>(dot(in.lay_u.xyz, across), dot(in.lay_v.xyz, across));
-        out.down = vec2<f32>(dot(in.lay_u.xyz, down), dot(in.lay_v.xyz, down));
-        let right = in_world(in, in.lay_u.xyz);
-        let up = -in_world(in, in.lay_v.xyz);
-        out.right = vec4<f32>(right, select(-1.0, 1.0, dot(cross(in.normal, right), up) >= 0.0));
-    } else if lay == LAY_TILED {
+    if lay == LAY_TILED {
         let face = face_towards(in.normal, in);
-        let u = face_across(face) / in.lay_u.x;
-        let v = -face_up(face) / in.lay_u.x;
+        let u = face_across(face) / in.copy;
+        let v = -face_up(face) / in.copy;
         out.uv = vec2<f32>(dot(u, in.local), dot(v, in.local));
         out.across = vec2<f32>(dot(u, across), dot(v, across));
         out.down = vec2<f32>(dot(u, down), dot(v, down));
@@ -214,9 +276,9 @@ fn image_at(image: texture_2d<f32>, at: Laid) -> vec4<f32> {
 
 // Whether an image on a face of the part does not reach a point: it lies on what is
 // turned towards the face at all.
-fn off_face(in: ModelOut) -> bool {
+fn off_face(in: Shown) -> bool {
     return ((in.look / LAY) & 3u) == LAY_FACE
-        && dot(in.normal, in_world(in, face_out(u32(in.axis_x.w + 0.5)))) < 0.01;
+        && dot(in.normal, in_world(in, face_out(in.face))) < 0.01;
 }
 
 fn face_out(face: u32) -> vec3<f32> {
@@ -237,7 +299,7 @@ fn has(look: u32, flag: u32) -> bool {
 
 // What is drawn at a point of a mesh; `alpha` is its colour image's, or with `cut`
 // what is left of it once it is cut out.
-fn drawn(in: ModelOut, front: bool, at: Laid, texel: vec4<f32>, cut: bool, cut_alpha: f32) -> vec4<f32> {
+fn drawn(in: Shown, front: bool, at: Laid, texel: vec4<f32>, cut: bool, cut_alpha: f32) -> vec4<f32> {
     let to_eye = normalize(way_to_eye(in.world));
     var normal = normalize(in.normal);
     if !front {
@@ -250,7 +312,7 @@ fn drawn(in: ModelOut, front: bool, at: Laid, texel: vec4<f32>, cut: bool, cut_a
     }
 
     var own = in.color.rgb;
-    var shade = in.shade.rgb;
+    var shade = in.shade;
     if has(in.look, PAINTED) {
         own *= decode_srgb(shade);
     }
@@ -281,7 +343,7 @@ fn drawn(in: ModelOut, front: bool, at: Laid, texel: vec4<f32>, cut: bool, cut_a
     point.sky = sky_light(normal);
     point.under = vec4<f32>(0.0);
     point.local = vec4<f32>(in.local, f32(kind == M_PLASTIC));
-    point.axis_x = in.axis_x.xyz;
+    point.axis_x = in.axis_x;
     point.axis_y = in.axis_y;
     point.axis_z = in.axis_z;
     point.half_size = vec4<f32>(0.0, 0.0, 0.0, in.glow.w);
@@ -360,7 +422,8 @@ fn drawn(in: ModelOut, front: bool, at: Laid, texel: vec4<f32>, cut: bool, cut_a
 }
 
 @fragment
-fn fragment(in: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+fn fragment(from_corners: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let in = shown(from_corners);
     let at = laid(in);
     let texel = image_at(color_map, at);
     if off_face(in) {
@@ -372,7 +435,8 @@ fn fragment(in: ModelOut, @builtin(front_facing) front: bool) -> @location(0) ve
 // What is solid all over, which no image on a face is. It never discards: a device that
 // draws in tiles leaves out what something nearer hides only where no shader may.
 @fragment
-fn fragment_solid(in: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+fn fragment_solid(from_corners: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let in = shown(from_corners);
     let at = laid(in);
     return drawn(in, front, at, image_at(color_map, at), false, 1.0);
 }
@@ -384,7 +448,8 @@ fn left_of(alpha: f32) -> f32 {
 }
 
 @fragment
-fn fragment_cut(in: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+fn fragment_cut(from_corners: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let in = shown(from_corners);
     let at = laid(in);
     let texel = image_at(color_map, at);
     let left = left_of(texel.a);
@@ -397,7 +462,8 @@ fn fragment_cut(in: ModelOut, @builtin(front_facing) front: bool) -> @location(0
 // The depth alone of what is cut out: the samples its edge covers are chosen here, and
 // `fragment_left` lights those of them that nothing nearer took.
 @fragment
-fn depth_cut(in: ModelOut) -> @location(0) vec4<f32> {
+fn depth_cut(from_corners: ModelOut) -> @location(0) vec4<f32> {
+    let in = shown(from_corners);
     let left = left_of(image_at(color_map, laid(in)).a);
     if left <= 0.0 {
         discard;
@@ -406,7 +472,8 @@ fn depth_cut(in: ModelOut) -> @location(0) vec4<f32> {
 }
 
 @fragment
-fn fragment_left(in: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+fn fragment_left(from_corners: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let in = shown(from_corners);
     let at = laid(in);
     let texel = image_at(color_map, at);
     return drawn(in, front, at, texel, true, left_of(texel.a));

@@ -541,8 +541,8 @@ fn ground(in: CornerOut) -> @location(0) vec4<f32> {
     color += albedo * (1.0 - metal) * local_lit.light
         + local_lit.glint * mix(vec3<f32>(1.0), albedo * 12.0, metal);
 
-    color = tonemap(hazed(color, to_eye) * globals.eye.w);
-    return vec4<f32>(to_target(color), 1.0);
+    color = light_to_target(hazed(color, to_eye) * globals.eye.w);
+    return vec4<f32>(color, 1.0);
 }
 
 // The water's ripples: images of slopes that tile, which `terrain/mod.rs` makes.
@@ -770,7 +770,7 @@ fn water(in: CornerOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     // With the least detail, the water is a flat colour over what is behind it.
     if !water_waves() {
         let behind = untonemap(solid_at(pixel));
-        return vec4<f32>(to_target(tonemap(mix(behind * WATER_CLEAR, body * globals.eye.w, opaque))), 1.0);
+        return vec4<f32>(light_to_target(mix(behind * WATER_CLEAR, body * globals.eye.w, opaque)), 1.0);
     }
 
     var normal = flat_normal;
@@ -833,5 +833,5 @@ fn water(in: CornerOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         let glance = 1.0 + 49.0 * pow(1.0 - max(dot(half_way, to_eye_unit), 0.0), 5.0);
         light += globals.light.rgb * (lit.share * GLINT * glance * pow(spread, GLINT_SHARP) * globals.eye.w);
     }
-    return vec4<f32>(to_target(tonemap(light)), 1.0);
+    return vec4<f32>(light_to_target(light), 1.0);
 }

@@ -265,6 +265,20 @@ fn tonemap(color: vec3<f32>) -> vec3<f32> {
     return tone_curve(color);
 }
 
+// `to_target(tonemap(light))`: what the target is given of light. Where the target holds sRGB
+// numbers the two are one curve, fitted to within a step of what 8 bits hold, in place of four
+// powers of each colour at every pixel.
+fn light_to_target(light: vec3<f32>) -> vec3<f32> {
+    if globals.ambient.w <= 0.5 || globals.glare.w > 0.5 {
+        return to_target(tonemap(light));
+    }
+    // By 144 times white all is white.
+    let root = min(sqrt(max(light, vec3<f32>(0.0))), vec3<f32>(12.0));
+    let over = (((17.4458 * root - 11.2429) * root + 6.76044) * root - 0.287509) * root + 0.0015;
+    let under = (((17.5661 * root - 12.5991) * root + 10.4726) * root - 0.391269) * root + 1.0;
+    return clamp(over / under, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 // The light that `tonemap` brings to a shown colour. White stands for light of any
 // strength above it, so a colour near it gives the light of one a little below.
 fn untonemap(shown: vec3<f32>) -> vec3<f32> {

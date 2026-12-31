@@ -7,11 +7,14 @@ use wgpu::util::DeviceExt;
 
 use crate::device::make::{layers_of, write_patch};
 use crate::models::bend::Bend;
+use crate::models::model::{MODEL_VERTEX_BYTES, PLACE_BYTES};
 use crate::{ModelMap, ModelMesh};
 
 pub(super) struct HeldMesh {
     pub(super) id: u32,
+    /// Where each corner is, and from `rest` on what else is told of each.
     pub(super) vertices: wgpu::Buffer,
+    pub(super) rest: u64,
     pub(super) indices: wgpu::Buffer,
     pub(super) levels: Vec<Range<u32>>,
     pub(super) strays: Arc<[f32]>,
@@ -47,9 +50,19 @@ pub(super) fn hold_mesh(
         })
     };
     let indices: Vec<u8> = mesh.indices.iter().flat_map(|i| i.to_le_bytes()).collect();
+    let corners = || mesh.vertices.chunks_exact(MODEL_VERTEX_BYTES);
+    let mut vertices = Vec::with_capacity(mesh.vertices.len());
+    for corner in corners() {
+        vertices.extend_from_slice(&corner[..PLACE_BYTES]);
+    }
+    let rest = vertices.len() as u64;
+    for corner in corners() {
+        vertices.extend_from_slice(&corner[PLACE_BYTES..]);
+    }
     Some(HeldMesh {
         id,
-        vertices: buffer("model", &mesh.vertices, wgpu::BufferUsages::VERTEX),
+        vertices: buffer("model", &vertices, wgpu::BufferUsages::VERTEX),
+        rest,
         indices: buffer("model corners", &indices, wgpu::BufferUsages::INDEX),
         levels: mesh.levels,
         strays: mesh.strays.into(),

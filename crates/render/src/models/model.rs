@@ -12,6 +12,9 @@ use crate::models::bend::Bend;
 /// tangent and its colour.
 pub(crate) const MODEL_VERTEX_BYTES: usize = placewright_mesh::CORNER_BYTES;
 
+/// The first of those: where it is.
+pub(crate) const PLACE_BYTES: usize = 12;
+
 /// A custom mesh ready for the device. Making one takes a while for a large mesh, and
 /// may be done on any thread.
 #[derive(Clone, Debug)]

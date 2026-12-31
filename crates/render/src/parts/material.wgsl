@@ -1,61 +1,102 @@
-// What blocks are made of: for each material a pattern worked out from hashed numbers,
+// What blocks are made of: for each material a pattern worked out from shuffled numbers,
 // and for each finish what is moulded into a face. Nothing here is read from an image.
 //
 // `device/shaders.rs` puts the materials' and finishes' numbers before this file, as
 // `M_...` and `F_...`, and how many materials and noises there are.
 
-// A number from 0 to 1 for each corner of a grid of unit cells, the same on every
-// device.
-fn cell_value(cell: vec3<i32>) -> f32 {
-    // WGSL wants parentheses where `*` and `^` meet.
-    var n = (bitcast<u32>(cell.x) * 0x8da6b343u)
-        ^ (bitcast<u32>(cell.y) * 0xd8163841u)
-        ^ (bitcast<u32>(cell.z) * 0xcb1ab31fu);
-    n = (n ^ (n >> 15u)) * 0x2c1b3c6du;
-    n = (n ^ (n >> 12u)) * 0x297a2d39u;
-    n = n ^ (n >> 15u);
-    return f32(n >> 8u) / 16777216.0;
+// Every cell of a grid has a number from 0 to 1, the same on every device, and the grid repeats
+// after so many cells each way. The numbers are shuffled whole numbers below that, held in
+// floats, which hold every step of it exactly. No whole number type is used: to multiply those
+// costs a phone many times what a float costs. Nor is an image of numbers read, which a device
+// that draws in software takes far longer over.
+const REPEATS: f32 = 289.0;
+
+fn wrapped(n: vec4<f32>) -> vec4<f32> {
+    return n - floor(n * (1.0 / REPEATS)) * REPEATS;
+}
+
+// Each whole number below REPEATS, or a little over it, becomes another.
+fn shuffled(n: vec4<f32>) -> vec4<f32> {
+    return wrapped((n * 34.0 + 1.0) * n);
+}
+
+// The four numbers about a point, joined smoothly: the first, the one along, and those above.
+// `w` is how far along to the next.
+fn joined(four: vec4<f32>, w: vec2<f32>) -> f32 {
+    let across = mix(four.xz, four.yw, w.x);
+    return mix(across.x, across.y, w.y) * (1.0 / REPEATS);
 }
 
 // Those numbers joined smoothly through space.
 fn smooth_value(at: vec3<f32>) -> f32 {
-    let cell = vec3<i32>(floor(at));
-    let f = fract(at);
+    let cell = floor(at);
+    let f = at - cell;
     let w = f * f * (3.0 - 2.0 * f);
-    let x00 = mix(cell_value(cell), cell_value(cell + vec3<i32>(1, 0, 0)), w.x);
-    let x10 = mix(cell_value(cell + vec3<i32>(0, 1, 0)), cell_value(cell + vec3<i32>(1, 1, 0)), w.x);
-    let x01 = mix(cell_value(cell + vec3<i32>(0, 0, 1)), cell_value(cell + vec3<i32>(1, 0, 1)), w.x);
-    let x11 = mix(cell_value(cell + vec3<i32>(0, 1, 1)), cell_value(cell + vec3<i32>(1, 1, 1)), w.x);
-    return mix(mix(x00, x10, w.y), mix(x01, x11, w.y), w.z);
+    let own = wrapped(cell.xyzz);
+    let along = shuffled(own.xxxx + vec4<f32>(0.0, 1.0, 0.0, 1.0));
+    let four = shuffled(along + own.yyyy + vec4<f32>(0.0, 0.0, 1.0, 1.0));
+    return joined(mix(shuffled(four + own.z), shuffled(four + own.z + 1.0), w.z), w.xy);
 }
 
-// The same over a face. `salt` gives a different set of numbers.
+// One over a face. `salt` gives a different set of numbers.
 fn value2(cell: vec2<i32>, salt: i32) -> f32 {
-    return cell_value(vec3<i32>(cell, salt));
+    let own = wrapped(vec4<f32>(vec3<f32>(vec3<i32>(cell, salt)), 0.0));
+    return shuffled(shuffled(shuffled(own.zzzz) + own.x) + own.y).x * (1.0 / REPEATS);
 }
 
-fn smooth2(at: vec2<f32>, salt: i32) -> f32 {
-    let cell = vec2<i32>(floor(at));
-    let f = fract(at);
+// How the numbers joined smoothly through space rise at a point, along each way.
+fn smooth_rise(at: vec3<f32>) -> vec3<f32> {
+    let cell = floor(at);
+    let f = at - cell;
     let w = f * f * (3.0 - 2.0 * f);
-    return mix(
-        mix(value2(cell, salt), value2(cell + vec2<i32>(1, 0), salt), w.x),
-        mix(value2(cell + vec2<i32>(0, 1), salt), value2(cell + vec2<i32>(1, 1), salt), w.x),
-        w.y,
-    );
+    let own = wrapped(cell.xyzz);
+    let along = shuffled(own.xxxx + vec4<f32>(0.0, 1.0, 0.0, 1.0));
+    let four = shuffled(along + own.yyyy + vec4<f32>(0.0, 0.0, 1.0, 1.0));
+    let near = shuffled(four + own.z);
+    let far = shuffled(four + own.z + 1.0);
+    let flat_rise = joined_rise(mix(near, far, w.z), f, w).yz;
+    return vec3<f32>(flat_rise, 6.0 * f.z * (1.0 - f.z) * (joined(far, w.xy) - joined(near, w.xy)));
 }
 
-// One size of it, or three laid over each other, 0 to 1.
-fn cloud(at: vec2<f32>, salt: i32, sizes: i32) -> f32 {
+// x: the four numbers about a point joined smoothly, as `joined` does. yz: how that rises across
+// and up. `f` is how far the point is past the first of them.
+fn joined_rise(four: vec4<f32>, f: vec3<f32>, w: vec3<f32>) -> vec3<f32> {
+    let across = four.y - four.x;
+    let up = four.z - four.x;
+    let both = four.w - four.z - across;
+    let steep = 6.0 * f.xy * (1.0 - f.xy);
+    return vec3<f32>(
+        four.x + across * w.x + (up + both * w.x) * w.y,
+        steep.x * (across + both * w.y),
+        steep.y * (up + both * w.x),
+    ) * (1.0 / REPEATS);
+}
+
+// x: the numbers joined smoothly over a face. yz: how that rises across and up.
+fn smooth2(at: vec2<f32>, salt: i32) -> vec3<f32> {
+    let cell = floor(at);
+    let f = vec3<f32>(at - cell, 0.0);
+    let own = wrapped(vec4<f32>(cell, f32(salt), 0.0));
+    let along = shuffled(shuffled(own.zzzz) + own.x + vec4<f32>(0.0, 1.0, 0.0, 1.0));
+    let four = shuffled(along + own.y + vec4<f32>(0.0, 0.0, 1.0, 1.0));
+    return joined_rise(four, f, f * f * (3.0 - 2.0 * f));
+}
+
+// One size of it, or three laid over each other, 0 to 1, and how that rises.
+fn cloud(at: vec2<f32>, salt: i32, sizes: i32) -> vec3<f32> {
     // Each is turned against the last, so the grid they are made on does not show.
     let turn = mat2x2<f32>(1.62, 1.21, -1.21, 1.62);
     let first = smooth2(at, salt);
     if sizes == 1 {
         return first;
     }
-    let second = turn * at + vec2<f32>(11.3, 4.7);
-    let third = turn * second + vec2<f32>(3.1, 17.9);
-    return (first + 0.5 * smooth2(second, salt) + 0.25 * smooth2(third, salt)) / 1.75;
+    let second_at = turn * at + vec2<f32>(11.3, 4.7);
+    let third_at = turn * second_at + vec2<f32>(3.1, 17.9);
+    let second = 0.5 * smooth2(second_at, salt);
+    let third = 0.25 * smooth2(third_at, salt);
+    // A rise along what was turned, turned back.
+    let rise = first.yz + (second.yz + third.yz * turn) * turn;
+    return vec3<f32>(first.x + second.x + third.x, rise) / 1.75;
 }
 
 // 1 where a number is a half, falling to 0 at 0 and at 1: a line where a cloud
@@ -66,29 +107,52 @@ fn ridge(value: f32) -> f32 {
 
 // A face cut into cells round scattered points. x: how far the nearest point is.
 // y: how far the edge of its cell is, about. z: a number for the cell.
-fn cells(at: vec2<f32>, salt: i32) -> vec3<f32> {
-    let base = vec2<i32>(floor(at));
-    let f = fract(at);
-    var nearest = 8.0;
-    var next = 8.0;
+struct Cells {
+    stone: vec3<f32>,
+    // How each of the three rises across and up.
+    across: vec3<f32>,
+    up: vec3<f32>,
+}
+
+fn cells(at: vec2<f32>, salt: i32) -> Cells {
+    let base = floor(at);
+    let f = at - base;
+    let own = wrapped(vec4<f32>(base, f32(salt), 0.0));
+    // Those of the three columns.
+    let along = shuffled(shuffled(own.zzzz) + own.x + vec4<f32>(-1.0, 0.0, 1.0, 0.0));
+    // xy: the way to the point. z: how far that is, squared.
+    var nearest = vec3<f32>(8.0);
+    var next = vec3<f32>(8.0);
     var number = 0.0;
-    for (var j = -1; j <= 1; j++) {
-        for (var i = -1; i <= 1; i++) {
-            let cell = base + vec2<i32>(i, j);
-            let point = vec2<f32>(f32(i), f32(j))
-                + vec2<f32>(value2(cell, salt), value2(cell, salt + 57))
-                - f;
-            let d = dot(point, point);
-            if d < nearest {
+    for (var j = -1.0; j <= 1.0; j += 1.0) {
+        // Three numbers for each cell of the row: where across the cell its point is, where
+        // up it, and the cell's own.
+        let first = shuffled(along + own.y + j);
+        let second = shuffled(first + 57.0);
+        let third = shuffled(second + 113.0);
+        let across = first.xyz * (1.0 / REPEATS) + vec3<f32>(-1.0, 0.0, 1.0) - f.x;
+        let up = second.xyz * (1.0 / REPEATS) + j - f.y;
+        let far = across * across + up * up;
+        for (var i = 0; i < 3; i++) {
+            let point = vec3<f32>(across[i], up[i], far[i]);
+            if point.z < nearest.z {
                 next = nearest;
-                nearest = d;
-                number = value2(cell, salt + 113);
-            } else if d < next {
-                next = d;
+                nearest = point;
+                number = third[i];
+            } else if point.z < next.z {
+                next = point;
             }
         }
     }
-    return vec3<f32>(sqrt(nearest), sqrt(next) - sqrt(nearest), number);
+    let away = sqrt(nearest.z);
+    let away_next = sqrt(next.z);
+    let rise = -nearest.xy / max(away, 0.0001);
+    let edge_rise = -next.xy / max(away_next, 0.0001) - rise;
+    return Cells(
+        vec3<f32>(away, away_next - away, number / REPEATS),
+        vec3<f32>(rise.x, edge_rise.x, 0.0),
+        vec3<f32>(rise.y, edge_rise.y, 0.0),
+    );
 }
 
 // A wall of bricks of this size in studs. Every other row is moved along by `shift`
@@ -149,35 +213,67 @@ struct Materials {
 // is read, and then take ten times as long over a pattern.
 @group(0) @binding(5) var<uniform> materials: Materials;
 
-// A material's pattern at a point of a face, in studs. `salt` differs from face to
-// face, so no two faces of a block are alike.
+// A material's noises at a point of a face, and how each rises across and up, for each stud.
+struct Noises {
+    // The clouds among the first four of its list, each at its place in it.
+    n: vec4<f32>,
+    n_across: vec4<f32>,
+    n_up: vec4<f32>,
+    cells: Cells,
+}
+
+// A material's noises at a point of a face, in studs. `salt` differs from face to face, so no
+// two faces of a block are alike.
 //
-// All its noises are worked out first, one after another in a loop, and the material
-// then says what it makes of them: `n` holds the clouds among the first four of its
-// list, each at its place in it, and `stone` its cells. So the noise is in the shader
-// once, however many materials read it. Written out where each is read, it is there a
-// hundred times over, and a browser's shader compiler on Windows takes seconds over
-// that.
-fn pattern(kind: u32, at: vec2<f32>, salt: i32) -> Pattern {
-    var n = vec4<f32>(0.0);
-    // The last cloud.
-    var last = 0.0;
-    var stone = vec3<f32>(0.0);
+// They are worked out one after another in a loop, so the noise is in the shader once, however
+// many materials read it. Written out where each is read, it is there a hundred times over, and
+// a browser's shader compiler on Windows takes seconds over that.
+fn noises(kind: u32, at: vec2<f32>, salt: i32) -> Noises {
+    var out: Noises;
+    // The first cloud and the last, each with how it rises.
+    var first = vec3<f32>(0.0);
+    var last = vec3<f32>(0.0);
     let list = vec2<i32>(materials.lists[kind].xy);
     for (var i = 0; i < list.y; i++) {
         let noise = materials.noises[list.x + i];
-        let bent_by = select(n.x, last, noise.bent_by > 0.0);
-        let place = at * noise.scale + at.yx * noise.skew + noise.bend * bent_by + noise.offset;
+        let bent_by = select(first, last, noise.bent_by > 0.0);
+        let place = at * noise.scale + at.yx * noise.skew + noise.bend * bent_by.x + noise.offset;
+        // How the place moves for each stud across, and up.
+        let across = vec2<f32>(noise.scale.x, noise.skew.y) + noise.bend * bent_by.y;
+        let up = vec2<f32>(noise.skew.x, noise.scale.y) + noise.bend * bent_by.z;
         let own = salt + i32(noise.salt);
         if noise.sizes == 0.0 {
-            stone = cells(place, own);
+            let found = cells(place, own);
+            out.cells = Cells(
+                found.stone,
+                found.across * across.x + found.up * across.y,
+                found.across * up.x + found.up * up.y,
+            );
         } else {
-            last = cloud(place, own, i32(noise.sizes));
+            let made = cloud(place, own, i32(noise.sizes));
+            last = vec3<f32>(made.x, dot(made.yz, across), dot(made.yz, up));
             // Not `n[i] = last`, which some devices are slow over.
-            n += last * vec4<f32>(vec4<i32>(i) == vec4<i32>(0, 1, 2, 3));
+            let its = vec4<f32>(vec4<i32>(i) == vec4<i32>(0, 1, 2, 3));
+            out.n += last.x * its;
+            out.n_across += last.y * its;
+            out.n_up += last.z * its;
+            if i == 0 {
+                first = last;
+            }
         }
     }
+    return out;
+}
 
+// What a material makes of its noises `past` studs across and up from where they were worked out,
+// `at` being the point that is. A noise costs far more than what is made of it, so near by it is
+// taken to go on as it rises.
+fn pattern(kind: u32, at: vec2<f32>, salt: i32, worked: Noises, past: vec2<f32>) -> Pattern {
+    let n = clamp(worked.n + worked.n_across * past.x + worked.n_up * past.y, vec4<f32>(0.0), vec4<f32>(1.0));
+    let stone = max(
+        worked.cells.stone + worked.cells.across * past.x + worked.cells.up * past.y,
+        vec3<f32>(0.0),
+    );
     var tint = vec3<f32>(1.0);
     var height = 0.0;
     var glow = 0.0;
@@ -329,8 +425,8 @@ fn pattern(kind: u32, at: vec2<f32>, salt: i32) -> Pattern {
         }
         case M_FOIL {
             // Creases, mostly running across.
-            height = ridge(n[1]) * 0.09 + ridge(n[2]) * 0.04;
-            tint = vec3<f32>(0.75 + 4.0 * height);
+            height = ridge(n[1]) * 0.09 + ridge(n[2]) * 0.018;
+            tint = vec3<f32>(0.75 + 0.36 * ridge(n[1]) + 0.16 * ridge(n[2]));
         }
         case M_METAL {
             tint = vec3<f32>(0.97 + 0.06 * n[0]);

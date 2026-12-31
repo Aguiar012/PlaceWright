@@ -331,6 +331,12 @@ impl PostPainter {
     ) -> bool {
         self.want(post, detail);
         self.now = post.at(detail);
+        if let Some(rays) = self.now.sun_rays {
+            // None in the picture, there is nothing to work out, nor a depth to keep for it.
+            if !rays_show(sun_place(camera, sun, size), rays, size) {
+                self.now.sun_rays = None;
+            }
+        }
         self.changes = self.now.changes() && self.pipelines.get().is_some();
         if let Some(clouds) = &self.now.clouds {
             let [r, g, b] = clouds.color.linear();
@@ -460,6 +466,42 @@ impl PostPainter {
     }
 }
 
+/// Where the sun is in the picture, as a share of it across and down, and how squarely the eye
+/// looks at it: 0 if not at all.
+fn sun_place(camera: &Camera, sun: Option<[f32; 3]>, size: [u32; 2]) -> [f32; 3] {
+    // To an eye that sees no farther things smaller, the sun is ahead of all of the picture or
+    // of none.
+    let Some(sun) = sun.filter(|_| camera.parallel.is_none()) else {
+        return [0.0; 3];
+    };
+    let [width, height] = size.map(|n| n.max(1) as f32);
+    let [wide, high] = camera.half_size(width / height);
+    let mut turned = camera.transform;
+    turned.position = [0.0; 3];
+    let [x, y, z, _] = math::transform_point(&math::view(&turned), sun);
+    if z >= -0.01 {
+        return [0.0; 3];
+    }
+    let up = ((sun[1] + 0.05) / 0.1).clamp(0.0, 1.0);
+    [
+        0.5 + 0.5 * x / (-z * wide),
+        0.5 - 0.5 * y / (-z * high),
+        (-z * 1.4).clamp(0.0, 1.0) * up,
+    ]
+}
+
+/// How far from the sun its rays reach, as a share of the picture's height.
+fn rays_reach(rays: SunRays) -> f32 {
+    0.25 + 0.75 * rays.spread.clamp(0.0, 1.0)
+}
+
+/// Whether the rays of a sun at `place` reach any of the picture.
+fn rays_show(place: [f32; 3], rays: SunRays, size: [u32; 2]) -> bool {
+    let [width, height] = size.map(|n| n.max(1) as f32);
+    let [across, down] = [place[0], place[1]].map(|at| at - at.clamp(0.0, 1.0));
+    place[2] > 0.0 && (across * width / height).hypot(down) < rays_reach(rays)
+}
+
 /// What the shader is told, in the order `post.wgsl` declares it.
 fn told(
     post: &Post,
@@ -495,25 +537,10 @@ fn told(
     });
     let [wide, high] = camera.half_size(aspect);
     let far = match camera.parallel {
-        // The sun is ahead of all of the picture or of none.
         Some(_) => math::farthest(camera),
         None => 0.0,
     };
-    // Where the sun is in the picture, and how squarely the eye looks at it.
-    let place = sun.map_or([0.0; 3], |sun| {
-        let mut turned = camera.transform;
-        turned.position = [0.0; 3];
-        let [x, y, z, _] = math::transform_point(&math::view(&turned), sun);
-        if z >= -0.01 || far > 0.0 {
-            return [0.0; 3];
-        }
-        let up = ((sun[1] + 0.05) / 0.1).clamp(0.0, 1.0);
-        [
-            0.5 + 0.5 * x / (-z * wide),
-            0.5 - 0.5 * y / (-z * high),
-            (-z * 1.4).clamp(0.0, 1.0) * up,
-        ]
-    });
+    let place = sun_place(camera, sun, size);
     let mut out = [0.0; POST_FLOATS];
     let groups = [
         [1.0 / width, 1.0 / height, aspect, on(encoded)],
@@ -528,7 +555,7 @@ fn told(
             bloom.intensity,
             bloom.threshold,
             rays.intensity,
-            0.25 + 0.75 * rays.spread.clamp(0.0, 1.0),
+            rays_reach(rays),
         ],
         [place[0], place[1], place[2], math::NEAR],
         [wide, high, on(post.focus.is_some()), far],
@@ -588,5 +615,22 @@ mod tests {
         assert!((ahead[16] - 0.5).abs() < 1e-3 && ahead[17] < 0.5 && ahead[18] > 0.9);
         assert_eq!(told_of(Some([0.0, 0.1, 0.995]))[18], 0.0);
         assert_eq!(told_of(None)[18], 0.0);
+    }
+
+    #[test]
+    fn rays_that_do_not_reach_the_picture_are_not_drawn() {
+        let shows = |sun, spread| {
+            let rays = SunRays {
+                intensity: 0.2,
+                spread,
+            };
+            let size = [160, 90];
+            rays_show(sun_place(&Camera::default(), Some(sun), size), rays, size)
+        };
+        assert!(shows([0.0, 0.1, -0.995], 0.0));
+        assert!(!shows([0.0, 0.1, 0.995], 1.0));
+        // Above the picture, from where only long rays reach down into it.
+        assert!(shows([0.0, 0.8, -0.6], 1.0));
+        assert!(!shows([0.0, 0.8, -0.6], 0.0));
     }
 }

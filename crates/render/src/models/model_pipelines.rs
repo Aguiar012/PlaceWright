@@ -6,7 +6,7 @@ use crate::device::pipeline::{
     depth, each_corner, each_instance, picture_samples, shadow_depth, target, triangles,
     world_depth, Recipe,
 };
-use crate::models::model::MODEL_VERTEX_BYTES;
+use crate::models::model::{MODEL_VERTEX_BYTES, PLACE_BYTES};
 
 /// Floats in one instance: ten groups of four.
 pub(super) const INSTANCE_FLOATS: usize = 40;
@@ -38,8 +38,12 @@ pub(super) struct Maker {
     pub(super) layout: wgpu::PipelineLayout,
 }
 
-const CORNER: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
-    0 => Float32x3, 1 => Float32x2, 2 => Snorm16x4, 3 => Snorm16x4, 4 => Unorm8x4
+/// Where a corner is, and in a buffer of its own what else is told of it: a device that draws in
+/// tiles, and the shadow maps, read the places of many corners of which they read nothing more.
+const PLACE: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x3];
+
+const REST: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+    1 => Float32x2, 2 => Snorm16x4, 3 => Snorm16x4, 4 => Unorm8x4
 ];
 
 const INSTANCE: [wgpu::VertexAttribute; 10] = wgpu::vertex_attr_array![
@@ -48,11 +52,14 @@ const INSTANCE: [wgpu::VertexAttribute; 10] = wgpu::vertex_attr_array![
     13 => Float32x4, 14 => Float32x4
 ];
 
-/// The vertex buffers, the first with its first so many attributes.
-fn buffers(corner: usize) -> [Option<wgpu::VertexBufferLayout<'static>>; 2] {
+pub(crate) type Buffers = [Option<wgpu::VertexBufferLayout<'static>>; 3];
+
+/// The vertex buffers, the last with its first so many attributes.
+fn buffers(rest: usize) -> Buffers {
     [
-        each_corner(MODEL_VERTEX_BYTES, &CORNER[..corner]),
+        each_corner(PLACE_BYTES, &PLACE),
         each_instance(INSTANCE_FLOATS * 4, &INSTANCE),
+        each_corner(MODEL_VERTEX_BYTES - PLACE_BYTES, &REST[..rest]),
     ]
 }
 
@@ -66,8 +73,8 @@ pub(super) fn instance_buffer(device: &wgpu::Device, room: usize) -> wgpu::Buffe
 }
 
 /// The vertex buffers as the pass that marks what is highlighted reads them.
-pub(crate) fn mark_buffers() -> [Option<wgpu::VertexBufferLayout<'static>>; 2] {
-    buffers(2)
+pub(crate) fn mark_buffers() -> Buffers {
+    buffers(1)
 }
 
 /// What draws the meshes of one variant.
@@ -90,7 +97,7 @@ impl Maker {
     ) -> Drawing {
         let clear = matches!(variant.pass, Pass::Clear | Pass::Over);
         let cut = variant.pass == Pass::Cut;
-        let buffers = buffers(CORNER.len());
+        let buffers = buffers(REST.len());
         let one = |label, fragment| Recipe {
             fragment: Some(fragment),
             buffers: &buffers,
@@ -142,12 +149,13 @@ pub(super) fn shadow_pipelines(
     faults: &Faults,
 ) -> [[wgpu::RenderPipeline; 2]; 2] {
     let shader = shader(device, "model shadow", source, faults);
-    let buffers = buffers(2);
+    let buffers = buffers(1);
     [false, true].map(|cut| {
         [false, true].map(|double_sided| {
             Recipe {
+                vertex: if cut { "vertex" } else { "vertex_solid" },
                 fragment: cut.then_some("cut"),
-                buffers: &buffers,
+                buffers: if cut { &buffers } else { &buffers[..2] },
                 primitive: triangles(double_sided),
                 depth: shadow_depth(),
                 ..Recipe::new("model shadow", layout, &shader)
