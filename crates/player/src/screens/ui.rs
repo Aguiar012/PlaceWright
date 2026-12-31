@@ -46,6 +46,15 @@ impl Ui {
         }
     }
 
+    /// Hears that the renderer is another, which has no images of the screens: they are given
+    /// again. What a screen remembers, such as where the player types, stays.
+    pub fn renew(&mut self) {
+        let mut memory = self.context.memory(egui::Memory::clone);
+        memory.data.remove_by_type::<Held>();
+        self.context = egui::Context::default();
+        self.context.memory_mut(|now| *now = memory);
+    }
+
     /// A point of layout is this many of the window's pixels from now on.
     pub fn set_scale(&mut self, scale: f32) {
         self.scale = scale.max(0.5);
@@ -272,6 +281,28 @@ impl Ui {
         renderer.set_overlay(overlay(primitives, ppp));
         out.expect("egui runs the screen at least once")
     }
+}
+
+/// A picture of a screen that its layout holds, with how high it was asked for.
+type Held = (usize, egui::TextureHandle);
+
+/// The picture of this name, which `make` draws `high` pixels high the first time it is asked
+/// for so. The layout holds it and no screen does, as it goes with the
+/// [renderer](Ui::renew) that has it.
+pub fn picture(
+    context: &egui::Context,
+    name: &str,
+    high: usize,
+    make: impl FnOnce(usize) -> Option<egui::ColorImage>,
+) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique(name);
+    let held = context.data(|data| data.get_temp::<Held>(id));
+    if let Some((_, texture)) = held.filter(|(drawn, _)| *drawn == high) {
+        return Some(texture);
+    }
+    let texture = context.load_texture(name, make(high)?, egui::TextureOptions::LINEAR);
+    context.data_mut(|data| data.insert_temp::<Held>(id, (high, texture.clone())));
+    Some(texture)
 }
 
 /// A key as a screen knows it: those that move in a line of text, change it and leave it.

@@ -81,6 +81,35 @@ fn the_images_a_picture_names_come_from_the_pack_as_they_were_drawn() {
     let mut again = Kept::default();
     feed.deliver(&mut again);
     assert!(again.0.is_empty());
+    // Another renderer is given them again, as its host says there is one.
+    feed.renew(false);
+    feed.want(&blocks, &lighting);
+    feed.poll(2.0);
+    assert_eq!(feed.pending(), 0);
+    feed.deliver(&mut again);
+    assert_eq!(again.0, renderer.0);
+}
+
+/// One lost while its images were on their way, or decoded and not yet given.
+#[test]
+fn another_renderer_is_given_what_the_last_one_waited_for() {
+    let (model, mut feed) = three_decals();
+    let (blocks, lighting) = (blocks(&model), lighting(&model));
+    for polls in [false, true] {
+        feed.renew(false);
+        feed.want(&blocks, &lighting);
+        if polls {
+            feed.poll(0.0);
+            assert_eq!(feed.ready(), 2);
+        }
+        feed.renew(false);
+        feed.want(&blocks, &lighting);
+        feed.poll(1.0);
+        assert_eq!((feed.pending(), feed.ready()), (0, 2));
+        let mut renderer = Kept::default();
+        feed.deliver(&mut renderer);
+        assert_eq!(renderer.0.len(), 2);
+    }
 }
 
 #[test]
@@ -209,15 +238,22 @@ fn a_mesh_and_the_images_over_it_come_and_one_that_cannot_is_told() {
         ));
         way.set(&mut feed);
         let mut warnings = Vec::new();
-        feed.want_models(&blocks);
-        for turn in 0..1000 {
-            feed.want_models(&blocks);
-            warnings.extend(of_files(feed.poll(f64::from(turn))));
-            if feed.pending() == 0 {
-                break;
+        let mut come = |feed: &mut ImageFeed| {
+            for turn in 0..1000 {
+                feed.want_models(&blocks);
+                warnings.extend(of_files(feed.poll(f64::from(turn))));
+                if feed.pending() == 0 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        };
+        come(&mut feed);
+        let mut first = Models::default();
+        feed.deliver(&mut first);
+        // Another renderer is given the same, and nothing is warned of twice.
+        feed.renew(false);
+        come(&mut feed);
         warnings.sort();
         assert_eq!(warnings.len(), 2, "{warnings:?}");
         assert!(warnings[0].starts_with("cannot load the image `gone`"));
@@ -228,6 +264,7 @@ fn a_mesh_and_the_images_over_it_come_and_one_that_cannot_is_told() {
             told.meshes,
             HashMap::from([("mesh".into(), true), ("damaged".into(), false)])
         );
+        assert_eq!((&told.meshes, &told.maps), (&first.meshes, &first.maps));
         let map = |name: &str, kind| (name.to_owned(), kind);
         assert_eq!(
             told.maps,
@@ -265,6 +302,8 @@ fn a_mesh_the_game_makes_is_read_from_its_tree_and_let_go_with_it() {
     // Made anew under its name, it is given again.
     made.put(&name, MESH.into(), true);
     assert_eq!(told(&mut feed), (true, 0));
+    feed.renew(false);
+    assert_eq!(told(&mut feed), (true, 0), "another renderer is given it");
     made.remove(&name);
     assert_eq!(told(&mut feed), (false, 1));
     assert_eq!(told(&mut feed), (false, 0));

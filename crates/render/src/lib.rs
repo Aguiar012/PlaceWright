@@ -233,9 +233,17 @@ pub trait Renderer {
     }
 
     /// Why it has stopped for good, if it has: it draws nothing any more, a fault screen
-    /// neither.
+    /// neither. A host may let it go and draw with another, which holds nothing of what this
+    /// one was given.
     fn stopped(&self) -> Option<String> {
         None
+    }
+
+    /// Loses the device on purpose, as a driver that resets does, to try what the host makes of
+    /// it: in the words of the device, or if `panics`, with a panic, as `wgpu` has it where it
+    /// is the first to find the device gone.
+    fn lose(&mut self, panics: bool) {
+        let _ = panics;
     }
 
     /// Readies what drawing `frame` needs, for as long as `more` says so, asked
@@ -249,7 +257,8 @@ pub trait Renderer {
     /// render ready everything its frame needs first.
     ///
     /// An error is a fault the picture cannot be drawn past, such as a shader that
-    /// does not compile: the host ends the game with it.
+    /// does not compile: the host ends the game with it. That the drawing has
+    /// [stopped](Self::stopped) is none: then all is left to ready.
     fn prepare(
         &mut self,
         frame: &Frame,

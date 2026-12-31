@@ -269,6 +269,12 @@ impl WgpuRenderer {
             };
         }
 
+        if !self.models_cast && self.models.casts() {
+            // The maps drawn until now are without them.
+            self.models_cast = true;
+            self.drawn_maps = Default::default();
+            self.local_lights.forget();
+        }
         let first = if shadows { 0 } else { CASCADES };
         let looked_in: Vec<_> = maps.into_iter().filter(|_| shadows).chain(roofs).collect();
         if !looked_in.is_empty() {

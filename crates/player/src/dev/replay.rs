@@ -55,8 +55,9 @@
 //! `print` writes the rest of its line and the frame's number to standard error, `timings`
 //! sums up the frames of play since the last such line under the label the rest of its line
 //! gives, in a run with `--timings`, `quality` has the world drawn from then on as `--quality`
-//! does, and at the share after it as `--resolution` does, `crash` has the program panic, to see
-//! what its log says of that, and `close` ends the run.
+//! does, and at the share after it as `--resolution` does, `lose` loses the graphics device
+//! as a driver that resets does, `lose panic` has the drawing panic as well as it may then,
+//! `crash` has the program panic, to see what its log says of that, and `close` ends the run.
 
 use placewright_core::input::{Devices, PadButton, PadKind, Stick, TouchPhase};
 use placewright_render::Quality;
@@ -89,6 +90,9 @@ pub enum Action {
     /// Draw the world at this quality, and at this share of the window's size or at what
     /// the quality says.
     Quality(Quality, Option<f32>),
+    /// Lose the graphics device, as a driver that resets does: told by the device, or by a
+    /// panic of the drawing's.
+    Lose { panics: bool },
     /// Panic, as a fault of the program's would have it, to see what is said of one.
     Crash,
     /// End the run.
@@ -535,6 +539,11 @@ fn parse_line(line: &str) -> Result<(f64, Line), String> {
             };
             Action::Quality(quality, share)
         }
+        "lose" => match words.next() {
+            None => Action::Lose { panics: false },
+            Some("panic") => Action::Lose { panics: true },
+            Some(other) => return Err(format!("`{other}` is no way to lose the graphics")),
+        },
         "crash" => Action::Crash,
         "close" => Action::Close,
         other => return Err(format!("`{other}` is not an event")),
@@ -600,6 +609,13 @@ mod tests {
         let six = Quality::Fixed(Level::new(6).unwrap());
         assert_eq!(replay.due(1.0), [Action::Quality(six, Some(0.7))]);
         assert_eq!(replay.due(2.0), [Action::Quality(Quality::Automatic, None)]);
+    }
+
+    #[test]
+    fn a_recording_loses_the_graphics_in_two_ways() {
+        let mut replay = Replay::parse("1 lose\n2 lose panic\n").unwrap();
+        assert_eq!(replay.due(1.0), [Action::Lose { panics: false }]);
+        assert_eq!(replay.due(2.0), [Action::Lose { panics: true }]);
     }
 
     /// The pointer put at a pixel, from the one before.
@@ -743,6 +759,7 @@ mod tests {
             ("1 quality", "line 1: a quality is missing"),
             ("1 quality 6 2", "line 1: the share is not from 0.5 to 1"),
             ("1 close now", "line 1: unexpected `now`"),
+            ("1 lose all", "line 1: `all` is no way to lose the graphics"),
             ("1 screenshot", "line 1: a file is missing"),
             ("1 timings", "line 1: a label is missing"),
             ("1 click 5", "line 1: the place down is missing"),

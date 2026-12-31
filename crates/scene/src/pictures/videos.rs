@@ -24,6 +24,11 @@ impl Videos {
         self.now = Pictures::of(model);
     }
 
+    /// Hears that the renderer is another, which has none.
+    pub(super) fn renew(&mut self) {
+        self.shown.clear();
+    }
+
     /// Gives the renderer each picture that is another than it has.
     pub(super) fn deliver(&mut self, renderer: &mut dyn Renderer) {
         let now = self.now.all();

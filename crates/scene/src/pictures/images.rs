@@ -26,7 +26,7 @@ use placewright_core::DataModel;
 use placewright_pack::ids::Form;
 use placewright_pack::{Loaded, Loader};
 use placewright_render::{
-    is_texture, Block, Blocks, Frame, Lighting, ModelMesh, Renderer, Runner, Terrain,
+    is_texture, Block, Blocks, Frame, Lighting, ModelMap, ModelMesh, Renderer, Runner, Terrain,
     TerrainMaterial, TERRAIN_MATERIALS,
 };
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -96,6 +96,10 @@ pub struct ImageFeed {
     /// The terrain's materials and which of them were used when their images were last asked
     /// for, unless one names what the running game makes.
     ground: Option<(Arc<Vec<TerrainMaterial>>, [bool; TERRAIN_MATERIALS])>,
+    /// What was warned of, and whether another renderer is fed since, for which what cannot be
+    /// had is asked for in vain once more.
+    warned: HashSet<String>,
+    renewed: bool,
 }
 
 /// The blocks of a picture whose images and meshes have been asked for.
@@ -173,7 +177,31 @@ impl ImageFeed {
             sizes: HashMap::default(),
             seen: Vec::new(),
             ground: None,
+            warned: HashSet::default(),
+            renewed: false,
         }
+    }
+
+    /// Hears that what it feeds from now on is another renderer, which holds nothing and
+    /// takes images in blocks if `blocks`: all the last one was given is asked for again as
+    /// pictures name it, from the pack or the running game's tree. No copy of it is kept for
+    /// this. What is on its way or being decoded goes on.
+    pub fn renew(&mut self, blocks: bool) {
+        self.blocks = blocks;
+        self.renewed = true;
+        self.asked.clear();
+        self.given.clear();
+        self.sizes.clear();
+        self.of_game.clear();
+        self.seen.clear();
+        self.ground = None;
+        // They are asked for again with the rest.
+        self.first.clear();
+        self.ready.clear();
+        self.next_fit = None;
+        self.fitting.renew();
+        self.drawn = Drawn::default();
+        self.videos.renew();
     }
 
     /// Takes the meshes and images the running game makes from its tree, and has the
@@ -273,10 +301,10 @@ impl ImageFeed {
                 return;
             }
             if levelled {
-                self.uses.entry(file.into()).or_default().push(used);
+                self.use_as(file.into(), used);
             }
         } else {
-            self.uses.entry(file.into()).or_default().push(used);
+            self.use_as(file.into(), used);
         }
         self.arrive(Loaded {
             id: file.to_owned(),
@@ -369,7 +397,15 @@ impl ImageFeed {
 
     fn request(&mut self, id: Arc<str>, used: Use) {
         self.loader.request(&id);
-        self.uses.entry(id).or_default().push(used);
+        self.use_as(id, used);
+    }
+
+    /// Notes what something that is to come is wanted as.
+    fn use_as(&mut self, id: Arc<str>, used: Use) {
+        let uses = self.uses.entry(id).or_default();
+        if !uses.contains(&used) {
+            uses.push(used);
+        }
     }
 
     /// Asks for every image the blocks and the lighting name that has not been
@@ -623,6 +659,10 @@ impl ImageFeed {
                 }
             }
         }
+        if self.renewed {
+            warnings.retain(|warning| !self.warned.contains(warning));
+        }
+        self.warned.extend(warnings.iter().cloned());
         warnings
     }
 
@@ -868,6 +908,15 @@ impl ImageFeed {
     }
 
     fn give(&mut self, renderer: &mut dyn Renderer, name: &str, thing: Made) {
+        let in_blocks = match &thing {
+            Made::Blocks(_) => true,
+            Made::Map(_, map) => map.as_ref().is_some_and(ModelMap::is_in_blocks),
+            _ => false,
+        };
+        if in_blocks && !self.blocks {
+            // It was on its way for a renderer that took them, and comes again as pixels.
+            return;
+        }
         match thing {
             Made::Image(_) | Made::Blocks(_) => {
                 self.given.insert(name.into());

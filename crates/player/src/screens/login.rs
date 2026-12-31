@@ -3,11 +3,12 @@
 //! for this, drawn as they are; see `assets/signin/SOURCES.md`.
 
 use egui::{Align2, Color32, CornerRadius, FontId, Id, Key, Pos2, Rect, Sense, Stroke, StrokeKind};
-use egui::{TextEdit, TextureHandle, Vec2};
+use egui::{TextEdit, Vec2};
 use placewright_pack::image::decode_png;
 use placewright_pack::Logins;
 
 use super::screen::{self, ACCENT, BACKGROUND, DETAIL, FAULT, QUIET, TEXT, TRACK};
+use super::ui;
 
 const STEAM: &[u8] = include_bytes!("../../../../assets/signin/steam.png");
 const GOOGLE: &[u8] = include_bytes!("../../../../assets/signin/google.png");
@@ -64,13 +65,6 @@ pub enum Choice {
     Cancel,
 }
 
-/// The providers' buttons, once they are drawn.
-#[derive(Default)]
-pub struct Pictures {
-    steam: Option<TextureHandle>,
-    google: Option<TextureHandle>,
-}
-
 /// A part of the screen, top to bottom.
 enum Row {
     Text(std::sync::Arc<egui::Galley>),
@@ -105,7 +99,6 @@ pub fn draw(
     ui: &mut egui::Ui,
     name: &str,
     logins: &Logins,
-    pictures: &mut Pictures,
     shown: &Shown,
     form: &mut Form,
 ) -> Option<Choice> {
@@ -196,13 +189,13 @@ pub fn draw(
             }
             Row::Steam => {
                 let rect = Rect::from_center_size(centre, STEAM_SIZE);
-                if picture(ui, rect, "login-steam", STEAM, &mut pictures.steam) {
+                if picture(ui, rect, "login-steam", STEAM) {
                     choice = Some(Choice::Steam);
                 }
             }
             Row::Google => {
                 let rect = Rect::from_center_size(centre, GOOGLE_SIZE);
-                if picture(ui, rect, "login-google", GOOGLE, &mut pictures.google) {
+                if picture(ui, rect, "login-google", GOOGLE) {
                     choice = Some(Choice::Google);
                 }
             }
@@ -291,25 +284,14 @@ fn button(ui: &mut egui::Ui, rect: Rect, id: &str, words: &str, fill: Color32) -
 }
 
 /// A provider's button, as the provider drew it. Whether it was pressed.
-fn picture(
-    ui: &mut egui::Ui,
-    rect: Rect,
-    id: &str,
-    png: &[u8],
-    held: &mut Option<TextureHandle>,
-) -> bool {
+fn picture(ui: &mut egui::Ui, rect: Rect, id: &str, png: &[u8]) -> bool {
     let response = ui.interact(rect, Id::unique(id), Sense::click());
-    if held.is_none() {
-        if let Ok(image) = decode_png(png) {
-            let size = [image.width as usize, image.height as usize];
-            let image = egui::ColorImage::from_rgba_unmultiplied(size, &image.rgba);
-            *held = Some(
-                ui.ctx()
-                    .load_texture(id, image, egui::TextureOptions::LINEAR),
-            );
-        }
-    }
-    if let Some(texture) = held {
+    let decoded = |_| {
+        let image = decode_png(png).ok()?;
+        let size = [image.width as usize, image.height as usize];
+        Some(egui::ColorImage::from_rgba_unmultiplied(size, &image.rgba))
+    };
+    if let Some(texture) = ui::picture(ui.ctx(), id, 0, decoded) {
         let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
         ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
     }
@@ -338,7 +320,6 @@ mod tests {
     /// The screen drawn once for each of `turns`, with what is heard in it.
     fn run(logins: &Logins, shown: &Shown, form: &mut Form, turns: Vec<Vec<Event>>) -> Vec<Choice> {
         let context = egui::Context::default();
-        let mut pictures = Pictures::default();
         let mut chosen = Vec::new();
         for events in turns {
             let input = RawInput {
@@ -348,7 +329,7 @@ mod tests {
                 ..Default::default()
             };
             let mut full = context.run_ui(input, |ui| {
-                chosen.extend(draw(ui, "Game", logins, &mut pictures, shown, form));
+                chosen.extend(draw(ui, "Game", logins, shown, form));
             });
             full.textures_delta.clear();
         }

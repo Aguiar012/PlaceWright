@@ -219,6 +219,11 @@ pub fn due() -> bool {
     due
 }
 
+/// The run goes on after a panic: it is not what ends it, should another.
+pub fn went_on() {
+    log().panicked = None;
+}
+
 /// What the first panic said, if there was one.
 pub fn panicked() -> Option<String> {
     log().panicked.clone()

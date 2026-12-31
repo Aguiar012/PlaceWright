@@ -65,6 +65,11 @@ impl ModelMap {
             .map_or_else(|| self.kind.format(), BlockKind::format)
     }
 
+    /// Whether only a device that takes images in blocks takes it.
+    pub fn is_in_blocks(&self) -> bool {
+        self.blocks.is_some()
+    }
+
     pub fn new(kind: MapKind, image: Image) -> ModelMap {
         let mut image = image;
         while image.width().max(image.height()) > kind.most_side() {

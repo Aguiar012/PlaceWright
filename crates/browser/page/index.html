@@ -196,7 +196,7 @@
   const status = (window.placewright = {
     started: false, frames: 0, firstFrameMs: null, error: null, shown: false,
     joined: false, connected: false, replicated: 0, images: 0, imagesPending: 0, user: 0,
-    teleports: 0, soundTime: 0, sounds: 0,
+    teleports: 0, losses: 0, restoring: false, soundTime: 0, sounds: 0,
     // When each step of loading ended, in milliseconds from the page's start.
     timings: {},
   });
@@ -244,9 +244,13 @@
     },
     // Shown again, over the world the player is teleported to.
     again() {
+      for (const step of ["connected", "letIn", "presented", "loaded"]) delete status.timings[step];
+      this.cover();
+    },
+    // Shown again, over the same world, while its picture is made anew.
+    cover() {
       status.loaded = false;
       status.drawnAt = undefined;
-      for (const step of ["connected", "letIn", "presented", "loaded"]) delete status.timings[step];
       this.back();
     },
     // Over the game, where it is no longer in the page once it has faded.
@@ -281,8 +285,8 @@
     menu?.gone();
     status.error = String(error?.message ?? error);
     console.error("placewright-browser:", error);
-    // Over a game already shown, the fault is the connection's.
-    loading.failed(status.error, status.loaded ? "Disconnected" : undefined);
+    // Over a game already shown, the fault is the connection's, unless its picture was lost.
+    loading.failed(status.error, status.loaded && !status.undrawn ? "Disconnected" : undefined);
   };
   // What the join says of itself while the coordinator is asked.
   const progress = (step, words) => {
@@ -351,6 +355,7 @@
     mark("started");
     let left = false;
     status.leave = () => client.leave();
+    status.loseGraphics = () => client.lose_graphics();
     menu = coreMenu(canvas, client, screen, {
       playing: () => status.loaded === true,
       leave() {
@@ -404,6 +409,15 @@
           loading.again();
           status.teleports += 1;
         }
+        // The browser took the graphics device: the game goes on while its picture is made
+        // anew, which is covered until it is whole.
+        const restoring = client.restoring();
+        if (restoring !== undefined && status.loaded) {
+          menu.close();
+          loading.cover();
+          status.losses += 1;
+        }
+        status.restoring = restoring !== undefined;
         // Whether the frame drew every block as it looks, which it does not while the
         // renderer's shaders are still being compiled.
         status.whole = client.whole();
@@ -427,7 +441,9 @@
         // presented when the browser calls for the next one. While the terrain is
         // built and the shaders are compiled the screen stays up and says so.
         if (!status.loaded && !left) {
-          if (status.drawnAt !== undefined) {
+          if (restoring !== undefined) {
+            loading.say(restoring);
+          } else if (status.drawnAt !== undefined) {
             mark("presented");
             mark("loaded");
             if (coordinator !== undefined || pack !== undefined) {
@@ -460,6 +476,8 @@
         }
         requestAnimationFrame(tick);
       } catch (error) {
+        // A client that broke cannot be asked.
+        try { status.undrawn = client.restoring() !== undefined; } catch { status.undrawn = false; }
         fail(error);
       }
     };

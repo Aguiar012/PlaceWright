@@ -58,6 +58,12 @@ impl GuiPainter {
         }
     }
 
+    /// Hears that the renderer is another, which has no letters: all is painted again.
+    pub fn renew(&mut self) {
+        self.atlas = Atlas::new(self.atlas.size);
+        self.held.clear();
+    }
+
     /// How many layers have been painted anew in all.
     pub fn painted(&self) -> usize {
         self.painted

@@ -415,6 +415,7 @@ impl WgpuRenderer {
             watch: None,
             detail: Detail::FULL,
             drawn_maps: Default::default(),
+            models_cast: false,
             stills: Default::default(),
             steady: Default::default(),
             waited: Default::default(),

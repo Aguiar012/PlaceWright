@@ -59,6 +59,10 @@
 //! - In the thirteenth, the place of the seventh is played over a WebSocket through the
 //!   coordinator: by a page told to, and by one whose browser has no WebTransport.
 //!
+//! - In the fourteenth, `tests/browser/restoring.mjs` has the page's graphics device lost, by
+//!   the page and with Chrome's graphics process, while the place of assets is played: the
+//!   picture comes back the same, and one lost again and again is a fault in words.
+//!
 //! The server's log must show each user given a ticket, joining and leaving. They need
 //! Chrome, so they are ignored by default: `bash scripts/browser-check.sh` runs them.
 //! `PLACEWRIGHT_CHROME` names the browser if it is not where it usually is.
@@ -76,7 +80,7 @@ use placewright_pack::image::Effort;
 use placewright_pack::{GameOptions, Side};
 use placewright_packager::{Built, Project};
 use placewright_roles::BUILD_ID;
-use placewright_testkit::{remotes, travel};
+use placewright_testkit::{places, remotes, travel};
 use support::{folder, Process};
 
 /// How long the page has to finish.
@@ -876,6 +880,46 @@ out.OnServerEvent:Connect(function(player) player:Kick("Enough") end)"#;
         stop(running, 1);
         assert!(done.contains(r#""ok":true"#), "the page failed: {done}");
     }
+}
+
+#[test]
+#[ignore = "opens headless Chrome: run scripts/browser-check.sh"]
+fn a_browsers_game_goes_on_after_its_graphics_device_was_lost() {
+    let dir = folder("browser", "restoring");
+    let game = dir.join("game");
+    copy_folder(&places::path("13-assets"), &game);
+    // The script that stands the picture still is among those of the place's players.
+    let place = game.join("Assets.rbxlx");
+    let file = std::fs::read_to_string(&place).unwrap();
+    let (first, rest) = file
+        .split_once("<Item class=\"StarterPlayerScripts\"")
+        .unwrap();
+    let (scripts, rest) = rest.split_once("</Properties>").unwrap();
+    let still = format!(
+        "<Item class=\"LocalScript\" referent=\"RBXSTILL\"><Properties>\
+         <string name=\"Name\">Still</string><ProtectedString name=\"Source\"><![CDATA[{}]]>\
+         </ProtectedString></Properties></Item>",
+        places::STILL
+    );
+    let file =
+        format!("{first}<Item class=\"StarterPlayerScripts\"{scripts}</Properties>{still}{rest}");
+    std::fs::write(&place, file).unwrap();
+    let project = placewright_packager::read(&game.join("placewright.toml")).unwrap();
+    let running = run_packaged(&dir, &bake(&project));
+    let done = drive("restoring", &running.url, &dir.join("page"), &[]);
+    let log = stop(running, 1);
+    assert!(done.contains(r#""ok":true"#), "the page failed: {done}");
+    for loss in ["page", "process", "third"] {
+        let apart = number(&done, loss).unwrap_or_else(|| panic!("no {loss} in {done}"));
+        assert!(apart < 640.0 * 360.0 / 500.0, "{loss}: {done}");
+    }
+    assert!(done.contains("Restoring the graphics"), "{done}");
+    assert!(done.contains("again and again"), "{done}");
+    assert!(done.contains("Load the page again"), "{done}");
+    assert!(!done.contains("Disconnected"), "{done}");
+    // It was one player throughout, who left as the page gave up.
+    assert_joined_and_left(&log, &[1]);
+    assert!(!log.iter().any(|line| line.contains("user 2")), "{log:#?}");
 }
 
 #[test]

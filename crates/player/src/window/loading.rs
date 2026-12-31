@@ -216,6 +216,7 @@ impl App {
             ),
             motion: [0.0, 0.0],
             loading: Loading::new(let_in),
+            loses: None,
             warmed: false,
             shown: false,
             held: false,

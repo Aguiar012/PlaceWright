@@ -185,7 +185,10 @@ export async function drive(name, chrome, workDir, play) {
         if (message.sessionId === sessionId && message.method === method) hear(message.params);
       });
 
-    await play({ page, on, evaluate, status, waitFor, key, mouse, screenshot, printed, errors, say, result });
+    // What is asked of the browser and not of its page.
+    const browserAt = (method, params) => protocol.send(method, params);
+
+    await play({ page, browser: browserAt, on, evaluate, status, waitFor, key, mouse, screenshot, printed, errors, say, result });
     result.errors = errors;
     result.ok = errors.length === 0;
   } catch (error) {

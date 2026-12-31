@@ -6,3 +6,4 @@ mod loading;
 mod login;
 mod packaged;
 mod recorded;
+mod restoring;

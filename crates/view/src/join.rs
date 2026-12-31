@@ -57,6 +57,9 @@ pub enum Step {
     /// The world is ready but for what the renderer readies to draw it: its
     /// pipelines, the terrain on the device and the grass near the camera.
     PreparingGraphics,
+    /// The graphics device was lost, and the drawing is made again; see
+    /// [`Restoring`](crate::Restoring).
+    RestoringGraphics,
 }
 
 impl Step {
@@ -72,6 +75,7 @@ impl Step {
             Step::LoadingFiles => "Loading the game's files…",
             Step::BuildingTerrain => "Building the terrain…",
             Step::PreparingGraphics => "Preparing the graphics…",
+            Step::RestoringGraphics => "Restoring the graphics…",
         }
     }
 }
