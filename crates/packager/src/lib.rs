@@ -26,6 +26,7 @@ pub mod place_ids;
 pub mod project;
 pub mod purchases;
 pub mod report;
+mod room;
 pub mod scripts;
 mod shipping;
 pub mod translations;

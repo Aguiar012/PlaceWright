@@ -1,6 +1,6 @@
 //! Images of each kind a pack holds, decoded. The JPEG is written here bit by bit.
 
-use placewright_pack::image::{decode, encode_png, Rgba};
+use placewright_pack::image::{decode, encode_png, size, Rgba};
 
 /// A JPEG of 8 by 8 pixels of one colour: for each channel, whether it is 8 above the
 /// middle. One channel is a grey image, three are a brightness and two of colour.
@@ -48,6 +48,16 @@ fn a_jpeg_decodes_grey_or_in_colour() {
     for (got, wanted) in red.rgba[..4].iter().zip([139u8, 122, 128, 255]) {
         assert!(got.abs_diff(wanted) <= 1, "{:?}", &red.rgba[..4]);
     }
+}
+
+#[test]
+fn an_images_size_is_read_from_its_first_bytes() {
+    let png = encode_png(5, 3, &[7; 60]).unwrap();
+    assert_eq!(size(&png[..24]), Some((5, 3)));
+    assert_eq!(size(&png[..23]), None);
+    assert_eq!(size(&jpeg(&[true, false, true], 24)), Some((24, 8)));
+    assert_eq!(size(&jpeg(&[true], 8)[..12]), None);
+    assert_eq!(size(b"GIF89a"), None);
 }
 
 #[test]

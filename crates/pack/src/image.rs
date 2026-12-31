@@ -79,6 +79,25 @@ pub fn decode(bytes: &[u8]) -> Result<Rgba, String> {
     }
 }
 
+/// The width and height an image's file says it has, from its first bytes. `None` for one
+/// that is no PNG or JPEG, or whose size comes after those.
+pub fn size(head: &[u8]) -> Option<(u32, u32)> {
+    match FileType::of(head) {
+        FileType::Png => {
+            // Its first chunk is its header, which starts with them.
+            let number = |at: usize| Some(u32::from_be_bytes(*head.get(at..)?.first_chunk()?));
+            Some((number(16)?, number(20)?))
+        }
+        FileType::Jpeg => {
+            let mut decoder = JpegDecoder::new(ZCursor::new(head));
+            decoder.decode_headers().ok()?;
+            let (width, height) = decoder.dimensions()?;
+            Some((width as u32, height as u32))
+        }
+        _ => None,
+    }
+}
+
 /// Decodes a JPEG, baseline or progressive, grey or colour, to opaque 8-bit RGBA.
 pub fn decode_jpeg(bytes: &[u8]) -> Result<Rgba, String> {
     let side = MOST_SIDE as usize;

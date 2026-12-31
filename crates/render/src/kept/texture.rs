@@ -14,6 +14,8 @@
 //! and one that is held smaller starts further into it. An image packed
 //! [smaller](Packing::smaller) holds no copy as large as itself, and still says its size.
 
+use std::borrow::Cow;
+
 use crate::device::images::{shown_levels, small_of};
 use crate::kept::{take, take_bytes, take_u32};
 use crate::{Image, MapKind, ModelMap};
@@ -196,12 +198,15 @@ impl Texture {
             let same = runs.iter().position(|(of, run)| {
                 *of == kind && run.len() >= levels.len() && run.ends_with(&levels)
             });
+            let count = levels.len();
             let run = same.unwrap_or_else(|| {
-                runs.push((kind, levels.clone()));
+                runs.push((kind, levels));
                 runs.len() - 1
             });
-            found.push((used, run, runs[run].1.len() - levels.len()));
+            found.push((used, run, runs[run].1.len() - count));
         }
+        // Packing takes most memory next, and the runs are all it needs.
+        drop(whole);
         if packing.smaller {
             for (at, (_, levels)) in runs.iter_mut().enumerate() {
                 let fits =
@@ -227,7 +232,8 @@ impl Texture {
             }
             for (width, height, pixels) in levels {
                 let (across, down, filled) = filled(*width, *height, kind.channels(), pixels);
-                *pixels = (packing.encode)(*kind, across, down, &filled);
+                let blocks = (packing.encode)(*kind, across, down, &filled);
+                *pixels = blocks;
             }
         }
         Some(Texture {
@@ -358,10 +364,10 @@ impl Texture {
 }
 
 /// Pixels with their last column and row again until each side is a multiple of four.
-fn filled(width: u32, height: u32, each: usize, pixels: &[u8]) -> (u32, u32, Vec<u8>) {
+fn filled(width: u32, height: u32, each: usize, pixels: &[u8]) -> (u32, u32, Cow<'_, [u8]>) {
     let (across, down) = (width.next_multiple_of(4), height.next_multiple_of(4));
     if (across, down) == (width, height) {
-        return (width, height, pixels.to_vec());
+        return (width, height, Cow::Borrowed(pixels));
     }
     let mut out = Vec::with_capacity(across as usize * down as usize * each);
     for y in 0..down {
@@ -370,7 +376,7 @@ fn filled(width: u32, height: u32, each: usize, pixels: &[u8]) -> (u32, u32, Vec
             out.extend(&pixels[at..at + each]);
         }
     }
-    (across, down, out)
+    (across, down, Cow::Owned(out))
 }
 
 #[cfg(test)]

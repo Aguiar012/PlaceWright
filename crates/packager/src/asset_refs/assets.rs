@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -32,6 +33,7 @@ use crate::asset_refs::videos::{self, Conversion, Programs};
 use crate::bake::Wants;
 use crate::project::{Avatar, Project, FILE_NAME};
 use crate::report::{self, MadeId, PlaceReport, Use};
+use crate::room::{self, Room};
 
 /// The kinds of asset a file of a type can be; empty when that is not known.
 fn kinds_of(file_type: FileType) -> &'static [AssetKind] {
@@ -214,13 +216,15 @@ impl AssetFile {
 }
 
 /// Reads files, several at once, as a folder may hold thousands and each is read whole
-/// to tell what it is; `said` is told how many are read, and of how many, as they are.
+/// to tell what it is, but no more than there is [room](Room) for; `said` is told how many
+/// are read, and of how many, as they are.
 fn read_all(
     paths: &[&Path],
     said: &mut dyn FnMut(usize, usize),
 ) -> HashMap<PathBuf, Result<AssetFile, String>> {
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     let next = std::sync::atomic::AtomicUsize::new(0);
+    let room = &Room::new(room::MOST);
     let (send, results) = std::sync::mpsc::channel();
     let mut read = HashMap::new();
     std::thread::scope(|scope| {
@@ -230,7 +234,10 @@ fn read_all(
                 while let Some(path) =
                     paths.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
                 {
-                    let _ = send.send((path.to_path_buf(), AssetFile::read(path)));
+                    let part = room.take(needed(path));
+                    let file = AssetFile::read(path);
+                    drop(part);
+                    let _ = send.send((path.to_path_buf(), file));
                 }
             });
         }
@@ -241,6 +248,21 @@ fn read_all(
         }
     });
     read
+}
+
+/// How much of a file's start tells what it is and how large an image it holds.
+const HEAD: u64 = 64 * 1024;
+
+/// About how much memory reading a file takes. One that cannot be read takes none.
+fn needed(path: &Path) -> u64 {
+    let look = || {
+        let file = std::fs::File::open(path)?;
+        let len = file.metadata()?.len();
+        let mut head = Vec::new();
+        file.take(HEAD).read_to_end(&mut head)?;
+        std::io::Result::Ok(room::needed(&head, len).saturating_add(len))
+    };
+    look().unwrap_or(0)
 }
 
 fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {

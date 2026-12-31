@@ -25,6 +25,7 @@ use placewright_physics::{write_cuts, Fit};
 use placewright_render::ModelMesh;
 
 use crate::project::{Compress, Compression};
+use crate::room::{self, Room};
 pub use wants::{Want, Wants};
 
 /// The folder in a project's outputs that keeps what was made.
@@ -107,7 +108,8 @@ pub fn add(
         }
     }
     let kept = kept.filter(|folder| std::fs::create_dir_all(folder).is_ok());
-    let made = on_threads(&work, &|work| made_or_kept(work, kept), told);
+    let room = Room::new(room::MOST);
+    let made = on_threads(&work, &|work| made_or_kept(work, kept, &room), told);
     if let Some(folder) = kept {
         let used = made.iter().map(|(name, _)| name.as_str()).collect();
         forget_others(folder, &used);
@@ -184,8 +186,8 @@ fn on_threads<W: Sync, R: Send>(
 }
 
 /// What an earlier build kept of this, or what is made now and kept, with the name of the
-/// file it is kept in.
-fn made_or_kept(work: &Work<'_>, folder: Option<&Path>) -> (String, Option<Stored>) {
+/// file it is kept in. Making one waits for its part of `room`.
+fn made_or_kept(work: &Work<'_>, folder: Option<&Path>, room: &Room) -> (String, Option<Stored>) {
     let how = work.compression.text();
     let said = format!("{MADE_AS} {} {:?} {how} ", work.kind.name(), work.wants);
     let name = Hash::of(format!("{said}{}", Hash::of(work.bytes)).as_bytes()).to_string();
@@ -193,6 +195,7 @@ fn made_or_kept(work: &Work<'_>, folder: Option<&Path>) -> (String, Option<Store
     if let Some(piece) = path.as_deref().and_then(read_kept) {
         return (name, piece);
     }
+    let _part = room.take(room::needed(work.bytes, work.bytes.len() as u64));
     let made = make(work.kind, work.bytes, &work.wants, work.compression);
     let piece = made.map(|bytes| Stored::new(&bytes, work.kind, Effort::Small));
     if let Some(path) = path {
@@ -308,6 +311,55 @@ mod tests {
     use super::*;
     use placewright_physics::read_cuts;
     use placewright_testkit::meshes::trough;
+    use std::sync::atomic::AtomicU64;
+    use std::time::Duration;
+
+    #[test]
+    fn work_under_way_stays_within_its_room_and_one_larger_than_that_is_done_alone() {
+        const MOST: u64 = 100;
+        let sizes: Vec<u64> = (0..200).map(|n| [1, 30, 7, 55, 250][n % 5]).collect();
+        let room = Room::new(MOST);
+        let now = AtomicU64::new(0);
+        let mut told = Vec::new();
+        let done = on_threads(
+            &sizes,
+            &|&size| {
+                let _part = room.take(size);
+                let with = now.fetch_add(size, Ordering::SeqCst) + size;
+                assert!(with <= MOST || with == size, "{with} with one of {size}");
+                std::thread::sleep(Duration::from_micros(200));
+                now.fetch_sub(size, Ordering::SeqCst);
+                size
+            },
+            &mut |n, of| told.push((n, of)),
+        );
+        assert_eq!(done, sizes);
+        assert_eq!(told, (1..=200).map(|n| (n, 200)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_panic_gives_its_room_back_and_is_the_callers() {
+        let room = Room::new(10);
+        let did = AtomicUsize::new(0);
+        let work: Vec<usize> = (0..50).collect();
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            on_threads(
+                &work,
+                &|&n| {
+                    let _part = room.take(10);
+                    assert_ne!(n, 0, "the first is bad");
+                    did.fetch_add(1, Ordering::SeqCst);
+                },
+                &mut |_, _| {},
+            )
+        }));
+        let why = ran.unwrap_err();
+        let why = why.downcast_ref::<String>().unwrap();
+        assert!(why.contains("the first is bad"), "{why}");
+        // The threads that are left do the rest, where there are any.
+        let threads = std::thread::available_parallelism().map_or(1, usize::from);
+        assert!(threads == 1 || did.into_inner() == 49);
+    }
 
     #[test]
     fn what_is_baked_is_what_is_made_as_a_game_loads_and_is_kept_for_the_next_build() {
