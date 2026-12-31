@@ -274,3 +274,97 @@ fn what_is_selected_is_pushed_at_its_speed() {
     w.set(detector, "Selectable", Value::Bool(false));
     assert!(!w.gui.push_choice(&mut w.model, frame, [1.0, 0.0], 0.5).0);
 }
+
+/// A clear frame over a whole screen, as one that fades it in, lets presses through to
+/// what is under it, and the drags that begin with them.
+#[test]
+fn what_lets_a_press_through_does_not_keep_what_is_under_it_from_being_dragged() {
+    for finger in [false, true] {
+        let mut w = World::new();
+        let slot = w.put(
+            w.screen,
+            "Frame",
+            &[
+                ("Name", Value::string("Slot")),
+                ("Size", px(50, 50)),
+                ("Active", Value::Bool(true)),
+                ("Draggable", Value::Bool(true)),
+                ("ZIndex", Value::Number(4.0)),
+            ],
+        );
+        let curtain = [
+            ("Name", Value::string("Curtain")),
+            ("Size", dim2(1.0, 0, 1.0, 0)),
+            ("BackgroundTransparency", Value::Number(1.0)),
+            ("ZIndex", Value::Number(10.0)),
+        ];
+        w.put(w.screen, "Frame", &curtain);
+        if finger {
+            for (phase, x) in [
+                (TouchPhase::Began, 10.0),
+                (TouchPhase::Moved, 30.0),
+                (TouchPhase::Ended, 30.0),
+            ] {
+                w.refresh();
+                w.gui
+                    .touch(&mut w.model, 3, phase, [x, 10.0 + INSET], &open);
+            }
+            w.refresh();
+        } else {
+            down(&mut w, 10.0, 10.0);
+            to(&mut w, 30.0, 10.0);
+            let fires = up(&mut w);
+            assert!(w.told(&fires).contains(&"Slot.DragStopped".to_owned()));
+        }
+        assert_eq!(w.lies(slot)[..2], [20.0, 0.0], "by finger: {finger}");
+    }
+}
+
+#[test]
+fn a_scroll_frame_above_lets_a_touch_drag_what_lies_under_it() {
+    let mut w = World::new();
+    let slot = w.put(
+        w.screen,
+        "Frame",
+        &[
+            ("Name", Value::string("Slot")),
+            ("Size", px(50, 50)),
+            ("Active", Value::Bool(true)),
+            ("Draggable", Value::Bool(true)),
+            ("ZIndex", Value::Number(1.0)),
+        ],
+    );
+    let scroll = w.put(
+        w.screen,
+        "ScrollingFrame",
+        &[
+            ("Name", Value::string("Scroll")),
+            ("Size", px(100, 100)),
+            ("CanvasSize", px(100, 300)),
+            ("Active", Value::Bool(false)),
+            ("BackgroundTransparency", Value::Number(1.0)),
+            ("ZIndex", Value::Number(5.0)),
+        ],
+    );
+    w.put(
+        scroll,
+        "Frame",
+        &[
+            ("Name", Value::string("Pane")),
+            ("Size", px(100, 100)),
+            ("BackgroundTransparency", Value::Number(1.0)),
+            ("ZIndex", Value::Number(6.0)),
+        ],
+    );
+    for (phase, x) in [
+        (TouchPhase::Began, 10.0),
+        (TouchPhase::Moved, 30.0),
+        (TouchPhase::Ended, 30.0),
+    ] {
+        w.refresh();
+        w.gui
+            .touch(&mut w.model, 4, phase, [x, 10.0 + INSET], &open);
+    }
+    w.refresh();
+    assert_eq!(w.lies(slot)[..2], [20.0, 0.0]);
+}
