@@ -229,12 +229,15 @@ fn a_car_takes_the_coins_it_drives_through_at_any_frame_rate_and_over_any_link()
     }
 }
 
-/// What the server says to Bob in a second, in bytes, while Ada drives past him or, with
-/// `driven` false, nobody does.
-fn told_in_a_second(driven: bool) -> u64 {
-    let mut game = driving(&[("Ada", "Red Car")]);
+/// What the server says to Bob in a second, in bytes, while Ada stands about, or sits in a
+/// car, or drives past him.
+fn told_in_a_second(seats: &[(&str, &str)], driven: bool) -> u64 {
+    let mut game = driving(seats);
     let counts = Rc::new(RefCell::new((0, 0, 0)));
     let kept = Rc::clone(&counts);
+    if seats.is_empty() {
+        game.join("Ada");
+    }
     game.join_with("Bob", |inner| {
         Box::new(CountReceived {
             inner,
@@ -253,10 +256,14 @@ fn told_in_a_second(driven: bool) -> u64 {
 
 #[test]
 fn a_car_is_told_of_as_one_body_and_one_that_stands_hardly_at_all() {
-    let (stands, driven) = (told_in_a_second(false), told_in_a_second(true));
-    println!("{stands} bytes a second while the cars stand, {driven} while one is driven");
-    assert!(stands < 50_000, "{stands} bytes a second");
-    assert!(driven < 70_000, "{driven} bytes a second");
+    let seats = [("Ada", "Red Car")];
+    let stands = told_in_a_second(&[], false);
+    let taken = told_in_a_second(&seats, false);
+    let driven = told_in_a_second(&seats, true);
+    println!("{stands} bytes a second while the cars stand, {taken} with a player in one, {driven} while it is driven");
+    assert!(stands < 3_000, "{stands} bytes a second");
+    assert!(taken < 8_000, "{taken} bytes a second");
+    assert!(driven < 30_000, "{driven} bytes a second");
 }
 
 #[test]

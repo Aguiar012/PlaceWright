@@ -16,6 +16,7 @@ use crate::server_end::bodies::Motions;
 use crate::server_end::distant;
 use crate::server_end::foci::Foci;
 use crate::server_end::ownership::Owned;
+use crate::server_end::pushes::Pushes;
 use crate::server_end::remote::ViewStreams;
 use crate::server_end::streaming::ViewUnits;
 
@@ -83,6 +84,8 @@ pub struct ClientView {
     pub(super) terrain: ViewTerrain,
     /// What it was told of how the bodies move that it does not simulate.
     pub(super) motions: Motions,
+    /// What it was told of how hard the movers push those bodies.
+    pub(super) pushes: Pushes,
     made: ViewMade,
     /// Whether this view is of the whole tree, as the server itself holds it: every
     /// service, every instance and every property. No client is given one; the

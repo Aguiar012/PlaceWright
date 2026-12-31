@@ -56,6 +56,17 @@ fn same_place(a: &CFrame, b: &CFrame, place: f32, turn: f32) -> bool {
     near(&a.position, &b.position, place) && rows.into_iter().all(|(a, b)| near(a, b, turn))
 }
 
+/// Whether what is at `at` and goes at `speed` has not moved enough, since a client was told
+/// it was at `was` and went at `went`, for the client to be told again.
+pub(super) fn has_hardly_moved(
+    at: &CFrame,
+    was: &CFrame,
+    speed: &[f32; 3],
+    went: &[f32; 3],
+) -> bool {
+    same_place(at, was, PLACE_WITHIN, TURN_WITHIN) && near(speed, went, SPEED_WITHIN)
+}
+
 /// Where a body is and how it moves.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Motion {
@@ -73,8 +84,9 @@ impl Motion {
     }
 
     fn is_near(&self, other: &Motion) -> bool {
-        same_place(&self.cframe, &other.cframe, PLACE_WITHIN, TURN_WITHIN)
-            && (0..2).all(|i| near(&self.velocities[i], &other.velocities[i], SPEED_WITHIN))
+        let [linear, angular] = &self.velocities;
+        has_hardly_moved(&self.cframe, &other.cframe, linear, &other.velocities[0])
+            && near(angular, &other.velocities[1], SPEED_WITHIN)
     }
 
     fn is_still(&self) -> bool {

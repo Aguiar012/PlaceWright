@@ -328,3 +328,56 @@ fn a_welded_body_the_server_moves_stays_whole_on_a_client() {
         }
     }
 }
+
+#[test]
+fn a_client_hears_of_a_push_on_a_body_the_server_moves_once_it_matters() {
+    let mut pair = pair();
+    pair.on_server(
+        r#"
+        local part = Instance.new("Part")
+        part.Name, part.Position = "Hover", Vector3.new(0, 40, -60)
+        local at = Instance.new("Attachment")
+        at.Parent = part
+        local force = Instance.new("VectorForce")
+        force.Name, force.Attachment0, force.Parent = "Force", at, part
+        part.Parent = workspace
+        part:SetNetworkOwner(nil)
+        _G.push, _G.steps = 1000, 0
+        _G.pushing = game:GetService("RunService").Stepped:Connect(function()
+            _G.steps += 1
+            force.Force = Vector3.new(0, _G.push + (_G.steps % 7) / 100, 0)
+        end)
+        "#,
+    );
+    pair.frames(20);
+    pair.on_client(
+        r#"
+        _G.heard = 0
+        workspace.Hover.Force:GetPropertyChangedSignal("Force"):Connect(function()
+            _G.heard += 1
+        end)"#,
+    );
+    let told = |pair: &mut Pair, frames: usize| {
+        pair.frames(frames);
+        pair.on_client("print(_G.heard, workspace.Hover.Force.Force.Y) _G.heard = 0")
+    };
+    // One that only trembles is not told of.
+    let still = told(&mut pair, 60);
+    assert!(still[0].starts_with("0 1000"), "{still:?}");
+    // One that changes is, at once.
+    pair.on_server("_G.push = 1500");
+    let changed = told(&mut pair, 10);
+    assert!(changed[0].starts_with("1 1500"), "{changed:?}");
+    // Once it is let be the client has exactly what the server has.
+    pair.on_server(
+        "_G.pushing:Disconnect()
+        workspace.Hover.Force.Force = Vector3.new(0, 1500.5, 0)",
+    );
+    assert_eq!(told(&mut pair, 40), ["1 1500.5"]);
+    // And so it has as the body becomes its own.
+    pair.on_server(
+        "workspace.Hover.Force.Force = Vector3.new(0, 1500.75, 0)
+        workspace.Hover:SetNetworkOwner(game.Players.Ada)",
+    );
+    assert_eq!(told(&mut pair, 8), ["1 1500.75"]);
+}

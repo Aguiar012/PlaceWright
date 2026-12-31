@@ -21,6 +21,7 @@ use placewright_core::players;
 use placewright_core::{DataModel, InstanceId};
 
 use crate::messages::message::{RemoteMovement, ToClient, TrackReport};
+use crate::server_end::bodies::has_hardly_moved;
 use crate::server_end::server::{ClientView, Replicator};
 
 /// How long, in seconds, a character's root part must stay where it is before the
@@ -276,7 +277,9 @@ impl Replicator {
                         velocity,
                         rest: true,
                     }),
-                    Some(told) if told.cframe != cframe || told.velocity != velocity => {
+                    Some(told)
+                        if !has_hardly_moved(&cframe, &told.cframe, &velocity, &told.velocity) =>
+                    {
                         Some(RemoteMovement {
                             sequence: told.sequence.wrapping_add(1),
                             time: now,
@@ -286,9 +289,21 @@ impl Replicator {
                             rest: false,
                         })
                     }
-                    // It stopped: the last movement again, reliably.
+                    // It stopped, or only trembles, as one in a car on its springs does:
+                    // where it is, reliably.
                     Some(told) if !told.rest && now - told.time >= REST_AFTER => {
-                        Some(RemoteMovement { rest: true, ..told })
+                        let is_same = told.cframe == cframe && told.velocity == velocity;
+                        Some(match is_same {
+                            true => RemoteMovement { rest: true, ..told },
+                            false => RemoteMovement {
+                                sequence: told.sequence.wrapping_add(1),
+                                time: now,
+                                root,
+                                cframe,
+                                velocity,
+                                rest: true,
+                            },
+                        })
                     }
                     Some(_) => None,
                 };

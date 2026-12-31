@@ -12,6 +12,7 @@ use crate::messages::terrain::{self, Streaming};
 use crate::messages::told;
 use crate::messages::wire::WireValue;
 use crate::server_end::ownership::MOVED;
+use crate::server_end::pushes;
 use crate::server_end::server::{class_is, replicates, Replicator, POSE, SIMULATED};
 use crate::server_end::view::{ClientView, Told};
 
@@ -178,8 +179,10 @@ impl Replicator {
         view.sets_seen.clear();
         for id in lists.fresh.iter().chain(&gone) {
             view.motions.forget(*id);
+            view.pushes.forget(*id);
         }
-        let sets = std::mem::take(&mut view.sets);
+        let mut sets = std::mem::take(&mut view.sets);
+        pushes::leave_out(model, view, &mut sets);
         for (id, property) in self.leave_out_motion(model, view, sets) {
             let Some(net) = view.told.get(&id).map(|told| told.net) else {
                 continue;
