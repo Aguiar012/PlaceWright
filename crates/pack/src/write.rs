@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use placewright_roles::Logins;
 
@@ -40,7 +41,8 @@ enum Contents {
 /// may make many at once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stored {
-    pub bytes: Vec<u8>,
+    /// Shared by the packs made with it, as a game's pieces may be most of the memory.
+    pub bytes: Arc<Vec<u8>>,
     pub encoding: Encoding,
     /// How large the piece is once decoded.
     pub size: u64,
@@ -56,7 +58,7 @@ impl Stored {
         let size = bytes.len() as u64;
         let (bytes, encoding) = encoding::encode(bytes, as_it_is, effort);
         Stored {
-            bytes,
+            bytes: Arc::new(bytes),
             encoding,
             size,
         }
@@ -258,7 +260,7 @@ impl PackBuilder {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pack {
     pub index: Index,
-    pub pieces: BTreeMap<Hash, Vec<u8>>,
+    pub pieces: BTreeMap<Hash, Arc<Vec<u8>>>,
 }
 
 impl Pack {
@@ -274,7 +276,7 @@ impl Pack {
             .pieces
             .iter()
             .filter(|(hash, _)| index.pieces.contains_key(hash))
-            .map(|(hash, bytes)| (*hash, bytes.clone()))
+            .map(|(hash, bytes)| (*hash, Arc::clone(bytes)))
             .collect();
         Pack { index, pieces }
     }
@@ -306,7 +308,7 @@ impl Pack {
         }
         let mut files = vec![(INDEX_PATH.to_owned(), index.write().into_bytes())];
         for (hash, bytes) in &self.pieces {
-            files.push((piece_path(hash), bytes.clone()));
+            files.push((piece_path(hash), bytes.to_vec()));
         }
         files
     }

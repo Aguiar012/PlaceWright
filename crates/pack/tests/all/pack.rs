@@ -442,6 +442,24 @@ impl Fetch for Held {
 }
 
 #[test]
+fn derived_packs_share_piece_bytes() {
+    let pack = whole();
+    assert!(!pack.pieces.is_empty());
+    let derived = [
+        pack.subset(Side::Client),
+        pack.subset(Side::Server),
+        pack.images_in_blocks_alone(),
+        pack.meshes_ready_alone(&std::collections::BTreeSet::new()),
+    ];
+    for other in &derived {
+        assert!(!other.pieces.is_empty());
+        for (hash, bytes) in &other.pieces {
+            assert_eq!(bytes.as_ptr(), pack.pieces[hash].as_ptr());
+        }
+    }
+}
+
+#[test]
 fn a_host_that_never_answers_times_out_and_every_poll_returns_at_once() {
     let held = Held::default();
     let mut loader = Loader::new(Box::new(held.clone()), Location::Folder("pack".into()));

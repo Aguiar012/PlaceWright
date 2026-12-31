@@ -297,7 +297,7 @@ fn a_build_for_players_is_a_quick_bake_made_smaller_and_ready() {
         let (index, other) = (&small.index, &quick.index);
         assert_eq!(index.aliases, other.aliases);
         assert!(index.assets.keys().eq(other.assets.keys()));
-        let size = |pack: &Pack| pack.pieces.values().map(Vec::len).sum::<usize>();
+        let size = |pack: &Pack| pack.pieces.values().map(|piece| piece.len()).sum::<usize>();
         assert!(size(small) < size(quick), "{side:?}");
         let (small, quick) = (load_all(small, side), load_all(quick, side));
         for ((id, asset), (small, quick)) in index.assets.iter().zip(small.iter().zip(&quick)) {
