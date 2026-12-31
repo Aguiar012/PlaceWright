@@ -347,7 +347,7 @@ impl Solver<'_> {
             2 => [offer.room[1]; 2],
             _ => offer.room,
         };
-        let size = lengths(object.size, basis, scale).map(|n| (n * own).max(0.0));
+        let size = lengths(object.size, basis, scale).map(|n| (n * own).abs());
         let size = [0, 1].map(|axis| offer.fixed[axis].unwrap_or(size[axis]));
         let (least, most) = limits(parts, inner);
         let limit = |axis: usize, n: f32| {
@@ -642,12 +642,31 @@ impl Solver<'_> {
     /// room, and what it measures.
     pub fn own_box(&mut self, index: usize, space: Space, scale: f32) -> ([f32; 2], Measured) {
         let Some(Object {
-            position, anchor, ..
+            position,
+            size,
+            size_constraint,
+            anchor,
+            ..
         }) = self.tree.object(index)
         else {
             return ([0.0; 2], Measured::default());
         };
-        let (position, anchor) = (*position, *anchor);
+        let (position, object_size, size_constraint, anchor) =
+            (*position, *size, *size_constraint, *anchor);
+        let own = self.tree.get(index).parts.scale;
+        let basis = match size_constraint {
+            1 => [space.room[0]; 2],
+            2 => [space.room[1]; 2],
+            _ => space.room,
+        };
+        let raw = lengths(object_size, basis, scale).map(|n| n * own);
+        let anchor = [0, 1].map(|axis| {
+            if raw[axis] < 0.0 {
+                1.0 - anchor[axis]
+            } else {
+                anchor[axis]
+            }
+        });
         // What it may take grows from its anchor: to the far side, to the near one, or
         // so much of each.
         let at = lengths(position, space.avail, scale);

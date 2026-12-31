@@ -517,3 +517,19 @@ fn a_cell_of_a_table_is_as_wide_as_the_widest_line_in_it() {
         ],
     );
 }
+
+#[test]
+fn a_negative_size_offers_wrapped_text_the_room_on_the_side_it_grows_into() {
+    let positive = lay(at(
+        words(LONG, px(1, 0), XY, vec![]),
+        px(1000, 0),
+        [1.0, 0.0],
+    ))[0];
+    let negative = lay(at(
+        words(LONG, px(-1, 0), XY, vec![]),
+        px(1000, 0),
+        [0.0, 0.0],
+    ))[0];
+    assert!(positive[2] > 100.0, "{positive:?}");
+    assert_eq!(negative, positive);
+}

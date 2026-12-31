@@ -325,3 +325,122 @@ fn pages_slide_and_stop() {
     assert_eq!(w.told(&fires), ["UIPageLayout.Stopped"]);
     assert_eq!(w.lies(pages[1])[0], 0.0);
 }
+
+#[test]
+fn a_negative_size_extends_the_opposite_way_from_its_position() {
+    let mut w = World::new();
+    let outer = w.put(
+        w.screen,
+        "Frame",
+        &[("Position", px(10, 20)), ("Size", px(200, 100))],
+    );
+    let top_right = w.put(
+        outer,
+        "ImageLabel",
+        &[("Position", dim2(1.0, 0, 0.0, 0)), ("Size", px(-20, 20))],
+    );
+    let bottom_left = w.put(
+        outer,
+        "ImageLabel",
+        &[("Position", dim2(0.0, 0, 1.0, 0)), ("Size", px(20, -20))],
+    );
+    let bottom_right = w.put(
+        outer,
+        "ImageLabel",
+        &[("Position", dim2(1.0, 0, 1.0, 0)), ("Size", px(-20, -20))],
+    );
+    let anchored = w.put(
+        outer,
+        "Frame",
+        &[
+            ("Position", px(100, 50)),
+            ("Size", px(-40, -20)),
+            ("AnchorPoint", v2(0.5, 1.0)),
+        ],
+    );
+    assert_eq!(w.lies(top_right), [190.0, 20.0, 20.0, 20.0]);
+    assert_eq!(w.lies(bottom_left), [10.0, 100.0, 20.0, 20.0]);
+    assert_eq!(w.lies(bottom_right), [190.0, 100.0, 20.0, 20.0]);
+    assert_eq!(w.lies(anchored), [90.0, 70.0, 40.0, 20.0]);
+}
+
+#[test]
+fn a_negative_parent_scales_its_children_in_its_own_box() {
+    let mut w = World::new();
+    let frame = w.put(w.screen, "Frame", &[("Size", px(200, 20))]);
+    let relative_yy = w.item("SizeConstraint", 2);
+
+    // Right-aligned text container: negative width from the right edge, glyphs laid out inside.
+    let right = w.put(
+        frame,
+        "Frame",
+        &[
+            ("SizeConstraint", relative_yy.clone()),
+            ("Position", dim2(1.0, 0, 0.0, 0)),
+            ("Size", dim2(-4.0, 0, 1.0, 0)),
+        ],
+    );
+    let right_a = w.put(
+        right,
+        "ImageLabel",
+        &[
+            ("Position", dim2(0.0, 0, 0.0, 0)),
+            ("Size", dim2(0.375, 0, 1.0, 0)),
+        ],
+    );
+    let right_b = w.put(
+        right,
+        "ImageLabel",
+        &[
+            ("Position", dim2(0.375, 0, 0.0, 0)),
+            ("Size", dim2(0.625, 0, 1.0, 0)),
+        ],
+    );
+    assert_eq!(w.lies(right), [120.0, 0.0, 80.0, 20.0]);
+    assert_eq!(w.lies(right_a), [120.0, 0.0, 30.0, 20.0]);
+    assert_eq!(w.lies(right_b), [150.0, 0.0, 50.0, 20.0]);
+
+    // Centered text: parent of width -w/2 at x=0.5, child of scale 2, glyphs inside.
+    let half = w.put(
+        frame,
+        "Frame",
+        &[
+            ("SizeConstraint", relative_yy),
+            ("Position", dim2(0.5, 0, 0.0, 0)),
+            ("Size", dim2(-2.0, 0, 1.0, 0)),
+        ],
+    );
+    let full = w.put(half, "Frame", &[("Size", dim2(2.0, 0, 1.0, 0))]);
+    let center_a = w.put(
+        full,
+        "ImageLabel",
+        &[
+            ("Position", dim2(0.0, 0, 0.0, 0)),
+            ("Size", dim2(0.375, 0, 1.0, 0)),
+        ],
+    );
+    let center_b = w.put(
+        full,
+        "ImageLabel",
+        &[
+            ("Position", dim2(0.375, 0, 0.0, 0)),
+            ("Size", dim2(0.625, 0, 1.0, 0)),
+        ],
+    );
+    assert_eq!(w.lies(half), [60.0, 0.0, 40.0, 20.0]);
+    assert_eq!(w.lies(full), [60.0, 0.0, 80.0, 20.0]);
+    assert_eq!(w.lies(center_a), [60.0, 0.0, 30.0, 20.0]);
+    assert_eq!(w.lies(center_b), [90.0, 0.0, 50.0, 20.0]);
+}
+
+#[test]
+fn a_negative_remainder_past_the_parent_extends_back() {
+    let mut w = World::new();
+    let outer = w.put(w.screen, "Frame", &[("Size", px(80, 40))]);
+    let inner = w.put(
+        outer,
+        "Frame",
+        &[("Position", px(0, 0)), ("Size", dim2(1.0, -100, 0.0, 20))],
+    );
+    assert_eq!(w.lies(inner), [-20.0, 0.0, 20.0, 20.0]);
+}
