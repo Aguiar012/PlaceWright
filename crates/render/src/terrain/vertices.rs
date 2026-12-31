@@ -121,6 +121,59 @@ pub(crate) fn vertices_into(
     }
 }
 
+/// The most of its upward part a normal leans along X or Z for the ground to show only
+/// what is laid along Y: the shader leaves out an axis whose fourth power is under a
+/// hundredth of the three's, which is the case under 0.317.
+const LEVEL_LEAN: f32 = 0.31;
+
+/// How many of a chunk's corners, the first ones, are of ground that is simpler to shade.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Simple {
+    /// Of triangles nearly level and of one image of one material.
+    pub level: u32,
+    /// Of those and of the others of one image of one material.
+    pub one: u32,
+}
+
+/// Puts the triangles that are simpler to shade first among a chunk's corners.
+pub(crate) fn simple_first(corners: &mut [u8]) -> Simple {
+    // Each corner carries what all three show.
+    let one = first(corners, |[corner, ..]| {
+        corner[16] == corner[17] && corner[16] == corner[18]
+    });
+    let is_level = |corner: &[u8]| {
+        let [x, y, z] = [12, 13, 14].map(|at| f32::from(corner[at] as i8));
+        y > 0.0 && x.abs().max(z.abs()) <= LEVEL_LEAN * y
+    };
+    let level = first(&mut corners[..one], |corners| {
+        corners.into_iter().all(is_level)
+    });
+    let count = |bytes: usize| (bytes / TERRAIN_VERTEX_BYTES) as u32;
+    Simple {
+        level: count(level),
+        one: count(one),
+    }
+}
+
+/// Puts the triangles that are `wanted`, by their three corners, before the others. Says how
+/// many bytes they take.
+fn first(corners: &mut [u8], wanted: impl Fn([&[u8]; 3]) -> bool) -> usize {
+    const TRIANGLE: usize = 3 * TERRAIN_VERTEX_BYTES;
+    let mut kept = 0;
+    for at in (0..corners.len() / TRIANGLE).map(|triangle| triangle * TRIANGLE) {
+        let three = [0, 1, 2].map(|corner| at + corner * TERRAIN_VERTEX_BYTES);
+        if !wanted(three.map(|corner| &corners[corner..corner + TERRAIN_VERTEX_BYTES])) {
+            continue;
+        }
+        if kept < at {
+            let (before, from) = corners.split_at_mut(at);
+            before[kept..kept + TRIANGLE].swap_with_slice(&mut from[..TRIANGLE]);
+        }
+        kept += TRIANGLE;
+    }
+    kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +211,37 @@ mod tests {
         let bytes = vertices(&flat);
         let faces = [16, 17, 18].map(|i| bytes[i] >> 6);
         assert_eq!(faces, [0, 1, 2]);
+    }
+
+    #[test]
+    fn ground_simpler_to_shade_comes_first_and_every_triangle_is_kept() {
+        let mut triangles = one_triangle();
+        triangles.positions = vec![[0.0; 3]; 15];
+        triangles.indices = (0..15).collect();
+        triangles.triangle_materials = vec![0; 5];
+        triangles.ups = Vec::new();
+        let lean = |lean: f32| [lean, 1.0, 0.0].map(|v| v / (1.0 + lean * lean).sqrt());
+        // A corner too steep, level, two materials, level, and seen from below.
+        triangles.normals = vec![lean(0.0); 15];
+        triangles.normals[1] = lean(0.33);
+        triangles.normals[4] = lean(-0.3);
+        triangles.normals[12..].fill([0.0, -1.0, 0.0]);
+        triangles.materials = vec![4, 4, 4, 5, 5, 5, 6, 7, 6, 8, 8, 8, 9, 9, 9];
+        let mut bytes = vertices(&triangles);
+        assert_eq!(simple_first(&mut bytes), Simple { level: 6, one: 12 });
+        let shown = |bytes: &[u8]| -> Vec<u8> {
+            let triangles = bytes.chunks_exact(3 * TERRAIN_VERTEX_BYTES);
+            triangles.map(|triangle| triangle[16] & 63).collect()
+        };
+        assert_eq!(shown(&bytes)[..2], [5, 8]);
+        let mut one = shown(&bytes)[2..4].to_vec();
+        one.sort_unstable();
+        assert_eq!((one, shown(&bytes)[4]), (vec![4, 9], 6));
+        // Whole triangles moved, each with its three corners in their order.
+        for (at, corner) in bytes.chunks_exact(TERRAIN_VERTEX_BYTES).enumerate() {
+            assert_eq!(usize::from(corner[19]), at % 3);
+        }
+        assert_eq!(simple_first(&mut []), Simple::default());
     }
 
     #[test]
