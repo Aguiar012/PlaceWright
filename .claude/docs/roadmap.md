@@ -204,13 +204,7 @@ The asset track is the one most likely to be forgotten and to block M4. The rig 
 
 ## Gates
 
-A gate blocks the listed work until it is passed. It comes from the [legal review](project-overview.md#legal-review) decision. The repo is public ahead of the review.
-
-| Gate | Blocks |
-|---|---|
-| Legal review complete | Accepting outside contributions |
-
-It blocks no work on M1 to M10 or on the ladder.
+No gate blocks any work. The [legal review](project-overview.md#legal-review) has not happened yet, and the public repo, outside contributions, M1 to M10 and the ladder do not wait for it.
 
 ## Owner decisions and when they are needed
 

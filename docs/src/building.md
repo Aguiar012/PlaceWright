@@ -23,7 +23,16 @@ bash scripts/release.sh        # the release folder and zip, in target/release/d
 
 ## How it is built inside
 
-The design starts at the [project overview](https://github.com/PlaceWright/PlaceWright/blob/main/.claude/docs/project-overview.md) and the [roadmap](https://github.com/PlaceWright/PlaceWright/blob/main/.claude/docs/roadmap.md). Outside contributions are not accepted yet; [issues](https://github.com/PlaceWright/PlaceWright/issues) are welcome.
+The design starts at the [project overview](https://github.com/PlaceWright/PlaceWright/blob/main/.claude/docs/project-overview.md) and the [roadmap](https://github.com/PlaceWright/PlaceWright/blob/main/.claude/docs/roadmap.md).
+
+## Contributing
+
+Outside contributions are welcome, as [issues](https://github.com/PlaceWright/PlaceWright/issues) and as [pull requests](https://github.com/PlaceWright/PlaceWright/pulls). For a pull request:
+
+- Run `bash scripts/check.sh` before you send it.
+- Work only from public documentation, the public API dump, observed behaviour and the reflection database bundled with `rbx-dom`. Never use leaked, decompiled or reverse-engineered Roblox code.
+- Add no Roblox scripts, avatars, default assets or marketplace items.
+- Unless you say otherwise, what you contribute is licensed as PlaceWright is, under [MIT or Apache-2.0](licence.md).
 
 ## This site
 

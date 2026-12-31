@@ -362,7 +362,7 @@ These are hard rules for everyone working on the project, agents included.
 
 ### Legal review
 
-A games and IP lawyer reviews the project before outside contributions are accepted. The repo is already public and asset download is built; the review has not happened yet, so its answers may require changes to what is published. Asset download does not wait for it: developers fetch their own assets, over their own connection, with their own key.
+A games and IP lawyer reviews the project. The repo is already public, outside contributions are accepted and asset download is built; the review has not happened yet, so its answers may require changes to what is published or to the terms contributions are taken under. Asset download does not wait for it: developers fetch their own assets, over their own connection, with their own key.
 
 Questions for the review:
 
