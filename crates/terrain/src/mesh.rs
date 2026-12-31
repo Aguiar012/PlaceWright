@@ -11,10 +11,11 @@
 //!
 //! Water is a second mesh, of the voxels that hold water, whatever solid they also
 //! hold. It reaches half as far, so full water stops at its voxel's faces: Studio's
-//! ray casts find a pond's top there. It has faces under the ground too, wherever
-//! water meets a voxel with none.
+//! ray casts find a pond's top there. Ground beside or under water is taken to be soaked
+//! with it (see [`Mesher::soak`]), so the top runs on into the bank, and the sides and
+//! the bottom lie under the ground, where nothing shows them.
 
-use crate::grid::{Grid, Voxel, CHUNK, MESH_PAD, VOXEL_STUDS};
+use crate::grid::{Chunk, Grid, Voxel, CHUNK, MESH_PAD, SOAKS, VOXEL_STUDS};
 use crate::{Material, Shape};
 
 /// A mesh of triangles. Its corners are in studs, in the terrain's own space, and a
@@ -196,8 +197,33 @@ pub struct Mesher {
     sums: Vec<(u32, u32, Voxel)>,
     /// How each slot's surface is laid, from the grid being meshed.
     shapes: Vec<Shape>,
+    /// The voxels water is soaked among: the block's and [`SOAKS`] more on every side.
+    soaking: Vec<Voxel>,
+    /// The soaked ones of the ring just taken, and those of the next with their water.
+    ring: Vec<usize>,
+    next: Vec<(usize, u8)>,
     /// How many voxels a side the block being meshed has.
     side: usize,
+}
+
+/// Ground that holds no water of its own and is taken to: no voxel of a grid is of the
+/// material water with solid in it.
+fn soaked(solid: u8, liquid: u8) -> Voxel {
+    Voxel {
+        material: Material::WATER,
+        solid,
+        liquid,
+    }
+}
+
+fn is_soaked(voxel: Voxel) -> bool {
+    voxel.material == Material::WATER && voxel.solid > 0
+}
+
+/// How far a soaked voxel's water reaches to one with none, unless that is over it: not
+/// past its own solid, so it does not come out of the far side of a thin bank.
+fn soaked_reach(voxel: Voxel) -> f32 {
+    ((WATER.reach)(voxel)).min(occupancy(voxel.solid) * 0.9)
 }
 
 /// A cell's place among the cells of a block `side` voxels a side.
@@ -231,6 +257,36 @@ fn centre(frame: Frame, p: [usize; 3]) -> [f32; 3] {
     })
 }
 
+/// Fills `block` with a chunk's voxels and `pad` more on every side, from the 27 chunks
+/// round it. Each row of it lies in three of them along X.
+fn take_block(around: &[Option<&Chunk>; 27], pad: usize, block: &mut Vec<Voxel>) {
+    let side = CHUNK as usize + 2 * pad;
+    block.clear();
+    block.resize(side * side * side, Voxel::EMPTY);
+    let within = |v: usize| -> (i32, i32) {
+        let local = v as i32 - pad as i32;
+        (local.div_euclid(CHUNK), local.rem_euclid(CHUNK))
+    };
+    let spans = [
+        (0usize, pad, -1i32, CHUNK - pad as i32),
+        (pad, CHUNK as usize, 0, 0),
+        (pad + CHUNK as usize, pad, 1, 0),
+    ];
+    for y in 0..side {
+        let (cy, ly) = within(y);
+        for z in 0..side {
+            let (cz, lz) = within(z);
+            for (start, length, cx, lx) in spans {
+                let slot = ((cy + 1) * 9 + (cz + 1) * 3 + cx + 1) as usize;
+                if let Some(source) = around[slot] {
+                    let from = at(side, [start, y, z]);
+                    source.row(lx, ly, lz, &mut block[from..from + length]);
+                }
+            }
+        }
+    }
+}
+
 impl Mesher {
     /// A mesher.
     pub fn new() -> Mesher {
@@ -252,56 +308,41 @@ impl Mesher {
             home: CHUNK as usize,
             over: 0,
         };
-        // Each row of the block lies in three chunks along X: two voxels of the one
-        // before, the chunk's own 32 and two of the one after.
-        let side = |v: usize| -> (i32, i32) {
-            let local = v as i32 - PAD as i32;
-            (local.div_euclid(CHUNK), local.rem_euclid(CHUNK))
-        };
         let mut around = [None; 27];
         let (mut any_solid, mut any_liquid) = (false, false);
         for (slot, place) in around.iter_mut().enumerate() {
             let slot = slot as i32;
             let near = [slot % 3 - 1, slot / 9 - 1, (slot / 3) % 3 - 1];
             *place = grid.chunk(std::array::from_fn(|a| chunk[a] + near[a]));
+            // Water soaks into ground from any chunk beside it.
+            any_liquid |= place.is_some_and(|found| found.liquid_voxels() > 0);
             // A chunk's faces lie between its voxels and the next along each axis, so
             // only it and the chunk after it along X, Y or Z can give it any.
             let after = near.iter().all(|n| *n >= 0) && near.iter().sum::<i32>() <= 1;
             if let Some(found) = place.filter(|_| after) {
                 any_solid |= found.solid_voxels() > 0;
-                any_liquid |= found.liquid_voxels() > 0;
             }
         }
         let mut out = ChunkMesh::default();
         if !any_solid && !any_liquid {
             return out;
         }
-        self.block.clear();
-        self.block.resize(SIDE * SIDE * SIDE, Voxel::EMPTY);
+        take_block(&around, PAD, &mut self.block);
         self.spill.clear();
         self.spill.resize(SIDE * SIDE * SIDE, 0);
-        let spans = [
-            (0usize, PAD, -1i32, CHUNK - PAD as i32),
-            (PAD, CHUNK as usize, 0, 0),
-            (PAD + CHUNK as usize, PAD, 1, 0),
-        ];
-        for y in 0..SIDE {
-            let (cy, ly) = side(y);
-            for z in 0..SIDE {
-                let (cz, lz) = side(z);
-                for (start, length, cx, lx) in spans {
-                    let slot = ((cy + 1) * 9 + (cz + 1) * 3 + cx + 1) as usize;
-                    if let Some(source) = around[slot] {
-                        let from = at(SIDE, [start, y, z]);
-                        source.row(lx, ly, lz, &mut self.block[from..from + length]);
-                    }
-                }
-            }
-        }
         if any_solid {
             out.solid = self.build(origin, &SOLID);
         }
         if any_liquid {
+            take_block(&around, PAD + SOAKS, &mut self.soaking);
+            self.soak(SIDE + 2 * SOAKS, SOAKS);
+            for y in 0..SIDE {
+                for z in 0..SIDE {
+                    let from = at(SIDE + 2 * SOAKS, [SOAKS, y + SOAKS, z + SOAKS]);
+                    self.block[at(SIDE, [0, y, z])..][..SIDE]
+                        .copy_from_slice(&self.soaking[from..from + SIDE]);
+                }
+            }
             out.water = self.build(origin, &WATER);
         }
         out
@@ -459,9 +500,72 @@ impl Mesher {
             out.solid = self.build(frame, &SOLID);
         }
         if any_liquid {
+            // One ring alone, as the block holds no more than that takes.
+            std::mem::swap(&mut self.block, &mut self.soaking);
+            self.soak(side, 1);
+            std::mem::swap(&mut self.block, &mut self.soaking);
             out.water = self.build(frame, &WATER);
         }
         out
+    }
+
+    /// Takes the ground beside water and under it, in `soaking`, a block `side` voxels a
+    /// side, to hold water too. Beside it that is so many `rings` of voxels at most: the
+    /// first whatever it holds, and each after only where the ground rises, until it is
+    /// full, so water runs on to where the bank is over it and not out over a flat shore.
+    fn soak(&mut self, side: usize, rings: usize) {
+        let wet = |voxel: &Voxel| voxel.is_liquid() && !is_soaked(*voxel);
+        let place = |i: usize| [i % side, i / (side * side), (i / side) % side];
+        self.ring.clear();
+        self.ring
+            .extend((0..self.soaking.len()).filter(|i| wet(&self.soaking[*i])));
+        let above = side * side;
+        for &i in &self.ring {
+            if let Some(under) = i.checked_sub(above) {
+                let voxel = &mut self.soaking[under];
+                if voxel.is_solid() && !voxel.is_liquid() {
+                    *voxel = soaked(voxel.solid, 255);
+                }
+            }
+        }
+        for ring in 0..rings {
+            self.next.clear();
+            for &i in &self.ring {
+                let from = self.soaking[i];
+                let [x, y, z] = place(i);
+                for (dx, dz) in [
+                    (0, 1),
+                    (1, 0),
+                    (1, 2),
+                    (2, 1),
+                    (0, 0),
+                    (0, 2),
+                    (2, 0),
+                    (2, 2),
+                ] {
+                    let (x, z) = (x + dx, z + dz);
+                    if x == 0 || z == 0 || x > side || z > side {
+                        continue;
+                    }
+                    let to = at(side, [x - 1, y, z - 1]);
+                    let voxel = self.soaking[to];
+                    let rises = voxel.solid == 255 || voxel.solid > from.solid;
+                    if voxel.is_solid() && !voxel.is_liquid() && (ring == 0 || rises) {
+                        self.next.push((to, from.liquid));
+                    }
+                }
+            }
+            // The fullest of the water beside each, whichever is found first.
+            self.next.sort_unstable_by(|a, b| b.cmp(a));
+            self.next.dedup_by_key(|(i, _)| *i);
+            self.ring.clear();
+            for &(i, liquid) in &self.next {
+                self.soaking[i] = soaked(self.soaking[i].solid, liquid);
+                if self.soaking[i].solid < 255 {
+                    self.ring.push(i);
+                }
+            }
+        }
     }
 
     /// The corner of a cell the surface passes through: the mean of where the surface
@@ -531,8 +635,13 @@ impl Mesher {
                     (i | bit, i)
                 };
                 let (start, end) = (centre(origin, place(from)), centre(origin, place(to)));
+                let mut far = reach[from] + reach[to];
+                // The top of soaked ground stays level with the water beside it.
+                if !field.shaped && is_soaked(voxels[from]) && !(axis == 1 && from < to) {
+                    far = soaked_reach(voxels[from]);
+                }
                 for a in 0..3 {
-                    sum[a] += start[a] + (end[a] - start[a]) * (reach[from] + reach[to]);
+                    sum[a] += start[a] + (end[a] - start[a]) * far;
                 }
                 crossings += 1.0;
             }

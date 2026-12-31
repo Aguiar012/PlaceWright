@@ -17,6 +17,11 @@ pub const CHUNK_STUDS: f32 = 128.0;
 pub(crate) const CHUNK_VOXELS: usize = 32 * 32 * 32;
 /// How many voxels round a chunk its mesh is made from, besides its own.
 pub(crate) const MESH_PAD: i32 = 2;
+/// How many voxels of a bank water soaks into, beyond which nothing of it is meshed: as many
+/// more round a chunk may change its water. See `Mesher::soak`.
+pub(crate) const SOAKS: usize = 3;
+/// How far a voxel may be from a chunk whose mesh it changes.
+const MESH_REACH: i32 = MESH_PAD + SOAKS as i32;
 /// How many chunks are kept unpacked for writing before the oldest are packed again.
 const DENSE_LIMIT: usize = 256;
 /// A chunk with more runs than this is kept unpacked: runs would hold little less.
@@ -699,8 +704,8 @@ impl Grid {
             self.content_log.insert((revision, chunk));
             stamp.content = revision;
         }
-        let from = low.map(|v| (v - MESH_PAD).div_euclid(CHUNK));
-        let to = high.map(|v| (v + MESH_PAD).div_euclid(CHUNK));
+        let from = low.map(|v| (v - MESH_REACH).div_euclid(CHUNK));
+        let to = high.map(|v| (v + MESH_REACH).div_euclid(CHUNK));
         for x in from[0]..=to[0] {
             for y in from[1]..=to[1] {
                 for z in from[2]..=to[2] {

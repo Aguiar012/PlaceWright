@@ -835,3 +835,80 @@ fn faces_are_cut_as_studio_cuts_them() {
         assert_eq!(drop(&grid, x, z), studio, "{x}, {z}");
     }
 }
+
+/// A pond in sand, over the corner where eight chunks meet, whose bank rises a step each
+/// voxel: seen from in the water its sides and bottom are behind the ground, however it is
+/// looked at, and its top runs on into the bank all round.
+#[test]
+fn only_the_top_of_a_pond_shows() {
+    let sand = Material::from_name("Sand").unwrap();
+    let mut grid = Grid::new();
+    grid.fill([-20, -8, -20], [20, 2, 20], Voxel::full(sand));
+    let water = Voxel {
+        material: Material::AIR,
+        solid: 0,
+        liquid: 255,
+    };
+    // Round, so the shore runs every way, and shallower towards it.
+    for x in -9i32..=9 {
+        for z in -9i32..=9 {
+            let deep = 10.0 - ((x * x + z * z) as f32).sqrt();
+            for y in -4..=2 {
+                let at = [x, y, z];
+                if deep <= 0.0 || (y as f32) < -deep {
+                    continue;
+                }
+                grid.set(at, if y <= 0 { water } else { Voxel::EMPTY });
+            }
+        }
+    }
+    let (mut solid, mut wet) = (Vec::new(), Vec::new());
+    for x in -1..=0 {
+        for y in -1..=0 {
+            for z in -1..=0 {
+                let mesh = mesh_chunk(&grid, [x, y, z]);
+                solid.push(mesh.solid);
+                wet.push(mesh.water);
+            }
+        }
+    }
+    // The water's top is 4 studs up. The swell lifts and lowers its whole skin by up to
+    // half a stud or so, and the ground hides it even then.
+    let swell = 0.6;
+    for turn in 0..48 {
+        let (sin, cos) = (turn as f32 * std::f32::consts::TAU / 48.0).sin_cos();
+        for dip in [0.0, 0.1, 0.3, 0.7, 1.5, 6.0] {
+            for from in [[0.3, 1.0, 0.7], [14.3, 2.0, -9.7], [-19.3, 1.5, 11.7]] {
+                let to = [
+                    from[0] + 100.0 * cos,
+                    from[1] - 100.0 * dip,
+                    from[2] + 100.0 * sin,
+                ];
+                let ground = cast_all(&solid, from, to).unwrap();
+                for lift in [-swell, 0.0, swell] {
+                    // The skin lifted is the ray lowered.
+                    let low = |p: [f32; 3]| [p[0], p[1] - lift, p[2]];
+                    if let Some(skin) = cast_all(&wet, low(from), low(to)) {
+                        assert!(
+                            skin > ground,
+                            "from {from:?} turn {turn} dip {dip} lift {lift}: {skin} {ground}"
+                        );
+                    }
+                }
+            }
+        }
+        // Outwards from the middle there is water until the ground is over it.
+        for out in 0..120 {
+            let (x, z) = (cos * out as f32 * 0.5, sin * out as f32 * 0.5);
+            let (from, to) = ([x, 60.0, z], [x, -60.0, z]);
+            let ground = 60.0 - 120.0 * cast_all(&solid, from, to).unwrap();
+            let top = cast_all(&wet, from, to).map(|w| 60.0 - 120.0 * w);
+            if ground < 3.9 {
+                let top = top.unwrap_or(f32::MIN);
+                assert!((top - 4.0).abs() < 0.05, "at {x}, {z}: {top} over {ground}");
+            } else if let Some(top) = top {
+                assert!(top < ground.max(4.05), "at {x}, {z}: {top} over {ground}");
+            }
+        }
+    }
+}

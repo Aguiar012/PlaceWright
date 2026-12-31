@@ -131,15 +131,19 @@ fn the_surface_is_where_studio_ray_casts_find_it() {
             "at {x}, {z} Studio's ground is at {y} and ours at {ours}"
         );
         same_material += usize::from(grid.material_near([x, ours - 0.5, z]).name() == ray.material);
-        if let Some(water) = ray.water {
-            let ours = meshes
-                .iter()
-                .filter_map(|m| drop_onto(&m.water, x, z))
-                .fold(f32::MIN, f32::max);
-            assert!(
-                (ours - water).abs() < 0.25,
-                "at {x}, {z} Studio's water is at {water} and ours at {ours}"
-            );
+        let wet = meshes
+            .iter()
+            .filter_map(|m| drop_onto(&m.water, x, z))
+            .fold(f32::MIN, f32::max);
+        match ray.water {
+            Some(water) => assert!(
+                (wet - water).abs() < 0.25,
+                "at {x}, {z} Studio's water is at {water} and ours at {wet}"
+            ),
+            None => assert!(
+                wet < ours,
+                "at {x}, {z} Studio finds no water and ours is at {wet}, over ground at {ours}"
+            ),
         }
     }
     println!(
