@@ -42,7 +42,7 @@ use coordinator::FetchCoordinator;
 use placewright_client::{limits, Client, Departure};
 use placewright_core::players;
 use placewright_login::{GuestKey, KeyStore, MemoryKeyStore, SEED_LEN};
-use placewright_pack::{Index, Loader};
+use placewright_pack::{Fetches, Index, Loader};
 use placewright_render::{Automatic, Presented, Renderer, WgpuRenderer};
 use placewright_roles::{CoordinatorLink, ServerAddress};
 use placewright_scene::images::ImageFeed;
@@ -254,8 +254,8 @@ const INDEX_WAIT_MS: i32 = 30_000;
 /// The index of the client pack at `pack`: it gives the game's build id, what a join asks
 /// for and what the developer chose of the window. `None` if the pack has no index there,
 /// as in development with no pack; the runtime's own id is kept.
-async fn index_of(pack: &str) -> Result<Option<Index>, String> {
-    let mut loader = scene::loader(pack);
+async fn index_of(pack: &str, fetches: &Fetches) -> Result<Option<Index>, String> {
+    let mut loader = scene::loader(pack).report_to(fetches);
     let mut waited = 0;
     loop {
         loader.poll(f64::from(waited) / 1000.0);
@@ -343,9 +343,10 @@ fn client_of(
     pack: Option<&str>,
     audio: Option<&audio::PageAudio>,
     [width, height]: [u32; 2],
+    fetches: Fetches,
 ) -> Result<Client, JsError> {
-    let mut client =
-        Client::new(connection, console, page_clock()?).map_err(|error| JsError::new(&error))?;
+    let mut client = Client::with_fetches(connection, console, page_clock()?, fetches)
+        .map_err(|error| JsError::new(&error))?;
     give_page_time(&client.runtime)?;
     page_display().tell(&client.runtime, [width, height]);
     let language = web_sys::window().and_then(|window| window.navigator().language());
@@ -408,6 +409,7 @@ pub async fn start(
     coordinator::sleep(0).await;
 
     let joining = coordinator.is_some();
+    let fetches = Fetches::default();
     // What reaches the game servers, the first and each one a teleport goes to.
     let mut connector: Box<dyn Connector> =
         Box::new(placewright_transport::web::WebTransportConnector::new());
@@ -421,7 +423,10 @@ pub async fn start(
             // It gives the game's id and its start place's too.
             let mut target = Target::default();
             if let Some(pack) = pack.as_deref() {
-                if let Some(index) = index_of(pack).await.map_err(|e| JsError::new(&e))? {
+                if let Some(index) = index_of(pack, &fetches)
+                    .await
+                    .map_err(|e| JsError::new(&e))?
+                {
                     target = Target::of(Some(&index));
                     options = menu::options_of(&index);
                     let build = &index.build;
@@ -511,7 +516,7 @@ pub async fn start(
     let audio = audio::PageAudio::default();
     let content = pack.as_deref();
     let heard = joining.then_some(&audio);
-    let mut client = client_of(connection, content, heard, [width, height])?;
+    let mut client = client_of(connection, content, heard, [width, height], fetches)?;
     if let Some(ticket) = &ticket {
         // The server answers with the place and then with which player is the
         // client's, or closes the connection if it refuses the ticket.
@@ -975,7 +980,13 @@ impl BrowserClient {
         self.audio.silence();
         let connection = connect(&mut *self.connector, &departure.answer.address)?;
         let pack = self.pack.as_deref();
-        let mut client = client_of(connection, pack, Some(&self.audio), self.size)?;
+        let mut client = client_of(
+            connection,
+            pack,
+            Some(&self.audio),
+            self.size,
+            Fetches::default(),
+        )?;
         client
             .join_from(departure)
             .map_err(|error| JsError::new(&error))?;

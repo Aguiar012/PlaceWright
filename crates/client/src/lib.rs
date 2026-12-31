@@ -178,6 +178,18 @@ impl Client {
         sink: impl OutputSink + 'static,
         clock: impl Fn() -> f64 + 'static,
     ) -> Result<Client, String> {
+        Self::with_fetches(connection, sink, clock, Fetches::default())
+    }
+
+    /// A new client sharing the pack index already read for this join.
+    /// Use a fresh Fetches for each game so that another build at the same URL
+    /// cannot be mistaken for the one the coordinator admitted.
+    pub fn with_fetches(
+        connection: Box<dyn Connection>,
+        sink: impl OutputSink + 'static,
+        clock: impl Fn() -> f64 + 'static,
+        fetches: Fetches,
+    ) -> Result<Client, String> {
         let classes = Rc::new(placewright_classdata::class_db());
         let model = Rc::new(RefCell::new(DataModel::new(classes)));
         let sink: Rc<dyn OutputSink> = Rc::new(sink);
@@ -250,7 +262,7 @@ impl Client {
             between: between::Between::default(),
             fonts: None,
             content: None,
-            fetches: Fetches::default(),
+            fetches,
             animations: AnimationFeed::default(),
             details: DetailFeed::default(),
             meshes: None,
@@ -445,6 +457,40 @@ mod tests {
     use placewright_transport::{Connector, Listener, LoopbackNetwork};
 
     use super::*;
+
+    #[test]
+    fn the_join_index_is_shared_by_every_pack_loader() {
+        use placewright_pack::{Loader, Location, MemoryFetch, PackBuilder, Side, Sides};
+        let mut source = MemoryFetch::new();
+        let pack = PackBuilder::new().build("join", Sides::CLIENT).unwrap();
+        source.insert_folder("pack", pack.folder());
+        let fetches = Fetches::default();
+        let at = Location::Folder("pack".into());
+        let mut first = Loader::new(Box::new(source), at.clone()).report_to(&fetches);
+        first.poll(0.0);
+        assert_eq!(first.index(), Some(&pack.index));
+        drop(first);
+        let network = LoopbackNetwork::new();
+        let _listener = network.listen("game").unwrap();
+        let connection = network.connector().connect("game").unwrap();
+        let client =
+            Client::with_fetches(connection, |_: OutputLevel, _: &str| {}, || 0., fetches).unwrap();
+        // An empty fetcher cannot read any index. All eight loads must hit the
+        // shared index and still enforce the expected build and side.
+        for _ in 0..8 {
+            let mut loader = Loader::new(Box::new(MemoryFetch::new()), at.clone())
+                .report_to(client.fetches())
+                .expect_build("join")
+                .expect_side(Side::Client);
+            loader.poll(0.);
+            assert_eq!(loader.index(), Some(&pack.index));
+        }
+        let mut wrong = Loader::new(Box::new(MemoryFetch::new()), at)
+            .report_to(client.fetches())
+            .expect_side(Side::Server);
+        wrong.poll(0.);
+        assert!(wrong.index().is_none() && wrong.failure().is_some());
+    }
 
     #[test]
     fn a_server_that_never_lets_the_player_in_is_given_up_on() {
