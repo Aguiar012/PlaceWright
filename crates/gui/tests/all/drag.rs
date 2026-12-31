@@ -320,51 +320,60 @@ fn what_lets_a_press_through_does_not_keep_what_is_under_it_from_being_dragged()
     }
 }
 
+/// By a finger, as in Studio: a frame that scrolls does so, and neither the window it is
+/// in nor what lies under it is dragged. That holds with its `Active` off too.
 #[test]
-fn a_scroll_frame_above_lets_a_touch_drag_what_lies_under_it() {
-    let mut w = World::new();
-    let slot = w.put(
-        w.screen,
-        "Frame",
-        &[
-            ("Name", Value::string("Slot")),
-            ("Size", px(50, 50)),
-            ("Active", Value::Bool(true)),
-            ("Draggable", Value::Bool(true)),
-            ("ZIndex", Value::Number(1.0)),
-        ],
-    );
-    let scroll = w.put(
-        w.screen,
-        "ScrollingFrame",
-        &[
-            ("Name", Value::string("Scroll")),
-            ("Size", px(100, 100)),
-            ("CanvasSize", px(100, 300)),
-            ("Active", Value::Bool(false)),
-            ("BackgroundTransparency", Value::Number(1.0)),
-            ("ZIndex", Value::Number(5.0)),
-        ],
-    );
-    w.put(
-        scroll,
-        "Frame",
-        &[
-            ("Name", Value::string("Pane")),
-            ("Size", px(100, 100)),
-            ("BackgroundTransparency", Value::Number(1.0)),
-            ("ZIndex", Value::Number(6.0)),
-        ],
-    );
-    for (phase, x) in [
-        (TouchPhase::Began, 10.0),
-        (TouchPhase::Moved, 30.0),
-        (TouchPhase::Ended, 30.0),
-    ] {
-        w.refresh();
-        w.gui
-            .touch(&mut w.model, 4, phase, [x, 10.0 + INSET], &open);
+fn a_finger_scrolls_a_frame_and_drags_nothing_under_or_round_it() {
+    for active in [false, true] {
+        for round in [false, true] {
+            let mut w = World::new();
+            let screen = w.screen;
+            let (dragged, _) = handle(&mut w, screen, &[]);
+            w.set(dragged, "Size", px(100, 100));
+            let (parent, at) = if round { (dragged, 0) } else { (screen, 100) };
+            let scroll = w.put(
+                parent,
+                "ScrollingFrame",
+                &[
+                    ("Size", px(100, 100)),
+                    ("Position", px(at, at)),
+                    ("CanvasSize", px(100, 600)),
+                    ("Active", Value::Bool(active)),
+                    ("ZIndex", Value::Number(5.0)),
+                ],
+            );
+            for (phase, y) in [
+                (TouchPhase::Began, 180.0),
+                (TouchPhase::Moved, 160.0),
+                (TouchPhase::Moved, 130.0),
+                (TouchPhase::Ended, 130.0),
+            ] {
+                w.refresh();
+                w.gui
+                    .touch(&mut w.model, 4, phase, [120.0, y + INSET], &open);
+            }
+            w.refresh();
+            let case = format!("active: {active}, round: {round}");
+            assert_eq!(w.lies(dragged)[..2], [100.0, 100.0], "{case}");
+            let canvas = w.model.get(scroll, "CanvasPosition").unwrap();
+            assert_eq!(canvas, v2(0.0, 50.0), "{case}");
+        }
     }
-    w.refresh();
-    assert_eq!(w.lies(slot)[..2], [20.0, 0.0]);
+}
+
+/// An item in a window that can itself be dragged, both under a clear frame.
+#[test]
+fn an_item_is_dragged_before_the_window_round_what_covers_it() {
+    let mut w = World::new();
+    let screen = w.screen;
+    let (window, _) = handle(&mut w, screen, &[]);
+    let (item, _) = handle(&mut w, window, &[]);
+    w.set(item, "Position", px(0, 0));
+    let cover = [("Size", px(100, 40)), ("ZIndex", Value::Number(9.0))];
+    w.put(window, "Frame", &cover);
+    down(&mut w, 110.0, 110.0);
+    to(&mut w, 130.0, 110.0);
+    up(&mut w);
+    assert_eq!(w.lies(window)[..2], [100.0, 100.0]);
+    assert_eq!(w.lies(item)[..2], [120.0, 100.0]);
 }
