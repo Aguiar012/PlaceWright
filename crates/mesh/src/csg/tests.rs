@@ -278,3 +278,20 @@ fn how_far_a_point_is_from_the_surface() {
     assert_eq!(block.distance([3.5, 4.5, 0.0]), 5.0);
     assert_eq!(Solid::default().distance([0.0; 3]), f64::INFINITY);
 }
+
+#[test]
+fn faces_that_weld_to_one_point_are_merged_without_a_panic() {
+    let face = || Face {
+        corners: vec![[1.0, 0.0, 0.0]; 3],
+        plane: Plane {
+            normal: [0.0, 1.0, 0.0],
+            off: 0.0,
+        },
+        color: [0; 3],
+        laid: None,
+    };
+    let solid = Solid {
+        faces: vec![face(), face()],
+    };
+    solid.merged();
+}
