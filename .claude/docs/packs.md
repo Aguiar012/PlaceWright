@@ -78,6 +78,7 @@ end <hash>
 - `piece`: a piece's hash, how many bytes are stored, `none` or `deflate`, and how many bytes it holds decoded. `at` is its offset in a bundle; a folder has none. Pieces are sorted by hash.
 - `asset`: a content id, such as `placewright://sky/side`, its [kind](#kinds-and-sides) and its piece. Two assets with the same bytes share one piece. Sorted by id.
 - `alias`: a reference a place uses that stands for an asset, such as `rbxassetid://6444884337` for `placewright://sky/side`. A loader asked for either gets the asset. Sorted by reference.
+- Spaces after a reference are let pass, as Studio does: its alias has none, and `Index::resolve` looks again without them. Space before one, or a line break after it, is not.
 - A reference to a thumbnail, `rbxthumb://`, is found whatever its size: under its own alias, `rbxthumb://type=T&id=N`, else as the image of the asset it is of, the game's icon, or our figure for a person (`Index::resolve`).
 - `end`: the SHA-256 of every byte before its line. An index cut short or changed is refused.
 - The version is read from the first line before anything else, so an index of a newer version is named as one whatever else changed: `the game's files are a newer version (pack version 4) than this copy of the game reads (up to 3). Get the current version of the game and try again`. One of an older version is refused too, and the words say to build the game again.

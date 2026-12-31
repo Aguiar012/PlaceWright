@@ -412,7 +412,7 @@ fn ids_added_by_hand_are_listed_and_packed_like_any_other() {
 }
 
 #[test]
-fn an_image_reference_with_space_round_it_is_aliased_without_the_space() {
+fn an_image_reference_with_a_space_after_it_is_aliased_without_it() {
     let place = r#"<roblox version="4">
   <Item class="StarterGui" referent="G">
     <Properties><string name="Name">StarterGui</string></Properties>

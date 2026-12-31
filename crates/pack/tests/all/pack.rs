@@ -907,7 +907,7 @@ fn where_the_game_played_alone_sells_is_in_its_pack_and_in_no_other() {
 }
 
 #[test]
-fn a_reference_with_space_round_it_finds_its_asset() {
+fn a_reference_with_spaces_after_it_finds_its_asset() {
     let mut builder = builder();
     builder.alias(
         "http://www.roblox.com/asset/?id=1",
@@ -918,16 +918,19 @@ fn a_reference_with_space_round_it_finds_its_asset() {
     assert!(grid.is_some());
     for written in [
         "http://www.roblox.com/asset/?id=1 ",
-        " rbxassetid://1
-",
+        "rbxassetid://1  ",
         "placewright://textures/grid  ",
     ] {
         assert_eq!(index.resolve(written), grid, "{written:?}");
     }
+    // Studio loads neither of these.
+    for written in [" rbxassetid://1", "rbxassetid://1\n"] {
+        assert_eq!(index.resolve(written), None, "{written:?}");
+    }
 }
 
 #[test]
-fn an_exact_alias_with_space_round_it_is_found_and_wins_over_the_trimmed_one() {
+fn an_exact_alias_with_a_space_after_it_is_found_and_wins_over_the_trimmed_one() {
     let mut only_spaced = builder();
     only_spaced.alias("my alias ", "placewright://animations/walk");
     let index = only_spaced.build(BUILD, Sides::BOTH).unwrap().index;
@@ -951,7 +954,7 @@ fn an_exact_alias_with_space_round_it_is_found_and_wins_over_the_trimmed_one() {
 }
 
 #[test]
-fn a_reference_with_space_round_it_finds_an_image_held_in_blocks_alone() {
+fn a_reference_with_a_space_after_it_finds_an_image_held_in_blocks_alone() {
     use placewright_pack::ids::Form;
     let grid = "placewright://textures/grid";
     let drawn = Form::Drawn.of(grid);
@@ -967,6 +970,7 @@ fn a_reference_with_space_round_it_finds_an_image_held_in_blocks_alone() {
         "placewright://textures/grid ",
         "placewright://textures/grid#drawn ",
         "rbxassetid://1#drawn ",
+        "rbxassetid://1 #drawn",
     ] {
         assert_eq!(
             pack.index.resolve(written).map(|(id, _)| id),

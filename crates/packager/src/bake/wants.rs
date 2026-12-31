@@ -34,8 +34,10 @@ pub struct Wants(HashMap<String, BTreeSet<Want>>);
 const UNTOLD: [Want; 2] = [Want::Image(None), Want::Image(Some(MapKind::Over))];
 
 impl Wants {
-    /// Notes one use of what `name` names.
+    /// Notes one use of what `name` names. Spaces after it are no part of the name, as a
+    /// pack has it.
     pub fn note(&mut self, name: &str, want: Want) {
+        let name = name.trim_end_matches(' ');
         self.0.entry(name.to_owned()).or_default().insert(want);
     }
 
@@ -191,7 +193,7 @@ mod tests {
         put("Sound", Some(folder), "SoundId", "rbxassetid://2");
         let plain = put("MeshPart", root, "MeshId", "rbxassetid://3");
         let worn = put("MeshPart", root, "MeshId", "rbxassetid://4");
-        put("WrapLayer", Some(worn), "CageMeshId", "rbxassetid://5");
+        put("WrapLayer", Some(worn), "CageMeshId", "rbxassetid://5 ");
         let _ = plain;
         let mut wants = Wants::default();
         wants.note_tree(&model);

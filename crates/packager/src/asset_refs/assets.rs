@@ -1123,10 +1123,12 @@ fn pack_model(
 fn name_as_used(builder: &mut PackBuilder, asset: &Asset, ours: &str) {
     builder.alias(&asset.key.to_string(), ours);
     for used in &asset.uses {
-        // A pack's index is lines: a reference is in one without the space round it, and is
-        // looked for without it if nothing has it as written.
-        let reference = used.reference.trim();
-        if !reference.is_empty() && !reference.contains(char::is_control) {
+        // A pack's index is lines: a reference is in one without the spaces after it, and is
+        // looked for without them. One with other space round it cannot be, and Studio does
+        // not load it.
+        let reference = used.reference.trim_end_matches(' ');
+        let fits = reference.trim() == reference && !reference.contains(char::is_control);
+        if fits && !reference.is_empty() {
             builder.alias(reference, ours);
         }
     }
