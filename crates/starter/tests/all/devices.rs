@@ -352,6 +352,38 @@ fn each_camera_type_does_what_it_is_documented_to() {
     assert_eq!(clean(after("Attach")), "40 5 0 / -10 0");
 }
 
+/// What keeps its speed stays where it is in the picture though frames last unevenly long.
+#[test]
+fn the_camera_is_as_far_behind_whatever_each_frame_lasts() {
+    let world = World::new();
+    world.frames(30);
+    world.eval(
+        r#"
+        _G.box = Instance.new("Part")
+        _G.box.Anchored, _G.box.CanCollide = true, false
+        _G.box.Position = Vector3.new(0, 50, 0)
+        _G.box.Parent = workspace
+        workspace.CurrentCamera.CameraSubject = _G.box
+        "#,
+    );
+    world.frames(60);
+    let mut apart: Vec<f32> = Vec::new();
+    for frame in 0..60 {
+        let lasts = [1.0 / 30.0, 1.0 / 20.0, 1.0 / 60.0][frame % 3];
+        world.eval(&format!(
+            "_G.box.Position += Vector3.new(80 * {lasts}, 0, 0)"
+        ));
+        world.runtime.render_step(lasts);
+        let behind = world.eval("print(_G.box.Position.X - workspace.CurrentCamera.Focus.X)");
+        apart.push(behind[0].parse().unwrap());
+    }
+    let settled = &apart[20..];
+    let most = settled.iter().copied().fold(f32::MIN, f32::max);
+    let least = settled.iter().copied().fold(f32::MAX, f32::min);
+    assert!(least > 0.5 && most < 1.0, "{settled:?}");
+    assert!(most - least < 0.01, "{settled:?}");
+}
+
 #[test]
 fn a_camera_that_follows_comes_round_and_an_orbital_one_keeps_its_height() {
     for (mode, turns) in [("Classic", false), ("Follow", true)] {

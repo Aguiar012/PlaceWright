@@ -49,7 +49,7 @@ local ZOOM_MIN_STEP = 1
 -- How quickly the distance and the followed point close on where they are going:
 -- the share of the gap closed each second is 1 - exp(-rate).
 local ZOOM_RATE = 12
-local FOLLOW_RATE = 60
+local FOLLOW_RATE = 100
 -- A subject that moves further than this in one frame is not followed but jumped to.
 local SNAP_DISTANCE = 20
 -- A wanted distance under this is first person.
@@ -83,6 +83,7 @@ local wanted = START_DISTANCE -- the distance asked for
 local zoom = START_DISTANCE -- the distance as it closes on `wanted`
 local clear = START_DISTANCE -- how far the camera may be before something is in the way
 local followed = nil -- the point the camera turns round
+local lastPoint = nil -- where what it follows was in the last frame
 local turn = Vector2.zero -- how far to turn that is not yet applied, in radians
 local stick = Vector2.zero -- where the right stick is
 local touches = {} -- the fingers on the world, and where each is
@@ -431,11 +432,17 @@ local function update(dt)
 		followed = point
 	else
 		local before = followed
-		followed = followed:Lerp(point, 1 - math.exp(-FOLLOW_RATE * dt))
+		-- What it follows went there evenly while the frame lasted, and not at its end: it
+		-- is then as far behind one that keeps its speed whatever each frame lasts, where
+		-- else frames of uneven length would have it seen to shake.
+		local rate = FOLLOW_RATE * math.max(dt, 1e-4)
+		local left = math.exp(-rate)
+		followed = point - (point - lastPoint) * ((1 - left) / rate) + (followed - lastPoint) * left
 		if not locked then
 			yaw += turnBehind(mode, followed - before, root, vehicle, dt)
 		end
 	end
+	lastPoint = point
 
 	local closing = 1 - math.exp(-ZOOM_RATE * dt)
 	zoom += (wanted - zoom) * closing

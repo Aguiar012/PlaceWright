@@ -320,8 +320,12 @@ impl Renderer for WgpuRenderer {
         self.watch.as_ref()?.told().0
     }
 
-    fn not_done(&self) -> usize {
-        self.watch.as_ref().map_or(0, |watch| watch.told().1)
+    fn not_done(&mut self) -> usize {
+        let takes = self.device_time();
+        let Some(watch) = &self.watch else {
+            return 0;
+        };
+        takes.map_or_else(|| watch.told().1, |takes| watch.still_at(takes))
     }
 
     fn device_time(&mut self) -> Option<f64> {

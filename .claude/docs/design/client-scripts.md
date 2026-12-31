@@ -101,7 +101,7 @@ Bound to the render step at priority 200. When it starts it sets the current cam
 
 The mode is `DevTouchCameraMode` on touch and `DevComputerCameraMode` otherwise: `Classic` turns only by hand; `Follow` also comes round behind a subject that walks sideways; `Orbital` keeps its height and goes round; `CameraToggle` has the right button switch turning on and off. `Default` is `Follow` on touch and `Classic` otherwise. **Proposed.**
 
-- **What it follows.** For a `Humanoid`, the point 1.5 studs above the middle of its character's root part, moved by `Humanoid.CameraOffset`; for one whose `Health` is 0, the middle of the character's `Head`, which it follows down as the dead character [comes apart](players.md#health-and-death), and the root part once the head is gone; for a part, its position; for one that drives, a point above the seat, and the camera comes round behind the vehicle a second after the player last turned it. The followed point closes on that at a rate, and jumps to it when it is more than 20 studs off. `Camera.Focus` is the followed point.
+- **What it follows.** For a `Humanoid`, the point 1.5 studs above the middle of its character's root part, moved by `Humanoid.CameraOffset`; for one whose `Health` is 0, the middle of the character's `Head`, which it follows down as the dead character [comes apart](players.md#health-and-death), and the root part once the head is gone; for a part, its position; for one that drives, a point above the seat, and the camera comes round behind the vehicle a second after the player last turned it. The followed point closes on that at a rate, taking it to have moved evenly while the frame lasted, so that it is as far behind what keeps its speed whatever each frame lasts; and it jumps to it when it is more than 20 studs off. `Camera.Focus` is the followed point.
 - **Where it is.** Behind the followed point by the zoom distance, along the way it looks. Every new character is looked at from behind, at the pitch the camera starts with, as Studio does after a respawn; the zoom is kept.
 - **Turning.** The mouse with the right button down, while `MouseBehavior` is `LockCurrentPosition`; the left and right arrows; a finger outside the thumbstick; two on a trackpad; the right stick.
 - **Zoom.** The wheel, I and O, or a pinch change the wanted distance, between `Player.CameraMinZoomDistance` and `CameraMaxZoomDistance`; a press of the right stick goes through 0.5, 10 and 20 studs. `CameraMode` `LockFirstPerson` holds it at the nearest.
@@ -118,7 +118,7 @@ Every number is a choice for the feel pass, at the top of the script:
 | Pitch limit | 80 degrees up and down |
 | Turn | 0.4 degrees a pixel of the mouse, times `UserInputService.MouseDeltaSensitivity`; 0.35 a pixel of a finger; 120 degrees a second for an arrow; 200 across and 120 up and down for a stick |
 | One notch of zoom | A fifth of the distance, and a stud at least |
-| Rates | Zoom 12, following 60: each second closes all but `exp(-rate)` of the gap |
+| Rates | Zoom 12, following 100: each second closes all but `exp(-rate)` of the gap |
 
 ## The animation script
 

@@ -207,6 +207,11 @@ const PLAYING_TURN: f64 = 0.045;
 /// is watched.
 const MOST_AHEAD: usize = 2;
 
+/// How long after the last frame the next waits, in seconds, for graphics that are behind. The
+/// steps a frame may run make up for no more, so past that the game goes on unseen.
+/// **Proposed.**
+const LONGEST_HOLD: f64 = 0.060;
+
 /// Where the client's output goes: the console. A script's error is a console error.
 fn console(level: OutputLevel, text: &str) {
     let text = JsValue::from_str(text);
@@ -792,6 +797,11 @@ impl BrowserClient {
         if self.playing && self.quality.too_soon(now - self.last_turn) {
             return Ok(());
         }
+        if now - self.last_turn < LONGEST_HOLD && self.is_behind() {
+            // The whole frame waits, and not its picture alone: steps that are not seen would
+            // have all that moves leap in the next picture.
+            return Ok(());
+        }
         self.last_turn = now;
         let clock = page_clock()?;
         let began = clock();
@@ -875,10 +885,26 @@ impl BrowserClient {
         self.show(now, began, &budget)
     }
 
+    /// Whether the graphics are so far behind that one more picture would only be shown later,
+    /// and hold up all else the device draws.
+    fn is_behind(&mut self) -> bool {
+        let seen = self.playing && !self.restoring.is_going_on();
+        let Some(renderer) = self.renderer.as_mut().filter(|_| seen) else {
+            return false;
+        };
+        // A page that is itself busy hears late of what is done, so where the device does not
+        // tell how long it takes, what is not known to be done says nothing.
+        (!self.busy || renderer.device_time().is_some()) && renderer.not_done() >= MOST_AHEAD
+    }
+
     /// Draws the picture of the client's tree in a frame that began at `began` on the
     /// page's clock, with `budget` for the work spread over frames.
     fn show(&mut self, now: f64, began: f64, budget: &Budget) -> Result<(), JsError> {
         let clock = page_clock()?;
+        if self.is_behind() {
+            self.worked += clock() - began;
+            return Ok(());
+        }
         let Some(client) = &mut self.client else {
             return Ok(());
         };
@@ -888,12 +914,6 @@ impl BrowserClient {
             return Ok(());
         };
         let seen = self.playing && !self.restoring.is_going_on();
-        if seen && !self.busy && renderer.not_done() >= MOST_AHEAD {
-            // One more would only be shown later, and hold up all else the device draws.
-            // A page that is itself busy hears late of what is done, and is not told by this.
-            self.worked += clock() - began;
-            return Ok(());
-        }
         let least = if seen { 0.0 } else { LOADING_LEAST };
         let budget = &budget.at_least(least);
         let shot = Shot {

@@ -298,9 +298,10 @@ pub trait Renderer {
         None
     }
 
-    /// How many frames were handed to the device that it is not known to be done with. 0 where
-    /// nobody watches.
-    fn not_done(&self) -> usize {
+    /// How many frames were handed to the device that it is not done with, by how long it
+    /// [takes](Self::device_time) where it tells, else that it is not known to be done with. 0
+    /// where nobody watches.
+    fn not_done(&mut self) -> usize {
         0
     }
 
