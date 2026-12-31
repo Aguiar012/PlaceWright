@@ -3,7 +3,7 @@
 //! drawn together.
 
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use rustc_hash::{FxHashMap as HashMap, FxHasher};
 
@@ -12,6 +12,7 @@ use crate::device::images::{fits_live, live_texture, write_patches};
 use crate::device::later::{Away, Later};
 use crate::device::make::{group_layout, image_entry, pipeline_layout, sampler_entry};
 use crate::device::shaders::{PICTURE_BEND, SHADOW_BEND};
+use crate::lighting::near_lights::{ByLights, NearLights};
 use crate::lighting::shadow::Those;
 use crate::math::{Mat4, Sides};
 use crate::models::bend::Bones;
@@ -52,6 +53,8 @@ const SPARE_CORNERS: usize = 6000;
 /// The images bound for one look, by name; `None` where there is none to show.
 pub(super) type Look = [Option<(Arc<str>, MapKind)>; 5];
 
+type Source = fn(bool, bool, NearLights) -> String;
+
 /// What the painter is made from.
 pub(crate) struct Setup<'a> {
     pub format: wgpu::TextureFormat,
@@ -60,8 +63,9 @@ pub(crate) struct Setup<'a> {
     pub sky: &'a wgpu::BindGroupLayout,
     pub shadow: &'a wgpu::BindGroupLayout,
     pub sampler: &'a wgpu::Sampler,
-    /// The shader without the materials' patterns and with them.
-    pub sources: [String; 2],
+    /// The shader, by whether it draws the materials' patterns, whether the device bends meshes
+    /// and what of the light near a point it is built with.
+    pub source: Source,
     pub shadow_source: String,
     /// Whether the device bends meshes; else they are bent on the processor.
     pub bends: bool,
@@ -70,11 +74,15 @@ pub(crate) struct Setup<'a> {
 
 pub(crate) struct ModelPainter {
     maker: Maker,
-    sources: [String; 2],
-    modules: [Option<wgpu::ShaderModule>; 2],
+    source: Source,
+    /// The shaders, without the materials' patterns and with them, by the lights' number, each
+    /// made once for every pipeline of it.
+    modules: [[Arc<OnceLock<wgpu::ShaderModule>>; 4]; 2],
+    /// What of the light near a point the picture being drawn has.
+    pub(crate) lights: NearLights,
     faults: Faults,
     /// Each made once a frame first wants it.
-    pipelines: HashMap<Variant, Later<Drawing>>,
+    pipelines: HashMap<Variant, ByLights<Drawing>>,
     /// The four pipelines that cast shadows: `[cut][double sided]`.
     shadow: Later<[[wgpu::RenderPipeline; 2]; 2]>,
     pub(super) map_layout: wgpu::BindGroupLayout,
@@ -175,8 +183,9 @@ impl ModelPainter {
                 format: setup.format,
                 layout: layout("model", &[setup.globals, &map_layout, setup.sky]),
             },
-            sources: setup.sources,
-            modules: [None, None],
+            source: setup.source,
+            modules: Default::default(),
+            lights: NearLights::NONE,
             faults: std::sync::Arc::clone(setup.faults),
             pipelines: HashMap::default(),
             shadow,
@@ -442,6 +451,7 @@ impl ModelPainter {
         &mut self,
         device: &wgpu::Device,
         blocks: &Blocks,
+        lights: NearLights,
         away: Option<&Away>,
         more: &mut dyn FnMut() -> bool,
     ) -> usize {
@@ -459,6 +469,7 @@ impl ModelPainter {
             let Some(pipeline) = self.pipelines.get_mut(&variant) else {
                 continue;
             };
+            pipeline.want(lights);
             match away {
                 Some(away) => pipeline.start(away),
                 None if pipeline.waits() && more() => {
@@ -475,12 +486,18 @@ impl ModelPainter {
             }
             None => {}
         }
-        waiting + usize::from(!self.shadow.poll())
+        waiting += usize::from(!self.shadow.poll());
+        if let (0, Some(away)) = (waiting, away) {
+            for pipeline in self.pipelines.values_mut() {
+                pipeline.start_all(away);
+            }
+        }
+        waiting
     }
 
     /// As [`prepare`](Self::prepare), waiting for each.
-    pub fn prepare_all(&mut self, device: &wgpu::Device, blocks: &Blocks) {
-        self.prepare(device, blocks, None, &mut || true);
+    pub fn prepare_all(&mut self, device: &wgpu::Device, blocks: &Blocks, lights: NearLights) {
+        self.prepare(device, blocks, lights, None, &mut || true);
         // Those a runner had been given are waited for.
         for pipeline in self.pipelines.values_mut() {
             if pipeline.waits() {
@@ -489,13 +506,20 @@ impl ModelPainter {
         }
     }
 
-    fn pipeline(&mut self, device: &wgpu::Device, variant: Variant) -> Later<Drawing> {
-        let which = usize::from(variant.patterned);
-        let module = self.modules[which]
-            .get_or_insert_with(|| shader(device, "model", &self.sources[which], &self.faults))
-            .clone();
-        let (maker, device) = (self.maker.clone(), device.clone());
-        Later::new(Box::new(move || maker.make(&device, variant, &module)))
+    fn pipeline(&mut self, device: &wgpu::Device, variant: Variant) -> ByLights<Drawing> {
+        let modules = &self.modules[usize::from(variant.patterned)];
+        ByLights::new(|lights| {
+            let module = Arc::clone(&modules[lights.number()]);
+            let (source, faults) = (self.source, Arc::clone(&self.faults));
+            let (maker, device, bends) = (self.maker.clone(), device.clone(), self.bones.is_some());
+            Box::new(move || {
+                let module = module.get_or_init(|| {
+                    let source = source(variant.patterned, bends, lights);
+                    shader(&device, "model", &source, &faults)
+                });
+                maker.make(&device, variant, module)
+            })
+        })
     }
 
     /// Why a pipeline could not be made, if one could not.
@@ -503,7 +527,7 @@ impl ModelPainter {
         let mut made = self.pipelines.values();
         self.shadow
             .failed()
-            .or_else(|| made.find_map(Later::failed))
+            .or_else(|| made.find_map(ByLights::failed))
     }
 
     /// The layout of the images of one mesh, and of what bends one if the device does.
@@ -534,7 +558,7 @@ impl ModelPainter {
         draws: &[Draw],
         bend: u32,
         finest: f32,
-        pipeline: impl Fn(&Draw) -> Option<wgpu::RenderPipeline>,
+        pipeline: impl Fn(&Draw) -> Option<(wgpu::RenderPipeline, bool)>,
     ) -> bool {
         if draws.is_empty() {
             return true;
@@ -555,8 +579,8 @@ impl ModelPainter {
             let kind = (draw.variant, *large);
             if set.map(|(kind, _)| kind) != Some(kind) {
                 let made = pipeline(one);
-                whole &= made.is_some();
-                if let Some(made) = &made {
+                whole &= matches!(made, Some((_, true)));
+                if let Some((made, _)) = &made {
                     pass.set_pipeline(made);
                 }
                 set = Some((kind, made.is_some()));
@@ -617,7 +641,7 @@ impl ModelPainter {
         self.draw(pass, instances, &draws, SHADOW_BEND, finest, |draw| {
             let variant = draw.key.variant;
             let cut = usize::from(variant.pass == Pass::Cut);
-            Some(shadow[cut][usize::from(variant.double_sided)].clone())
+            Some((shadow[cut][usize::from(variant.double_sided)].clone(), true))
         });
     }
 
@@ -659,12 +683,13 @@ impl ModelPainter {
         let twice = |draw: &Draw| draw.large && draw.key.variant.pass == Pass::Cut;
         let large: Vec<Draw> = draws.iter().filter(|draw| twice(draw)).cloned().collect();
         let of = |variant, which: Which| {
-            let made = self.pipelines.get(&variant)?.get()?;
-            Some(match (&made.twice, which) {
+            let (made, right) = self.pipelines.get(&variant)?.get(self.lights)?;
+            let one = match (&made.twice, which) {
                 (Some(twice), Which::Depth) => twice[0].clone(),
                 (Some(twice), Which::Left) => twice[1].clone(),
                 _ => made.lit.clone(),
-            })
+            };
+            Some((one, right))
         };
         self.draw(pass, instances, &large, PICTURE_BEND, 0.0, |draw| {
             of(draw.key.variant, Which::Depth)
@@ -703,7 +728,8 @@ impl ModelPainter {
             return;
         };
         self.draw(pass, instances, &draws, PICTURE_BEND, 0.0, |draw| {
-            Some(pipelines[usize::from(draw.key.variant.double_sided)].clone())
+            let pipeline = &pipelines[usize::from(draw.key.variant.double_sided)];
+            Some((pipeline.clone(), true))
         });
     }
 
@@ -715,8 +741,8 @@ impl ModelPainter {
             return true;
         };
         self.draw(pass, instances, &draws, PICTURE_BEND, 0.0, |draw| {
-            let made = self.pipelines.get(&draw.key.variant)?.get()?;
-            Some(made.lit.clone())
+            let (made, right) = self.pipelines.get(&draw.key.variant)?.get(self.lights)?;
+            Some((made.lit.clone(), right))
         })
     }
 }

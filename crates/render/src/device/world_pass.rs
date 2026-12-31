@@ -253,7 +253,7 @@ impl WgpuRenderer {
         pass: &mut wgpu::RenderPass<'_>,
         draws: &[plan::Draw],
     ) -> bool {
-        let (plain, patterned) = (self.plain.made(), self.patterned.made());
+        let (plain, patterned) = (&self.plain.made, &self.patterned.made);
         let mut whole = true;
         let mut ours = false;
         for draw in draws {
@@ -271,8 +271,9 @@ impl WgpuRenderer {
             } else {
                 (plain, patterned)
             };
-            whole &= wanted.is_some();
-            let Some(blocks) = wanted.or(other) else {
+            let wanted = wanted.get(self.lights);
+            whole &= matches!(wanted, Some((_, true)));
+            let Some((blocks, _)) = wanted.or_else(|| other.get(self.lights)) else {
                 continue;
             };
             pass.set_pipeline(if draw.writes_depth {

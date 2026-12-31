@@ -1,11 +1,12 @@
 //! The pipelines that draw blocks, and the buffers they read.
 
-use crate::device::later::Later;
+use crate::device::faults::{shader, Faults};
 use crate::device::make::vertex_buffer;
 use crate::device::pipeline::{
     each_corner, each_instance, picture_samples, target, triangles, world_depth, Recipe,
 };
 use crate::frame::plan::{INSTANCE_FLOATS, VERTEX_FLOATS};
+use crate::lighting::near_lights::{ByLights, NearLights};
 
 /// The two pipelines that draw blocks.
 pub(crate) struct BlockPipelines {
@@ -16,9 +17,12 @@ pub(crate) struct BlockPipelines {
 }
 
 /// What the block pipelines are made from.
+#[derive(Clone)]
 pub(crate) struct BlockMaker {
     pub(crate) layout: wgpu::PipelineLayout,
-    pub(crate) shader: wgpu::ShaderModule,
+    /// Its shader, by whether it draws the materials' patterns and what of the light near a point.
+    pub(crate) source: fn(bool, NearLights) -> String,
+    pub(crate) faults: Faults,
     pub(crate) format: wgpu::TextureFormat,
     /// Whether the shader draws the materials' patterns.
     pub(crate) patterned: bool,
@@ -26,7 +30,12 @@ pub(crate) struct BlockMaker {
 
 impl BlockMaker {
     /// A block pipeline that does or does not write depth.
-    fn pipeline(&self, device: &wgpu::Device, writes_depth: bool) -> wgpu::RenderPipeline {
+    fn pipeline(
+        &self,
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        writes_depth: bool,
+    ) -> wgpu::RenderPipeline {
         Recipe {
             fragment: Some("fragment"),
             buffers: &block_buffers(),
@@ -42,26 +51,32 @@ impl BlockMaker {
                     (false, false) => "plain overlay",
                 },
                 &self.layout,
-                &self.shader,
+                shader,
             )
         }
         .make(device)
     }
 
-    fn make(&self, device: &wgpu::Device) -> BlockPipelines {
+    fn make(&self, device: &wgpu::Device, lights: NearLights) -> BlockPipelines {
+        let label = if self.patterned {
+            "block"
+        } else {
+            "plain block"
+        };
+        let source = (self.source)(self.patterned, lights);
+        let shader = shader(device, label, &source, &self.faults);
         BlockPipelines {
-            solid: self.pipeline(device, true),
-            overlay: self.pipeline(device, false),
+            solid: self.pipeline(device, &shader, true),
+            overlay: self.pipeline(device, &shader, false),
         }
     }
 }
 
 /// A pair of block pipelines, made later.
 pub(crate) struct Blocks {
-    pub(crate) made: Later<BlockPipelines>,
+    pub(crate) made: ByLights<BlockPipelines>,
     /// Whether frames need them: the plain ones always, the patterned ones once a
-    /// frame has held a block to draw with a pattern. Until then they are not waited
-    /// for.
+    /// frame has held a block to draw with a pattern.
     pub(crate) wanted: bool,
 }
 
@@ -72,17 +87,11 @@ impl Blocks {
         let wanted = !maker.patterned;
         Blocks {
             wanted,
-            made: Later::new(Box::new(move || maker.make(&device))),
+            made: ByLights::new(|lights| {
+                let (maker, device) = (maker.clone(), device.clone());
+                Box::new(move || maker.make(&device, lights))
+            }),
         }
-    }
-
-    /// Whether what frames need has been made, taking in what the runner has finished.
-    pub(crate) fn poll(&mut self) -> bool {
-        self.made.poll() || !self.wanted
-    }
-
-    pub(crate) fn made(&self) -> Option<&BlockPipelines> {
-        self.made.get()
     }
 }
 

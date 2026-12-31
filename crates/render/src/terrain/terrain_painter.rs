@@ -12,6 +12,7 @@ use crate::device::faults::Faults;
 use crate::device::images::Held;
 use crate::device::later::{Away, Later};
 use crate::device::make::{bind, bytes, group_layout, image_entry, samples_entry, uniform_buffer};
+use crate::lighting::near_lights::{ByLights, NearLights};
 use crate::lighting::shadow::{Moved, Moves};
 use crate::math::{Mat4, Sides};
 use crate::terrain::blades::{blade_box, plant, Blades, BLADE_CORNERS, FAR_BLADE, FAR_BLADES_FROM};
@@ -20,7 +21,7 @@ use crate::terrain::grass::{box_distance, grass_floats, Lawn, Reach, WindClock};
 use crate::terrain::group::{group, ripple_texture, terrain_layout, Made, TERRAIN_FLOATS};
 use crate::terrain::layers::{Stack, FIRST_LAYERS, FIRST_MAP_LAYERS, IMAGE_SIDE, MAP_SIDE};
 use crate::terrain::material::material_floats;
-use crate::terrain::terrain_pipelines::{PipelineMaker, Pipelines};
+use crate::terrain::terrain_pipelines::{PipelineMaker, Pipelines, Shown};
 use crate::terrain::water::{WaveClock, Waves};
 use crate::terrain::{Terrain, TerrainChunk, TerrainMaterial, TerrainMesh, TERRAIN_MATERIALS};
 
@@ -49,7 +50,8 @@ pub(crate) struct Setup<'a> {
     /// is seen through.
     pub solid_view: &'a wgpu::TextureView,
     pub sampler: &'a wgpu::Sampler,
-    pub source: String,
+    /// The shader, by what of the light near a point it is built with.
+    pub source: fn(NearLights) -> String,
     pub shadow_source: &'static str,
     pub faults: &'a Faults,
 }
@@ -70,6 +72,9 @@ pub(crate) struct TerrainPainter {
     /// What the water's group of the scene's depth is made with.
     depth_layout: wgpu::BindGroupLayout,
     pipelines: Later<Pipelines>,
+    shown: ByLights<Shown>,
+    /// What of the light near a point the frame being drawn has.
+    lights: NearLights,
     made: Option<Made>,
     /// Whether the frame being drawn holds terrain.
     drawn: bool,
@@ -116,26 +121,30 @@ impl TerrainPainter {
             image_entry(1),
         ];
         let depth_layout = group_layout(device, "water depth", &depth_entries);
-        let pipelines = {
-            let device = device.clone();
-            let maker = PipelineMaker {
-                faults: std::sync::Arc::clone(setup.faults),
-                format: setup.format,
-                globals: setup.globals.clone(),
-                shadow_layout: setup.shadow.clone(),
-                sky_layout: setup.sky.clone(),
-                layout: layout.clone(),
-                depth_layout: depth_layout.clone(),
-                source: setup.source,
-                shadow_source: setup.shadow_source,
-            };
-            Later::new(Box::new(move || maker.make(&device)))
+        let maker = PipelineMaker {
+            faults: std::sync::Arc::clone(setup.faults),
+            format: setup.format,
+            globals: setup.globals.clone(),
+            shadow_layout: setup.shadow.clone(),
+            sky_layout: setup.sky.clone(),
+            layout: layout.clone(),
+            depth_layout: depth_layout.clone(),
+            source: setup.source,
+            shadow_source: setup.shadow_source,
         };
+        let shown = ByLights::new(|lights| {
+            let (maker, device) = (maker.clone(), device.clone());
+            Box::new(move || maker.show(&device, lights))
+        });
+        let device = device.clone();
+        let pipelines = Later::new(Box::new(move || maker.make(&device)));
         TerrainPainter {
             sampler: setup.sampler.clone(),
             layout,
             depth_layout,
             pipelines,
+            shown,
+            lights: NearLights::NONE,
             made: None,
             drawn: false,
             depth_view: setup.depth_view.clone(),
@@ -168,29 +177,43 @@ impl TerrainPainter {
         }
     }
 
-    /// Whether the pipelines are not yet ready.
-    pub fn waits(&self) -> bool {
-        self.pipelines.waits()
+    /// Notes what of the light near a point a frame with terrain has.
+    pub fn want(&mut self, lights: NearLights) {
+        self.shown.want(lights);
     }
 
-    /// Gives the making of the pipelines to `away`, if it has not started.
+    /// Whether the pipelines are not yet ready.
+    pub fn waits(&self) -> bool {
+        self.pipelines.waits() || self.shown.waits()
+    }
+
+    /// Gives the making of the pipelines that frames want to `away`, if it has not started.
     pub fn start(&mut self, away: &Away) {
+        self.shown.start(away);
+        self.pipelines.start(away);
+    }
+
+    /// Gives it that of those that stand in for others too.
+    pub fn start_all(&mut self, away: &Away) {
+        self.shown.start_all(away);
         self.pipelines.start(away);
     }
 
     /// Takes in the pipelines if the runner has made them. Says whether they are
     /// ready.
     pub fn poll(&mut self) -> bool {
-        self.pipelines.poll()
+        let shown = self.shown.poll();
+        self.pipelines.poll() && shown
     }
 
     /// Why the pipelines could not be made, if they could not.
     pub fn failed(&self) -> Option<&str> {
-        self.pipelines.failed()
+        self.pipelines.failed().or_else(|| self.shown.failed())
     }
 
     /// Makes the pipelines here, or waits for the runner to.
     pub fn now(&mut self) {
+        self.shown.now();
         self.pipelines.now();
     }
 
@@ -200,6 +223,19 @@ impl TerrainPainter {
             return None;
         }
         Some((self.pipelines.get()?, self.made.as_ref()?))
+    }
+
+    /// Turns to a frame with these lights. Says whether its terrain, if it has any, is drawn as
+    /// it looks.
+    pub fn light(&mut self, lights: NearLights) -> bool {
+        self.lights = lights;
+        !self.waits() && self.shown.get(lights).is_some_and(|(_, right)| right)
+    }
+
+    /// What draws the terrain in the picture, if the frame being drawn holds any.
+    fn showing(&self) -> Option<(&Shown, &Made)> {
+        let (_, made) = self.drawing()?;
+        Some((self.shown.get(self.lights)?.0, made))
     }
 
     /// Whether there is ground to cast a shadow.
@@ -216,7 +252,7 @@ impl TerrainPainter {
     /// Whether there is water to draw that `view` can see: the box of some chunk's
     /// water is in it.
     pub fn sees_water(&self, view: &Mat4) -> bool {
-        if self.drawing().is_none() || self.waters == 0 {
+        if self.showing().is_none() || self.waters == 0 {
             return false;
         }
         let sides = Sides::new(view);
@@ -534,7 +570,7 @@ impl TerrainPainter {
         eye: [f32; 3],
         reach: Reach,
     ) {
-        let Some((pipelines, made)) = self.drawing() else {
+        let Some((pipelines, made)) = self.showing() else {
             return;
         };
         if !self.grass_on {
@@ -590,7 +626,7 @@ impl TerrainPainter {
     }
 
     fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &Mat4, water: bool) {
-        let Some((pipelines, made)) = self.drawing() else {
+        let Some((pipelines, made)) = self.showing() else {
             return;
         };
         if (if water { self.waters } else { self.grounds }) == 0 {

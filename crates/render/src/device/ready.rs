@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::device::wgpu_renderer::WgpuRenderer;
 use crate::frame::plan;
+use crate::lighting::near_lights::NearLights;
 use crate::terrain::grass::Reach;
 use crate::Frame;
 
@@ -38,7 +39,9 @@ impl WgpuRenderer {
                 return;
             }
         }
-        self.terrain.start(away);
+        self.terrain.start_all(away);
+        self.plain.made.start_all(away);
+        self.patterned.made.start_all(away);
         for later in [
             &mut self.vignette,
             &mut self.pointer,
@@ -69,7 +72,7 @@ impl WgpuRenderer {
         waiting += usize::from(!self.effects.poll());
         waiting += usize::from(!self.post.poll());
         for blocks in [&mut self.plain, &mut self.patterned] {
-            waiting += usize::from(!blocks.poll());
+            waiting += usize::from(!blocks.made.poll());
         }
         if terrain {
             waiting += usize::from(!self.terrain.poll());
@@ -117,30 +120,55 @@ impl WgpuRenderer {
         }
     }
 
-    /// Finds whether the blocks of a viewport, or of the world, need the pipelines that
-    /// draw materials' patterns.
-    pub(super) fn want_patterned(&mut self, view: Option<&Arc<str>>, frame: &Frame) {
-        if self.patterned.wanted {
-            return;
+    /// Notes which of the pipelines that light the world the frame needs: those built with what
+    /// of the light near a point it has, which it gives, and with the materials' patterns if a
+    /// block has one.
+    pub(super) fn want_lights(&mut self, frame: &Frame) -> NearLights {
+        let lights = NearLights::of(frame, &self.detail);
+        self.want_blocks(None, frame, lights);
+        for view in &frame.viewports {
+            self.want_blocks(Some(&view.name), &view.frame, NearLights::NONE);
         }
-        self.models.turn_to(view);
-        self.models.follow(&frame.blocks);
-        self.patterned.wanted = plan::has_patterned(frame, self.models.standing());
+        self.models.turn_to(None);
+        if frame.terrain.is_some() {
+            self.terrain.want(lights);
+        }
+        lights
+    }
+
+    /// Turns to a picture with these of the light near a point.
+    pub(super) fn light(&mut self, lights: NearLights) {
+        self.lights = lights;
+        self.models.lights = lights;
+    }
+
+    fn want_blocks(&mut self, view: Option<&Arc<str>>, frame: &Frame, lights: NearLights) {
+        self.plain.made.want(lights);
+        if !self.patterned.wanted {
+            self.models.turn_to(view);
+            self.models.follow(&frame.blocks);
+            self.patterned.wanted = plan::has_patterned(frame, self.models.standing());
+        }
+        if self.patterned.wanted {
+            self.patterned.made.want(lights);
+        }
     }
 
     /// Readies all `frame` needs, as a frame of a host that does not ready frames
     /// itself does before it is drawn: the grass near the camera a few chunks a
     /// frame, and all else at once.
     pub(super) fn ready_all(&mut self, frame: &Frame) {
+        let lights = self.want_lights(frame);
         let terrain = frame.terrain.as_ref();
         self.effects.want(frame.effects.as_ref());
         self.post.want(&frame.post, &self.detail);
         self.make_pipelines(terrain.is_some(), &mut || true);
-        self.models.turn_to(None);
-        self.models.prepare_all(&self.device, &frame.blocks);
+        self.models.prepare_all(&self.device, &frame.blocks, lights);
         for view in &frame.viewports {
             self.models.turn_to(Some(&view.name));
-            self.models.prepare_all(&self.device, &view.frame.blocks);
+            let blocks = &view.frame.blocks;
+            self.models
+                .prepare_all(&self.device, blocks, NearLights::NONE);
         }
         self.models.turn_to(None);
         self.highlights.prepare_all(frame);

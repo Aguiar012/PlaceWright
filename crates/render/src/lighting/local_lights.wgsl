@@ -2,7 +2,8 @@
 // what the shaders are told of them.
 //
 // `globals.wgsl` is put before this file, with the constants LIGHTS, LIGHT_LAYERS,
-// TILES_ACROSS, TILES_DOWN and TILE_VECTORS.
+// TILES_ACROSS, TILES_DOWN, TILE_VECTORS and LAMPS,
+// which is whether the shader is built with them.
 
 struct LocalLight {
     // xyz: where it is. w: how far it reaches.
@@ -140,7 +141,7 @@ fn one_light(index: u32, world: vec3<f32>, normal: vec3<f32>, to_eye: vec3<f32>,
 // the picture from the way `to_eye`. `rough` is how rough the face is, from 0 to 1.
 fn local_light(world: vec3<f32>, normal: vec3<f32>, to_eye: vec3<f32>, rough: f32, pixel: vec2<f32>) -> LocalLit {
     var out = LocalLit(vec3<f32>(0.0), vec3<f32>(0.0));
-    if local.told.x < 0.5 {
+    if !LAMPS || local.told.x < 0.5 {
         return out;
     }
     let near = lights_at(pixel);

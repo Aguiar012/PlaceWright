@@ -1,6 +1,7 @@
 // Light and shadow that every lit surface shares: blocks and terrain.
 //
-// `globals.wgsl` is put before this file, with SHADOW_BEHIND and SHADOW_GAP.
+// `globals.wgsl` is put before this file, with SHADOW_BEHIND, SHADOW_GAP and ROOFS, which is
+// whether the shader is built to tell what is under a roof.
 
 // The sky's light on a face with this normal: the light on a face square to each of
 // the six directions, shared out by how far the face is turned to each.
@@ -149,7 +150,7 @@ fn roof_tap(tap: i32, way: vec2<f32>, uv: vec2<f32>, depth: f32) -> f32 {
 
 // How much of the sky is open over a point: 1 in the open, 0 well under a roof.
 fn open_above(world: vec3<f32>, normal: vec3<f32>) -> f32 {
-    if globals.from_behind.w < 0.5 {
+    if !ROOFS || globals.from_behind.w < 0.5 {
         return 1.0;
     }
     // Never down: near the ground a face that leans over it would be looked up from under it.

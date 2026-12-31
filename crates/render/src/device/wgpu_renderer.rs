@@ -26,6 +26,7 @@ use crate::gui::gui_painter::GuiPainter;
 use crate::gui::overlay::OverlayPainter;
 use crate::highlight::HighlightPainter;
 use crate::lighting::local_lights::LocalLights;
+use crate::lighting::near_lights::NearLights;
 use crate::lighting::shadow::{Cascade, Drawn, Restless, CASCADES, MAPS};
 use crate::lighting::shadow_maps::{ShadowMap, ShadowPipelines, Still};
 use crate::models::model_painter::ModelPainter;
@@ -132,6 +133,8 @@ pub struct WgpuRenderer {
     pub(super) watch: Option<DoneWatch>,
     /// How much detail is drawn.
     pub(super) detail: Detail,
+    /// What of the light near a point the picture being drawn has.
+    pub(super) lights: NearLights,
     /// What each shadow map was last drawn from, if it holds a drawing.
     pub(super) drawn_maps: [Option<Drawn>; MAPS],
     /// Whether custom meshes can be drawn into them yet: what draws them there is made beside
@@ -447,10 +450,7 @@ impl Renderer for WgpuRenderer {
             return Ok(Left::UNKNOWN);
         }
         self.effects.want(frame.effects.as_ref());
-        self.want_patterned(None, frame);
-        for view in &frame.viewports {
-            self.want_patterned(Some(&view.name), &view.frame);
-        }
+        let lights = self.want_lights(frame);
         self.models.turn_to(None);
         self.post.want(&frame.post, &self.detail);
         let terrain = frame.terrain.as_ref();
@@ -458,15 +458,20 @@ impl Renderer for WgpuRenderer {
         if self.away.is_none() {
             self.make_pipelines(terrain.is_some(), more);
         }
-        let mut models = self
-            .models
-            .prepare(&self.device, &frame.blocks, self.away.as_ref(), more);
+        let mut models = self.models.prepare(
+            &self.device,
+            &frame.blocks,
+            lights,
+            self.away.as_ref(),
+            more,
+        );
         for view in &frame.viewports {
             self.models.turn_to(Some(&view.name));
             let blocks = &view.frame.blocks;
+            let away = self.away.as_ref();
             models += self
                 .models
-                .prepare(&self.device, blocks, self.away.as_ref(), more);
+                .prepare(&self.device, blocks, NearLights::NONE, away, more);
         }
         self.models.turn_to(None);
         let highlights = self.highlights.prepare(frame, self.away.as_ref(), more);

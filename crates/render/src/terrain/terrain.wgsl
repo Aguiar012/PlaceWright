@@ -180,7 +180,7 @@ struct Spots {
     share: f32,
 }
 
-fn spots(at: vec2<f32>, axis: i32, moved: bool) -> Spots {
+fn spots(at: vec2<f32>, axis: u32, moved: bool) -> Spots {
     if !moved {
         return Spots(at, at, 0.0);
     }
@@ -212,36 +212,53 @@ fn map_at(layer: f32, at: Spots, level: f32) -> vec2<f32> {
     return mix(a, textureSampleLevel(maps, images_sampler, at.b, i32(layer), level).rg, at.share);
 }
 
+// One of three numbers, 0, 1 or 2. A phone keeps what is asked for by a number it works out
+// in slow memory, an array most of all: with these in its place the ground takes it
+// about half the time.
+fn one_of(three: vec3<f32>, which: u32) -> f32 {
+    return select(select(three.z, three.y, which == 1u), three.x, which == 0u);
+}
+
+fn one_of_whole(three: vec3<u32>, which: u32) -> u32 {
+    return select(select(three.z, three.y, which == 1u), three.x, which == 0u);
+}
+
+// Where an image laid along an axis is read, in studs, which each material divides by its
+// tile: as seen looking along the axis, upright on the sides.
+fn laid_along(world: vec3<f32>, axis: u32) -> vec2<f32> {
+    return vec2<f32>(select(world.x, world.z, axis == 0u), select(-world.y, world.z, axis == 1u));
+}
+
 // One material at a point: the image of one of its faces, 0 the sides, 1 the top, 2 the
 // bottom, laid along each axis, the three blended by `planes`, mixed with a larger copy
 // of itself by `far`, times its tint. A face with no image to read is the material's own
 // colour. The relief is the image's normal map, laid the same way, and its roughness,
-// how far it is metal and the light it gives off its other maps. `at` and its steps are
-// in studs.
+// how far it is metal and the light it gives off its other maps. `across` and `down` are how
+// far `world` moves from a pixel to the next each way.
 fn material_at(
     material: u32,
     face: u32,
     planes: vec3<f32>,
-    at_studs: array<vec2<f32>, 3>,
-    dx_studs: array<vec2<f32>, 3>,
-    dy_studs: array<vec2<f32>, 3>,
+    world: vec3<f32>,
+    across: vec3<f32>,
+    down: vec3<f32>,
     far_share: f32,
     detail: f32,
 ) -> Sampled {
     let surface = terrain.surface[material];
-    let layer = i32(terrain.layers[material][face]);
-    let relief = terrain.normal_maps[material][face];
-    let roughness = terrain.rough_maps[material][face];
-    let metalness = terrain.metal_maps[material][face];
-    let glows = terrain.glow_maps[material][face];
+    let layer = i32(one_of(terrain.layers[material].xyz, face));
+    let relief = one_of(terrain.normal_maps[material].xyz, face);
+    let roughness = one_of(terrain.rough_maps[material].xyz, face);
+    let metalness = one_of(terrain.metal_maps[material].xyz, face);
+    let glows = one_of(terrain.glow_maps[material].xyz, face);
     let own = terrain.colors[material].rgb;
     if layer < 0 && max(max(relief, roughness), max(metalness, glows)) < 0.0 {
         return Sampled(own, vec3<f32>(0.0), surface.x, 0.0, vec3<f32>(0.0));
     }
     let is_variant = ((u32(terrain.tints[material].w) >> face) & 1u) == 1u;
     let tint = select(terrain.tints[material].rgb, own, is_variant);
-    let span = terrain.tiles[material][face];
-    let varied = terrain.varied[material][face];
+    let span = one_of(terrain.tiles[material].xyz, face);
+    let varied = one_of(terrain.varied[material].xyz, face);
     let far = far_share * max(varied, 0.0);
     // The relief and the roughness map are not read far off, but the roughness of metal
     // is, as it changes all that metal shows.
@@ -251,13 +268,14 @@ fn material_at(
     var rough = 0.0;
     var metal = 0.0;
     var glow = 0.0;
-    for (var axis = 0; axis < 3; axis++) {
-        if planes[axis] <= 0.01 {
+    for (var axis = 0u; axis < 3u; axis++) {
+        let plane = one_of(planes, axis);
+        if plane <= 0.01 {
             continue;
         }
-        let at = at_studs[axis] / span;
-        let dx = dx_studs[axis] / span;
-        let dy = dy_studs[axis] / span;
+        let at = laid_along(world, axis) / span;
+        let dx = laid_along(across, axis) / span;
+        let dy = laid_along(down, axis) / span;
         let laid = spots(at, axis, varied < 0.0);
         let level = log2(max(max(length(dx), length(dy)) * 256.0, 1.0));
         var shown = own;
@@ -278,18 +296,18 @@ fn material_at(
             }
             shown *= tint;
         }
-        color += planes[axis] * shown;
+        color += plane * shown;
 
         if metalness >= 0.0 {
-            metal += planes[axis] * map_at(metalness, laid, level).r;
+            metal += plane * map_at(metalness, laid, level).r;
         }
         if glows >= 0.0 {
-            glow += planes[axis] * map_at(glows, laid, level).r;
+            glow += plane * map_at(glows, laid, level).r;
         }
         if roughness >= 0.0 && smoothed > 0.0 {
-            rough += planes[axis] * mix(surface.x, map_at(roughness, laid, level).r, smoothed);
+            rough += plane * mix(surface.x, map_at(roughness, laid, level).r, smoothed);
         } else {
-            rough += planes[axis] * surface.x;
+            rough += plane * surface.x;
         }
 
         // The relief, from the normal map: none where there is none, as with a variant
@@ -307,14 +325,14 @@ fn material_at(
         }
         // Back from the image's sides to the world's, as `at` laid them.
         var along: vec3<f32>;
-        if axis == 0 {
+        if axis == 0u {
             along = vec3<f32>(0.0, -g.y, g.x);
-        } else if axis == 1 {
+        } else if axis == 1u {
             along = vec3<f32>(g.x, 0.0, g.y);
         } else {
             along = vec3<f32>(g.x, -g.y, 0.0);
         }
-        slope += planes[axis] * along;
+        slope += plane * along;
     }
     // The widest patches, seen from above, against the image's mean, the smallest copy,
     // so the image's own colour stays as it is on the whole. Less the steeper the ground,
@@ -326,10 +344,10 @@ fn material_at(
     let big = textureSampleGrad(
         images,
         images_sampler,
-        at_studs[1] / span * MACRO_SCALE + vec2<f32>(0.37, 0.71),
+        world.xz / span * MACRO_SCALE + vec2<f32>(0.37, 0.71),
         layer,
-        dx_studs[1] / span * MACRO_SCALE,
-        dy_studs[1] / span * MACRO_SCALE,
+        across.xz / span * MACRO_SCALE,
+        down.xz / span * MACRO_SCALE,
     ).rgb;
     let mean = textureSampleLevel(images, images_sampler, vec2<f32>(0.5), layer, 12.0).rgb;
     let patches = clamp(dot(big, LUMA) / max(dot(mean, LUMA), 0.001), 0.6, 1.4);
@@ -424,14 +442,8 @@ fn ground(in: CornerOut) -> @location(0) vec4<f32> {
     near = max(raised - (top - BLEND_EDGE), vec3<f32>(0.0)) * present;
     near /= max(near.x + near.y + near.z, 0.0001);
 
-    // Each image is laid along each axis, as seen looking along it, upright on the
-    // sides; here in studs, which each material divides by its tile.
-    let w = in.world;
-    let wdx = dpdx(in.world);
-    let wdy = dpdy(in.world);
-    let uv = array<vec2<f32>, 3>(vec2<f32>(w.z, -w.y), vec2<f32>(w.x, w.z), vec2<f32>(w.x, -w.y));
-    let dx = array<vec2<f32>, 3>(vec2<f32>(wdx.z, -wdx.y), vec2<f32>(wdx.x, wdx.z), vec2<f32>(wdx.x, -wdx.y));
-    let dy = array<vec2<f32>, 3>(vec2<f32>(wdy.z, -wdy.y), vec2<f32>(wdy.x, wdy.z), vec2<f32>(wdy.x, -wdy.y));
+    let across = dpdx(in.world);
+    let down = dpdy(in.world);
     var planes = pow(abs(normal), vec3<f32>(4.0));
     planes /= planes.x + planes.y + planes.z;
     let distance = length(way_to_eye(in.world));
@@ -450,15 +462,18 @@ fn ground(in: CornerOut) -> @location(0) vec4<f32> {
     var glow = 0.0;
     var metal = 0.0;
     var given = vec3<f32>(0.0);
-    for (var k = 0; k < 3; k++) {
-        if near[k] > 0.004 {
-            let sampled = material_at(m[k], shown[k] >> 6u, planes, uv, dx, dy, far, detail);
-            albedo += near[k] * sampled.color;
-            slope += near[k] * sampled.slope;
-            rough += near[k] * sampled.rough;
-            glow += near[k] * terrain.surface[m[k]].y;
-            metal += near[k] * sampled.metal;
-            given += near[k] * sampled.glow;
+    for (var k = 0u; k < 3u; k++) {
+        let share = one_of(near, k);
+        if share > 0.004 {
+            let own = one_of_whole(shown, k);
+            let material = own & 63u;
+            let sampled = material_at(material, own >> 6u, planes, in.world, across, down, far, detail);
+            albedo += share * sampled.color;
+            slope += share * sampled.slope;
+            rough += share * sampled.rough;
+            glow += share * terrain.surface[material].y;
+            metal += share * sampled.metal;
+            given += share * sampled.glow;
         }
     }
     slope *= detail;

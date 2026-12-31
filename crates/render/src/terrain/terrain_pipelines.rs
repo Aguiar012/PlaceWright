@@ -6,21 +6,27 @@ use crate::device::pipeline::{
     depth, each_corner, each_instance, picture_samples, shadow_depth, strip, target, triangles,
     world_depth, Recipe,
 };
+use crate::lighting::near_lights::NearLights;
 use crate::terrain::fitter::Fitter;
 use crate::terrain::grass::BLADE_BYTES;
 use crate::terrain::vertices::TERRAIN_VERTEX_BYTES;
 
-/// The pipelines that draw terrain, made from its shader.
-pub(crate) struct Pipelines {
+/// The pipelines that draw terrain in the picture, made from its shader.
+pub(crate) struct Shown {
     pub(super) ground: wgpu::RenderPipeline,
     pub(super) grass: wgpu::RenderPipeline,
     pub(super) water: wgpu::RenderPipeline,
+}
+
+/// The other pipelines terrain takes.
+pub(crate) struct Pipelines {
     pub(super) shadow: wgpu::RenderPipeline,
     /// What draws an image at a layer's size.
     pub(super) fitter: Fitter,
 }
 
 /// What the terrain's pipelines are made from.
+#[derive(Clone)]
 pub(super) struct PipelineMaker {
     /// Where a shader that does not compile is told.
     pub(super) faults: Faults,
@@ -30,17 +36,16 @@ pub(super) struct PipelineMaker {
     pub(super) sky_layout: wgpu::BindGroupLayout,
     pub(super) layout: wgpu::BindGroupLayout,
     pub(super) depth_layout: wgpu::BindGroupLayout,
-    pub(super) source: String,
+    pub(super) source: fn(NearLights) -> String,
     pub(super) shadow_source: &'static str,
 }
 
+const CORNER: [wgpu::VertexAttribute; 3] =
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Uint8x4];
+
 impl PipelineMaker {
-    pub(super) fn make(&self, device: &wgpu::Device) -> Pipelines {
-        let module = |label: &str, source: &str| shader(device, label, source, &self.faults);
-        let shader = module("terrain", &self.source);
-        let shadow_shader = module("terrain shadow", self.shadow_source);
-        const CORNER: [wgpu::VertexAttribute; 3] =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Uint8x4];
+    pub(super) fn show(&self, device: &wgpu::Device, lights: NearLights) -> Shown {
+        let shader = shader(device, "terrain", &(self.source)(lights), &self.faults);
         const BLADE: [wgpu::VertexAttribute; 2] =
             wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4];
         let corners = [each_corner(TERRAIN_VERTEX_BYTES, &CORNER)];
@@ -89,6 +94,16 @@ impl PipelineMaker {
             ..Recipe::new("water", &water_layout, &shader)
         }
         .make(device);
+        Shown {
+            ground,
+            grass,
+            water,
+        }
+    }
+
+    pub(super) fn make(&self, device: &wgpu::Device) -> Pipelines {
+        let shadow_shader = shader(device, "terrain shadow", self.shadow_source, &self.faults);
+        let corners = [each_corner(TERRAIN_VERTEX_BYTES, &CORNER)];
         let shadow_layout = pipeline_layout(device, "terrain shadow", &[&self.shadow_layout]);
         let shadow = Recipe {
             buffers: &corners,
@@ -99,9 +114,6 @@ impl PipelineMaker {
         }
         .make(device);
         Pipelines {
-            ground,
-            grass,
-            water,
             shadow,
             fitter: Fitter::new(device, &self.faults),
         }

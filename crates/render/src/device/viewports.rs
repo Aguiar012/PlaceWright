@@ -11,6 +11,7 @@ use crate::device::wgpu_renderer::WgpuRenderer;
 use crate::frame::globals::globals;
 use crate::frame::plan;
 use crate::lighting::light::Lit;
+use crate::lighting::near_lights::NearLights;
 use crate::lighting::shadow::{self, CASCADES};
 use crate::models::level::Sight;
 use crate::{math, Frame, Lighting, PlainLight, Viewport};
@@ -146,6 +147,7 @@ impl WgpuRenderer {
             self.detail.mesh_strays,
             self.detail.mesh_least,
         );
+        self.light(NearLights::NONE);
         self.models.turn_to(Some(&view.name));
         self.models
             .plan(&self.device, &self.queue, &frame.blocks, sight, &[]);

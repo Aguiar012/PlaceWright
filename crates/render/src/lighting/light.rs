@@ -183,6 +183,18 @@ pub(crate) fn daylight(sun_height: f32) -> f32 {
     smoothstep(-0.14, 0.06, sun_height)
 }
 
+/// `Ambient` and `OutdoorAmbient`, linear, where they light what is under a roof otherwise than
+/// what is not. With no global shadows `Ambient` is everywhere, and `OutdoorAmbient` is never less.
+fn told_apart(lighting: &Lighting) -> bool {
+    let (indoor, outdoor) = (lighting.ambient.linear(), lighting.outdoor_ambient.linear());
+    lighting.global_shadows && (0..3).any(|i| outdoor[i] > indoor[i])
+}
+
+/// Whether what stands under a roof is lit otherwise than what is not.
+pub(crate) fn tells_indoors(lighting: &Lighting) -> bool {
+    lighting.plain.is_none() && told_apart(lighting)
+}
+
 impl Lit {
     pub fn new(lighting: &Lighting) -> Lit {
         if let Some(plain) = &lighting.plain {
@@ -211,7 +223,7 @@ impl Lit {
         let indoors = indoor.map(|channel| AMBIENT_SHARE * channel);
         let (ambient, indoors) = if lighting.global_shadows {
             let outdoors = [0, 1, 2].map(|i| AMBIENT_SHARE * indoor[i].max(outdoor[i]));
-            (outdoors, (outdoors != indoors).then_some(indoors))
+            (outdoors, told_apart(lighting).then_some(indoors))
         } else {
             (indoors, None)
         };

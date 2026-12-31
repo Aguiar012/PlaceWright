@@ -349,7 +349,8 @@ fn drawn(in: Shown, front: bool, at: Laid, texel: vec4<f32>, cut: bool, cut_alph
     point.half_size = vec4<f32>(0.0, 0.0, 0.0, in.glow.w);
 
     var under = own;
-    if has(in.look, HAS_PATTERN) {
+    // Only what the patterned shader draws has one.
+    if PATTERNED && has(in.look, HAS_PATTERN) {
         point.look = vec3<u32>(kind, F_SMOOTH, face_towards(normal, in));
         let made = made(point, normal, shine.fine);
         normal = made.normal;

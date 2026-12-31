@@ -40,6 +40,16 @@ pub(crate) type Work<T> = Box<dyn Fn() -> T + Send>;
 #[cfg(target_arch = "wasm32")]
 pub(crate) type Work<T> = Box<dyn Fn() -> T>;
 
+/// What can be made elsewhere.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) trait Makeable: Send + 'static {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Send + 'static> Makeable for T {}
+#[cfg(target_arch = "wasm32")]
+pub(crate) trait Makeable: 'static {}
+#[cfg(target_arch = "wasm32")]
+impl<T: 'static> Makeable for T {}
+
 /// Work that is being done elsewhere.
 #[cfg(not(target_arch = "wasm32"))]
 struct Coming<T>(Arc<Slot<T>>);

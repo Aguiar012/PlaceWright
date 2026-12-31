@@ -11,6 +11,7 @@ use crate::frame::globals::{globals, GLOBALS_FLOATS};
 use crate::frame::plan::{self, Plan, INSTANCE_FLOATS};
 use crate::gui::gui_painter;
 use crate::lighting::light::Lit;
+use crate::lighting::near_lights::NearLights;
 use crate::lighting::shadow::{self, CASCADES};
 use crate::math;
 use crate::models::level::Sight;
@@ -82,6 +83,7 @@ impl WgpuRenderer {
         // The pictures within this one are drawn and sent first: they are drawn from the
         // same buffers.
         let viewports_whole = self.draw_viewports(&frame.viewports);
+        self.light(NearLights::of(frame, &self.detail));
         // Drawn smaller only once there is what stretches it.
         let resolution = match self.stretch.get() {
             Some(_) => self.detail.resolution,
@@ -143,7 +145,8 @@ impl WgpuRenderer {
             frame.time,
         );
         // Whether all the frame wants is drawn as it is meant to be.
-        let mut whole = viewports_whole && (frame.terrain.is_none() || !self.terrain.waits());
+        let mut whole = viewports_whole;
+        whole &= self.terrain.light(self.lights) || frame.terrain.is_none();
         whole &= !highlit || self.highlights.ready();
         let highlit = highlit && self.highlights.ready();
 

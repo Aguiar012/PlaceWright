@@ -3,5 +3,6 @@
 pub(crate) mod keys;
 pub(crate) mod light;
 pub(crate) mod local_lights;
+pub(crate) mod near_lights;
 pub mod shadow;
 pub(crate) mod shadow_maps;

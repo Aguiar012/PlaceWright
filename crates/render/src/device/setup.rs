@@ -30,6 +30,8 @@ use crate::gui::gui_painter::{self, GuiPainter};
 use crate::gui::overlay::OverlayPainter;
 use crate::highlight::{self, HighlightPainter};
 use crate::lighting::local_lights::{self, LocalLights};
+#[cfg(target_arch = "wasm32")]
+use crate::lighting::near_lights::NearLights;
 use crate::lighting::shadow::MAPS;
 use crate::lighting::shadow_maps::{shadow_maps, shadow_pipeline};
 use crate::models::model_painter::{self, ModelPainter};
@@ -180,12 +182,8 @@ impl WgpuRenderer {
         let blocks = |patterned: bool| {
             let maker = BlockMaker {
                 layout: layout.clone(),
-                shader: shader(
-                    &device,
-                    if patterned { "block" } else { "plain block" },
-                    &block_source(patterned),
-                    &faults,
-                ),
+                source: block_source,
+                faults: std::sync::Arc::clone(&faults),
                 format: config.format,
                 patterned,
             };
@@ -291,7 +289,7 @@ impl WgpuRenderer {
                 depth_view: &targets.depth,
                 solid_view: &targets.solid,
                 sampler: &sampler,
-                source: terrain_source(),
+                source: terrain_source,
                 shadow_source: TERRAIN_SHADOW_SOURCE,
                 faults: &faults,
             },
@@ -306,7 +304,7 @@ impl WgpuRenderer {
                 sky: &sky_layout,
                 shadow: &shadow_layout,
                 sampler: &sampler,
-                sources: [false, true].map(|patterned| model_source(patterned, bends)),
+                source: model_source,
                 shadow_source: model_shadow_source(bends),
                 bends,
                 faults: &faults,
@@ -414,6 +412,7 @@ impl WgpuRenderer {
             timer: None,
             watch: None,
             detail: Detail::FULL,
+            lights: Default::default(),
             drawn_maps: Default::default(),
             models_cast: false,
             stills: Default::default(),
@@ -428,6 +427,8 @@ impl WgpuRenderer {
         // A browser compiles away from the page from the start.
         #[cfg(target_arch = "wasm32")]
         {
+            // Most places have no lamps, and no viewport has.
+            renderer.plain.made.want(NearLights::NONE);
             renderer.away = Some(renderer.device.clone());
             renderer.start_pipelines(false);
         }

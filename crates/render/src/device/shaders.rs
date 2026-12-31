@@ -2,6 +2,7 @@
 //! to.
 
 use crate::highlight::ON_TOP;
+use crate::lighting::near_lights::NearLights;
 use crate::lighting::{local_lights, shadow};
 use crate::models::model_plan;
 
@@ -29,20 +30,20 @@ const SHARED_SOURCE: [&str; 2] = [
 ];
 
 /// The shader that draws blocks, with what it shares put first; with the materials'
-/// patterns or without them.
-pub(super) fn block_source(patterned: bool) -> String {
+/// patterns or without them, and with what of the light near a point.
+pub(super) fn block_source(patterned: bool, lights: NearLights) -> String {
     let own = [
         include_str!("../parts/block_place.wgsl"),
         include_str!("../parts/block.wgsl"),
     ];
-    shaded_source(patterned) + &own.join("\n")
+    shaded_source(patterned, lights) + &own.join("\n")
 }
 
 /// What the shaders of blocks and of custom meshes share.
-fn shaded_source(patterned: bool) -> String {
+fn shaded_source(patterned: bool, lights: NearLights) -> String {
     let told = format!(
         "{}\nconst PATTERNED: bool = {patterned};",
-        shadow_constants()
+        light_constants(lights)
     );
     [
         UNIFORMITY_OFF,
@@ -60,9 +61,10 @@ fn shaded_source(patterned: bool) -> String {
 }
 
 /// The shader that draws custom meshes, with what it shares put first; with the
-/// materials' patterns or without them, and where the device `bends` meshes with that.
-pub(super) fn model_source(patterned: bool, bends: bool) -> String {
-    let mut source = shaded_source(patterned);
+/// materials' patterns or without them, with what of the light near a point, and where the
+/// device `bends` meshes with that.
+pub(super) fn model_source(patterned: bool, bends: bool, lights: NearLights) -> String {
+    let mut source = shaded_source(patterned, lights);
     source.push_str(&model_plan::shader_constants());
     source.push_str(&bend_source(bends, PICTURE_BEND));
     source.push_str(include_str!("../models/model_place.wgsl"));
@@ -85,11 +87,12 @@ fn bend_source(bends: bool, at: u32) -> String {
     }
 }
 
-/// The shader that draws terrain's ground and water, with what it shares put first.
-pub(super) fn terrain_source() -> String {
+/// The shader that draws terrain's ground and water, with what it shares put first and what
+/// of the light near a point.
+pub(super) fn terrain_source(lights: NearLights) -> String {
     let told = format!(
         "{}\nconst GRASS_THINS: f32 = {:?};\nconst BLADE_STUDS: f32 = {:?};",
-        shadow_constants(),
+        light_constants(lights),
         crate::terrain::grass::GRASS_THINS,
         crate::terrain::grass::BLADE_STUDS
     );
@@ -111,7 +114,7 @@ pub(super) fn effect_source() -> String {
     [
         UNIFORMITY_OFF,
         SHARED_SOURCE[0],
-        &shadow_constants(),
+        &light_constants(NearLights::ALL),
         include_str!("../lighting/lit.wgsl"),
         &local_lights::source(),
         include_str!("../effects/effects.wgsl"),
@@ -124,7 +127,7 @@ pub(super) fn adorn_source() -> String {
     [
         UNIFORMITY_OFF,
         SHARED_SOURCE[0],
-        &shadow_constants(),
+        &light_constants(NearLights::ALL),
         include_str!("../lighting/lit.wgsl"),
         include_str!("../adorn/adorn.wgsl"),
     ]
@@ -136,7 +139,7 @@ pub(super) fn post_source() -> String {
     [
         UNIFORMITY_OFF,
         SHARED_SOURCE[0],
-        &shadow_constants(),
+        &light_constants(NearLights::ALL),
         include_str!("../lighting/lit.wgsl"),
         include_str!("../post/cover.wgsl"),
         include_str!("../post/post.wgsl"),
@@ -149,7 +152,7 @@ pub(super) fn clouds_source() -> String {
     [
         UNIFORMITY_OFF,
         SHARED_SOURCE[0],
-        &shadow_constants(),
+        &light_constants(NearLights::ALL),
         include_str!("../lighting/lit.wgsl"),
         include_str!("../sky/cover.wgsl"),
         include_str!("../sky/clouds.wgsl"),
@@ -158,10 +161,12 @@ pub(super) fn clouds_source() -> String {
 }
 
 /// How far towards the light a shadow map sees beyond the view, which `lit.wgsl` needs
-/// to turn studs into a map's depths.
-fn shadow_constants() -> String {
+/// to turn studs into a map's depths, and with what of the light near a point the shader is
+/// built.
+fn light_constants(lights: NearLights) -> String {
     format!(
-        "const SHADOW_BEHIND: f32 = {:?};\nconst SHADOW_GAP: f32 = {:?};",
+        "{}const SHADOW_BEHIND: f32 = {:?};\nconst SHADOW_GAP: f32 = {:?};",
+        lights.constants(),
         shadow::BEHIND,
         SHADOW_GAP
     )
@@ -172,7 +177,7 @@ pub(super) fn sky_source() -> String {
     [
         UNIFORMITY_OFF,
         SHARED_SOURCE[0],
-        &shadow_constants(),
+        &light_constants(NearLights::ALL),
         include_str!("../lighting/lit.wgsl"),
         SHARED_SOURCE[1],
         include_str!("../sky/cover.wgsl"),
@@ -220,7 +225,7 @@ pub(crate) const GUI_SOURCE: &str = concat!(
 pub(crate) fn gui_world_source() -> String {
     let shared = [
         SHARED_SOURCE[0],
-        &shadow_constants(),
+        &light_constants(NearLights::ALL),
         include_str!("../lighting/lit.wgsl"),
         &local_lights::source(),
     ]
@@ -290,17 +295,21 @@ mod tests {
 
     #[test]
     fn every_shader_is_valid() {
-        check("block", &block_source(true));
-        check("plain block", &block_source(false));
+        for lights in NearLights::EACH {
+            check("block", &block_source(true, lights));
+            check("plain block", &block_source(false, lights));
+            check("terrain", &terrain_source(lights));
+            for bends in [true, false] {
+                check("model", &model_source(true, bends, lights));
+                check("plain model", &model_source(false, bends, lights));
+            }
+        }
         for bends in [true, false] {
-            check("model", &model_source(true, bends));
-            check("plain model", &model_source(false, bends));
             check("model shadow", &model_shadow_source(bends));
             check("highlight mark", &mark_source(bends));
         }
         check("sky", &sky_source());
         check("shadow", SHADOW_SOURCE);
-        check("terrain", &terrain_source());
         check("terrain shadow", TERRAIN_SHADOW_SOURCE);
         check("pointer", POINTER_SOURCE);
         check("stretch", STRETCH_SOURCE);
@@ -318,8 +327,8 @@ mod tests {
 
     #[test]
     fn the_globals_are_as_long_as_the_shaders_expect() {
-        let module = check("block", &block_source(true));
-        check("plain block", &block_source(false));
+        let module = check("block", &block_source(true, NearLights::ALL));
+        check("plain block", &block_source(false, NearLights::ALL));
         let (_, globals) = module
             .global_variables
             .iter()
@@ -331,7 +340,7 @@ mod tests {
 
     #[test]
     fn the_block_shader_is_told_as_much_of_the_materials_as_it_expects() {
-        let module = check("block", &block_source(true));
+        let module = check("block", &block_source(true, NearLights::ALL));
         let (_, materials) = module
             .global_variables
             .iter()
@@ -343,7 +352,7 @@ mod tests {
 
     #[test]
     fn the_terrain_shader_is_told_as_much_as_it_expects() {
-        let module = check("terrain", &terrain_source());
+        let module = check("terrain", &terrain_source(NearLights::ALL));
         let size = |name: &str| {
             let (_, variable) = module
                 .global_variables
