@@ -1,5 +1,51 @@
 # Release notes
 
+## 0.1.2
+
+**[Try a demo](https://placewright.dev/demos.html):** two games made with PlaceWright, to play in your browser or download.
+
+**New**
+
+- **Games play far better on a phone.** The browser draws much faster there, picks a quality the phone can keep up with, and holds the phone in landscape while the game fills the screen. An iPhone's browser cannot fill the screen or hold landscape, so there the game is played as the phone is held. To leave landscape out, set `landscape = false` in [the project file](https://placewright.dev/project-file.html).
+- **A game goes on when the graphics driver resets.** The picture is made again, in the client, the single-player game and the browser.
+- **Each run keeps a log.** `log.txt`, in the folder the saves are in, says [what went wrong](https://placewright.dev/outputs.html#when-a-game-stops-or-misbehaves) if a game stopped by itself. It is never sent anywhere.
+- **`?stats` on a page's address** shows [how fast the game runs](https://placewright.dev/hosting.html#when-it-runs-slowly-in-a-browser) on that device, and on which graphics card.
+
+**Better**
+
+- **Destroyed instances are freed from memory** once nothing in the game can reach them, so a long-running server no longer grows with all it ever destroyed.
+- A server sends each player much less, most of all in a game with many moving things.
+- Building a big game takes far less memory.
+- Cars and other bodies on scripted springs stay steady when frames are slow.
+
+**Fixed**
+
+- A GUI element with a negative size disappeared. It now extends the other way, as in Studio.
+- A see-through element over a draggable one stopped it from being dragged.
+- An asset whose address had a space at its end, and a mesh that Roblox keeps beside its fonts, were left out of the game.
+- Some unions could stop a build.
+- A looped sound kept as Ogg Vorbis had a gap each time round.
+- Skin could show through clothes from afar, or while a new outfit loaded.
+- Water could show through the bed or at the edge of a pond.
+
+Thanks to [Aguiar012](https://github.com/Aguiar012), who sent several of these fixes and reported the memory problem. [Contributions are welcome](https://placewright.dev/contributing.html).
+
+**When you update,** build your game again, then replace the server and hand out the new client together. Keep the server's `save` folder and your `game-key`.
+
+**Known gaps**
+
+- The builds are not signed. Windows SmartScreen may warn on the first run: choose **More info**, then **Run anyway**.
+- A game that a player hosts for friends still needs UDP.
+- Payments have not been tried with PayPal's real service, nor Google Login with Google's. Try Steam Login yourself too before players use it.
+- A game spread over several server machines has been tested only with every part on one computer.
+- The browser client has been tested in Chrome only.
+- The built-in filter is a list of English words, which people find ways round. It is not moderation.
+- `IKControl`, voice chat, VR and macOS are not supported, and Roblox's platform services, such as friends, groups and badges, answer as if the player has none.
+- Physics, materials and the default character are close to Studio's, not the same.
+- Open only place files you trust.
+
+Not affiliated with Roblox Corporation.
+
 ## 0.1.1
 
 **[Try a demo](https://placewright.dev/demos.html):** two games made with PlaceWright, to play in your browser or download.
