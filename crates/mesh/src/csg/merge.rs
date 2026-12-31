@@ -69,6 +69,10 @@ fn together(a: &Numbered, from: usize, b: &Numbered, places: &[Point]) -> Option
         .skip(back + 1)
         .take(b.ends.len());
     ends.extend(rest.take_while(|n| *n != end));
+    // A face with no area may have welded down to fewer corners than a face has.
+    if ends.len() < 3 {
+        return None;
+    }
     // Where they share more than one side, the corners between are gone to and back.
     while let Some(n) = (0..ends.len()).find(|n| {
         let [before, _, after] = around(&ends, *n);
