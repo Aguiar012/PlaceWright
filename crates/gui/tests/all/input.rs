@@ -480,3 +480,24 @@ fn the_engines_own_interface_is_over_the_games_whatever_its_order() {
     assert_eq!(order, [screen, own, low]);
     assert_eq!(w.gui.at([5.0, 5.0]), [ours, game]);
 }
+
+#[test]
+fn a_button_with_negative_size_takes_clicks_where_it_lies() {
+    let mut w = World::new();
+    w.put(
+        w.screen,
+        "TextButton",
+        &[
+            ("Name", Value::string("Neg")),
+            ("Position", px(200, 100)),
+            ("Size", px(-80, -40)),
+        ],
+    );
+    let (told, sunk) = press(&mut w, 150.0, 80.0);
+    assert!(told.contains(&"Neg.Activated".to_owned()));
+    assert!(sunk);
+    let (told, sunk) = press(&mut w, 220.0, 120.0);
+    assert!(told.is_empty() && !sunk);
+    let (told, sunk) = press(&mut w, 100.0, 80.0);
+    assert!(told.is_empty() && !sunk);
+}
