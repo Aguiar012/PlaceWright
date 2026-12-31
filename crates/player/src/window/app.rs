@@ -171,6 +171,8 @@ pub struct App {
     pub graphics: Option<graphics::Coming>,
     /// How far the drawing is on its way back from a device that was lost.
     pub restoring: Restoring,
+    /// Whether recorded input has each device lost as soon as it is there.
+    pub loses_again: bool,
     /// The window, open but not yet shown, while the device is readied to draw to
     /// it.
     pub opening: Option<Arc<Window>>,

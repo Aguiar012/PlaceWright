@@ -82,6 +82,9 @@ impl App {
         }
         if let Some(view) = &mut self.view {
             view.renderer = renderer;
+            if self.loses_again {
+                view.renderer.lose(false);
+            }
             view.beside = beside;
             view.ui.renew();
         }

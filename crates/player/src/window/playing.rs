@@ -11,6 +11,7 @@ use winit::event_loop::ActiveEventLoop;
 
 use super::app::{App, Phase};
 use super::view::capture;
+use crate::dev::replay::Loss;
 use crate::dev::timings::{DRAWING, SCREENSHOT};
 use crate::machine::log;
 use crate::machine::pages::{NoPages, Pages, SystemPages};
@@ -218,8 +219,9 @@ impl App {
                 close = true;
             }
         }
-        if let Some(panics) = game.loses.take() {
-            view.renderer.lose(panics);
+        if let Some(how) = game.loses.take() {
+            self.loses_again |= how == Loss::Again;
+            view.renderer.lose(how == Loss::Panic);
         }
         if presented == Presented::Yes {
             self.timings.shown();

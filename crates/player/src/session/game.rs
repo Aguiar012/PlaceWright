@@ -36,7 +36,7 @@ pub struct Game {
     pub quality_asked: Option<(Quality, Option<f32>)>,
     /// Whether the graphics device is to be lost, as the recording asked, and if so whether
     /// with a panic.
-    pub loses: Option<bool>,
+    pub loses: Option<crate::dev::replay::Loss>,
     /// The runtime's time when the world was shown, which the recording counts from.
     pub shown_at: f64,
     /// Where the pointer is, in pixels from the window's top left.

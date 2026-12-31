@@ -57,7 +57,8 @@
 //! gives, in a run with `--timings`, `quality` has the world drawn from then on as `--quality`
 //! does, and at the share after it as `--resolution` does, `lose` loses the graphics device
 //! as a driver that resets does, `lose panic` has the drawing panic as well as it may then,
-//! `crash` has the program panic, to see what its log says of that, and `close` ends the run.
+//! `lose again` loses each one made after it too, as soon as it is there, `crash` has the
+//! program panic, to see what its log says of that, and `close` ends the run.
 
 use placewright_core::input::{Devices, PadButton, PadKind, Stick, TouchPhase};
 use placewright_render::Quality;
@@ -66,6 +67,17 @@ use placewright_simulation::pace::Pace;
 use placewright_view::{Display, Mouse};
 
 use crate::startup::options::share_drawn;
+
+/// How the graphics device is lost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loss {
+    /// The device tells of it.
+    Once,
+    /// The drawing panics.
+    Panic,
+    /// The device tells of it, and so does each made after it, as soon as it is there.
+    Again,
+}
 
 /// What the window is to do in a frame.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,7 +104,7 @@ pub enum Action {
     Quality(Quality, Option<f32>),
     /// Lose the graphics device, as a driver that resets does: told by the device, or by a
     /// panic of the drawing's.
-    Lose { panics: bool },
+    Lose(Loss),
     /// Panic, as a fault of the program's would have it, to see what is said of one.
     Crash,
     /// End the run.
@@ -540,8 +552,9 @@ fn parse_line(line: &str) -> Result<(f64, Line), String> {
             Action::Quality(quality, share)
         }
         "lose" => match words.next() {
-            None => Action::Lose { panics: false },
-            Some("panic") => Action::Lose { panics: true },
+            None => Action::Lose(Loss::Once),
+            Some("panic") => Action::Lose(Loss::Panic),
+            Some("again") => Action::Lose(Loss::Again),
             Some(other) => return Err(format!("`{other}` is no way to lose the graphics")),
         },
         "crash" => Action::Crash,
@@ -612,10 +625,11 @@ mod tests {
     }
 
     #[test]
-    fn a_recording_loses_the_graphics_in_two_ways() {
-        let mut replay = Replay::parse("1 lose\n2 lose panic\n").unwrap();
-        assert_eq!(replay.due(1.0), [Action::Lose { panics: false }]);
-        assert_eq!(replay.due(2.0), [Action::Lose { panics: true }]);
+    fn a_recording_loses_the_graphics_in_three_ways() {
+        let mut replay = Replay::parse("1 lose\n2 lose panic\n3 lose again\n").unwrap();
+        assert_eq!(replay.due(1.0), [Action::Lose(Loss::Once)]);
+        assert_eq!(replay.due(2.0), [Action::Lose(Loss::Panic)]);
+        assert_eq!(replay.due(3.0), [Action::Lose(Loss::Again)]);
     }
 
     /// The pointer put at a pixel, from the one before.

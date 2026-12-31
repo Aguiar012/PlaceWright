@@ -12,7 +12,7 @@ use winit::window::CursorIcon;
 
 use super::app::{App, Phase};
 use super::view::capture;
-use crate::dev::replay::Action;
+use crate::dev::replay::{Action, Loss};
 use crate::screens::login::{self, Choice};
 use crate::screens::ui::Ui;
 use crate::session::game::Game;
@@ -208,7 +208,10 @@ impl App {
                 Action::Timings(label) => self.timings.sum_up(label),
                 // No world is drawn here.
                 Action::Quality(..) => {}
-                Action::Lose { panics } => view.renderer.lose(panics),
+                Action::Lose(how) => {
+                    self.loses_again |= how == Loss::Again;
+                    view.renderer.lose(how == Loss::Panic);
+                }
                 Action::Crash => panic!("the recorded input asked for a crash"),
                 Action::Close => close = true,
             }

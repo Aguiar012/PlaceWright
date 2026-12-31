@@ -345,6 +345,7 @@ pub fn run(options: &Options) -> Result<(), Failure> {
         going: Going::from_now(),
         graphics: Some(graphics),
         restoring: Default::default(),
+        loses_again: false,
         opening: None,
         visible: false,
     };
