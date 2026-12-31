@@ -94,6 +94,19 @@ const ROOMY: f64 = 0.75;
 /// may show 120 a second, at twice the work and the heat of 60.
 const TOO_CLOSE: f64 = 0.010;
 
+/// How often a device held in the hand that cannot draw 60 pictures a second is given one, in
+/// seconds: every other picture of a display that shows 60. Some shown for one of its turns and
+/// some for two seem to jump, though there are more of them.
+const EVEN: f64 = 1.0 / 30.0;
+/// Pictures so many budgets apart, for so many windows in turn, are too seldom for 60.
+const UNEVEN: f64 = 1.15;
+const UNEVEN_WINDOWS: u32 = 3;
+/// 60 are tried again once a picture has left clear room in one for so many windows in turn.
+const QUICK_WINDOWS: u32 = 10;
+/// While 30 are drawn a level more is tried once pictures have come in time for this many
+/// windows in turn, whatever they took: a phone slows its clocks when it has time to spare.
+const EVEN_WINDOWS: u32 = 5;
+
 /// What is picked: how much detail, and the share of the window's width and height the
 /// picture is drawn at.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,6 +144,16 @@ pub struct Automatic {
     /// How long a frame has: a sixtieth of a second, or what the display takes to show
     /// one if that is longer.
     budget: f64,
+    /// How often the display shows a picture, in seconds.
+    display: f64,
+    /// Whether 30 pictures a second are drawn, evenly, as 60 are too many.
+    even: bool,
+    /// How many windows in turn were too slow for 60, and how many had clear room for it.
+    uneven: u32,
+    quick: u32,
+    /// How long 60 are not tried again yet, and for how long they are not the next time.
+    even_held: f64,
+    even_hold: f64,
     level: Level,
     resolution: f32,
     /// Whether the device is held in the hand: it starts low, is given less as soon as frames
@@ -189,6 +212,12 @@ impl Automatic {
     pub fn new() -> Automatic {
         Automatic {
             budget: BUDGET,
+            display: BUDGET,
+            even: false,
+            uneven: 0,
+            quick: 0,
+            even_held: 0.0,
+            even_hold: HOLD,
             level: Level::HIGHEST,
             resolution: 1.0,
             in_hand: false,
@@ -261,7 +290,91 @@ impl Automatic {
 
     /// Whether a frame `since` seconds after the last is one the device is better off without.
     pub fn too_soon(&self, since: f64) -> bool {
-        self.in_hand && (0.0..TOO_CLOSE).contains(&since)
+        let close = match self.even {
+            // The turn of the display nearest to it is the right one.
+            true => EVEN - self.display / 2.0,
+            false => TOO_CLOSE,
+        };
+        self.in_hand && (0.0..close).contains(&since)
+    }
+
+    /// Whether 30 pictures a second are drawn, as 60 are too many for the device.
+    pub fn is_even(&self) -> bool {
+        self.even
+    }
+
+    /// How long a frame has.
+    fn time(&self) -> f64 {
+        match self.even {
+            true => self.budget.max(EVEN),
+            false => self.budget,
+        }
+    }
+
+    /// Whether what is drawn is no more than a device held in the hand starts with.
+    fn is_least_wanted(&self) -> bool {
+        let Drawn { level, resolution } = self.drawn();
+        level <= IN_HAND.level && resolution <= IN_HAND.resolution + 0.01
+    }
+
+    /// Turns to 30 pictures a second, or back to 60, by a window whose frames came `apart`
+    /// seconds from one another and took the host `work` and the device `device`. Says whether
+    /// it did, or is about to: there is then nothing else to change.
+    fn pace(&mut self, apart: f64, work: f64, device: Option<f64>) -> bool {
+        let mut anew = false;
+        if self.even {
+            let quick = work.max(device.unwrap_or(f64::INFINITY)) < ROOMY * self.budget;
+            self.quick = if quick { self.quick + 1 } else { 0 };
+            // With nothing more to draw it is tried too, as what was slow may have passed.
+            let Drawn { level, resolution } = self.drawn();
+            let all = self.fixed || level == Level::HIGHEST && resolution >= 1.0;
+            let tried = self.quick >= QUICK_WINDOWS || all && apart <= LATE * self.time();
+            if !tried || self.even_held > 0.0 {
+                return false;
+            }
+        } else {
+            // Less detail comes first, where that would help and there is some to spare, but for
+            // detail that was drawn well at 30.
+            let last = self.fixed
+                || self.is_least_wanted()
+                || work > SLOW * self.budget
+                || self.even_hold > HOLD;
+            let uneven = last && self.budget < EVEN && apart > UNEVEN * self.budget;
+            self.uneven = if uneven { self.uneven + 1 } else { 0 };
+            if self.uneven < UNEVEN_WINDOWS {
+                // Too slow for 30 as well, it is spared at once.
+                return uneven && apart <= LATE * EVEN;
+            }
+            anew = self.even_hold == HOLD;
+            self.even_held = self.even_hold;
+            self.even_hold = (self.even_hold * LONGER).min(HOLD_MOST);
+        }
+        let even = !self.even;
+        // It starts with no less than it did at first, where frames were half as long.
+        let least = if anew && !self.fixed && apart <= LATE * EVEN {
+            IN_HAND
+        } else {
+            self.drawn()
+        };
+        // What was found out of more and of less was so for frames of another length, but for
+        // how long more was found not to be worth another try.
+        let hold = if anew { HOLD } else { self.hold };
+        *self = Automatic {
+            even,
+            even_held: self.even_held,
+            even_hold: self.even_hold,
+            budget: self.budget,
+            display: self.display,
+            level: self.level.max(least.level),
+            resolution: self.resolution.max(least.resolution),
+            in_hand: self.in_hand,
+            fixed: self.fixed,
+            fixed_resolution: self.fixed_resolution,
+            hold,
+            held: if anew { 0.0 } else { hold },
+            ..Automatic::new()
+        };
+        true
     }
 
     /// The least share of the window's width and height `level` is drawn at.
@@ -290,6 +403,7 @@ impl Automatic {
         };
         *self = Automatic {
             budget: self.budget,
+            display: self.display,
             level: match quality {
                 Quality::Fixed(level) => level,
                 Quality::Automatic => from,
@@ -308,6 +422,7 @@ impl Automatic {
     /// The display shows a picture only so often, in seconds. One slower than 60 a
     /// second gives each frame that long, or its frames would all seem late.
     pub fn set_display(&mut self, period: f64) {
+        self.display = if period.is_finite() { period } else { BUDGET };
         self.budget = if period.is_finite() {
             period.max(BUDGET)
         } else {
@@ -317,12 +432,13 @@ impl Automatic {
 
     /// Takes in a frame that was shown, and says whether what is drawn changes.
     pub fn frame(&mut self, times: FrameTimes) -> Option<Change> {
-        if self.fixed {
+        if self.fixed && !self.in_hand {
             return None;
         }
         let passed = times.interval.max(0.0);
         self.held = (self.held - passed).max(0.0);
         self.no_use = (self.no_use - passed).max(0.0);
+        self.even_held = (self.even_held - passed).max(0.0);
         self.stood += passed;
         if self.settling > 0.0 {
             self.settling -= passed;
@@ -345,39 +461,50 @@ impl Automatic {
         let of_device = |frame: &FrameTimes| frame.device.or(frame.done_within);
         let device = (window.iter().all(|frame| of_device(frame).is_some()))
             .then(|| rank(&window, 0.5, |frame| of_device(frame).unwrap_or_default()));
+        let from = self.drawn();
+        if self.in_hand && self.pace(apart, work, device) || self.fixed {
+            let to = self.drawn();
+            let took = device.unwrap_or(apart);
+            return (to != from).then_some(Change { from, to, took });
+        }
         let (took, slow) = match device {
             // In the hand the host and the device share their heat and their power, and less to
             // draw is less for both: a host that is late too is no reason to wait.
             Some(device) if self.in_hand => {
-                let behind = device > LITTLE * self.budget;
-                (device, behind && apart > LATE * self.budget)
+                let behind = device > LITTLE * self.time();
+                (device, behind && apart > LATE * self.time())
             }
             // Less detail helps only where it is the device that is behind, not where
             // scripts or physics hold frames up.
             Some(device) => {
                 let behind =
-                    device + work > SLOW * self.budget && device > work.max(LITTLE * self.budget);
-                (device, behind && apart > LATE * self.budget)
+                    device + work > SLOW * self.time() && device > work.max(LITTLE * self.time());
+                (device, behind && apart > LATE * self.time())
             }
             // Nothing says what the device took, only that frames came late, a quarter
             // of them or more, though the host was done in time.
             None => {
                 let apart = rank(&window, 0.75, |frame| frame.interval);
-                let late = apart > LATE * self.budget;
+                let late = apart > LATE * self.time();
                 let took = if late { apart } else { work };
-                let device_is_late = self.in_hand || work < SLOW * self.budget;
+                let device_is_late = self.in_hand || work < SLOW * self.time();
                 (took, late && device_is_late)
             }
         };
-        let in_time = apart <= LATE * self.budget;
+        let in_time = apart <= LATE * self.time();
         // In the hand room is only what the device has shown to have.
         let shown = !self.in_hand || device.is_some();
-        self.fast = if shown && in_time && took < FAST * self.budget {
+        self.fast = if shown && in_time && took < FAST * self.time() {
             self.fast + 1
         } else {
             0
         };
-        let roomy = !self.in_hand || took.max(work) < ROOMY * self.budget;
+        let enough = if self.even {
+            EVEN_WINDOWS
+        } else {
+            IN_TIME_WINDOWS
+        };
+        let roomy = !self.in_hand || self.even || took.max(work) < ROOMY * self.time();
         self.in_time = if in_time && roomy {
             self.in_time + 1
         } else {
@@ -385,10 +512,9 @@ impl Automatic {
         };
 
         self.slow = if slow { self.slow + 1 } else { 0 };
-        let doubted = self.stood > STANDS && self.slow < 2 && apart < VERY_SLOW * self.budget;
+        let doubted = self.stood > STANDS && self.slow < 2 && apart < VERY_SLOW * self.time();
         // What the device may take, of what the host leaves it.
-        let room = (SLOW * self.budget - work).max(LITTLE * self.budget);
-        let from = self.drawn();
+        let room = (SLOW * self.time() - work).max(LITTLE * self.time());
         let (to, by_level) = if slow {
             if doubted || self.no_use > 0.0 {
                 return None;
@@ -403,9 +529,9 @@ impl Automatic {
             self.took.push(now);
             (self.less(from, took, room, told), false)
         } else if self.held == 0.0
-            && (self.fast >= self.fast_windows(device) || self.in_time >= IN_TIME_WINDOWS)
+            && (self.fast >= self.fast_windows(device) || self.in_time >= enough)
         {
-            let known = (self.in_time < IN_TIME_WINDOWS && told).then_some((took, room));
+            let known = (self.in_time < enough && told).then_some((took, room));
             let to = self.more(from, known);
             (to, to.level > from.level)
         } else {
@@ -466,7 +592,7 @@ impl Automatic {
         let share = f64::from(from.resolution);
         let wanted = match told {
             true => share * (room / took).sqrt(),
-            false if took > VERY_SLOW * self.budget => share - 0.2,
+            false if took > VERY_SLOW * self.time() => share - 0.2,
             false => share - 0.1,
         };
         let least = match self.fixed_resolution {
@@ -484,9 +610,9 @@ impl Automatic {
             false => took,
         };
         let by = if told {
-            let over = (took / self.budget - SLOW) / A_LEVEL;
+            let over = (took / self.time() - SLOW) / A_LEVEL;
             over.ceil().clamp(1.0, 9.0) as u8
-        } else if took > VERY_SLOW * self.budget {
+        } else if took > VERY_SLOW * self.time() {
             2
         } else {
             1
@@ -503,7 +629,7 @@ impl Automatic {
         if from.level < Level::HIGHEST && !(self.level_failed && fewer) {
             let stride = known.and_then(|(took, _)| {
                 let strides = STRIDES.iter();
-                let mut fit = strides.filter(|(share, _)| took < share * self.budget);
+                let mut fit = strides.filter(|(share, _)| took < share * self.time());
                 fit.next().map(|(_, by)| *by)
             });
             let level = from.level.higher(stride.unwrap_or(1));
@@ -574,7 +700,10 @@ mod tests {
         let mut at = 0.0;
         let mut changes = Vec::new();
         while at < seconds {
-            let times = cost(auto.drawn());
+            let mut times = cost(auto.drawn());
+            if auto.is_even() {
+                times.interval = times.interval.max(EVEN);
+            }
             at += times.interval;
             if let Some(change) = auto.frame(times) {
                 assert_eq!(change.to, auto.drawn());
@@ -905,6 +1034,87 @@ mod tests {
         assert!(!Automatic::new().too_soon(1.0 / 240.0));
     }
 
+    /// A phone whose display shows 60 a second, or more, whose host takes `work` milliseconds
+    /// and whose device takes what `device` says.
+    fn phone(
+        work: f64,
+        display: f64,
+        device: impl Fn(Drawn) -> f64,
+    ) -> impl Fn(Drawn) -> FrameTimes {
+        move |drawn| {
+            let device = device(drawn) / MS;
+            let shown = (work.max(device) * display / 1000.0 - 0.02).ceil().max(1.0);
+            FrameTimes {
+                device: Some(device * MS),
+                ..held(shown.max(display / 60.0) * 1000.0 / display, work, None)
+            }
+        }
+    }
+
+    #[test]
+    fn a_phone_too_slow_for_60_draws_an_even_30_with_more_detail() {
+        // The host alone is too slow for 60, or the device is, at the least it starts with.
+        let shapes = |drawn| device(drawn, 10.0, 2.2);
+        let pixels = |drawn| device(drawn, 34.0, 3.2);
+        let mut hosts = Automatic::in_hand();
+        run(&mut hosts, 90.0, phone(21.0, 60.0, shapes));
+        let mut devices = Automatic::in_hand();
+        run(&mut devices, 90.0, phone(9.0, 60.0, pixels));
+        for auto in [&hosts, &devices] {
+            assert!(auto.is_even() && auto.level() > IN_HAND.level, "{auto:?}");
+        }
+        // So is one that slows its clocks once it has time to spare, which seems busy whatever it
+        // draws, and it is given back what it was spared before.
+        let slowed = |drawn: Drawn| (shapes(drawn) * 1.3).max(24.0 * MS);
+        let mut hosts = Automatic::in_hand();
+        let first = run(&mut hosts, 15.0, phone(21.0, 60.0, slowed));
+        assert!(
+            hosts.is_even() && first.iter().all(|&(level, _)| level >= 2),
+            "{first:?}"
+        );
+        run(&mut hosts, 75.0, phone(21.0, 60.0, slowed));
+        assert!(hosts.level() >= Level(5), "{hosts:?}");
+        // It stays so.
+        run(&mut hosts, 900.0, phone(21.0, 60.0, shapes));
+        assert!(hosts.is_even());
+        // One that can draw 60 does, with less detail where it must be.
+        let mut quick = Automatic::in_hand();
+        run(&mut quick, 90.0, phone(9.0, 60.0, shapes));
+        assert!(!quick.is_even());
+        // Nor is a machine that is not in the hand ever held to 30.
+        let mut other = Automatic::new();
+        run(&mut other, 90.0, phone(21.0, 60.0, shapes));
+        assert!(!other.is_even());
+    }
+
+    #[test]
+    fn a_level_the_player_chose_is_drawn_at_an_even_30_until_it_leaves_room_for_60() {
+        let mut auto = Automatic::in_hand();
+        auto.choose(Quality::Fixed(Level(7)));
+        let steady = |work| phone(work, 60.0, |_| 10.0 * MS);
+        run(&mut auto, 5.0, steady(20.0));
+        assert!(auto.is_even());
+        // Every other turn of the display is left out, however fast it is.
+        for display in [60.0, 90.0, 120.0] {
+            auto.set_display(1.0 / display);
+            let turns = 1..(display as u32);
+            let first = turns
+                .map(|n| f64::from(n) / display)
+                .find(|&t| !auto.too_soon(t));
+            assert!((first.unwrap() - EVEN).abs() < 1e-9, "{display}: {first:?}");
+        }
+        auto.set_display(BUDGET);
+        run(&mut auto, 20.0, steady(9.0));
+        assert!(auto.is_even(), "too soon to tell");
+        run(&mut auto, 25.0, steady(9.0));
+        assert!(!auto.is_even());
+        // Found too many again, 60 wait longer to be tried.
+        run(&mut auto, 5.0, steady(20.0));
+        run(&mut auto, 100.0, steady(9.0));
+        assert!(auto.is_even());
+        assert_eq!(auto.level(), Level(7));
+    }
+
     /// Numbers that look random and are the same at every run, from 0 to 1.
     struct Noise(u64);
 
@@ -1048,7 +1258,9 @@ mod tests {
                 *of = [of[0].max(steps.len()), of[1].max(less.count())];
             }
         }
-        let bounds = [[[12, 9], [8, 3], [4, 3]], [[9, 8], [11, 5], [4, 4]]];
+        // One in the hand that is held to 30 goes from the least to all there is,
+        // whenever that comes.
+        let bounds = [[[14, 9], [11, 3], [6, 3]], [[10, 8], [11, 5], [4, 4]]];
         for (most, bound) in most.iter().flatten().zip(bounds.iter().flatten()) {
             assert!(
                 most[0] <= bound[0] && most[1] <= bound[1],

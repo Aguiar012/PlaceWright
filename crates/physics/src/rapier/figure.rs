@@ -174,18 +174,43 @@ impl RapierWorld {
         }
     }
 
-    fn lade(&mut self, handle: RigidBodyHandle, load: MassProperties) {
+    /// Works out a body's mass from its colliders and what it bears besides.
+    pub(super) fn weigh(&mut self, handle: RigidBodyHandle) {
+        let mut besides = MassProperties::default();
+        if let Some(borne) = self.borne.get(&handle.into_raw_parts()) {
+            for (id, own) in &borne.parts {
+                if let Some(entry) = self.bodies.get(id) {
+                    besides += own.transform_by(&entry.offset);
+                }
+            }
+            besides += borne.riders;
+        }
         let RapierWorld { world, .. } = self;
-        let Some(body) = world
+        if let Some(body) = world.bodies.get_mut(handle) {
+            body.set_additional_mass_properties(besides, false);
+            body.recompute_mass_properties_from_colliders(&world.colliders);
+        }
+    }
+
+    fn lade(&mut self, handle: RigidBodyHandle, load: MassProperties) {
+        let Some(body) = self
+            .world
             .bodies
-            .get_mut(handle)
+            .get(handle)
             .filter(|body| body.is_dynamic())
         else {
             return;
         };
         let before = body.mass();
-        body.set_additional_mass_properties(load, false);
-        body.recompute_mass_properties_from_colliders(&world.colliders);
+        let borne = self.borne.entry(handle.into_raw_parts()).or_default();
+        if borne.riders == load {
+            return;
+        }
+        borne.riders = load;
+        self.weigh(handle);
+        let Some(body) = self.world.bodies.get_mut(handle) else {
+            return;
+        };
         if (body.mass() - before).abs() > before * 1e-3 {
             body.wake_up(true);
         }

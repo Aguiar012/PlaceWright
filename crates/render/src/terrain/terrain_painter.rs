@@ -16,7 +16,7 @@ use crate::lighting::near_lights::{ByLights, NearLights};
 use crate::lighting::shadow::{Moved, Moves};
 use crate::math::{Mat4, Sides};
 use crate::terrain::blades::{blade_box, plant, Blades, BLADE_CORNERS, FAR_BLADE, FAR_BLADES_FROM};
-use crate::terrain::chunks::{Buffers, Part, Slot};
+use crate::terrain::chunks::{Buffers, Part, Run, Slot};
 use crate::terrain::grass::{box_distance, grass_floats, Lawn, Reach, WindClock};
 use crate::terrain::group::{group, ripple_texture, terrain_layout, Made, TERRAIN_FLOATS};
 use crate::terrain::layers::{Stack, FIRST_LAYERS, FIRST_MAP_LAYERS, IMAGE_SIDE, MAP_SIDE};
@@ -363,12 +363,8 @@ impl TerrainPainter {
         };
         let slot = Slot {
             from: Arc::clone(chunk),
-            ground: self
-                .buffers
-                .upload(device, queue, &chunk.solid, at, chunk.level, ground),
-            water: self
-                .buffers
-                .upload(device, queue, &chunk.water, at, chunk.level, water),
+            ground: self.buffers.upload(device, queue, chunk, true, at, ground),
+            water: self.buffers.upload(device, queue, chunk, false, at, water),
         };
         self.grounds += usize::from(slot.ground.is_some());
         moved(&mut self.moves, slot.ground.as_ref());
@@ -550,7 +546,7 @@ impl TerrainPainter {
         }
         pass.set_pipeline(&pipelines.shadow);
         let grounds = self.chunks.values().filter_map(|slot| slot.ground.as_ref());
-        self.buffers.draw(pass, grounds, to_map);
+        self.buffers.draw(pass, grounds, Run::Whole, to_map);
     }
 
     /// Draws the ground the camera can see, without its grass, which
@@ -632,11 +628,6 @@ impl TerrainPainter {
         if (if water { self.waters } else { self.grounds }) == 0 {
             return;
         }
-        pass.set_pipeline(if water {
-            &pipelines.water
-        } else {
-            &pipelines.ground
-        });
         pass.set_bind_group(1, &made.group, &[]);
         if water {
             let Some(depth) = &self.depth_group else {
@@ -644,11 +635,23 @@ impl TerrainPainter {
             };
             pass.set_bind_group(3, depth, &[]);
         }
-        let parts = self.chunks.values().filter_map(|slot| match water {
-            true => slot.water.as_ref(),
-            false => slot.ground.as_ref(),
-        });
-        self.buffers.draw(pass, parts, view);
+        let runs: &[_] = if water {
+            &[(&pipelines.water, Run::Whole)]
+        } else {
+            &[
+                (&pipelines.level, Run::Level),
+                (&pipelines.one, Run::One),
+                (&pipelines.ground, Run::Mixed),
+            ]
+        };
+        for (pipeline, run) in runs {
+            pass.set_pipeline(pipeline);
+            let parts = self.chunks.values().filter_map(|slot| match water {
+                true => slot.water.as_ref(),
+                false => slot.ground.as_ref(),
+            });
+            self.buffers.draw(pass, parts, *run, view);
+        }
     }
 
     /// What terrain is drawn with besides its pipelines.

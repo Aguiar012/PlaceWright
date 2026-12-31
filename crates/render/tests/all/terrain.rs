@@ -135,6 +135,82 @@ fn a_variants_images_and_maps_are_drawn_on_the_ground() {
     a_variants_normal_map_leans_the_ground_towards_the_light_or_away(&mut renderer);
     a_variants_metalness_map_makes_the_ground_mirror_in_its_own_colour(&mut renderer);
     an_organic_variants_copies_do_not_show_and_a_regular_ones_do(&mut renderer);
+    ground_of_one_material_looks_as_any_other_does(&mut renderer);
+}
+
+/// Ground of one material has a shader of its own, and so has what of it is nearly level. The
+/// same ground, with a corner of each triangle another material that looks alike, is drawn by
+/// the one for all.
+fn ground_of_one_material_looks_as_any_other_does(renderer: &mut WgpuRenderer) {
+    let stripes = Image::from_fn(32, 32, |x, y| [40 + 6 * x as u8, 60 + 5 * y as u8, 90, 255]);
+    let leans = Image::from_fn(32, 32, |x, y| {
+        [100 + 2 * x as u8, 150 - 2 * y as u8, 255, 255]
+    });
+    let rough = Image::from_fn(32, 32, |x, _| [40 + 6 * x as u8; 4]);
+    let given = [("stripes", &stripes), ("leans", &leans), ("rough", &rough)];
+    // Level, and not.
+    let each = [
+        (TerrainTiling::Regular, 1.0),
+        (TerrainTiling::Organic, 1.0),
+        (TerrainTiling::Regular, 4.0),
+    ];
+    for (tiling, lean) in each {
+        let mut look = |third: u8| {
+            let mut mesh = TerrainMesh::new();
+            let solid = TerrainTriangles {
+                positions: vec![
+                    [-60.0, -5.0, -1.0],
+                    [60.0, -5.0, -1.0],
+                    [60.0, -2.0, -90.0],
+                    [-60.0, -2.0, -90.0],
+                ],
+                normals: [
+                    [0.2, 0.97, 0.1],
+                    [-0.2, 0.97, 0.1],
+                    [0.0, 1.0, 0.0],
+                    [0.1, 0.99, 0.0],
+                ]
+                .map(|[x, y, z]: [f32; 3]| {
+                    let long = (x * x * lean * lean + y * y + z * z).sqrt();
+                    [x * lean / long, y / long, z / long]
+                })
+                .to_vec(),
+                ups: Vec::new(),
+                materials: vec![21, 21, third, 21],
+                indices: vec![0, 1, 2, 3, 0, 2],
+                triangle_materials: vec![21; 2],
+            };
+            let chunk = TerrainChunk {
+                solid,
+                ..TerrainChunk::default()
+            };
+            mesh.set([0; 3], chunk);
+            let image = TerrainImage {
+                tiling,
+                normal: Some("leans".into()),
+                roughness: Some("rough".into()),
+                ..TerrainImage::new("stripes", 7.0)
+            };
+            let mut frame = frame(&Arc::new(mesh), image, sun_from(0.4));
+            let terrain = frame.terrain.as_mut().unwrap();
+            let mut materials = terrain.materials.to_vec();
+            materials.push(materials[21].clone());
+            terrain.materials = materials.into();
+            draw(renderer, &frame, &given)
+        };
+        let (one, two) = (look(21), look(22));
+        let (mut most, mut told) = (0, 0);
+        for y in 110..SIZE {
+            for x in 0..SIZE {
+                let (a, b) = (rgb(&one, x, y), rgb(&two, x, y));
+                most = (0..3).map(|c| a[c].abs_diff(b[c])).fold(most, u8::max);
+                told = told.max(a[0].abs_diff(rgb(&one, 100, 150)[0]));
+            }
+        }
+        assert!(most <= 2, "{most}");
+        // It has something to show.
+        assert!(told > 20, "{told}");
+    }
 }
 
 fn a_variants_glow_map_lights_the_ground_in_the_dark_in_its_own_light(renderer: &mut WgpuRenderer) {

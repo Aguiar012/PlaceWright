@@ -41,7 +41,7 @@ To try it on your own machine with no certificate, set `plain-http = true` and o
 
 ### When it runs slowly in a browser
 
-The game picks its own graphics quality, and starts low on a phone or a tablet. To see how it runs on a device, add `?stats` to the page's address: it shows the frames a second, the time the processor and the graphics take, the quality level and the graphics card in use.
+The game picks its own graphics quality, and starts low on a phone or a tablet. One that cannot keep up 60 pictures a second is given an even 30, with more detail. To see how it runs on a device, add `?stats` to the page's address: it shows the frames a second, the time the processor and the graphics take, the quality level and the graphics card in use.
 
 **On a laptop with two graphics cards,** Chrome and Edge on Windows usually use the slower one built into the processor, and [a page cannot change that](https://developer.chrome.com/docs/web-platform/webgpu/troubleshooting-tips). A player can:
 
