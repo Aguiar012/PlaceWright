@@ -9,6 +9,7 @@
 - What `wgpu` and other libraries warn of through the `log` crate. When a device is lost, `wgpu` names there the operation that failed and the driver.
 - Every panic, on whichever thread: where it is in the source, what it said and a backtrace. A release has no names in it, so the backtrace is addresses, with the address of `start` to count from.
 - On Windows, a crash that is no panic, such as a fault in a driver: its code, its address and a backtrace.
+- Each time the graphics device was lost, with why, the adapter it was made again on, and how long the picture was away.
 - What the player says of a fault, and that the run closed. A log with no such line at its end is of a run that was cut off.
 - On Windows, in a run with no console, everything the program prints, the game's scripts' words among it: the file is made the program's output. A run whose output already goes somewhere leaves it there.
 
@@ -18,10 +19,12 @@ The logs of the four runs before are kept as `log-1.txt` to `log-4.txt`, the las
 
 ## When the drawing stops
 
-A driver that resets, or runs out of memory, takes the graphics device with it, and nothing can be drawn from then on. `Renderer::stopped` says why, in words: the device's own from `set_device_lost_callback`, then what the drawing's thread panicked with, as `wgpu` panics when a lost device is polled. The run then ends. The device is not made again.
+A driver that resets, or runs out of memory, takes the graphics device with it. The drawing is [made again](rendering.md#a-lost-device) while the game goes on, and the log has two lines: `the drawing stopped and is made again:` with why, and `the drawing was made again in` so many seconds. A panic of the drawing's thread is in the log as every panic is, and is not what the message box says if the run ends of something else later.
+
+Where the device cannot be made, or is lost again and again, the run ends with "Nothing more can be drawn, so the game had to close", why, and a failing exit.
 
 ## The message box
 
 A game started with no arguments shows a box for what its window could not say. It is headed "The game cannot start" until the world has been shown and "<game> has stopped" after, says what went wrong, and says where the log is. A panic shows it too.
 
-The recorded input's [`crash`](rendering.md#recorded-input) has the player panic, to try all this.
+The recorded input's [`crash`](rendering.md#recorded-input) has the player panic, and its `lose` has the graphics device lost, to try all this.

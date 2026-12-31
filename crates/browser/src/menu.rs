@@ -168,8 +168,14 @@ impl BrowserClient {
     /// The player steps the graphics quality one up or down. Gives what it is then.
     pub fn step_quality(&mut self, up: bool) -> u8 {
         let quality = self.quality.chosen().beside(up);
-        self.world
-            .choose_quality(&mut self.quality, &mut self.renderer, quality);
+        if let Some(renderer) = &mut self.renderer {
+            self.world
+                .choose_quality(&mut self.quality, renderer, quality);
+        } else {
+            // The next renderer is told as it comes.
+            self.quality.choose(quality);
+            self.world.set_detail(&self.quality.detail());
+        }
         self.window.quality = quality.number();
         if let Some(runtime) = self.runtime() {
             runtime.set_quality(quality.number());

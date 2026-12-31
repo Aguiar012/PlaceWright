@@ -138,6 +138,18 @@ impl WorldView {
         self.terrain.set_runner(runner, at_once);
     }
 
+    /// Hears that pictures are given to `renderer` from now on, which holds nothing, as after
+    /// the last one's device was lost. All that one was given is given again.
+    pub fn renew(&mut self, renderer: &dyn Renderer) {
+        if let Some(images) = &mut self.images {
+            images.renew(renderer.takes_blocks());
+        }
+        self.gui.renew();
+        self.adornments.renew();
+        self.cursors_given = false;
+        self.graphics_left = Left::UNKNOWN;
+    }
+
     /// Runs the client's frame at `now`, in seconds on the host's clock, with the
     /// steps that are due, after building the terrain's body while `budget` lasts.
     /// Returns how many seconds the frame is taken to have lasted.

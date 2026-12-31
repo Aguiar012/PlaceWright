@@ -266,6 +266,13 @@ impl Renderer for WgpuRenderer {
         self.lost.lock().ok().and_then(|lost| lost.clone())
     }
 
+    fn lose(&mut self, panics: bool) {
+        assert!(!panics, "the graphics device was lost on purpose");
+        self.device.destroy();
+        // Natively it is told as the device is next asked after.
+        let _ = self.device.poll(wgpu::PollType::Poll);
+    }
+
     fn set_overlay_image(&mut self, id: u64, at: Option<[u32; 2]>, image: &Image) {
         self.overlay
             .set_image(&self.device, &self.queue, id, at, image);
@@ -432,6 +439,9 @@ impl Renderer for WgpuRenderer {
         more: &mut dyn FnMut() -> bool,
     ) -> Result<Left, RenderError> {
         self.host_prepares = true;
+        if self.stopped().is_some() {
+            return Ok(Left::UNKNOWN);
+        }
         self.effects.want(frame.effects.as_ref());
         self.want_patterned(None, frame);
         for view in &frame.viewports {
@@ -459,7 +469,11 @@ impl Renderer for WgpuRenderer {
         let adorns = self.adorns.ready(&frame.adorns, self.away.as_ref(), more);
         let pipelines = self.pipelines_waiting(terrain.is_some()) + models + highlights + adorns;
         if let Some(fault) = self.fault() {
-            return Err(RenderError::Graphics(fault));
+            // What goes wrong on a device that was lost meanwhile goes wrong for that.
+            return match self.stopped() {
+                Some(_) => Ok(Left::UNKNOWN),
+                None => Err(RenderError::Graphics(fault)),
+            };
         }
         let chunks = self
             .terrain

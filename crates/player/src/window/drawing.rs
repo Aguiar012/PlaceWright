@@ -24,18 +24,25 @@ impl App {
     /// Draws the loading screen on `step`, `share` of the way along if that is
     /// known, over `frame`.
     pub fn draw_loading(&mut self, step: Step, share: Option<f32>, frame: &Frame) {
+        self.timings.step(step.words());
+        self.draw_step(step, share);
+        if let Some(view) = self.view.as_mut() {
+            self.timings.part("draw", || view.renderer.render(frame));
+        }
+    }
+
+    /// Lays the loading screen on `step` over the pictures from now on.
+    pub fn draw_step(&mut self, step: Step, share: Option<f32>) {
         let time = self.screen_time();
         let Some(view) = self.view.as_mut() else {
             return;
         };
-        self.timings.step(step.words());
         let size = view.size();
         let name = &self.setup.name;
         self.timings.part("draw", || {
             view.ui.draw(view.renderer.as_mut(), size, time, |ui| {
                 screen::draw(ui, name, &Shown::Loading(step.words(), share), time)
             });
-            view.renderer.render(frame);
         });
     }
 

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use placewright_render::{Renderer, Threaded, WgpuRenderer};
+use placewright_render::{Attached, Renderer, Threaded, WgpuRenderer};
 use placewright_view::Display;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
@@ -76,7 +76,10 @@ impl App {
         let Some(window) = self.opening.as_ref() else {
             return;
         };
-        let attached = match self.graphics.take(window) {
+        let Some(graphics) = self.graphics.as_mut() else {
+            return;
+        };
+        let attached = match graphics.take(window) {
             Ok(graphics::Taken::Waiting) => return,
             Ok(graphics::Taken::Attached(attached, at)) => {
                 self.timings.mark_at("made the graphics device", at);
@@ -93,23 +96,12 @@ impl App {
         let Some(window) = self.opening.take() else {
             return;
         };
-        let mut renderer = WgpuRenderer::attached(*attached);
-        // Pipelines are made on threads of their own, started at once.
-        renderer.set_runner(graphics::runner());
-        renderer.set_detail(self.detail);
-        self.timings.mark("made the renderer");
+        self.graphics = None;
+        let (renderer, beside) = self.renderer(*attached, &window);
         let display = self.display(window.scale_factor());
         let cursors = Cursor::all(event_loop, display);
         let ui = Ui::new(display.scale());
-        // It draws on a thread of its own, or here where none can be started.
-        let clock = self.opened;
-        let clock = Arc::new(move || clock.elapsed().as_secs_f64());
-        let (renderer, beside): (Box<dyn Renderer>, bool) =
-            match Threaded::new(renderer, &graphics::runner(), clock) {
-                Ok(threaded) => (Box::new(threaded), true),
-                Err(renderer) => (Box::new(renderer), false),
-            };
-        let mut view = View {
+        self.view = Some(View {
             renderer,
             beside,
             window,
@@ -117,22 +109,39 @@ impl App {
             cursors,
             ui,
             hidden: self.setup.hidden,
-        };
-        log::say(&format!("drawing with {}", view.renderer.description()));
+        });
+    }
+
+    /// A renderer that draws to `window` with a device readied for it, and whether it does so
+    /// on a thread of its own.
+    pub fn renderer(&mut self, attached: Attached, window: &Window) -> (Box<dyn Renderer>, bool) {
+        let mut renderer = WgpuRenderer::attached(attached);
+        // Pipelines are made on threads of their own, started at once.
+        renderer.set_runner(graphics::runner());
+        renderer.set_detail(self.detail);
+        self.timings.mark("made the renderer");
+        // It draws on a thread of its own, or here where none can be started.
+        let clock = self.opened;
+        let clock = Arc::new(move || clock.elapsed().as_secs_f64());
+        let (mut renderer, beside): (Box<dyn Renderer>, bool) =
+            match Threaded::new(renderer, &graphics::runner(), clock) {
+                Ok(threaded) => (Box::new(threaded), true),
+                Err(renderer) => (Box::new(renderer), false),
+            };
+        log::say(&format!("drawing with {}", renderer.description()));
         // A display that shows fewer than 60 pictures a second gives each frame longer.
-        let display = view.window.current_monitor();
+        let display = window.current_monitor();
         let rate = display.and_then(|display| display.refresh_rate_millihertz());
         let period = rate.map(|rate| 1000.0 / f64::from(rate));
         if let Some(period) = period {
             self.automatic.set_display(period);
         }
-        view.renderer
-            .set_display(match (self.setup.hidden, self.setup.unpaced) {
-                (false, _) => period.or(Some(HIDDEN_FRAME.as_secs_f64())),
-                (true, false) => Some(HIDDEN_FRAME.as_secs_f64()),
-                (true, true) => None,
-            });
-        self.view = Some(view);
+        renderer.set_display(match (self.setup.hidden, self.setup.unpaced) {
+            (false, _) => period.or(Some(HIDDEN_FRAME.as_secs_f64())),
+            (true, false) => Some(HIDDEN_FRAME.as_secs_f64()),
+            (true, true) => None,
+        });
+        (renderer, beside)
     }
 }
 
@@ -286,6 +295,8 @@ impl ApplicationHandler for App {
         // does, and keeps a display's pace once the game is shown, as it waits a turn
         // a frame under the loading screen already.
         let shortest = match (self.setup.hidden, self.shown_game().is_some()) {
+            // With no device there is no display to wait for either.
+            (false, _) if self.restoring.is_making() => HIDDEN_FRAME,
             (false, _) => SHORTEST_FRAME,
             (true, true) if self.setup.unpaced => Duration::ZERO,
             (true, true) => HIDDEN_FRAME,

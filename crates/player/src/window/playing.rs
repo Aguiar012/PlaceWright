@@ -22,7 +22,7 @@ use crate::session::saves;
 /// frames, in seconds: building the terrain's body, meshing it, decoding images and
 /// giving them to the renderer, and readying the graphics. A frame overruns it by one
 /// piece of work at most.
-const LOADING_WORK: f64 = 0.030;
+pub const LOADING_WORK: f64 = 0.030;
 
 /// The same, once the world is shown, for what still comes, so the game keeps its
 /// pace.
@@ -54,7 +54,7 @@ impl App {
         let menu_open = self.menu.as_ref().is_some_and(Menu::is_open);
         game.tell_window(menu_open, view.window.fullscreen().is_some());
         let clock = || began.elapsed().as_secs_f64();
-        let length = if game.shown {
+        let length = if game.shown && !self.restoring.is_going_on() {
             PLAYING_WORK
         } else {
             LOADING_WORK
@@ -155,7 +155,11 @@ impl App {
             self.automatic.fix_resolution(share);
             self.choose_quality(&mut game, quality);
         }
-        match self.draw_menu(&game.clock) {
+        let chosen = match self.cover() {
+            true => None,
+            false => self.draw_menu(&game.clock),
+        };
+        match chosen {
             None => {}
             Some(Choice::Toggle | Choice::Resume) => {
                 if let Some(menu) = &mut self.menu {
@@ -214,9 +218,15 @@ impl App {
                 close = true;
             }
         }
+        if let Some(panics) = game.loses.take() {
+            view.renderer.lose(panics);
+        }
         if presented == Presented::Yes {
             self.timings.shown();
-            self.pick_detail(&mut game, worked);
+            // How long it takes to give a new device all it lacks says nothing of the game.
+            if !self.restoring.is_going_on() {
+                self.pick_detail(&mut game, worked);
+            }
         }
         if close {
             event_loop.exit();

@@ -140,6 +140,17 @@ impl Fitting {
         wanted
     }
 
+    /// Hears that the renderer is another, which has no mesh yet: those that show are made
+    /// again, from the pieces kept of them, and the idle ones when they next show.
+    pub fn renew(&mut self) {
+        self.idle.clear();
+        self.making.retain(|_, making| {
+            making.given = None;
+            making.is_due = true;
+            !making.is_idle
+        });
+    }
+
     /// Has a mesh made again.
     pub fn again(&mut self, name: &str) {
         if let Some(making) = self.making.get_mut(name) {

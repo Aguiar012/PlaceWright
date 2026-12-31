@@ -110,6 +110,7 @@ impl Game {
                 Action::Print(words) => timings.say(&words),
                 Action::Timings(label) => timings.sum_up(label),
                 Action::Quality(quality, share) => self.quality_asked = Some((quality, share)),
+                Action::Lose { panics } => self.loses = Some(panics),
                 Action::Crash => panic!("the recorded input asked for a crash"),
                 Action::Close => close = true,
             }

@@ -34,6 +34,9 @@ pub struct Game {
     pub replay: Option<Replay>,
     /// The quality, and the share of the window's size, it last asked for.
     pub quality_asked: Option<(Quality, Option<f32>)>,
+    /// Whether the graphics device is to be lost, as the recording asked, and if so whether
+    /// with a panic.
+    pub loses: Option<bool>,
     /// The runtime's time when the world was shown, which the recording counts from.
     pub shown_at: f64,
     /// Where the pointer is, in pixels from the window's top left.

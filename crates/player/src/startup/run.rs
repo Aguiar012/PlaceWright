@@ -21,7 +21,6 @@ use crate::machine::gamepads::Gamepads;
 use crate::machine::pages::{NoPages, Pages, SystemPages};
 use crate::machine::typing::TextEntry;
 use crate::machine::{graphics, haste, log};
-use crate::screens::login::Pictures;
 use crate::screens::menu::Menu;
 use crate::session::login::Ways;
 use crate::session::roles::{self, JoinWays, Roles, ServerSetup, Target};
@@ -64,7 +63,12 @@ pub fn run(options: &Options) -> Result<(), Failure> {
     } else {
         Present::Synced
     };
-    let graphics = graphics::Coming::start(options.gpu, present, options.device_timings)?;
+    let device = graphics::Asked {
+        gpu: options.gpu,
+        present,
+        timed: options.device_timings,
+    };
+    let graphics = graphics::Coming::start(device)?;
     // Read every file before anything runs, so a bad path fails cleanly.
     let sources = files::scripts(&options.scripts)?;
     // A game with no place file and no coordinator to join is the one in this
@@ -298,6 +302,7 @@ pub fn run(options: &Options) -> Result<(), Failure> {
             options: game_options,
             unpaced: options.unpaced,
             size: options.size,
+            device,
             scale: options.scale,
             replay,
             screenshot: options.screenshot.clone(),
@@ -307,7 +312,6 @@ pub fn run(options: &Options) -> Result<(), Failure> {
         connector: roles.connector,
         login,
         signing_off: false,
-        pictures: Pictures::default(),
         clipboard: TextEntry::new(options.hidden).clipboard(),
         keyboard: TextEntry::new(options.hidden),
         login_replay,
@@ -339,7 +343,8 @@ pub fn run(options: &Options) -> Result<(), Failure> {
         pace: Pace::default(),
         last_shown: None,
         going: Going::from_now(),
-        graphics,
+        graphics: Some(graphics),
+        restoring: Default::default(),
         opening: None,
         visible: false,
     };

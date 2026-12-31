@@ -11,6 +11,12 @@ pub const BASEPLATE: &str = "01-baseplate/Baseplate.rbxlx";
 /// The terrain place, which has a pond and Studio's record of it beside it.
 pub const TERRAIN: &str = "04-terrain/Terrain.rbxlx";
 
+/// The place of assets, whose files are in its folder.
+pub const ASSETS: &str = "13-assets/Assets.rbxlx";
+/// A script for the client of [`ASSETS`]: a picture of all a renderer is given that stands
+/// still, and a line `steps …` every half second from then on.
+pub const STILL: &str = include_str!("still.luau");
+
 /// The class data of every class there is.
 pub fn classes() -> Rc<ClassDb> {
     Rc::new(placewright_classdata::class_db())

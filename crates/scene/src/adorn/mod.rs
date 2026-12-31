@@ -150,6 +150,11 @@ impl Adornments {
         std::mem::take(&mut self.handles)
     }
 
+    /// Hears that the renderer is another, which has no letters.
+    pub fn renew(&mut self) {
+        self.letters = Letters::default();
+    }
+
     /// Gives the renderer the letters it has not been given.
     pub fn deliver(&mut self, renderer: &mut dyn Renderer) {
         self.letters.deliver(renderer);

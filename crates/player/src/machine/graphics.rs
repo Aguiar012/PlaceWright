@@ -10,8 +10,21 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::time::Instant;
 
-use placewright_render::{Attached, Gpu, Graphics, Instance, Present, Runner, WindowSurface};
+use placewright_render::{
+    Attached, Frame, Gpu, Graphics, Image, Instance, Left, Present, Presented, RenderError,
+    Renderer, Runner, WindowSurface,
+};
 use winit::window::Window;
+
+/// Which device is asked for.
+#[derive(Clone, Copy, Debug)]
+pub struct Asked {
+    /// Which adapter's.
+    pub gpu: Gpu,
+    pub present: Present,
+    /// Whether it is to measure each part of a frame.
+    pub timed: bool,
+}
 
 /// What the graphics thread sends.
 enum Sent {
@@ -39,9 +52,13 @@ pub enum Taken {
 }
 
 impl Coming {
-    /// Starts making the device of the adapter `gpu` names, to present as `present`
-    /// says, able to measure each part of a frame if `timed`.
-    pub fn start(gpu: Gpu, present: Present, timed: bool) -> Result<Coming, String> {
+    /// Starts making the device.
+    pub fn start(asked: Asked) -> Result<Coming, String> {
+        let Asked {
+            gpu,
+            present,
+            timed,
+        } = asked;
         let (surface, given) = mpsc::channel::<(WindowSurface, [u32; 2])>();
         let (send, sent) = mpsc::channel();
         std::thread::Builder::new()
@@ -105,6 +122,38 @@ impl Coming {
             }
         }
         Ok(Taken::Waiting)
+    }
+}
+
+/// What stands in for the renderer while there is no device: it draws nothing and keeps
+/// nothing of what it is given.
+pub struct Nowhere;
+
+impl Renderer for Nowhere {
+    fn resize(&mut self, _: u32, _: u32) {}
+
+    fn set_image(&mut self, _: &str, _: &Image) {}
+
+    fn render(&mut self, _: &Frame) -> Presented {
+        Presented::Skipped
+    }
+
+    fn has_room(&self) -> bool {
+        false
+    }
+
+    fn prepare(&mut self, _: &Frame, _: &mut dyn FnMut() -> bool) -> Result<Left, RenderError> {
+        Ok(Left::UNKNOWN)
+    }
+
+    fn capture(&mut self, _: &Frame) -> Result<Image, RenderError> {
+        Err(RenderError::Capture(
+            "the graphics device is being made again".to_owned(),
+        ))
+    }
+
+    fn description(&self) -> String {
+        "nothing".to_owned()
     }
 }
 

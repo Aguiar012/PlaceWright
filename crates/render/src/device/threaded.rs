@@ -186,10 +186,11 @@ impl Threaded {
                     continue;
                 }
                 let why: Vec<String> = lost.into_iter().chain(panic).collect();
-                shared_here.change(|now| now.stopped = Some(why.join("; ")));
                 // Nothing of a device that failed is to be trusted to be let go of cleanly.
                 let gone = AssertUnwindSafe(|| drop(renderer));
                 let _ = catch_unwind(gone);
+                // The host is told once the window is free to be drawn to by another.
+                shared_here.change(|now| now.stopped = Some(why.join("; ")));
                 return;
             }
         }));
@@ -212,7 +213,7 @@ impl Threaded {
     }
 
     fn send(&self, task: impl FnOnce(&mut dyn Renderer, &mut Spent) + Send + 'static) {
-        // Where the thread has stopped, the next `prepare` says so.
+        // Where the thread has stopped, `stopped` says so.
         let _ = self.tasks.as_ref().map(|tasks| tasks.send(Box::new(task)));
     }
 
@@ -479,8 +480,8 @@ impl Renderer for Threaded {
         if self.readies.is_some() {
             self.ready = Some(more());
             let mut now = self.shared.now();
-            if let Some(why) = &now.stopped {
-                return Err(RenderError::Graphics(why.clone()));
+            if now.stopped.is_some() {
+                return Ok(Left::UNKNOWN);
             }
             return match now.fault.take() {
                 Some(fault) => Err(fault),
@@ -508,7 +509,10 @@ impl Renderer for Threaded {
                 }
             },
         );
-        let left = answer.unwrap_or_else(|| Err(self.why()))?;
+        let Some(answer) = answer else {
+            return Ok(Left::UNKNOWN);
+        };
+        let left = answer?;
         self.shared.now().left = Some(left);
         Ok(left)
     }
@@ -537,6 +541,10 @@ impl Renderer for Threaded {
 
     fn stopped(&self) -> Option<String> {
         self.shared.now().stopped.clone()
+    }
+
+    fn lose(&mut self, panics: bool) {
+        self.tell(move |renderer| renderer.lose(panics));
     }
 
     fn capture(&mut self, frame: &Frame) -> Result<Image, RenderError> {
@@ -917,7 +925,9 @@ mod tests {
                 renderer.set_image("a", &image());
                 renderer.render(&frame(0.0));
             }
-            assert!(renderer.prepare(&frame(0.0), &mut || true).is_err());
+            // No fault of the picture's: another renderer may draw it.
+            let left = renderer.prepare(&frame(0.0), &mut || true);
+            assert_eq!(left.unwrap(), Left::UNKNOWN);
             assert!(renderer.capture(&frame(0.0)).is_err());
             renderer.finish();
             renderer.acquire();
@@ -939,7 +949,6 @@ mod tests {
             println!("SKIPPED: no graphics adapter");
             return;
         };
-        let device = graphics.device.clone();
         let renderer = WgpuRenderer::attached(graphics.off_screen(64, 64, true));
         bounded(move |waits_for| {
             let mut renderer = Threaded::new(renderer, &runner(), clock()).ok().unwrap();
@@ -949,8 +958,7 @@ mod tests {
             assert_eq!(renderer.stopped(), None);
             // One lost by the driver tells at once, and one lost by being destroyed as it is
             // next asked after.
-            device.destroy();
-            let _ = device.poll(wgpu::PollType::Poll);
+            renderer.lose(false);
             waits_for("the drawing to stop");
             while renderer.stopped().is_none() {
                 renderer.set_image("a", &image());

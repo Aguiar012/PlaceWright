@@ -7,4 +7,5 @@ pub(crate) mod events;
 mod loading;
 mod login;
 mod playing;
+mod restoring;
 pub(crate) mod view;

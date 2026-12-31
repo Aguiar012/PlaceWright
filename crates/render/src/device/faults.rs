@@ -16,7 +16,8 @@ pub(super) fn catch_loss(device: &wgpu::Device) -> Lost {
         if let Ok(mut kept) = kept.lock() {
             let why = match message.is_empty() {
                 true => format!("{reason:?}"),
-                false => message,
+                // It ends a sentence that goes on here.
+                false => message.trim_end_matches('.').to_owned(),
             };
             kept.get_or_insert_with(|| format!("the graphics device was lost: {why}"));
         }

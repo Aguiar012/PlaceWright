@@ -166,11 +166,10 @@ impl App {
         let view = self.view.as_mut()?;
         let size = view.size();
         let name = &self.setup.name;
-        let pictures = &mut self.pictures;
         let (shown, form) = log_in.shown();
         let typed = view.ui.is_typed_in();
         let choice = view.ui.draw(view.renderer.as_mut(), size, time, |ui| {
-            login::draw(ui, name, logins, pictures, &shown, form)
+            login::draw(ui, name, logins, &shown, form)
         });
         if let (Some(text), Some(clipboard)) = (view.ui.take_copied(), &mut self.clipboard) {
             clipboard.put(&text);
@@ -209,6 +208,7 @@ impl App {
                 Action::Timings(label) => self.timings.sum_up(label),
                 // No world is drawn here.
                 Action::Quality(..) => {}
+                Action::Lose { panics } => view.renderer.lose(panics),
                 Action::Crash => panic!("the recorded input asked for a crash"),
                 Action::Close => close = true,
             }

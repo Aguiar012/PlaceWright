@@ -20,6 +20,8 @@ use placewright_gui::bar::{BUTTON, BUTTON_TOP, EDGE as BAR_EDGE};
 use placewright_render::Quality;
 use placewright_script::{InputEvent, Key};
 
+use super::ui::picture;
+
 /// What the player chose in the menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -93,8 +95,6 @@ pub struct Menu {
     escape_is_ours: Option<bool>,
     /// The fingers that came down on the menu.
     fingers: Vec<u64>,
-    /// The mark, with how many of the picture's pixels high it is drawn.
-    mark: Option<(usize, egui::TextureHandle)>,
 }
 
 impl Menu {
@@ -338,13 +338,8 @@ impl Menu {
         let (clicked, lit) = pressable(ui, rect, "core-menu-button");
         // A pixel of the mark is a pixel of the picture, so its edges stay sharp.
         let high = (MARK_HIGH / pixel).round() as usize;
-        if self.mark.as_ref().is_none_or(|(drawn, _)| *drawn != high) {
-            let options = egui::TextureOptions::LINEAR;
-            let name = "core-menu-mark";
-            let mark = ui.ctx().load_texture(name, mark(high), options);
-            self.mark = Some((high, mark));
-        }
-        let Some((_, mark)) = &self.mark else {
+        let drawn = |high| Some(mark(high));
+        let Some(mark) = picture(ui.ctx(), "core-menu-mark", high, drawn) else {
             return clicked;
         };
         let painter = ui.painter();

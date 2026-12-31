@@ -20,6 +20,8 @@ A player's saves are kept in their own application data, in a folder named for y
 
 The single-player game and the client keep a log of each run in `log.txt`, in the folder the saves are in: on Windows `%APPDATA%\<Game>`. It says which graphics card was used, how fast the game ran and how much memory it took each minute, and what went wrong if it stopped by itself. On Windows, what your scripts print is there too. `log-1.txt` to `log-4.txt` are the four runs before.
 
+If the graphics driver resets while a game is played, the picture is made again and the game goes on: the player sees "Restoring the graphics…" for a moment, and the log says when and why. In a browser the same happens when the browser takes the page's graphics away, as a phone short of memory may. A game whose graphics are lost again and again closes and says so, and a page asks to be loaded again.
+
 If a player reports a crash, ask them for that file. The game never sends it anywhere. A box on the screen says why the game stopped and where the log is.
 
 ## The client

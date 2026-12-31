@@ -14,11 +14,12 @@ use placewright_roles::CoordinatorLink;
 use placewright_transport::Connector;
 use placewright_view::empty_frame;
 use placewright_view::join::{AnswerWait, Step};
+use placewright_view::Restoring;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Fullscreen, Window};
 
 use super::events::Pace;
-use super::playing::PLAYING_WORK;
+use super::playing::{LOADING_WORK, PLAYING_WORK};
 use super::view::View;
 use crate::client::Departure;
 use crate::dev::replay::Replay;
@@ -27,7 +28,6 @@ use crate::machine::gamepads::Gamepads;
 use crate::machine::pages::SystemPages;
 use crate::machine::typing::TextEntry;
 use crate::machine::{graphics, log, memory};
-use crate::screens::login::Pictures;
 use crate::screens::menu::{self, Menu};
 use crate::screens::screen::Choice;
 use crate::session::game::Game;
@@ -70,6 +70,8 @@ pub struct Setup {
     pub options: GameOptions,
     /// The window's size in pixels, if not the usual one.
     pub size: Option<(u32, u32)>,
+    /// Which graphics device draws, and how it shows its pictures.
+    pub device: graphics::Asked,
     /// The display's scale, if not what the system says.
     pub scale: Option<f64>,
     /// Recorded input to deliver to the next game shown, if a file of it was given.
@@ -114,8 +116,6 @@ pub struct App {
     pub login: Ways,
     /// Whether the end of a session was asked for and not yet answered.
     pub signing_off: bool,
-    /// The providers' buttons, once they are drawn.
-    pub pictures: Pictures,
     /// The clipboard and the on-screen keyboard, for the login screen.
     pub clipboard: Option<Box<dyn Clipboard>>,
     pub keyboard: TextEntry,
@@ -166,8 +166,11 @@ pub struct App {
     pub last_shown: Option<Instant>,
     /// How the frames of play go, for the log.
     pub going: Going,
-    /// The graphics device, made on a thread of its own from the start of the run.
-    pub graphics: graphics::Coming,
+    /// The graphics device while it comes: made on a thread of its own from the start of the
+    /// run, and again where it was lost.
+    pub graphics: Option<graphics::Coming>,
+    /// How far the drawing is on its way back from a device that was lost.
+    pub restoring: Restoring,
     /// The window, open but not yet shown, while the device is readied to draw to
     /// it.
     pub opening: Option<Arc<Window>>,
@@ -236,13 +239,7 @@ impl App {
         if self.view.is_none() || self.failure.is_some() || event_loop.exiting() {
             return;
         }
-        if let Some(why) = self.view.as_ref().and_then(|v| v.renderer.stopped()) {
-            // Nothing can be drawn to say so: the message box does.
-            self.failure = Some((
-                format!("Nothing more can be drawn, so the game had to close: {why}."),
-                false,
-            ));
-            event_loop.exit();
+        if !self.restore(event_loop) {
             return;
         }
         let started = Instant::now();
@@ -262,7 +259,11 @@ impl App {
         // told whether all is ready.
         if let Some(view) = self.view.as_mut() {
             let playing = during == timings::PLAYING;
-            view.renderer.ready_beside(playing.then_some(PLAYING_WORK));
+            let work = match self.restoring.is_going_on() {
+                true => LOADING_WORK,
+                false => PLAYING_WORK,
+            };
+            view.renderer.ready_beside(playing.then_some(work));
         }
         // Before there is a game the renderer readies nothing but takes in the
         // pipelines its threads have made, and draws only what is ready: the
@@ -320,6 +321,7 @@ impl App {
                 self.phase = Phase::Failed { words, fault, game };
             }
         }
+        self.restored();
         // One in which the player left the game drew the loading screen.
         let left = during == timings::PLAYING && !matches!(self.phase, Phase::Playing(_));
         let during = if left { "leaving" } else { during };

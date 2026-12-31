@@ -32,6 +32,7 @@ mod helpers;
 mod input;
 mod login;
 mod menu;
+mod restoring;
 mod scene;
 mod storage;
 mod typing;
@@ -54,8 +55,7 @@ use placewright_transport::web_socket::WebSocketConnector;
 use placewright_transport::{Connection, Connector, Listener};
 use placewright_view::join::{AnswerWait, Step, Target};
 use placewright_view::work::Budget;
-use placewright_view::{Display, Loading, Mouse, Shot, Tally, WorldView};
-use std::sync::Arc;
+use placewright_view::{Display, Loading, Mouse, Restoring, Shot, Tally, WorldView};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -94,7 +94,12 @@ pub struct BrowserClient {
     /// Whether the player's own scripts have been started, once the server said
     /// which player is the client's.
     scripts_started: bool,
-    renderer: WgpuRenderer,
+    /// `None` from when its device was lost until another is there.
+    renderer: Option<WgpuRenderer>,
+    canvas: HtmlCanvasElement,
+    /// How far a drawing that was lost is on its way back, and the renderer that is asked for.
+    restoring: Restoring,
+    coming: Option<restoring::Coming>,
     /// What is kept between frames to run and draw them, with the images the picture
     /// names, from the client pack.
     world: WorldView,
@@ -383,13 +388,9 @@ pub async fn start(
     // The renderer first: in a browser it starts compiling the block shader away from
     // the page, which goes on while the game is joined.
     let (width, height) = (canvas.width().max(1), canvas.height().max(1));
-    let mut renderer =
-        WgpuRenderer::new(wgpu::SurfaceTarget::Canvas(canvas), width, height).await?;
-    // Not every browser tells how long the graphics took.
-    renderer.watch(Arc::new(|| {
-        let page = web_sys::window().and_then(|window| window.performance());
-        page.map_or(0.0, |clock| clock.now() / 1000.0)
-    }));
+    let mut renderer = restoring::renderer_of(canvas.clone())
+        .await
+        .map_err(|error| JsError::new(&error))?;
     let quality = if IN_HAND.with(|in_hand| *in_hand) {
         Automatic::in_hand()
     } else {
@@ -538,7 +539,10 @@ pub async fn start(
         pack,
         travelled: false,
         scripts_started: false,
-        renderer,
+        renderer: Some(renderer),
+        canvas,
+        restoring: Restoring::default(),
+        coming: None,
         world,
         last_turn: f64::NEG_INFINITY,
         called: f64::NEG_INFINITY,
@@ -601,7 +605,9 @@ impl BrowserClient {
             None => (Step::Connecting, None),
             Some(loading) => match loading.look(client, &self.world, now) {
                 Some(waits) => waits,
-                None if !self.renderer.whole() => (Step::PreparingGraphics, None),
+                None if !self.renderer.as_ref().is_some_and(WgpuRenderer::whole) => {
+                    (Step::PreparingGraphics, None)
+                }
                 None => {
                     self.playing = true;
                     return None;
@@ -617,7 +623,9 @@ impl BrowserClient {
         if width == 0 || height == 0 {
             return;
         }
-        self.renderer.resize(width, height);
+        if let Some(renderer) = &mut self.renderer {
+            renderer.resize(width, height);
+        }
         self.size = [width, height];
         if let Some(client) = &self.client {
             page_display().tell(&client.runtime, self.size);
@@ -627,7 +635,7 @@ impl BrowserClient {
     /// Whether the last frame drew every block as it looks: not while the renderer's
     /// block shaders are still being compiled.
     pub fn whole(&self) -> bool {
-        self.renderer.whole()
+        self.renderer.as_ref().is_some_and(WgpuRenderer::whole)
     }
 
     /// Whether the static scene from a pack is drawn whole: the place, the rig and
@@ -752,13 +760,17 @@ impl BrowserClient {
     /// How the game has run since this was last asked, at `now` in milliseconds: some lines of
     /// words to show over it.
     pub fn stats(&mut self, now: f64) -> String {
-        let (quality, renderer) = (&self.quality, &mut self.renderer);
+        let quality = &self.quality;
+        let Some(renderer) = &mut self.renderer else {
+            return String::new();
+        };
         self.tally.tell(now / 1000.0, quality, renderer, self.size)
     }
 
     /// The device the picture is drawn with.
     pub fn renderer(&self) -> String {
-        self.renderer.description()
+        let description = self.renderer.as_ref().map(WgpuRenderer::description);
+        description.unwrap_or_default()
     }
 }
 
@@ -783,22 +795,19 @@ impl BrowserClient {
         self.last_turn = now;
         let clock = page_clock()?;
         let began = clock();
-        let turn = if self.playing {
-            PLAYING_TURN
-        } else {
-            LOADING_TURN
-        };
+        if self.client.is_some() {
+            self.restore(began)?;
+        }
+        // Under a screen that covers the picture, a frame may take longer.
+        let seen = self.playing && !self.restoring.is_going_on();
+        let turn = if seen { PLAYING_TURN } else { LOADING_TURN };
         // What scripts had no time for in the last frame is done before anything else is.
         let caught_up = |client: &Client| client.runtime.begin_turn(turn);
         if !self.client.as_ref().is_none_or(caught_up) {
             self.worked += clock() - began;
             return Ok(());
         }
-        let length = if self.playing {
-            PLAYING_WORK
-        } else {
-            LOADING_WORK
-        };
+        let length = if seen { PLAYING_WORK } else { LOADING_WORK };
         if std::mem::take(&mut self.owes_picture) {
             // Shown before the next frame is begun: where scripts are cut short in every
             // frame, there would else never be a picture.
@@ -873,13 +882,19 @@ impl BrowserClient {
         let Some(client) = &mut self.client else {
             return Ok(());
         };
-        if self.playing && !self.busy && self.renderer.not_done() >= MOST_AHEAD {
+        let Some(renderer) = &mut self.renderer else {
+            // The game goes on while another is made.
+            self.worked += clock() - began;
+            return Ok(());
+        };
+        let seen = self.playing && !self.restoring.is_going_on();
+        if seen && !self.busy && renderer.not_done() >= MOST_AHEAD {
             // One more would only be shown later, and hold up all else the device draws.
             // A page that is itself busy hears late of what is done, and is not told by this.
             self.worked += clock() - began;
             return Ok(());
         }
-        let least = if self.playing { 0.0 } else { LOADING_LEAST };
+        let least = if seen { 0.0 } else { LOADING_LEAST };
         let budget = &budget.at_least(least);
         let shot = Shot {
             camera: placewright_view::camera(client).unwrap_or_default(),
@@ -893,7 +908,7 @@ impl BrowserClient {
         self.pointer_drawn = shot.pointer.is_some();
         let picture = self
             .world
-            .picture(client, &mut self.renderer, shot, budget, &mut ())
+            .picture(client, renderer, shot, budget, &mut ())
             .map_err(|error| JsError::new(&error))?;
         for line in picture.warnings {
             console(OutputLevel::Warn, &format!("placewright-browser: {line}"));
@@ -905,10 +920,10 @@ impl BrowserClient {
         {
             log(&line);
         }
-        let presented = self.renderer.render(&picture.frame);
+        let presented = renderer.render(&picture.frame);
         self.frames += 1;
         let work = std::mem::take(&mut self.worked) + clock() - began;
-        self.ready |= self.renderer.whole()
+        self.ready |= renderer.whole()
             && self.world.graphics_left() == 0
             && self.world.terrain_left(client) == 0;
         let interval = now - self.last_shown.replace(now).unwrap_or(now);
@@ -916,13 +931,14 @@ impl BrowserClient {
         self.tally.picture(work);
         self.quality.set_display(self.tally.display());
         if self.ready && presented == Presented::Yes {
-            let picked =
-                self.world
-                    .pick_detail(&mut self.quality, &mut self.renderer, interval, work);
+            let picked = self
+                .world
+                .pick_detail(&mut self.quality, renderer, interval, work);
             if let Some((_, words)) = picked {
                 log(&format!("placewright-browser: {words}"));
             }
         }
+        self.restored(clock());
         Ok(())
     }
 
