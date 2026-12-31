@@ -3,7 +3,7 @@
 //! This is plain data. Another crate fills it from a reflection database; tests build
 //! small ones by hand.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
@@ -292,11 +292,16 @@ impl From<u32> for EnumKey<'_> {
     }
 }
 
+/// Names of classes, to keep and hand out.
+type Names = Rc<[Rc<str>]>;
+
 /// Every class and enum the core knows.
 #[derive(Clone, Debug, Default)]
 pub struct ClassDb {
     classes: FxHashMap<Rc<str>, Rc<ClassInfo>>,
     enums: FxHashMap<Rc<str>, EnumInfo>,
+    /// The classes that are each class asked about or inherit from it.
+    derived: RefCell<FxHashMap<Rc<str>, Names>>,
 }
 
 impl ClassDb {
@@ -400,6 +405,26 @@ impl ClassDb {
     pub(crate) fn derives(&self, class: &ClassInfo, ancestor: &str) -> bool {
         let mut chain = self.whole(class).chain.iter();
         chain.any(|name| **name == *ancestor)
+    }
+
+    /// The class of that name and those that inherit from it. A class the database does
+    /// not know is itself alone.
+    pub(crate) fn derived(&self, name: &str) -> Names {
+        if let Some(found) = self.derived.borrow().get(name) {
+            return found.clone();
+        }
+        let mut all: Vec<Rc<str>> = self
+            .classes()
+            .filter(|class| self.derives(class, name))
+            .map(|class| class.name.clone())
+            .collect();
+        if all.is_empty() {
+            all.push(name.into());
+        }
+        all.sort();
+        let all: Names = all.into();
+        self.derived.borrow_mut().insert(name.into(), all.clone());
+        all
     }
 
     fn member_of(&self, class: &str, name: &str) -> Option<&Member> {

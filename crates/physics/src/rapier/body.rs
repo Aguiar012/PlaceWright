@@ -1,5 +1,6 @@
 //! Making bodies of parts, capsules and surfaces of triangles, and taking them away.
 
+use super::ground::is_ground;
 use super::triangles::shape_of;
 use super::*;
 
@@ -310,6 +311,10 @@ impl RapierWorld {
             .map(|collider| {
                 let collider = self.world.insert_collider(collider, Some(body));
                 self.by_collider.insert(collider.into_raw_parts(), id);
+                if let Some(ground) = self.world.colliders.get(collider).filter(|c| is_ground(c)) {
+                    self.grounds
+                        .put(collider.into_raw_parts().0, ground.compute_aabb());
+                }
                 collider
             })
             .collect();
@@ -328,6 +333,7 @@ impl RapierWorld {
 
     fn remove_piece(&mut self, piece: Piece) {
         for collider in piece.colliders {
+            self.grounds.remove(collider.into_raw_parts().0);
             self.by_collider.remove(&collider.into_raw_parts());
             self.world.remove_collider(collider);
         }
@@ -402,5 +408,52 @@ mod tests {
             let collider = &world.world.colliders[*handle];
             assert_eq!(collider.mass(), 0.0);
         }
+    }
+
+    #[test]
+    fn a_ray_onto_ground_meets_it_as_it_now_is_and_nothing_else() {
+        let mut world = RapierWorld::new();
+        let square = |height: f32| MeshDesc {
+            positions: vec![
+                [0.0, height, 0.0],
+                [0.0, height, 8.0],
+                [8.0, height, 8.0],
+                [8.0, height, 0.0],
+            ],
+            triangles: vec![[0, 1, 2], [0, 2, 3]],
+            surface: Surface::PLASTIC,
+        };
+        let [low, high] = [1, 2].map(BodyId::Free);
+        let down = |world: &RapierWorld, id| {
+            let hit = world.cast_ray_onto(id, [2.0, 10.0, 3.0], [0.0, -4.0, 0.0], 20.0)?;
+            assert_eq!((hit.body, hit.normal), (id, [0.0, 1.0, 0.0]));
+            assert_eq!(hit.point, [2.0, 10.0 - hit.distance, 3.0]);
+            Some(hit.distance)
+        };
+        world.set_piece(low, [0; 3], vec![square(1.0)]);
+        world.set_piece(high, [0; 3], vec![square(4.0)]);
+        world.set_box(
+            BodyId::Free(3),
+            &BoxDesc {
+                cframe: CFrame::from_position([4.0, 6.0, 4.0]),
+                size: [8.0, 1.0, 8.0],
+                shape: placewright_core::part::PartShape::Block,
+                motion: Motion::Fixed,
+                collides: true,
+                surface: Surface::PLASTIC,
+                hulls: None,
+                bulk: None,
+                group: None,
+            },
+        );
+        assert_eq!(down(&world, low), Some(9.0));
+        assert_eq!(down(&world, high), Some(6.0));
+        assert_eq!(down(&world, BodyId::Free(3)), None);
+        // One built again is met where it now is, and one that is gone is not.
+        world.set_piece(low, [0; 3], vec![square(2.0)]);
+        assert_eq!(down(&world, low), Some(8.0));
+        world.remove(low);
+        assert_eq!(down(&world, low), None);
+        assert_eq!(down(&world, high), Some(6.0));
     }
 }

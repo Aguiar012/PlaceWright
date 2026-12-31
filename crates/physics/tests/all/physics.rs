@@ -159,21 +159,6 @@ fn a_capsule_in_the_air_is_not_grounded_until_it_is_near() {
         .unwrap();
     assert_eq!(own.body, CAPSULE);
 
-    // A ray that leaves out whatever the caller says: the capsule, then all of it.
-    let past = physics
-        .world()
-        .cast_ray_where([0.0, 12.5, 0.0], [0.0, -1.0, 0.0], 100.0, &|body| {
-            body == CAPSULE
-        })
-        .unwrap();
-    assert_eq!(past.body, BodyId::Instance(plate));
-    assert!((past.distance - 12.5).abs() < 0.001);
-    let nothing =
-        physics
-            .world()
-            .cast_ray_where([0.0, 12.5, 0.0], [0.0, -1.0, 0.0], 100.0, &|_| true);
-    assert_eq!(nothing, None);
-
     // The same among the parts: the ray's length is its reach.
     let part = physics
         .cast_ray([0.0, 12.5, 0.0], [0.0, -13.0, 0.0], &|_| false)

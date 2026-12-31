@@ -330,8 +330,11 @@
       const width = Math.max(1, Math.round(canvas.clientWidth * scale));
       const height = Math.max(1, Math.round(canvas.clientHeight * scale));
       const changed = canvas.width !== width || canvas.height !== height;
-      canvas.width = width;
-      canvas.height = height;
+      // Set to what it is, a canvas is made anew all the same.
+      if (changed) {
+        canvas.width = width;
+        canvas.height = height;
+      }
       return changed;
     };
     loading.say("Downloading the game…");

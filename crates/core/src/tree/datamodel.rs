@@ -282,11 +282,9 @@ impl DataModel {
     /// are and not by what is under `ancestor`, so it is what a step or a frame asks with.
     pub fn under(&self, ancestor: InstanceId, class: &str) -> Vec<InstanceId> {
         let mut found = Vec::new();
-        for (name, made) in &self.of_class {
-            if self.classes.is_a(name, class) {
-                let inside = made.values().filter(|id| self.is_under(**id, ancestor));
-                found.extend(inside.copied());
-            }
+        for name in self.classes.derived(class).iter() {
+            let made = self.instances_of(name);
+            found.extend(made.filter(|id| self.is_under(*id, ancestor)));
         }
         found
     }
@@ -303,20 +301,26 @@ impl DataModel {
             .flat_map(|made| made.values().copied())
     }
 
+    // Every read goes through these two. An error made ahead, as `ok_or` takes one, is let
+    // go of each time it is not wanted, which costs more than the finding.
     pub(super) fn inst(&self, id: InstanceId) -> Result<&Instance, Error> {
-        self.slots
-            .get(id.index as usize)
-            .filter(|slot| slot.generation == id.generation)
-            .and_then(|slot| slot.instance.as_ref())
-            .ok_or(Error::StaleInstance)
+        match self.slots.get(id.index as usize) {
+            Some(Slot {
+                generation,
+                instance: Some(instance),
+            }) if *generation == id.generation => Ok(instance),
+            _ => Err(Error::StaleInstance),
+        }
     }
 
     pub(super) fn inst_mut(&mut self, id: InstanceId) -> Result<&mut Instance, Error> {
-        self.slots
-            .get_mut(id.index as usize)
-            .filter(|slot| slot.generation == id.generation)
-            .and_then(|slot| slot.instance.as_mut())
-            .ok_or(Error::StaleInstance)
+        match self.slots.get_mut(id.index as usize) {
+            Some(Slot {
+                generation,
+                instance: Some(instance),
+            }) if *generation == id.generation => Ok(instance),
+            _ => Err(Error::StaleInstance),
+        }
     }
 
     // ----- Creating and destroying -----
