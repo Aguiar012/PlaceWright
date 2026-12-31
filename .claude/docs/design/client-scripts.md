@@ -36,9 +36,9 @@ Eleven `LocalScript`s and a `ModuleScript`, original Luau written against the sc
 
 | Script | File | Goes into | Left out when |
 |---|---|---|---|
-| `DefaultControl` | `control.luau` | `StarterPlayerScripts` | It holds a child named `PlayerModule` or `DefaultControl`, or `StarterPlayer.CreateDefaultPlayerModule` is false |
+| `DefaultControl` | `control.luau` | `StarterPlayerScripts` | It holds a child named `PlayerModule`, `ControlScript` or `DefaultControl`, or `StarterPlayer.CreateDefaultPlayerModule` is false |
 | `PlayerModule` | `player_module.luau` | `StarterPlayerScripts` | `DefaultControl` is |
-| `DefaultCamera` | `camera.luau` | `StarterPlayerScripts` | The same, with `DefaultCamera` |
+| `DefaultCamera` | `camera.luau` | `StarterPlayerScripts` | The same, with `CameraScript` and `DefaultCamera` |
 | `DefaultTools` | `tools.luau` | `StarterPlayerScripts` | It holds a child named `DefaultTools` |
 | `DefaultSpeed` | `speed.luau` | `StarterPlayerScripts` | It holds a child named `DefaultSpeed` |
 | `DefaultNames` | `names.luau` | `StarterPlayerScripts` | It holds a child named `DefaultNames` |
@@ -49,7 +49,7 @@ Eleven `LocalScript`s and a `ModuleScript`, original Luau written against the sc
 | `Animate` | `animate.luau` | `StarterCharacterScripts` | It holds a child named `Animate` |
 | `DefaultSounds` | `sounds.luau` | `StarterPlayerScripts` | It holds a child named `RbxCharacterSounds` or `DefaultSounds` |
 
-So a place's own `PlayerModule`, `Animate` or `RbxCharacterSounds` replaces the default, as on Roblox; a place that names a script as ours replaces that one alone. `Wanted` lets the host leave any of them out. The sounds script gives every player's character [its sounds](sound.md#the-characters-sounds).
+So a place's own `PlayerModule`, `Animate` or `RbxCharacterSounds` replaces the default, as on Roblox, and so does an older place's `ControlScript` or `CameraScript`, each only its own; a place that names a script as ours replaces that one alone. `Wanted` lets the host leave any of them out. The sounds script gives every player's character [its sounds](sound.md#the-characters-sounds).
 
 **Both sides carry a copy, and none crosses.** A game server installs all of them when it starts, so its tree shows them where Studio does, and [`attach`](#the-starter-containers) copies them into each player's `PlayerScripts` and characters with the place's own. It never runs them: a server's runtime has no local player. A client installs its own from its own build. `defaults::is_default(model, id)` says an instance is one of them, in a starter container or a copy: one of a default's class and name and exactly its source. The server's replicator [skips](client-and-server.md#what-a-client-is-told) those, so the source of a default script is never sent, nor what is in one; a place's own script, whatever its name, is told like any instance. Both sides read the same replicated starter containers, so both leave out the same defaults.
 
