@@ -1,8 +1,8 @@
 //! Files read and written and folders made, with each failure in words that name the
 //! file, and secrets kept in files of their own.
 
-use std::fs::OpenOptions;
-use std::io::{self, ErrorKind, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{self, BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 /// Makes a folder and those above it, if they are not there.
@@ -14,8 +14,22 @@ pub fn make_folder(folder: &Path) -> Result<(), String> {
 /// Writes a file whole, in a folder that is there.
 pub fn write(path: impl AsRef<Path>, bytes: &[u8]) -> Result<(), String> {
     let path = path.as_ref();
-    std::fs::write(path, bytes)
-        .map_err(|error| format!("cannot write `{}`: {error}", path.display()))
+    std::fs::write(path, bytes).map_err(|error| cannot_write(path, &error))
+}
+
+/// Writes a file a piece at a time, in a folder that is there, for one too large to be
+/// made in memory first.
+pub fn write_with(
+    path: impl AsRef<Path>,
+    fill: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
+) -> Result<(), String> {
+    let path = path.as_ref();
+    let filled = File::create(path).and_then(|file| {
+        let mut out = BufWriter::new(file);
+        fill(&mut out)?;
+        out.flush()
+    });
+    filled.map_err(|error| cannot_write(path, &error))
 }
 
 /// Reads a file whole.
@@ -33,6 +47,11 @@ pub fn read_text(path: impl AsRef<Path>) -> Result<String, String> {
 /// That a file or a folder cannot be read, and why.
 pub fn cannot_read(path: &Path, error: &dyn std::fmt::Display) -> String {
     format!("cannot read `{}`: {error}", path.display())
+}
+
+/// That a file cannot be written, and why.
+pub fn cannot_write(path: &Path, error: &dyn std::fmt::Display) -> String {
+    format!("cannot write `{}`: {error}", path.display())
 }
 
 /// The files of a folder that are named for a number, as `123.png`, by that number: how

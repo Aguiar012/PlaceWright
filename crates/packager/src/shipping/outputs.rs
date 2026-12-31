@@ -43,6 +43,7 @@
 //! ```
 
 use std::fmt::Write as _;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use placewright_assets::disk;
@@ -725,19 +726,24 @@ fn game_program(
 ) -> Result<PathBuf, String> {
     let name = &project.file_name();
     let windows = platform == WINDOWS;
-    let (file, mut bytes) = if windows {
+    let (file, bytes) = if windows {
         (format!("{name}.exe"), player_exe(project, player, built)?)
     } else {
         (packaged_name(platform, name), disk::read(player)?)
     };
-    if attach || !windows {
-        bytes.extend_from_slice(&pack.bundle());
-    } else {
+    let attached = attach || !windows;
+    if !attached {
         let beside = format!("{name}.{}", placewright_assets::BUNDLE_EXTENSION);
         placewright_assets::write_bundle(pack, &folder.join(beside))?;
     }
     let program = folder.join(file);
-    disk::write(&program, &bytes)?;
+    disk::write_with(&program, |out| {
+        out.write_all(&bytes)?;
+        match attached {
+            true => pack.write_bundle(out),
+            false => Ok(()),
+        }
+    })?;
     if !windows {
         make_runnable(&program)?;
     }
@@ -1367,9 +1373,9 @@ fn zip_folder(
 ) -> Result<(), String> {
     let file = zip.file_name().unwrap_or_default().to_string_lossy();
     let entries = zip::entries(folder, prefix)?;
-    let all: usize = entries.iter().map(|entry| entry.bytes.len()).sum();
+    let all: u64 = entries.iter().map(|entry| entry.len).sum();
     let mut before = 0;
-    let bytes = zip::write(&entries, effort, &mut |n, entry| {
+    zip::write(&entries, &zip, effort, &mut |n, entry| {
         let what = format!(
             "zipping {file}: file {} of {}, {}",
             n + 1,
@@ -1377,10 +1383,9 @@ fn zip_folder(
             entry.name
         );
         say.say(&what, before as f32 / all.max(1) as f32);
-        before += entry.bytes.len();
+        before += entry.len;
     })?;
-    say.say(&format!("writing {file}"), 1.0);
-    disk::write(&zip, &bytes)?;
+    say.say(&format!("zipped {file}"), 1.0);
     say.zipped += 1;
     written.made.push((zip, what.into()));
     Ok(())

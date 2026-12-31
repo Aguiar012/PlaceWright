@@ -115,6 +115,61 @@ fn the_same_assets_always_make_the_same_files() {
     assert_eq!(whole().bundle(), whole().bundle());
 }
 
+/// Takes a few bytes at a time, and no more than it has room for.
+struct Small {
+    room: usize,
+    took: Vec<u8>,
+}
+
+impl std::io::Write for Small {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let some = bytes.len().min(7).min(self.room - self.took.len());
+        self.took.extend_from_slice(&bytes[..some]);
+        Ok(some)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_bundle_written_a_piece_at_a_time_is_the_one_made_in_memory() {
+    let pack = whole();
+    let bundle = pack.bundle();
+    // The pieces, one after another, and what says where they are.
+    let pieces: Vec<u8> = pack
+        .pieces
+        .values()
+        .flat_map(|bytes| bytes.to_vec())
+        .collect();
+    assert!(bundle.starts_with(&pieces));
+    let mut whole = Small {
+        room: bundle.len(),
+        took: Vec::new(),
+    };
+    pack.write_bundle(&mut whole).unwrap();
+    assert!(whole.took == bundle);
+    let mut full = Small {
+        room: bundle.len() - 1,
+        took: Vec::new(),
+    };
+    assert!(pack.write_bundle(&mut full).is_err());
+}
+
+#[test]
+fn an_image_is_in_memory_once_for_the_builder_and_every_pack_made_with_it() {
+    let mut builder = PackBuilder::new();
+    let id = "placewright://images/test";
+    builder.add(id, Kind::Image, vec![7; 1000]);
+    let held = builder.named(Kind::Image).next().unwrap().1.as_ptr();
+    let pack = builder.build("test", Sides::BOTH).unwrap();
+    let piece = pack.index.assets[id].piece;
+    assert_eq!(pack.pieces[&piece].as_ptr(), held);
+    let client = pack.subset(Side::Client);
+    assert_eq!(client.pieces[&piece].as_ptr(), held);
+}
+
 #[test]
 fn text_is_compressed_and_images_are_stored_as_they_are() {
     let pack = whole();

@@ -111,7 +111,7 @@ pub fn built_in_over(build: &str, side: Side, files: MemoryFetch) -> Loader {
 /// Writes a pack as a folder, adding to what the folder holds: pieces already there
 /// are kept, since a piece's name says what it holds.
 pub fn write_folder(pack: &Pack, folder: &Path) -> Result<(), String> {
-    for (path, bytes) in pack.folder() {
+    for (path, bytes) in pack.files() {
         let file = folder.join(&path);
         if let Some(parent) = file.parent() {
             disk::make_folder(parent)?;
@@ -132,5 +132,5 @@ pub fn write_bundle(pack: &Pack, file: &Path) -> Result<(), String> {
     {
         disk::make_folder(parent)?;
     }
-    disk::write(file, &pack.bundle())
+    disk::write_with(file, |out| pack.write_bundle(out))
 }

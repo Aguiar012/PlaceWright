@@ -1,7 +1,9 @@
 //! Making a pack.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::io::{self, Write};
 use std::sync::Arc;
 
 use placewright_roles::Logins;
@@ -33,7 +35,8 @@ pub struct PackBuilder {
 /// What an asset holds.
 #[derive(Clone, Debug)]
 enum Contents {
-    Bytes(Vec<u8>),
+    /// Shared with the packs that store them as they are.
+    Bytes(Arc<Vec<u8>>),
     Stored(Stored),
 }
 
@@ -51,12 +54,8 @@ pub struct Stored {
 impl Stored {
     /// Compresses a piece where that is worth it.
     pub fn new(bytes: &[u8], kind: Kind, effort: Effort) -> Stored {
-        Stored::made(bytes, kind.is_compressed(), effort)
-    }
-
-    fn made(bytes: &[u8], as_it_is: bool, effort: Effort) -> Stored {
         let size = bytes.len() as u64;
-        let (bytes, encoding) = encoding::encode(bytes, as_it_is, effort);
+        let (bytes, encoding) = encoding::encode(bytes, kind.is_compressed(), effort);
         Stored {
             bytes: Arc::new(bytes),
             encoding,
@@ -102,7 +101,7 @@ impl PackBuilder {
     /// Adds an asset under a content id, replacing one of the same id.
     pub fn add(&mut self, id: &str, kind: Kind, bytes: Vec<u8>) {
         self.assets
-            .insert(id.to_owned(), (kind, Contents::Bytes(bytes)));
+            .insert(id.to_owned(), (kind, Contents::Bytes(Arc::new(bytes))));
     }
 
     /// Adds an asset as [`add`](Self::add) does, its piece made already.
@@ -194,9 +193,12 @@ impl PackBuilder {
             }
             let piece = match contents {
                 Contents::Stored(piece) => piece.clone(),
-                Contents::Bytes(bytes) => {
-                    Stored::made(bytes, self.plain || kind.is_compressed(), self.effort)
-                }
+                Contents::Bytes(bytes) if self.plain || kind.is_compressed() => Stored {
+                    bytes: Arc::clone(bytes),
+                    encoding: Encoding::None,
+                    size: bytes.len() as u64,
+                },
+                Contents::Bytes(bytes) => Stored::new(bytes, *kind, self.effort),
             };
             let hash = Hash::of(&piece.bytes);
             pieces.insert(
@@ -302,37 +304,55 @@ impl Pack {
     /// The files of the pack laid out as a folder: each path from the folder, and
     /// its bytes. The index comes first.
     pub fn folder(&self) -> Vec<(String, Vec<u8>)> {
+        self.files()
+            .map(|(path, bytes)| (path, bytes.into_owned()))
+            .collect()
+    }
+
+    /// The files of [`folder`](Self::folder) one at a time, each piece's bytes the pack's
+    /// own.
+    pub fn files(&self) -> impl Iterator<Item = (String, Cow<'_, [u8]>)> {
         let mut index = self.index.clone();
         for piece in index.pieces.values_mut() {
             piece.offset = None;
         }
-        let mut files = vec![(INDEX_PATH.to_owned(), index.write().into_bytes())];
-        for (hash, bytes) in &self.pieces {
-            files.push((piece_path(hash), bytes.to_vec()));
-        }
-        files
+        let index = (
+            INDEX_PATH.to_owned(),
+            Cow::Owned(index.write().into_bytes()),
+        );
+        let pieces = self.pieces.iter();
+        let pieces = pieces.map(|(hash, bytes)| (piece_path(hash), Cow::Borrowed(&bytes[..])));
+        std::iter::once(index).chain(pieces)
     }
 
     /// The pack as one file; see [`bundle`](crate::bundle).
     pub fn bundle(&self) -> Vec<u8> {
         let mut out = Vec::new();
+        // Writing to memory does not fail.
+        let _ = self.write_bundle(&mut out);
+        out
+    }
+
+    /// Writes the pack as [`bundle`](Self::bundle) gives it, a piece at a time.
+    pub fn write_bundle(&self, out: &mut impl Write) -> io::Result<()> {
         let mut index = self.index.clone();
+        let mut index_offset = 0;
         for (hash, bytes) in &self.pieces {
             if let Some(piece) = index.pieces.get_mut(hash) {
-                piece.offset = Some(out.len() as u64);
+                piece.offset = Some(index_offset);
             }
-            out.extend_from_slice(bytes);
+            out.write_all(bytes)?;
+            index_offset += bytes.len() as u64;
         }
         let text = index.write();
-        let index_offset = out.len() as u64;
-        out.extend_from_slice(text.as_bytes());
+        out.write_all(text.as_bytes())?;
+        let index_len = text.len() as u64;
         let trailer = Trailer {
             version: VERSION as u16,
             index_offset,
-            index_len: text.len() as u64,
-            pack_len: out.len() as u64 + TRAILER_LEN,
+            index_len,
+            pack_len: index_offset + index_len + TRAILER_LEN,
         };
-        out.extend_from_slice(&trailer.to_bytes());
-        out
+        out.write_all(&trailer.to_bytes())
     }
 }
