@@ -16,6 +16,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 use super::app::{App, Phase};
 use super::view::{Cursor, View};
 use crate::machine::graphics;
+use crate::machine::log;
 use crate::screens::screen::Choice;
 use crate::screens::ui::Ui;
 
@@ -117,10 +118,7 @@ impl App {
             ui,
             hidden: self.setup.hidden,
         };
-        eprintln!(
-            "placewright-player: drawing with {}",
-            view.renderer.description()
-        );
+        log::say(&format!("drawing with {}", view.renderer.description()));
         // A display that shows fewer than 60 pictures a second gives each frame longer.
         let display = view.window.current_monitor();
         let rate = display.and_then(|display| display.refresh_rate_millihertz());

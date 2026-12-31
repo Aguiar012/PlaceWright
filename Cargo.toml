@@ -140,6 +140,9 @@ rustls = { version = "0.23.49", default-features = false, features = ["ring", "s
 rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
 ring = "0.17.14"
 time = "0.3.55"
+# What `wgpu` and other libraries say goes wrong, which the player keeps in its log. MIT or
+# Apache-2.0; the tree has it already.
+log = "0.4.35"
 bytes = "1.12.2"
 # WebTransport for browsers on the game server's QUIC endpoint. Not linked by the
 # browser client, which uses the browser's own WebTransport.

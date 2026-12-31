@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use crate::adorn::AdornPainter;
 use crate::device::draw::Planned;
-use crate::device::faults::{fault_of, Faults};
+use crate::device::faults::{fault_of, Faults, Lost};
 use crate::device::graphics::{device_for, Attached, Gpu, Present};
 use crate::device::images::{
     fits_live, hold, hold_blocks, hold_live, write_patches, BoundSky, Held,
@@ -122,6 +122,8 @@ pub struct WgpuRenderer {
     pub(super) host_prepares: bool,
     /// The first error the device reported.
     pub(super) faults: Faults,
+    /// Why the device was lost, if it was.
+    pub(super) lost: Lost,
     /// What each part of a frame costs the device, where it was asked to measure.
     pub(super) stamps: Option<Stamps>,
     /// How long the device takes over a whole frame, once the host has asked.
@@ -207,7 +209,9 @@ impl WgpuRenderer {
             ("post", self.post.failed()),
             ("overlay", self.overlay.failed()),
         ];
-        fault_of(&self.faults, &named)
+        // What goes wrong on a lost device goes wrong for that.
+        let lost = self.stopped();
+        lost.or_else(|| fault_of(&self.faults, &named))
     }
 
     /// Whether the last frame drew everything as it looks. Until the plain block
@@ -255,6 +259,10 @@ impl WgpuRenderer {
 }
 
 impl Renderer for WgpuRenderer {
+    fn stopped(&self) -> Option<String> {
+        self.lost.lock().ok().and_then(|lost| lost.clone())
+    }
+
     fn set_overlay_image(&mut self, id: u64, at: Option<[u32; 2]>, image: &Image) {
         self.overlay
             .set_image(&self.device, &self.queue, id, at, image);

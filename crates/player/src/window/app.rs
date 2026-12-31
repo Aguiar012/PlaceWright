@@ -24,9 +24,9 @@ use crate::client::Departure;
 use crate::dev::replay::Replay;
 use crate::dev::timings::{self, Timings};
 use crate::machine::gamepads::Gamepads;
-use crate::machine::graphics;
 use crate::machine::pages::SystemPages;
 use crate::machine::typing::TextEntry;
+use crate::machine::{graphics, log, memory};
 use crate::screens::login::Pictures;
 use crate::screens::menu::{self, Menu};
 use crate::screens::screen::Choice;
@@ -164,6 +164,8 @@ pub struct App {
     pub pace: Pace,
     /// When the last frame of play was shown.
     pub last_shown: Option<Instant>,
+    /// How the frames of play go, for the log.
+    pub going: Going,
     /// The graphics device, made on a thread of its own from the start of the run.
     pub graphics: graphics::Coming,
     /// The window, open but not yet shown, while the device is readied to draw to
@@ -171,6 +173,41 @@ pub struct App {
     pub opening: Option<Arc<Window>>,
     /// Whether the window has been shown, which it is once its first frame is drawn.
     pub visible: bool,
+}
+
+/// How the frames of play go since the log was last told.
+pub struct Going {
+    pub since: Instant,
+    pub frames: u32,
+    /// The longest between two frames, in seconds.
+    pub longest: f64,
+}
+
+impl Going {
+    pub fn from_now() -> Going {
+        Going {
+            since: Instant::now(),
+            frames: 0,
+            longest: 0.0,
+        }
+    }
+
+    /// Takes a frame `after` so many seconds, and tells the log how it goes when it is due.
+    pub fn on(&mut self, after: f64, level: u32) {
+        self.frames += 1;
+        self.longest = self.longest.max(after);
+        if !log::due() {
+            return;
+        }
+        let rate = f64::from(self.frames) / self.since.elapsed().as_secs_f64().max(0.001);
+        let used = memory::used().map_or("?".to_owned(), |used| (used >> 20).to_string());
+        log::note(&format!(
+            "playing: {rate:.0} frames a second, the longest {:.0} ms, detail {level}, \
+             {used} MB of memory",
+            self.longest * 1000.0
+        ));
+        *self = Going::from_now();
+    }
 }
 
 /// The game's client content: coming from the thread that makes it, or come.
@@ -199,9 +236,12 @@ impl App {
         if self.view.is_none() || self.failure.is_some() || event_loop.exiting() {
             return;
         }
-        if self.view.as_ref().is_some_and(|v| v.renderer.stopped()) {
+        if let Some(why) = self.view.as_ref().and_then(|v| v.renderer.stopped()) {
             // Nothing can be drawn to say so: the message box does.
-            self.failure = Some(("the drawing stopped".to_owned(), false));
+            self.failure = Some((
+                format!("Nothing more can be drawn, so the game had to close: {why}."),
+                false,
+            ));
             event_loop.exit();
             return;
         }
@@ -292,7 +332,7 @@ impl App {
         // Standard error has the words of every fault the window shows; a run with
         // no window on the screen has them once, as it ends.
         if !self.setup.hidden {
-            eprintln!("placewright-player: {words}");
+            log::say(&words);
         }
         self.close_menu();
         self.take_loading_screenshot(&empty_frame());

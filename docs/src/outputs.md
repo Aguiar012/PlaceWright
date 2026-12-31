@@ -16,6 +16,12 @@ On Windows it is `<Game>.exe` with its pack, `<Game>.pwpack`, which must stay be
 
 A player's saves are kept in their own application data, in a folder named for your game, unless you choose [somewhere else](project-file.md#game).
 
+### When a game stops or misbehaves
+
+The single-player game and the client keep a log of each run in `log.txt`, in the folder the saves are in: on Windows `%APPDATA%\<Game>`. It says which graphics card was used, how fast the game ran and how much memory it took each minute, and what went wrong if it stopped by itself. On Windows, what your scripts print is there too. `log-1.txt` to `log-4.txt` are the four runs before.
+
+If a player reports a crash, ask them for that file. The game never sends it anywhere. A box on the screen says why the game stopped and where the log is.
+
 ## The client
 
 It holds a program for each platform you chose, the Windows pack, and `join.toml`, which says where to join. Players type nothing.

@@ -1,7 +1,7 @@
 // One triangle over the whole picture, behind everything.
 
 struct VertexOut {
-    @builtin(position) clip: vec4<f32>,
+    @invariant @builtin(position) clip: vec4<f32>,
     // Where in the picture: x and y from -1 to 1, y up.
     @location(0) at: vec2<f32>,
 }

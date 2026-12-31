@@ -1,7 +1,7 @@
 // One triangle that covers the target, for a shader that reads a picture over all of it.
 
 struct Corner {
-    @builtin(position) position: vec4<f32>,
+    @invariant @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
 }
 

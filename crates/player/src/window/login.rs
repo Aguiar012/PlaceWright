@@ -209,6 +209,7 @@ impl App {
                 Action::Timings(label) => self.timings.sum_up(label),
                 // No world is drawn here.
                 Action::Quality(..) => {}
+                Action::Crash => panic!("the recorded input asked for a crash"),
                 Action::Close => close = true,
             }
         }

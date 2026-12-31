@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 
 use crate::adorn::{self, AdornPainter};
-use crate::device::faults::{catch_errors, shader};
+use crate::device::faults::{catch_errors, catch_loss, shader};
 use crate::device::graphics::Attached;
 use crate::device::images::{hold, SKY_IMAGES};
 use crate::device::later::Later;
@@ -88,6 +88,7 @@ impl WgpuRenderer {
         // From here an error of the device is kept to be told, not a panic of
         // whichever thread made it.
         let faults = catch_errors(&device);
+        let lost = catch_loss(&device);
         let targets = targets::targets(&device, &config, flat, 1.0);
 
         let globals = uniform_buffer(&device, "globals", GLOBALS_FLOATS * 4);
@@ -408,6 +409,7 @@ impl WgpuRenderer {
             away: None,
             host_prepares: false,
             faults,
+            lost,
             stamps,
             timer: None,
             watch: None,

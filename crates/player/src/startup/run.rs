@@ -20,13 +20,13 @@ use crate::dev::timings::Timings;
 use crate::machine::gamepads::Gamepads;
 use crate::machine::pages::{NoPages, Pages, SystemPages};
 use crate::machine::typing::TextEntry;
-use crate::machine::{graphics, haste};
+use crate::machine::{graphics, haste, log};
 use crate::screens::login::Pictures;
 use crate::screens::menu::Menu;
 use crate::session::login::Ways;
 use crate::session::roles::{self, JoinWays, Roles, ServerSetup, Target};
 use crate::session::{pack, saves};
-use crate::window::app::{App, Coming, Phase, Setup};
+use crate::window::app::{App, Coming, Going, Phase, Setup};
 use crate::window::events::Pace;
 
 /// Why a run failed: words for the player, and whether the window has shown them.
@@ -202,6 +202,8 @@ pub fn run(options: &Options) -> Result<(), Failure> {
                 // The one line on standard output about it, and the title, show the
                 // code friends join with.
                 println!("join code {}", host.code);
+                // The code lets in whoever has it, and a log may be passed on.
+                log::hide(&host.code.to_string());
                 eprintln!(
                     "placewright-player: friends on this network join with the code {}",
                     host.code
@@ -242,6 +244,10 @@ pub fn run(options: &Options) -> Result<(), Failure> {
             (roles, save)
         }
     };
+    log::open(&save);
+    let build = index.as_ref().map_or("none", |index| index.build.as_str());
+    let name = game_name.as_deref().unwrap_or("a place file");
+    log::note(&format!("the game: {name}, build {build}"));
     // The player's login, for a game whose coordinator says it has a screen for one.
     let login = {
         let file = saves::login_file(&save, options.join.as_deref());
@@ -332,6 +338,7 @@ pub fn run(options: &Options) -> Result<(), Failure> {
         automatic,
         pace: Pace::default(),
         last_shown: None,
+        going: Going::from_now(),
         graphics,
         opening: None,
         visible: false,

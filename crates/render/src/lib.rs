@@ -232,9 +232,10 @@ pub trait Renderer {
         None
     }
 
-    /// Whether it has stopped for good and draws nothing any more, a fault screen neither.
-    fn stopped(&self) -> bool {
-        false
+    /// Why it has stopped for good, if it has: it draws nothing any more, a fault screen
+    /// neither.
+    fn stopped(&self) -> Option<String> {
+        None
     }
 
     /// Readies what drawing `frame` needs, for as long as `more` says so, asked

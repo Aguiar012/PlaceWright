@@ -7,6 +7,7 @@
 //! frame takes to draw is spent beside the host's own, so a frame costs the longer of the two
 //! and not both.
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -77,9 +78,9 @@ struct Now {
     beside: Option<Beside>,
     /// How long the drawing of a frame takes of late, in seconds.
     draws: f64,
-    /// Whether the drawing has stopped, which it does by itself only where the renderer
-    /// panicked.
-    stopped: bool,
+    /// Why the drawing has stopped, if it has, which it does by itself only where the renderer
+    /// panicked or its device was lost.
+    stopped: Option<String>,
 }
 
 impl Shared {
@@ -97,7 +98,7 @@ impl Shared {
 
     /// Waits while `busy` says so and there is still a thread to wait for.
     fn wait(&self, busy: impl Fn(&Now) -> bool) -> MutexGuard<'_, Now> {
-        let still = |now: &mut Now| busy(now) && !now.stopped;
+        let still = |now: &mut Now| busy(now) && now.stopped.is_none();
         self.done
             .wait_while(self.now(), still)
             .unwrap_or_else(PoisonError::into_inner)
@@ -109,7 +110,9 @@ struct Stops(Arc<Shared>);
 
 impl Drop for Stops {
     fn drop(&mut self) {
-        self.0.change(|now| now.stopped = true);
+        self.0.change(|now| {
+            now.stopped.get_or_insert_with(|| STOPPED.to_owned());
+        });
     }
 }
 
@@ -161,6 +164,7 @@ impl Threaded {
         let (stops, here) = (Stops(Arc::clone(&shared)), std::thread::current().id());
         let back = Arc::new(Mutex::new(None));
         let given_back = Arc::clone(&back);
+        let shared_here = Arc::clone(&shared);
         runner(Box::new(move || {
             // Let go of last, once the renderer is no more.
             let _stops = stops;
@@ -173,7 +177,20 @@ impl Threaded {
             }
             let mut spent = Spent::default();
             for task in todo {
-                task(&mut renderer, &mut spent);
+                // What it panicked with is all that tells why, and what the device said before
+                // that is often the cause.
+                let done = AssertUnwindSafe(|| task(&mut renderer, &mut spent));
+                let panic = catch_unwind(done).err().map(|panic| words_of(&*panic));
+                let lost = renderer.stopped();
+                if panic.is_none() && lost.is_none() {
+                    continue;
+                }
+                let why: Vec<String> = lost.into_iter().chain(panic).collect();
+                shared_here.change(|now| now.stopped = Some(why.join("; ")));
+                // Nothing of a device that failed is to be trusted to be let go of cleanly.
+                let gone = AssertUnwindSafe(|| drop(renderer));
+                let _ = catch_unwind(gone);
+                return;
             }
         }));
         if let Some(renderer) = back.lock().ok().and_then(|mut back| back.take()) {
@@ -238,6 +255,12 @@ impl Threaded {
         }
     }
 
+    /// Why the drawing has stopped, for what waited on it in vain.
+    fn why(&self) -> RenderError {
+        let why = self.shared.wait(|_| true).stopped.clone();
+        RenderError::Graphics(why.unwrap_or_else(|| STOPPED.to_owned()))
+    }
+
     /// Whether the host's work and the drawing fit in the time a picture is shown, one after
     /// the other.
     fn fits(&self, draws: f64) -> bool {
@@ -254,9 +277,14 @@ impl Drop for Threaded {
     }
 }
 
-/// What is said where the renderer's thread has stopped.
-fn stopped() -> RenderError {
-    RenderError::Graphics("the drawing stopped".to_owned())
+/// What is said where the renderer's thread has stopped and nothing tells why.
+const STOPPED: &str = "the drawing stopped";
+
+/// What a panic said.
+fn words_of(panic: &(dyn std::any::Any + Send)) -> String {
+    let said = (panic.downcast_ref::<String>().map(String::as_str))
+        .or_else(|| panic.downcast_ref::<&str>().copied());
+    said.unwrap_or(STOPPED).to_owned()
 }
 
 /// What the drawing of one frame goes by.
@@ -451,8 +479,8 @@ impl Renderer for Threaded {
         if self.readies.is_some() {
             self.ready = Some(more());
             let mut now = self.shared.now();
-            if now.stopped {
-                return Err(stopped());
+            if let Some(why) = &now.stopped {
+                return Err(RenderError::Graphics(why.clone()));
             }
             return match now.fault.take() {
                 Some(fault) => Err(fault),
@@ -480,7 +508,7 @@ impl Renderer for Threaded {
                 }
             },
         );
-        let left = answer.unwrap_or_else(|| Err(stopped()))?;
+        let left = answer.unwrap_or_else(|| Err(self.why()))?;
         self.shared.now().left = Some(left);
         Ok(left)
     }
@@ -507,14 +535,14 @@ impl Renderer for Threaded {
         self.shared.now().beside.take()
     }
 
-    fn stopped(&self) -> bool {
-        self.shared.now().stopped
+    fn stopped(&self) -> Option<String> {
+        self.shared.now().stopped.clone()
     }
 
     fn capture(&mut self, frame: &Frame) -> Result<Image, RenderError> {
         let frame = frame.clone();
         self.ask(move |renderer| renderer.capture(&frame), &mut || {})
-            .unwrap_or_else(|| Err(stopped()))
+            .unwrap_or_else(|| Err(self.why()))
     }
 
     fn description(&self) -> String {
@@ -893,7 +921,45 @@ mod tests {
             assert!(renderer.capture(&frame(0.0)).is_err());
             renderer.finish();
             renderer.acquire();
-            assert!(renderer.stopped());
+            // In the words of what stopped it.
+            assert!(renderer.stopped().unwrap().contains("bad"));
+        });
+    }
+
+    /// A driver that resets, or runs out of memory, takes the device with it in the middle of
+    /// a game: the host is told so, whatever the drawing then does.
+    #[test]
+    fn a_lost_device_is_told_in_words() {
+        use crate::device::graphics::{Gpu, Graphics, Instance};
+        let Ok(graphics) = pollster::block_on(Graphics::request(&Instance::new(), Gpu::Low)) else {
+            assert!(
+                std::env::var_os("PLACEWRIGHT_REQUIRE_GRAPHICS").is_none(),
+                "no graphics adapter"
+            );
+            println!("SKIPPED: no graphics adapter");
+            return;
+        };
+        let device = graphics.device.clone();
+        let renderer = WgpuRenderer::attached(graphics.off_screen(64, 64, true));
+        bounded(move |waits_for| {
+            let mut renderer = Threaded::new(renderer, &runner(), clock()).ok().unwrap();
+            waits_for("a frame on a device that works");
+            renderer.render(&frame(0.0));
+            renderer.finish();
+            assert_eq!(renderer.stopped(), None);
+            // One lost by the driver tells at once, and one lost by being destroyed as it is
+            // next asked after.
+            device.destroy();
+            let _ = device.poll(wgpu::PollType::Poll);
+            waits_for("the drawing to stop");
+            while renderer.stopped().is_none() {
+                renderer.set_image("a", &image());
+                renderer.render(&frame(1.0));
+                renderer.acquire();
+            }
+            let why = renderer.stopped().unwrap();
+            println!("{why}");
+            assert!(why.starts_with("the graphics device was lost: "), "{why}");
         });
     }
 }

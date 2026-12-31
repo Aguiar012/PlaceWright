@@ -32,8 +32,10 @@ use placewright_server::{face, hearing, host, server, teleports};
 // The client, which the browser client runs too.
 use placewright_client as client;
 
+use std::panic::AssertUnwindSafe;
 use std::process::ExitCode;
 
+use machine::log;
 use screens::notice;
 use startup::options::{parse, USAGE};
 use startup::run::{run, Failure};
@@ -56,21 +58,40 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match run(&options) {
-        Ok(()) => ExitCode::SUCCESS,
+    log::start();
+    // A game started with no arguments was opened by a player, who may see no console:
+    // words the window could not show are shown in a box.
+    let show = |words: &str| {
+        if args.is_empty() {
+            let (caption, text) = log::told(words);
+            notice::show(&caption, &text);
+        }
+    };
+    // What a panic said is in the log by now, and printed.
+    let Ok(ran) = std::panic::catch_unwind(AssertUnwindSafe(|| run(&options))) else {
+        let said = log::panicked().unwrap_or_default();
+        show(&format!("Something in the game went wrong: {said}"));
+        return ExitCode::from(101);
+    };
+    match ran {
+        Ok(()) => {
+            log::note("closed");
+            ExitCode::SUCCESS
+        }
         Err(Failure {
             words,
             shown,
             played,
         }) => {
-            if !shown {
-                eprintln!("placewright-player: {words}");
+            // The window has said it, and the log has it, where it was shown.
+            if shown {
+                log::note("closed at a fault");
+            } else {
+                log::say(&words);
             }
-            // A game started with no arguments was opened by a player, who may see no
-            // console: words the window could not show are shown in a box. A game that was
-            // played says nothing as it closes, whatever its scripts did.
-            if args.is_empty() && !shown && !played {
-                notice::show(&words);
+            // A game that was played says nothing as it closes, whatever its scripts did.
+            if !shown && !played {
+                show(&words);
             }
             ExitCode::FAILURE
         }

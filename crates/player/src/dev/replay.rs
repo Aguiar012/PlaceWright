@@ -55,7 +55,8 @@
 //! `print` writes the rest of its line and the frame's number to standard error, `timings`
 //! sums up the frames of play since the last such line under the label the rest of its line
 //! gives, in a run with `--timings`, `quality` has the world drawn from then on as `--quality`
-//! does, and at the share after it as `--resolution` does, and `close` ends the run.
+//! does, and at the share after it as `--resolution` does, `crash` has the program panic, to see
+//! what its log says of that, and `close` ends the run.
 
 use placewright_core::input::{Devices, PadButton, PadKind, Stick, TouchPhase};
 use placewright_render::Quality;
@@ -88,6 +89,8 @@ pub enum Action {
     /// Draw the world at this quality, and at this share of the window's size or at what
     /// the quality says.
     Quality(Quality, Option<f32>),
+    /// Panic, as a fault of the program's would have it, to see what is said of one.
+    Crash,
     /// End the run.
     Close,
 }
@@ -532,6 +535,7 @@ fn parse_line(line: &str) -> Result<(f64, Line), String> {
             };
             Action::Quality(quality, share)
         }
+        "crash" => Action::Crash,
         "close" => Action::Close,
         other => return Err(format!("`{other}` is not an event")),
     };

@@ -4,6 +4,26 @@
 /// The first error a device reported, kept for the host to be told.
 pub(crate) type Faults = std::sync::Arc<std::sync::Mutex<Option<String>>>;
 
+/// Why the device was lost, if it was: the driver reset it, or it ran out of memory. It draws
+/// nothing from then on.
+pub(crate) type Lost = std::sync::Arc<std::sync::Mutex<Option<String>>>;
+
+/// Has `device` keep why it was lost, once it is.
+pub(super) fn catch_loss(device: &wgpu::Device) -> Lost {
+    let lost = Lost::default();
+    let kept = std::sync::Arc::clone(&lost);
+    device.set_device_lost_callback(move |reason, message| {
+        if let Ok(mut kept) = kept.lock() {
+            let why = match message.is_empty() {
+                true => format!("{reason:?}"),
+                false => message,
+            };
+            kept.get_or_insert_with(|| format!("the graphics device was lost: {why}"));
+        }
+    });
+    lost
+}
+
 /// A shader made from WGSL `source`. One that does not compile is told in `faults`
 /// with the words of why, where the device gives them at once, as natively; the
 /// device's own error says only that it did not.

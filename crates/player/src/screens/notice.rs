@@ -5,12 +5,12 @@
 //! workspace denies; it is allowed in this module alone.
 #![allow(unsafe_code)]
 
-/// Shows `text` in a box and waits for the player to close it.
+/// Shows `text` in a box headed `caption` and waits for the player to close it.
 #[cfg(windows)]
-pub fn show(text: &str) {
+pub fn show(caption: &str, text: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (text, caption) = (wide(text), wide("The game cannot start"));
+    let (text, caption) = (wide(text), wide(caption));
     // SAFETY: both strings end with a zero and outlive the call; no owner window.
     unsafe {
         MessageBoxW(
@@ -24,7 +24,7 @@ pub fn show(text: &str) {
 
 /// Standard error has the words already.
 #[cfg(not(windows))]
-pub fn show(_: &str) {}
+pub fn show(_: &str, _: &str) {}
 
 /// A release build for Windows is a window program, which Windows starts with no
 /// console: started from one, with its output not sent elsewhere, it writes to that

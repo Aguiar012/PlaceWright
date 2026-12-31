@@ -12,6 +12,7 @@ use winit::event_loop::ActiveEventLoop;
 use super::app::{App, Phase};
 use super::view::capture;
 use crate::dev::timings::{DRAWING, SCREENSHOT};
+use crate::machine::log;
 use crate::machine::pages::{NoPages, Pages, SystemPages};
 use crate::screens::menu::{self, Choice, Menu};
 use crate::session::game::Game;
@@ -90,6 +91,7 @@ impl App {
                 game.shown = true;
                 game.shown_at = game.client.runtime.time();
                 self.timings.mark("showed the world");
+                log::playing(&self.setup.name);
                 if let Some(view) = self.view.as_mut() {
                     view.renderer.set_overlay(Default::default());
                 }
@@ -242,14 +244,17 @@ impl App {
         let Some(last) = self.last_shown.replace(now) else {
             return;
         };
+        let after = (now - last).as_secs_f64();
+        self.going.on(after, self.automatic.level().number().into());
         let picked = game.world.pick_detail(
             &mut self.automatic,
             view.renderer.as_mut(),
-            (now - last).as_secs_f64(),
+            after,
             worked.as_secs_f64(),
         );
         if let Some((detail, words)) = picked {
             self.detail = detail;
+            log::note(&words);
             self.timings.mark(&words);
         }
     }
