@@ -30,10 +30,10 @@ fn sky_turned(direction: vec3<f32>) -> vec3<f32> {
 }
 
 // What an image of the sky shows, as the time of day leaves it. `has` is 1 if the
-// image is there.
+// image is there; where it is not, one colour stands for it by day.
 fn sky_shown(image: vec3<f32>, has: f32) -> vec3<f32> {
-    let lit = mix(globals.night.rgb, image, globals.clear.w);
-    return mix(globals.clear.rgb, lit, has);
+    let by_day = mix(globals.clear.rgb, image, has);
+    return mix(globals.night.rgb, by_day, globals.clear.w);
 }
 
 // Which side of the cube round the eye a direction falls in, in z, and where in it, in

@@ -17,6 +17,9 @@ const WIDEST_BODY: f32 = 60.0;
 /// How many cells each sky image is cut into each way to place the stars.
 const STAR_CELLS: f32 = 64.0;
 
+/// How many stars there are in a place with no `Sky`: as many as a new one has.
+const STARS: f32 = 3000.0;
+
 /// Floats in the shaders' globals: five matrices and thirty-four groups of four.
 pub(crate) const GLOBALS_FLOATS: usize = 5 * 16 + 34 * 4;
 
@@ -71,13 +74,10 @@ pub(crate) fn globals(
     four(lit.light, math::shape(aspect));
     four(lit.ambient, flag(!encodes));
     for (face, by_day) in sky_light.iter().enumerate() {
-        // A side with no image is lit by what shows there; one with an image by the
-        // image by day and the night sky by night.
-        let color = if has[face] {
-            [0, 1, 2].map(|c| by_day[c] * lit.day + lit.night_sky[c] * (1.0 - lit.day))
-        } else {
-            clear
-        };
+        // By day a side is lit by its image, or by what shows there if it has none; by
+        // night by the night sky.
+        let by_day = if has[face] { *by_day } else { clear };
+        let color = [0, 1, 2].map(|c| by_day[c] * lit.day + lit.night_sky[c] * (1.0 - lit.day));
         four(color, 0.0);
     }
     four(
@@ -95,9 +95,11 @@ pub(crate) fn globals(
         math::unit_or_up(frame.lighting.moon_direction),
         body(sky.map_or(0.0, |sky| sky.moon_angular_size), 7),
     );
-    let stars = sky
-        .filter(|sky| sky.celestial_bodies_shown)
-        .map_or(0.0, |sky| sky.star_count as f32);
+    let stars = match sky {
+        Some(sky) if !sky.celestial_bodies_shown => 0.0,
+        Some(sky) => sky.star_count as f32,
+        None => STARS,
+    };
     four(
         [
             1.0,
