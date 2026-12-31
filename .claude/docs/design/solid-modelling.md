@@ -58,6 +58,6 @@ The pixels of one are a `placewright_core::picture::Canvas`, RGBA bytes kept in 
 - **Points.** Whole numbers are the middles of pixels for a circle and a line. A rectangle and an image take the pixel a point is in. An image that is turned or stretched is laid by its edges. **Proposed.**
 - **Wrong places.** A rectangle that begins outside the image raises an error, as documented, and what of any shape is outside is not drawn. Pixels read or written must all be inside.
 - **An image of the pack** of over 1024 pixels is made smaller by a whole number. **Proposed.**
-- **`Destroy`** drops the pixels, and what shows the image shows none. One that is never destroyed stays in memory, as every instance does.
+- **`Destroy`** drops the pixels, and what shows the image shows none. One that no script holds any more, and nothing shows, [goes too](instance-tree.md#left-with-no-parent).
 - **`ComposeDecalAsync`** lays each map of the layers one over another by the alpha of their colour maps, and gives the decal the result as files. Roblox clears the decal's maps and keeps the composition apart. **Proposed.**
 - **What makes an asset of the platform** fails with the result the reference has for it, and says so in the output.

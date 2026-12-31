@@ -168,6 +168,7 @@ fn remove(model: &mut DataModel, id: InstanceId) -> mlua::Result<()> {
     all.extend(or_fail(model.descendants(id))?);
     for each in all {
         or_fail(model.set_parent(each, None))?;
+        model.leave_to_scripts(each);
     }
     Ok(())
 }
@@ -486,7 +487,7 @@ pub(crate) fn register(
             }
             or_fail(model.copy_alone(source))?
         };
-        s.instance(lua, copy)
+        s.give(lua, copy)
     })?;
     let library: Table = libraries.raw_get("Instance")?;
     library.raw_set("fromExisting", from_existing)

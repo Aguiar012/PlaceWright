@@ -138,7 +138,7 @@ fn create_part(s: &Shared, id: InstanceId, args: &Args) -> mlua::Result<Try> {
             Source::Drawn(_) => return fail(NO_MESH),
         };
         let made = or_fail(mesh_part(&mut s.model.borrow_mut(), &name, &options))?;
-        made.map(|part| s.instance(lua, part)).transpose()
+        made.map(|part| s.give(lua, part)).transpose()
     }))
 }
 
@@ -158,7 +158,7 @@ fn create_blank_image(
         None => None,
     };
     let made = image::create_blank(s, size)?;
-    s.instance(lua, made)?.into_lua_multi(lua)
+    s.give(lua, made)?.into_lua_multi(lua)
 }
 
 fn create_image(s: &Shared, _: InstanceId, args: &Args) -> mlua::Result<Try> {
@@ -169,13 +169,13 @@ fn create_image(s: &Shared, _: InstanceId, args: &Args) -> mlua::Result<Try> {
     table(args.get(2))?;
     Ok(single(move |lua, s| {
         let made = image::copy(s, &from)?;
-        made.map(|made| s.instance(lua, made)).transpose()
+        made.map(|made| s.give(lua, made)).transpose()
     }))
 }
 
 fn create_blank(lua: &Lua, s: &Shared, _: InstanceId, _: &Args) -> mlua::Result<MultiValue> {
     let made = editable::create(s, EditMesh::default())?;
-    s.instance(lua, made)?.into_lua_multi(lua)
+    s.give(lua, made)?.into_lua_multi(lua)
 }
 
 fn create_editable(s: &Shared, id: InstanceId, args: &Args) -> mlua::Result<Try> {
@@ -204,7 +204,7 @@ fn create_editable(s: &Shared, id: InstanceId, args: &Args) -> mlua::Result<Try>
         };
         mesh.set_fixed(is_fixed);
         let made = editable::create(s, mesh)?;
-        s.instance(lua, made).map(Some)
+        s.give(lua, made).map(Some)
     }))
 }
 

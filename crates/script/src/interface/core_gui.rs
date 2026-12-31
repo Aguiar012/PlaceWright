@@ -213,6 +213,14 @@ pub(crate) struct CoreState {
 }
 
 impl CoreState {
+    /// The event the reset button fires, if a script gave one.
+    pub(crate) fn reset_event(&self) -> Option<InstanceId> {
+        match self.reset.get() {
+            Reset::Fires(event) => Some(event),
+            Reset::Usual | Reset::Off => None,
+        }
+    }
+
     /// Whether the instance is one of the events `GetCore` gives.
     pub(crate) fn is_event(&self, id: InstanceId) -> bool {
         self.events.borrow().values().any(|event| *event == id)

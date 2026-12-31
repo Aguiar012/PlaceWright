@@ -41,6 +41,15 @@ pub(crate) struct AttributeState {
 }
 
 impl AttributeState {
+    /// How many connections to the instance are the runtime's own, to hear of a change that
+    /// is not of `SetAttribute`.
+    pub(crate) fn own_connections(&self, id: InstanceId) -> usize {
+        match self.told.borrow().contains_key(&id) {
+            true => WATCHED.len(),
+            false => 0,
+        }
+    }
+
     /// Forgets instances that are gone.
     pub(crate) fn forget(&self, gone: &Gone) {
         forget(&self.told, gone);
@@ -120,6 +129,9 @@ fn tell(model: &mut DataModel, id: InstanceId, name: &str) {
     let _ = model.fire(id, &signal_of(name), &[]);
 }
 
+/// The properties that hold attributes, which are listened to.
+const WATCHED: [&str; 2] = [PROPERTY, MORE_ATTRIBUTES];
+
 /// From now on the attribute signals of the instance fire for a change that does not
 /// come from `SetAttribute` here too, as one from the server.
 pub(crate) fn watch(shared: &Rc<Shared>, id: InstanceId) {
@@ -135,7 +147,7 @@ pub(crate) fn watch(shared: &Rc<Shared>, id: InstanceId) {
             compare(&shared, id);
         }
     });
-    for property in [PROPERTY, MORE_ATTRIBUTES] {
+    for property in WATCHED {
         let _ = model.connect(id, Signal::property_changed(property), listener.clone());
     }
 }

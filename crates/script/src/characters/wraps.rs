@@ -112,7 +112,7 @@ pub(crate) fn deformed_mesh(id: InstanceId) -> Try {
         mesh.face.clear();
         let mut made = or_fail(EditMesh::of_mesh(&mesh))?;
         made.set_fixed(true);
-        s.instance(lua, editable::create(s, made)?).map(Some)
+        s.give(lua, editable::create(s, made)?).map(Some)
     })
 }
 

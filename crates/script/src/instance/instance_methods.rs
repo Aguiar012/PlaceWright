@@ -43,7 +43,11 @@ fn clone(shared: &Shared, id: InstanceId) -> mlua::Result<Option<InstanceId>> {
     if id == model.root() || is_service {
         return fail(format!("{class} cannot be cloned"));
     }
-    or_fail(model.clone_archivable(id))
+    let copy = or_fail(model.clone_archivable(id))?;
+    if let Some(copy) = copy {
+        model.leave_to_scripts(copy);
+    }
+    Ok(copy)
 }
 
 /// Adds the methods to the method table the glue wraps.

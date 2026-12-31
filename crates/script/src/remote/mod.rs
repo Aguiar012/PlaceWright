@@ -114,6 +114,11 @@ pub(crate) struct RemoteState {
 }
 
 impl RemoteState {
+    /// Whether a thread waits for the callback of the instance to be set.
+    pub(crate) fn is_waited_for(&self, id: InstanceId) -> bool {
+        self.unanswered.borrow().contains_key(&id)
+    }
+
     /// Drops what a destroyed `RemoteFunction` would call: the other side does not reach
     /// it any more, and a function that names the instance would hold it for ever.
     pub(crate) fn drop_callbacks(&self, model: &DataModel, id: InstanceId) {

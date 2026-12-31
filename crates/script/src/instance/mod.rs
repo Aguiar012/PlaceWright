@@ -638,6 +638,9 @@ pub(crate) fn register(
                     || s.model.borrow_mut().set(id, &key, value),
                 );
                 or_fail(moved)?;
+                if parent.is_none() {
+                    s.model.borrow_mut().leave_to_scripts(id);
+                }
             } else if !crate::world::parts::set(&s, id, &key, &value)? {
                 let mut model = s.model.borrow_mut();
                 or_fail(model.set(id, &key, value))?;
@@ -787,7 +790,7 @@ pub(crate) fn register(
             id
         };
         flush_if_immediate(&s);
-        s.instance(lua, id)
+        s.give(lua, id)
     })?;
     let library = lua.create_table()?;
     library.raw_set("new", new)?;

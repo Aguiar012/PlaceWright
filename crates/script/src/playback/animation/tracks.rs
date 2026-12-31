@@ -131,6 +131,13 @@ pub(crate) struct AnimationState {
 }
 
 impl AnimationState {
+    /// The `Animator` of each track that is of use to someone.
+    pub(crate) fn animators_used(&self, is_used: impl Fn(InstanceId) -> bool) -> Vec<InstanceId> {
+        let tracks = self.tracks.borrow();
+        let used = tracks.iter().filter(|(track, _)| is_used(**track));
+        used.map(|(_, (animator, _))| *animator).collect()
+    }
+
     /// A state that knows the bundled clips.
     pub(crate) fn new() -> mlua::Result<AnimationState> {
         Ok(AnimationState {

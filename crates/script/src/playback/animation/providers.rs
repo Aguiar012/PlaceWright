@@ -75,7 +75,7 @@ fn instances_of(lua: &Lua, s: &Shared, known: &Known, class: &str) -> mlua::Resu
             None => or_fail(build_sequence(&mut model, &known.clip))?,
         }
     };
-    s.instance(lua, made)
+    s.give(lua, made)
 }
 
 /// Resumes a thread that waits with what the glue takes: `true` and the animation, or

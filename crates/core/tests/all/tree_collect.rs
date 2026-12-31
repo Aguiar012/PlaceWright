@@ -224,3 +224,91 @@ fn a_long_chain_goes_one_after_another_and_a_long_circle_stays() {
     }
     assert_eq!(w.dm.instance_count(), count);
 }
+
+impl World {
+    /// A folder with a part under it that has a folder.
+    fn tree(&mut self) -> [InstanceId; 3] {
+        let all = ["Folder", "Part", "Folder"].map(|class| self.make(class));
+        self.dm.set_parent(all[1], Some(all[0])).unwrap();
+        self.dm.set_parent(all[2], Some(all[1])).unwrap();
+        all
+    }
+
+    /// Has what was left to scripts wait from 0 on, and collects at `now`.
+    fn collect_loose(&mut self, now: f64, used: &[InstanceId]) -> usize {
+        let mut freed = 0;
+        for now in [now - AFTER, now] {
+            let found = self
+                .collector
+                .find_loose(&mut self.dm, (now, AFTER), 1000, |_, id| used.contains(&id));
+            for group in found.groups {
+                freed += Collector::free(&mut self.dm, group).len();
+            }
+        }
+        freed
+    }
+}
+
+#[test]
+fn only_what_was_left_to_scripts_goes_undestroyed_and_only_whole() {
+    let mut w = world();
+    let [folder, part, inner] = w.tree();
+    assert_eq!(w.collect_loose(AFTER, &[]), 0, "the host may hold it");
+    w.dm.leave_to_scripts(folder);
+    w.dm.leave_to_scripts(folder);
+    assert_eq!(w.collect_loose(AFTER * 3.0, &[inner]), 0);
+    // What is in use is another now.
+    assert_eq!(w.collect_loose(AFTER * 5.0, &[part]), 0);
+    assert_eq!(w.dm.descendants(folder).unwrap(), [part, inner]);
+    assert_eq!(w.collect_loose(AFTER * 7.0, &[]), 3);
+    assert_eq!(w.collector.loose_len(), 0);
+    for id in [folder, part, inner] {
+        assert!(!w.dm.contains(id));
+    }
+}
+
+#[test]
+fn one_with_a_parent_again_or_that_the_host_holds_stays() {
+    let mut w = world();
+    let home = w.make("Folder");
+    let [folder, part, _] = w.tree();
+    w.dm.leave_to_scripts(folder);
+    w.dm.set_parent(folder, Some(home)).unwrap();
+    assert_eq!(w.collect_loose(AFTER, &[]), 0);
+    assert_eq!(w.collector.loose_len(), 0, "it is not looked at again");
+    w.dm.hold(part);
+    w.dm.set_parent(folder, None).unwrap();
+    w.dm.leave_to_scripts(folder);
+    assert_eq!(w.collect_loose(AFTER * 3.0, &[]), 0);
+    w.dm.destroy(part).unwrap();
+    assert_eq!(w.collect_loose(AFTER * 5.0, &[]), 1);
+    assert!(!w.dm.contains(folder) && w.dm.contains(home));
+}
+
+#[test]
+fn trees_that_name_each_other_go_together_and_stay_together() {
+    let mut w = world();
+    let (a, b) = (w.tree(), w.tree());
+    let (to_a, to_b) = (w.naming(a[2]), w.naming(b[1]));
+    w.dm.set_parent(to_a, Some(b[0])).unwrap();
+    w.dm.set_parent(to_b, Some(a[0])).unwrap();
+    let outside = w.naming(b[2]);
+    w.dm.leave_to_scripts(a[0]);
+    w.dm.leave_to_scripts(b[0]);
+    assert_eq!(w.collect_loose(AFTER, &[]), 0);
+    assert_eq!(w.collect_loose(AFTER * 3.0, &[]), 0);
+    w.name(outside, None);
+    assert_eq!(w.collect_loose(AFTER * 5.0, &[]), 8);
+}
+
+#[test]
+fn one_destroyed_after_it_was_left_waits_as_any_that_is() {
+    let mut w = world();
+    let [folder, part, inner] = w.tree();
+    w.dm.leave_to_scripts(folder);
+    assert_eq!(w.collect_loose(AFTER, &[inner]), 0);
+    w.dm.destroy(folder).unwrap();
+    assert_eq!(w.collect_loose(AFTER * 3.0, &[]), 0);
+    assert!([folder, part, inner].iter().all(|id| w.dm.contains(*id)));
+    assert_eq!(w.collect_all(&[]), 3);
+}

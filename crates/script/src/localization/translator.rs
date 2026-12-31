@@ -9,6 +9,7 @@ use placewright_core::{InstanceId, Value};
 use super::format::{Filling, Given};
 use super::{and_above, canonical, of_service, Looking, DEFAULT, TRANSLATOR};
 use crate::runtime::call::{fail, instance_of, missing, number_of, or_fail, Args};
+use crate::runtime::collecting::Keep;
 use crate::runtime::services::{make_loose, one};
 use crate::runtime::Shared;
 
@@ -22,11 +23,25 @@ pub(super) enum Tables {
     From(InstanceId),
 }
 
+/// Where a translator looks, and what has the table stay while it does.
+#[derive(Default)]
+struct Looks {
+    tables: Tables,
+    _held: Option<Keep>,
+}
+
 pub(super) fn make(shared: &Shared, locale: &str, tables: Tables) -> mlua::Result<InstanceId> {
     let id = make_loose(shared, TRANSLATOR, [("LocaleId", Value::string(locale))])?;
     let model = shared.model.borrow();
-    let kept = or_fail(model.attached::<RefCell<Tables>>(id))?;
-    kept.replace(tables);
+    let held = match tables {
+        Tables::Service => None,
+        Tables::From(table) => Some(shared.keep(table)),
+    };
+    let kept = or_fail(model.attached::<RefCell<Looks>>(id))?;
+    kept.replace(Looks {
+        tables,
+        _held: held,
+    });
     Ok(id)
 }
 
@@ -36,8 +51,8 @@ fn looking<T>(
     does: impl FnOnce(&Looking) -> mlua::Result<T>,
 ) -> mlua::Result<T> {
     let model = shared.model.borrow();
-    let kept = or_fail(model.attached::<RefCell<Tables>>(id))?;
-    let tables = match *kept.borrow() {
+    let kept = or_fail(model.attached::<RefCell<Looks>>(id))?;
+    let tables = match kept.borrow().tables {
         Tables::Service => of_service(&model),
         Tables::From(table) => and_above(&model, table),
     };

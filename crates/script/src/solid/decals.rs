@@ -66,7 +66,7 @@ fn with_maps(class: &'static str, maps: Vec<(&'static str, Value)>) -> Try {
             }
             made
         };
-        s.instance(lua, made).map(Some)
+        s.give(lua, made).map(Some)
     })
 }
 

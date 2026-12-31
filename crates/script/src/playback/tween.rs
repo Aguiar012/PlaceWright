@@ -458,7 +458,7 @@ pub(crate) fn sweep(shared: &Shared) {
             if tween.playback.is_active() {
                 return false;
             }
-            if model.is_destroyed(tween.target) != Ok(false) {
+            if model.is_descendant_of(tween.target, model.root()) != Ok(true) {
                 let held = shared.is_held(instance);
                 shared.collecting.note(instance, held);
             }

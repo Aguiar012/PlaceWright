@@ -3,6 +3,7 @@
 mod animations;
 mod characters;
 mod collecting;
+mod collecting_loose;
 mod controllers;
 mod driven;
 mod frames;

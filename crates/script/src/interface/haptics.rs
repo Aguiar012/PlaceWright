@@ -60,6 +60,11 @@ pub(crate) struct HapticState {
 }
 
 impl HapticState {
+    /// The effects that play.
+    pub(crate) fn playing(&self) -> Vec<InstanceId> {
+        self.playing.borrow().iter().map(|(id, _)| *id).collect()
+    }
+
     /// Forgets instances that are gone.
     pub(crate) fn forget(&self, gone: &Gone) {
         forget(&self.keys, gone);

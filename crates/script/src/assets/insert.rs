@@ -71,7 +71,7 @@ fn copy(shared: &Shared, id: i64, sandboxed: bool) -> mlua::Result<InstanceId> {
 fn give(shared: &Rc<Shared>, lua: &Lua, id: i64, thread: Thread, sandboxed: bool) {
     models::when(shared, lua, vec![id], move |shared, lua| {
         let made = copy(shared, id, sandboxed);
-        let made = made.and_then(|copy| Ok(vec![shared.instance(lua, copy)?]));
+        let made = made.and_then(|copy| Ok(vec![shared.give(lua, copy)?]));
         settle(shared, lua, thread, made);
     });
 }

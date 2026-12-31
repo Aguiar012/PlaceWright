@@ -26,7 +26,7 @@ use crate::tree::placed::{Marks, Places};
 use crate::tree::tags::{self, TagIndex};
 use crate::value::{CFrame, Value, ValueType};
 
-pub use collect::Collector;
+pub use collect::{Collector, Loose};
 pub use error::Error;
 pub use journal::{Follower, TreeChange};
 pub use signals::{
@@ -118,6 +118,8 @@ pub(super) struct Instance {
     named: u32,
     /// How far a [`Collector`] is with it.
     stage: collect::Stage,
+    /// Whether the host [holds](DataModel::hold) it by its id.
+    is_hosts: bool,
     /// How many times a property's value has changed.
     edits: u32,
     pub(super) marks: Marks,
@@ -252,6 +254,7 @@ impl DataModel {
             parent_locked: false,
             named: 0,
             stage: collect::Stage::default(),
+            is_hosts: false,
             edits: 0,
             marks: Marks::default(),
         };
@@ -412,7 +415,10 @@ impl DataModel {
         let mut stack = vec![id];
         while let Some(current) = stack.pop() {
             match self.inst_mut(current) {
-                Ok(instance) if !instance.destroyed => instance.destroyed = true,
+                Ok(instance) if !instance.destroyed => {
+                    instance.destroyed = true;
+                    instance.stage.not_due();
+                }
                 _ => continue,
             }
             self.queue(current, &Signal::Destroying, &[]);

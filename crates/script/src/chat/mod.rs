@@ -413,7 +413,7 @@ fn groups(
 fn derive(lua: &Lua, s: &Rc<Shared>, _: InstanceId, _: &Args) -> Answer {
     let made = chat::derive_message_properties(&mut s.model.borrow_mut());
     match made {
-        Some(made) => one(lua, s.instance(lua, made)?),
+        Some(made) => one(lua, s.give(lua, made)?),
         None => one(lua, LuaValue::Nil),
     }
 }

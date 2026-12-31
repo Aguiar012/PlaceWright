@@ -26,6 +26,7 @@ fn take(_: &Lua, s: &Rc<Shared>, id: InstanceId, args: &Args) -> mlua::Result<Lu
     let mut model = s.model.borrow_mut();
     if model.parent(child) == Ok(Some(id)) {
         or_fail(model.set_parent(child, None))?;
+        model.leave_to_scripts(child);
     }
     nothing()
 }

@@ -173,6 +173,7 @@ fn new_path(s: &Shared, making: Making) -> mlua::Result<InstanceId> {
         let id = or_fail(model.create_unchecked(PATH))?;
         let status = Value::enum_item("PathStatus", NO_PATH);
         or_fail(model.set_unchecked_quietly(id, "Status", status))?;
+        model.leave_to_scripts(id);
         id
     };
     s.paths.made(id, making);

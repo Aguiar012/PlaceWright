@@ -351,6 +351,7 @@ fn set_rules(_: &Lua, s: &Shared, id: InstanceId, args: &Args) -> mlua::Result<M
         for (_, old) in rules_of(&model, id) {
             if !rules.contains(&old) {
                 or_fail(model.set_parent(old, None))?;
+                model.leave_to_scripts(old);
             }
         }
         for (nth, rule) in rules.iter().enumerate() {

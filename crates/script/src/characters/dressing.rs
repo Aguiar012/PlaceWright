@@ -145,7 +145,7 @@ fn apply_reset(
 }
 
 fn instance(shared: &Shared, lua: &Lua, id: InstanceId) -> Given {
-    Ok(vec![shared.instance(lua, id)?])
+    Ok(vec![shared.give(lua, id)?])
 }
 
 fn build(shared: &Shared, lua: &Lua, of: InstanceId, classic: bool) -> Given {

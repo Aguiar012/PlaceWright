@@ -99,7 +99,9 @@ impl Mirror {
             .ok_or_else(|| ApplyError(format!("instance {} is not known", name.0)))
     }
 
-    fn remember(&mut self, name: NetId, id: InstanceId) {
+    /// The server goes on speaking of the instance, whatever a script here does with it.
+    fn remember(&mut self, model: &mut DataModel, name: NetId, id: InstanceId) {
+        model.hold(id);
         self.instances.insert(name, id);
         self.names.insert(id, name);
     }
@@ -175,7 +177,7 @@ impl Mirror {
         match change {
             Change::Service { id, class } => {
                 let service = model.create_service(&class).map_err(tree)?;
-                self.remember(id, service);
+                self.remember(model, id, service);
                 Ok(Applied::Created(service))
             }
             Change::Create { id, class } => {
@@ -191,7 +193,7 @@ impl Mirror {
                     self.forget(kept);
                 }
                 let instance = model.create_unchecked(&class).map_err(tree)?;
-                self.remember(id, instance);
+                self.remember(model, id, instance);
                 Ok(Applied::Created(instance))
             }
             Change::Set {

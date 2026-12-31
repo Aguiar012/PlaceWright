@@ -206,8 +206,7 @@ fn copy_region(lua: &Lua, s: &Shared, id: InstanceId, args: &Args) -> mlua::Resu
         set_any(&mut model, region, GRID, Value::Bytes(bytes.into()))?;
         region
     };
-    s.to_lua(lua, &Value::Instance(Some(region)))?
-        .into_lua_multi(lua)
+    s.give(lua, region)?.into_lua_multi(lua)
 }
 
 fn paste_region(lua: &Lua, s: &Shared, id: InstanceId, args: &Args) -> mlua::Result<MultiValue> {

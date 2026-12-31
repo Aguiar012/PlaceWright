@@ -84,7 +84,10 @@ fn part(args: &Args, index: usize) -> mlua::Result<InstanceId> {
 /// The parts made, as a list.
 fn list(lua: &Lua, s: &Shared, made: &[Made]) -> mlua::Result<LuaValue> {
     let parts: Vec<InstanceId> = made.iter().map(|made| made.part).collect();
-    instances(lua, s, &parts)?.into_lua(lua)
+    let list = instances(lua, s, &parts)?.into_lua(lua);
+    let mut model = s.model.borrow_mut();
+    parts.iter().for_each(|part| model.leave_to_scripts(*part));
+    list
 }
 
 /// The parts made, each with the number of what it is of.
@@ -92,7 +95,7 @@ fn numbered(lua: &Lua, s: &Shared, made: &[Made]) -> mlua::Result<LuaValue> {
     let list = lua.create_table_with_capacity(made.len(), 0)?;
     for made in made {
         let entry = lua.create_table()?;
-        entry.raw_set("Instance", s.instance(lua, made.part)?)?;
+        entry.raw_set("Instance", s.give(lua, made.part)?)?;
         entry.raw_set("Index", made.index + 1)?;
         list.raw_push(entry)?;
     }
@@ -132,7 +135,7 @@ fn join(s: &Shared, id: InstanceId, args: &Args, how: Join) -> mlua::Result<Try>
             return Ok(None);
         };
         match made.first() {
-            Some(made) => s.instance(lua, made.part).map(Some),
+            Some(made) => s.give(lua, made.part).map(Some),
             None => fail("the operation would leave nothing"),
         }
     }))
@@ -168,7 +171,7 @@ fn sweep(s: &Shared, _: InstanceId, args: &Args) -> mlua::Result<Try> {
             return Ok(None);
         };
         match made.first() {
-            Some(made) => s.instance(lua, made.part).map(Some),
+            Some(made) => s.give(lua, made.part).map(Some),
             None => fail("the sweep has no volume"),
         }
     }))

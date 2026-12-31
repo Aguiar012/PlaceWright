@@ -183,7 +183,11 @@ fn set_off(shared: &Rc<Shared>, id: InstanceId) {
         fire(shared, id, "Hit", &args);
     }
     let leaves = Task::Host(Box::new(move |shared: &Rc<Shared>| {
-        let _ = shared.model.borrow_mut().set_parent(id, None);
+        {
+            let mut model = shared.model.borrow_mut();
+            let _ = model.set_parent(id, None);
+            model.leave_to_scripts(id);
+        }
         flush_if_immediate(shared);
     }));
     let lasts = LASTS / time_scale.clamp(0.1, 1.0);

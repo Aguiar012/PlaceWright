@@ -191,7 +191,7 @@ fn play_emote(lua: &Lua, shared: &Shared, id: InstanceId, args: &Args) -> Answer
         or_fail(model.set(animation, "AnimationId", content))?;
         animation
     };
-    let animation = shared.instance(lua, animation)?;
+    let animation = shared.give(lua, animation)?;
     let LuaValue::UserData(humanoid) = shared.instance(lua, id)? else {
         return fail("the Humanoid is gone");
     };

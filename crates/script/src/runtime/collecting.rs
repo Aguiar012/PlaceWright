@@ -1,15 +1,16 @@
-//! Letting go of destroyed instances: some seconds after one was destroyed, and once
-//! neither a script nor the runtime can come to it any more, its place in the tree is freed,
-//! and what is kept with it.
+//! Letting go of instances: some seconds after one was destroyed, or was left with no parent
+//! by a script, and once neither a script nor the runtime can come to it any more, its place
+//! in the tree is freed, and what is kept with it.
 //!
 //! The tree finds out what its own properties name, with a [`Collector`]. Here is the rest:
 //! what scripts hold, which Luau's own collector says, and what the runtime would give them
 //! again.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use placewright_core::streaming::ReplicationFoci;
 use placewright_core::{Collector, DataModel, InstanceId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -40,6 +41,23 @@ const LASTING: [&str; 11] = [
     "PlayerMouse",
     "UserGameSettings",
     "UserSettings",
+];
+
+/// Classes no script can make with `Instance.new` whose instances may go though they were
+/// never destroyed. Any other such class is of something the engine looks after, which stays
+/// with all that is over and under it.
+const NOT_LOOKED_AFTER: [&str; 11] = [
+    "CSGMesh",
+    "EditableImage",
+    "EditableMesh",
+    "IntersectOperation",
+    "NegateOperation",
+    "PartOperation",
+    "Path",
+    "Status",
+    "TerrainRegion",
+    "TouchTransmitter",
+    "UnionOperation",
 ];
 
 /// Instances that were let go.
@@ -94,8 +112,9 @@ pub(crate) struct Collecting {
     kept: Counts,
     /// Whether the last step had something left to do and it was put off.
     late: Cell<bool>,
-    /// The destroyed instances, and the tweens of some, that had a userdata when they were
-    /// last looked at. One that no script holds has it until Luau has collected it.
+    /// The destroyed instances, the topmost of those with no parent, and the tweens of
+    /// some, that had a userdata when they were last looked at. One that no script holds has
+    /// it until Luau has collected it.
     held: RefCell<Gone>,
     luau: Cell<Luau>,
     /// What a `Content` was made from, which gives it again as its `Object`.
@@ -159,7 +178,41 @@ impl Shared {
         self.is_held(id)
             || self.collecting.kept.borrow().contains_key(&id)
             || self.running.is_running(id)
-            || model.connection_count(id) > self.scripts.own_connections(id)
+            || model.connection_count(id) > self.own_connections(id)
+    }
+
+    /// How many connections to the instance are the runtime's own.
+    fn own_connections(&self, id: InstanceId) -> usize {
+        self.scripts.own_connections(id)
+            + self.attributes.own_connections(id)
+            + self.lighting.own_connections(id)
+    }
+
+    /// Whether the engine looks after an instance that was not destroyed by its id: it is of
+    /// a class only the engine makes, or a thread waits for its callback.
+    fn is_looked_after(&self, model: &DataModel, id: InstanceId) -> bool {
+        let is_engines = model.class_name(id).is_ok_and(|class| {
+            let info = model.class_db().class(&class);
+            info.is_none_or(|info| info.tags().not_creatable)
+                && NOT_LOOKED_AFTER.binary_search(&&*class).is_err()
+        });
+        is_engines || self.remote.is_waited_for(id)
+    }
+
+    /// What the engine does something with, or by, though it may have no parent, and which it
+    /// would not go on with if it were destroyed.
+    fn engaged(&self, model: &DataModel) -> Gone {
+        // What a tween moves is named by its `Tween`.
+        let mut all: Gone = self.haptics.playing().into_iter().collect();
+        all.extend(self.core_gui.reset_event());
+        let used = |track| self.is_used(model, track);
+        all.extend(self.animation.animators_used(used));
+        for player in self.players.borrow().players() {
+            if let Ok(foci) = model.attached::<ReplicationFoci>(player) {
+                all.extend(foci.all());
+            }
+        }
+        all
     }
 
     /// Whether the runtime itself may give a destroyed instance to a script again, or has
@@ -217,6 +270,9 @@ pub(super) fn step(shared: &Shared) {
         crate::playback::tween::sweep(shared);
     }
     let mut gone = Gone::default();
+    for group in find_loose(shared, now) {
+        gone.extend(Collector::free(&mut shared.model.borrow_mut(), group));
+    }
     {
         let mut model = shared.model.borrow_mut();
         let mut collector = state.collector.borrow_mut();
@@ -234,6 +290,36 @@ pub(super) fn step(shared: &Shared) {
         shared.forget(&gone);
     }
     help_luau(shared, now);
+}
+
+/// Finds what was never destroyed, has no parent and can be reached no more.
+fn find_loose(shared: &Shared, now: f64) -> Vec<Vec<InstanceId>> {
+    let state = &shared.collecting;
+    let found = {
+        let mut model = shared.model.borrow_mut();
+        let mut collector = state.collector.borrow_mut();
+        let most = (collector.loose_len() / SPREAD).clamp(LEAST, MOST);
+        let engaged = OnceCell::new();
+        collector.find_loose(&mut model, (now, AFTER), most, |model, id| {
+            shared.is_used(model, id)
+                || shared.is_needed(model, id)
+                || model.is_destroyed(id) == Ok(false)
+                    && (shared.is_looked_after(model, id)
+                        || engaged.get_or_init(|| shared.engaged(model)).contains(&id))
+        })
+    };
+    for (id, by) in found.kept {
+        state.note(id, by.is_some_and(|by| shared.is_held(by)));
+    }
+    let freed = found.groups.iter().flatten();
+    for id in freed.clone().chain(&found.settled) {
+        state.note(*id, false);
+    }
+    for id in freed {
+        // What an `EditableImage` or an `EditableMesh` holds is far larger than it is.
+        crate::solid::destroyed(shared, *id);
+    }
+    found.groups
 }
 
 /// Has Luau collect what scripts let go of, a little in each step. By itself it does so

@@ -169,6 +169,14 @@ impl Shared {
         Ok(LuaValue::UserData(data))
     }
 
+    /// Gives a script an instance that was made for it, which goes once no script can come
+    /// to it, unless it was put somewhere.
+    pub(crate) fn give(&self, lua: &Lua, id: InstanceId) -> mlua::Result<LuaValue> {
+        let given = self.instance(lua, id);
+        self.model.borrow_mut().leave_to_scripts(id);
+        given
+    }
+
     /// Whether the tree has let go of the instance.
     pub(crate) fn is_gone(&self, id: InstanceId) -> bool {
         self.model

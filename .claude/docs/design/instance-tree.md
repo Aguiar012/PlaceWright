@@ -32,7 +32,7 @@ The root is the `DataModel` instance itself (`game`). It cannot be destroyed or 
 
 ## Letting go of what was destroyed
 
-A destroyed instance is freed once nothing can come to it any more, on every side alike. A script sees none of it: one that holds a destroyed instance finds it as it was for as long as it holds it. An instance that was never destroyed is never freed, whether or not it has a parent.
+A destroyed instance is freed once nothing can come to it any more, on every side alike. A script sees none of it: one that holds a destroyed instance finds it as it was for as long as it holds it. So is one that was never destroyed and has no parent, as what a script made and dropped, or took out of the game with `Parent = nil`: see [below](#left-with-no-parent).
 
 **In the tree.** Each instance counts the properties of others that name it, which is every reference the tree itself holds. A `Collector` (`tree/datamodel/collect.rs`) is told of each instance that is destroyed and looks at it 5 seconds later (**Proposed**). One that no property names and that the host has no use for is freed. From one that is named it goes on to all that it names, that is under it and that it is under: what is named only from among those, and used by nobody, goes as a whole, so a circle goes too. One that cannot go waits as long again, or until the last property that named it lets go.
 
@@ -45,13 +45,24 @@ A destroyed instance is freed once nothing can come to it any more, on every sid
 
 Nothing is freed while an event, a deferred thread or a message to an actor waits, since those name instances by their ids: the turn is then put off to where the next step begins. A client that lets go of what [streamed out](streaming.md) asks the same question, with `Runtime::is_unused`.
 
-**What it costs.** With nothing destroyed, a step looks at two empty lists. Else it looks at a 240th of all that wait, and at 100 at least and 1000 at most, each with what is named with it, at most 1024 (**Proposed**, all four). A larger circle is never freed.
+**What it costs.** With nothing destroyed or dropped, a step looks at a few empty lists. Else it looks at a 240th of all that wait, and at 100 at least and 1000 at most, each with what is named with it, at most 1024 (**Proposed**, all four). A larger circle is never freed.
 
 **Luau's part.** Luau collects its own heap only once that has about doubled, and there an instance is far smaller than in the tree. So once 64 destroyed instances seem to be held, and after that twice as many as really were, Luau is made to go through its heap twice, a little in each of 600 steps (**Proposed**). It is never made to do so at once.
 
 **What is kept by an instance's id.** What the runtime keeps so is dropped as the instance is freed. A reader of the journal hears of the destruction long before, and drops its own then. One that comes later finds a stale id, which reads as an instance that is gone and never as another, since no id is used twice. `Shared::instance` gives a script nil for one. The server and a client free their copies each in its own time: the server takes back an instance's name on the wire as it is destroyed and never gives the name again, so a late message about it names nothing.
 
 **What stays.** A required `ModuleScript` that is destroyed stays while the value it gave is there, as that names it through `script`. So do an instance whose own callback, as `OnInvoke` of a `BindableFunction`, holds it, a remote whose waiting messages name it, an `EditableImage` or `EditableMesh` a `Content` was made from, without its pixels or its mesh, and whatever a thread that is never resumed holds.
+
+### Left with no parent
+
+An instance that has no parent and was not destroyed may be put back, and its parent and children are found from it. So what is under one topmost instance is freed as a whole, or stays as a whole while any of it is in use. The same `Collector` looks at the topmost one, 5 seconds after it was left and in the same share for each step, by the same questions.
+
+- **Only what was left to scripts.** The host may hold an instance with no parent by its id, so one is looked at only after `leave_to_scripts(id)`: for what `Instance.new`, `Clone` and the other calls that make instances gave a script, and what a script took out with `Parent = nil` or `Remove`. Code that makes an instance for a script calls `Shared::give`, which does it; code that makes one and keeps its id does not. One that has a parent again is no longer looked at.
+- **Nothing is heard of it.** No `Destroying`, `AncestryChanged` or removed signal fires: whoever could listen would have kept it. Only the host's own listeners to its destruction are told.
+- **A connection keeps it**, whether or not its function names the instance. Roblox's documentation says that the engine never collects what is connected to an instance, and that `Destroy` or `Disconnect` ends it.
+- **What the engine goes on with keeps it**, where destroying would end it: what an active tween moves, which its `Tween` names, a haptic effect that plays, the event of the reset button, the `Animator` of a track that is held, a player's `ReplicationFocus`, a remote that waits for an answer. So does an instance under it of a class that scripts cannot make, unless it is listed in `NOT_LOOKED_AFTER`: the engine looks after those by their ids.
+- **On a client, what the server told it of stays** until the server says that it is gone, though a script of the client took it out: `hold(id)` marks it. When the server takes one out, the client destroys its copy, and makes another if it comes back.
+- **A tree of over 8192 instances is never freed** (**Proposed**), since it would have to be gone through in one step.
 
 ## Signals
 

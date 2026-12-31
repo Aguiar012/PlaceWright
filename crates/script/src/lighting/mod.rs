@@ -210,6 +210,11 @@ pub(crate) struct LightingState {
 }
 
 impl LightingState {
+    /// How many connections to a sky or an atmosphere are the runtime's own.
+    pub(crate) fn own_connections(&self, id: InstanceId) -> usize {
+        usize::from(self.attended.borrow().contains(&id))
+    }
+
     /// Forgets instances that are gone.
     pub(crate) fn forget(&self, gone: &Gone) {
         let mut attended = self.attended.borrow_mut();

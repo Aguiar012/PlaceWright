@@ -111,3 +111,131 @@ fn what_a_waiting_remote_event_names_stays_until_it_is_heard() {
     let workspace = model.service("Workspace").unwrap();
     assert_eq!(&*model.name(workspace).unwrap(), "Right");
 }
+
+/// Things made and dropped, and a model that was in the game and is taken out, for ever.
+const DROPPED: &str = r#"
+local f = Instance.new("Model")
+for i = 1, 5 do
+    local p = Instance.new("Part") p.Anchored = true p.Parent = f
+    Instance.new("Decal", p) Instance.new("RemoteEvent", p)
+    f.PrimaryPart = p
+end
+shared.go = true
+while shared.go do
+    f:Clone()
+    local c = f:Clone()
+    c.Parent = workspace
+    if game:GetService("RunService"):IsServer() then
+        c.Part.RemoteEvent:FireAllClients(c.PrimaryPart)
+    end
+    for i = 1, 4 do task.wait() end
+    c.Parent = nil
+end
+"#;
+
+fn dropped_levels_off(on_server: bool) {
+    let mut pair = Pair::on(place());
+    pair.enter();
+    pair.whole_frames(60);
+    let runs = |pair: &mut Pair, source: &str| match on_server {
+        true => pair.server.run_source("drop", source),
+        false => pair.client.runtime.run_source("drop", source),
+    };
+    let before = counts(&pair);
+    let side = usize::from(!on_server);
+    runs(&mut pair, DROPPED);
+    // It goes up until the scripts' own collector has run, then down: its height is what counts.
+    let height = |pair: &mut Pair| {
+        (0..24).fold([0, 0], |most: [usize; 2], _| {
+            pair.whole_frames(100);
+            let now = counts(pair);
+            [most[0].max(now[0]), most[1].max(now[1])]
+        })
+    };
+    let early = height(&mut pair);
+    let late = height(&mut pair);
+    assert!(early[side] > before[side] + 1000, "{before:?} {early:?}");
+    for side in 0..2 {
+        assert!(late[side] <= early[side] * 5 / 4, "{early:?} {late:?}");
+    }
+}
+
+#[test]
+fn what_a_server_takes_out_and_drops_levels_off_on_both_sides() {
+    dropped_levels_off(true);
+}
+
+#[test]
+fn what_a_client_makes_and_drops_levels_off() {
+    dropped_levels_off(false);
+}
+
+#[test]
+fn a_client_keeps_what_the_server_has_though_a_script_took_it_out() {
+    let mut model = place();
+    let workspace = model.service("Workspace").unwrap();
+    let folder = tree::named(&mut model, "Folder", "F", workspace);
+    tree::named(&mut model, "Folder", "Inner", folder);
+    let mut pair = Pair::on(model);
+    pair.enter();
+    pair.whole_frames(60);
+    let drops = "local f = workspace.F
+        local own = Instance.new('Folder') own.Name = 'Own' own.Parent = f
+        f.Parent = nil
+        for i = 1, 200 do Instance.new('Part') end";
+    pair.client.runtime.run_source("drop", drops);
+    pair.whole_frames(2000);
+    let moves = "workspace.F.Inner.Name = 'Renamed' local n = Instance.new('Folder') n.Name = 'New'
+        n.Parent = workspace workspace.F.Parent = n";
+    pair.server.run_source("move", moves);
+    pair.whole_frames(30);
+    let found = {
+        let model = pair.client.runtime.model().borrow();
+        let workspace = model.service("Workspace").unwrap();
+        let child = |id, name: &str| model.find_first_child(id, name).unwrap();
+        let folder = child(workspace, "New").and_then(|new| child(new, "F"));
+        folder.map(|f| (child(f, "Renamed").is_some(), child(f, "Own").is_some()))
+    };
+    assert_eq!(found, Some((true, true)));
+}
+
+#[test]
+fn what_a_server_holds_with_no_parent_comes_back_to_the_client() {
+    let mut pair = Pair::on(place());
+    pair.enter();
+    let source = "local m = Instance.new('Model') m.Name = 'M' m.Parent = workspace
+        local p = Instance.new('Part') p.Name = 'P' p.Anchored = true p.Parent = m
+        m = nil task.wait(1) p.Parent.Parent = nil
+        for i = 1, 200 do Instance.new('Part') end
+        task.wait(30) p.Parent.Parent = workspace";
+    pair.server.run_source("hold", source);
+    let there = |pair: &Pair| {
+        let model = pair.client.runtime.model().borrow();
+        let workspace = model.service("Workspace").unwrap();
+        let found = model.find_first_child(workspace, "M").unwrap();
+        found.is_some_and(|m| model.find_first_child(m, "P").unwrap().is_some())
+    };
+    pair.whole_frames(30);
+    assert!(there(&pair));
+    pair.whole_frames(300);
+    assert!(!there(&pair));
+    pair.whole_frames(1700);
+    assert!(there(&pair));
+}
+
+#[test]
+fn a_focus_a_player_was_given_stays() {
+    let mut pair = Pair::on(place());
+    pair.enter();
+    let source = "local p = Instance.new('Part') p.Name = 'Focus'
+        game.Players:GetPlayers()[1]:AddReplicationFocus(p)
+        for i = 1, 200 do local q = Instance.new('Part') q.Name = 'Other' end";
+    pair.server.run_source("focus", source);
+    pair.whole_frames(2000);
+    let model = pair.server.runtime().model().borrow();
+    let named = |name: &str| {
+        let all = model.instances_of("Part");
+        all.filter(|id| &*model.name(*id).unwrap() == name).count()
+    };
+    assert_eq!((named("Focus"), named("Other")), (1, 0));
+}
