@@ -150,6 +150,12 @@ impl Interpolator {
         self.samples.drain(..keep_from);
     }
 
+    /// Forgets where the character was, as one that something else moves now: it is next
+    /// where the next movement puts it, and does not slide there.
+    pub fn forget_places(&mut self) {
+        self.samples.clear();
+    }
+
     /// Where to draw the root part when the client's clock reads `now`, and how
     /// fast it moves then: [`INTERPOLATION_DELAY`] in the past by the server's clock.
     /// Nothing before the first movement.

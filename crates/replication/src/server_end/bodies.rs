@@ -93,6 +93,21 @@ impl Motion {
         self.velocities == [[0.0; 3]; 2]
     }
 
+    /// What the client is told as the body moves on: the properties that differ enough to
+    /// matter, or at all once it is at rest; and what it then has.
+    fn told_since(&self, told: &Motion) -> (Vec<&'static str>, Motion) {
+        let mut next = *told;
+        if self.is_still() || !same_place(&self.cframe, &told.cframe, PLACE_WITHIN, TURN_WITHIN) {
+            next.cframe = self.cframe;
+        }
+        for (next, now) in next.velocities.iter_mut().zip(&self.velocities) {
+            if self.is_still() || !near(now, next, SPEED_WITHIN) {
+                *next = *now;
+            }
+        }
+        (next.since(told), next)
+    }
+
     /// The properties that differ from what was told before.
     fn since(&self, told: &Motion) -> Vec<&'static str> {
         let changed = [
@@ -244,16 +259,25 @@ impl Replicator {
             };
             let told = view.motions.told.get(&id).copied();
             met.insert(id, told.is_none());
+            let mut has = now;
             match told {
                 None => left.push((id, property)),
                 Some(told) if now.is_near(&told) && !(now.is_still() && !told.is_still()) => {
                     view.motions.owed.insert(id);
                     continue;
                 }
-                Some(told) => left.extend(now.since(&told).into_iter().map(|p| (id, p.into()))),
+                Some(told) => {
+                    let (named, next) = now.told_since(&told);
+                    left.extend(named.into_iter().map(|p| (id, p.into())));
+                    has = next;
+                }
             }
-            view.motions.owed.remove(&id);
-            view.motions.told.insert(id, now);
+            if has == now {
+                view.motions.owed.remove(&id);
+            } else {
+                view.motions.owed.insert(id);
+            }
+            view.motions.told.insert(id, has);
             if now.is_still() && told.is_some_and(|told| !told.is_still()) {
                 still.push(id);
             }

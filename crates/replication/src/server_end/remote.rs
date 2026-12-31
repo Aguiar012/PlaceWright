@@ -203,6 +203,16 @@ impl Streams {
     }
 }
 
+/// Whether the character sits in a seat the client has, with the weld that holds it there.
+fn is_in_known_seat(model: &DataModel, view: &ClientView, character: &Streamed) -> bool {
+    let sits = character.humanoid.and_then(|humanoid| {
+        let seat = humanoid::seat_of(model, humanoid)?;
+        let weld = humanoid::seat_weld(model, seat, character.root)?;
+        Some(view.knows(humanoid) && view.knows_all(&[seat, weld]))
+    });
+    sits.unwrap_or(false)
+}
+
 impl Replicator {
     /// What plays on an `Animator` now, a player's character's or any other's: `all` of
     /// it, and of that the server's `own`, which no client told it of. Each client that
@@ -268,6 +278,8 @@ impl Replicator {
                     .unwrap_or_default();
                 let told = view.streams.moved.get(&character.root).copied();
                 let movement = match told {
+                    // The client has it where it has the seat.
+                    Some(_) if is_in_known_seat(model, view, character) => None,
                     // The first: where it is now, where it cannot be lost.
                     None => Some(RemoteMovement {
                         sequence: 1,

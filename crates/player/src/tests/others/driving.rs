@@ -261,9 +261,9 @@ fn a_car_is_told_of_as_one_body_and_one_that_stands_hardly_at_all() {
     let taken = told_in_a_second(&seats, false);
     let driven = told_in_a_second(&seats, true);
     println!("{stands} bytes a second while the cars stand, {taken} with a player in one, {driven} while it is driven");
-    assert!(stands < 3_000, "{stands} bytes a second");
-    assert!(taken < 8_000, "{taken} bytes a second");
-    assert!(driven < 30_000, "{driven} bytes a second");
+    assert!(stands < 1_000, "{stands} bytes a second");
+    assert!(taken < 3_000, "{taken} bytes a second");
+    assert!(driven < 20_000, "{driven} bytes a second");
 }
 
 #[test]
@@ -296,6 +296,35 @@ fn every_part_of_a_car_goes_with_it_on_another_players_screen() {
         }
     }
     assert!(across(chassis(&game.model(1), "Red Car"), start) > 40.0);
+}
+
+/// The server says nothing of where a player in a seat is, as the seat has them: one who
+/// gets out far from where they got in is there at once, and does not slide there.
+#[test]
+fn a_player_who_gets_out_of_a_car_is_beside_it_on_another_players_screen() {
+    let mut game = driving(&[("Ada", "Red Car"), ("Bob", "Blue Car")]);
+    let root = |model: &DataModel| {
+        let part = find(model, "Workspace.Ada.HumanoidRootPart").unwrap();
+        model.read(part).cframe("CFrame").unwrap().position
+    };
+    let start = root(&game.model(1));
+    game.push_input(0, InputEvent::KeyDown(Key::W));
+    game.frames(150);
+    game.push_input(0, InputEvent::KeyUp(Key::W));
+    game.frames(200);
+    game.server
+        .run_source("out", "workspace.Ada.Humanoid.Sit = false");
+    for frame in 0..60 {
+        game.frames(1);
+        let (is, seen) = (
+            root(&game.server.runtime().model().borrow()),
+            root(&game.model(1)),
+        );
+        assert!(across(is, start) > 40.0);
+        // They are put beside the car and drop to the ground first, seen a moment later.
+        let off = across(is, seen);
+        assert!(off < if frame < 30 { 8.0 } else { 0.5 }, "{frame}: {off}");
+    }
 }
 
 /// A phone's browser draws 15 frames a second and is sent 200,000 bytes a second. Its player

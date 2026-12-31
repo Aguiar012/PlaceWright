@@ -23,7 +23,8 @@ impl Client {
     ///
     /// - where the root part is, how fast it moves and the `MoveDirection`, as a
     ///   datagram each frame it changed, and once on the reliable channel when it has
-    ///   come to rest, so that the last word cannot be lost;
+    ///   come to rest, so that the last word cannot be lost; and nothing while it sits in
+    ///   a seat, which has it;
     /// - the states the `Humanoid` entered, its `FloorMaterial` and whether it
     ///   jumped, reliably, when there is something to say;
     /// - the tracks playing on its `Animator`, reliably, when one starts, stops or
@@ -158,7 +159,10 @@ impl Client {
                 .find_first_child(character, ROOT_PART_NAME)
                 .ok()
                 .flatten();
-            said.movement = root.and_then(|root| {
+            // One in a seat is where the server has the seat.
+            let loose =
+                root.filter(|root| humanoid::seated_frame(&model, humanoid, *root).is_none());
+            said.movement = loose.and_then(|root| {
                 let cframe = model.read(root).cframe("CFrame")?;
                 Some(Movement {
                     sequence: 0,

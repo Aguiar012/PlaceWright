@@ -302,9 +302,11 @@ impl Client {
             if humanoid.is_some_and(|h| humanoid::state(&model, h) == HumanoidState::Dead) {
                 return false;
             }
-            // One in a seat is where this side has the seat.
-            let seated = humanoid.and_then(|h| humanoid::seated_frame(&model, h, root));
-            if let Some((cframe, velocity)) = remote.at(now).filter(|_| seated.is_none()) {
+            // One in a seat is where this side has the seat, and the server says no more.
+            if humanoid.is_some_and(|h| humanoid::seated_frame(&model, h, root).is_some()) {
+                remote.forget_places();
+            }
+            if let Some((cframe, velocity)) = remote.at(now) {
                 // As the simulation moves a part: no event.
                 let _ = model.set_quietly(root, "CFrame", Value::CFrame(cframe));
                 let velocity_value = Value::Vector3(velocity);
