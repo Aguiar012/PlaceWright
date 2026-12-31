@@ -86,3 +86,28 @@ fn a_joined_client_and_its_server_level_off() {
 fn a_client_of_a_place_that_streams_and_its_server_level_off() {
     levels_off(true);
 }
+
+#[test]
+fn what_a_waiting_remote_event_names_stays_until_it_is_heard() {
+    let mut pair = Pair::on(place());
+    pair.enter();
+    pair.server.run_source(
+        "send",
+        "local e = Instance.new('RemoteEvent') e.Name = 'Told' e.Parent = workspace
+        local p = Instance.new('Part') p.Name = 'Sent' p.Anchored = true p.Parent = workspace
+        task.wait(1) e:FireAllClients(p, { p }) task.wait(1) p:Destroy()",
+    );
+    pair.whole_frames(1500);
+    let heard = "workspace.Told.OnClientEvent:Connect(function(p, list)
+            workspace:SetAttribute('Heard', p.Name .. ' ' .. list[1].Name)
+        end)";
+    pair.client.runtime.run_source("hear", heard);
+    pair.whole_frames(5);
+    pair.client.runtime.run_source(
+        "check",
+        "assert(workspace:GetAttribute('Heard') == 'Sent Sent') workspace.Name = 'Right'",
+    );
+    let model = pair.client.runtime.model().borrow();
+    let workspace = model.service("Workspace").unwrap();
+    assert_eq!(&*model.name(workspace).unwrap(), "Right");
+}

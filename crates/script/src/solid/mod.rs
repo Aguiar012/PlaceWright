@@ -45,6 +45,7 @@ pub(crate) fn methods() -> impl Iterator<Item = (&'static str, &'static str)> {
 
 /// The content that shows what an `EditableImage` or an `EditableMesh` is of.
 pub(crate) fn content_of(s: &Shared, id: InstanceId) -> Value {
+    s.collecting.note_content(id);
     match image::name_of(s, id) {
         Some(name) => Value::Content(Some(name)),
         None => placewright_classdata::Record::ContentObject(id).into(),

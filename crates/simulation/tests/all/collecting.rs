@@ -233,3 +233,17 @@ fn many_destroyed_at_once_go_a_few_in_a_step() {
     assert_eq!(last, before);
     assert!((50..=1000).contains(&most), "{most} in one step");
 }
+
+#[test]
+fn a_content_gives_what_it_was_made_from_again() {
+    let world = playing();
+    world.run(
+        "local images = game:GetService('AssetService')
+        local image = images:CreateEditableImage({ Size = Vector2.new(4, 4) })
+        shared.content = Content.fromObject(image)
+        image:Destroy()",
+    );
+    pass_time(&world);
+    pass_time(&world);
+    world.prints("print(shared.content.Object.ClassName)", &["EditableImage"]);
+}

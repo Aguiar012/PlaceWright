@@ -41,7 +41,7 @@ A destroyed instance is freed once nothing can come to it any more, on every sid
 - a script holds it, in a variable, a table or a thread that waits: the runtime's cache of userdata is weak and has it until Luau has collected it;
 - something a script holds would give it again: an event taken from it, a connection to a constraint, `RaycastParams` and `OverlapParams` that list it, a `RaycastResult`. Each holds a `Keep`, a count that falls when it is dropped, as does each message of a remote that waits for a listener;
 - it has a listener other than the runtime's own, or is a script that runs;
-- the runtime gives it again by itself, as it does the stores, the `PlayerMouse` and the settings, or goes by it: the sound's listener, a teleport's interface, the button of an action, the `Player` of a client that has not left.
+- the runtime gives it again by itself, as it does the stores, the `PlayerMouse` and the settings, or goes by it: the sound's listener, a teleport's interface, the button of an action, the module that was required by an asset id, the `Player` of a client that has not left.
 
 Nothing is freed while an event, a deferred thread or a message to an actor waits, since those name instances by their ids: the turn is then put off to where the next step begins. A client that lets go of what [streamed out](streaming.md) asks the same question, with `Runtime::is_unused`.
 
@@ -51,7 +51,7 @@ Nothing is freed while an event, a deferred thread or a message to an actor wait
 
 **What is kept by an instance's id.** What the runtime keeps so is dropped as the instance is freed. A reader of the journal hears of the destruction long before, and drops its own then. One that comes later finds a stale id, which reads as an instance that is gone and never as another, since no id is used twice. `Shared::instance` gives a script nil for one. The server and a client free their copies each in its own time: the server takes back an instance's name on the wire as it is destroyed and never gives the name again, so a late message about it names nothing.
 
-**What stays.** A required `ModuleScript` that is destroyed stays while the value it gave is there, as that names it through `script`. So do an instance whose own callback, as `OnInvoke` of a `BindableFunction`, holds it, a remote whose waiting messages name it, and whatever a thread that is never resumed holds.
+**What stays.** A required `ModuleScript` that is destroyed stays while the value it gave is there, as that names it through `script`. So do an instance whose own callback, as `OnInvoke` of a `BindableFunction`, holds it, a remote whose waiting messages name it, an `EditableImage` or `EditableMesh` a `Content` was made from, without its pixels or its mesh, and whatever a thread that is never resumed holds.
 
 ## Signals
 

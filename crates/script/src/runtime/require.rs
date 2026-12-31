@@ -66,6 +66,11 @@ impl Modules {
         matches!(self.all.borrow().get(&module), Some(Module::Loading(_)))
     }
 
+    /// Whether the instance is the module of an asset, which its id gives again.
+    pub(super) fn is_of_asset(&self, module: InstanceId) -> bool {
+        self.of_assets.borrow().values().any(|own| *own == module)
+    }
+
     /// Forgets the modules that are gone, which nobody can require again.
     pub(super) fn forget_modules(&self, gone: &Gone) {
         self.all

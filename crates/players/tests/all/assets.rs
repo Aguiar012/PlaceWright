@@ -25,6 +25,11 @@ const MODULE: &str = r#"
     <ProtectedString name="Source">return 40 + 2</ProtectedString></Properties></Item>
 </Item>"#;
 
+/// One that is done with itself once it has loaded.
+const PASSING: &str = r#"
+<Item class="ModuleScript" referent="A"><Properties><string name="Name">MainModule</string>
+  <ProtectedString name="Source">script:Destroy() return 42</ProtectedString></Properties></Item>"#;
+
 const HAT: &str = r#"
 <Item class="Accessory" referent="A"><Properties><string name="Name">Crown</string></Properties>
   <Item class="Part" referent="B"><Properties><string name="Name">Handle</string></Properties>
@@ -77,6 +82,7 @@ fn fed() -> Fed {
     for (id, items) in [
         (1, CRATE),
         (2, MODULE),
+        (3, PASSING),
         (11, HAT),
         (12, SHIRT),
         (13, ARM),
@@ -179,6 +185,19 @@ fn a_module_is_required_by_the_id_of_its_model() {
             "false the asset 99 is not among the game's own models",
         ]
     );
+}
+
+#[test]
+fn a_module_that_destroyed_itself_is_still_required_by_its_id() {
+    let mut fed = fed();
+    assert_eq!(fed.run("print(require(3))"), ["42"]);
+    // Enough is destroyed that Luau looks for what scripts let go of, and long enough goes
+    // by that it has.
+    for _ in 0..2 {
+        fed.run("for i = 1, 300 do Instance.new('Part', workspace):Destroy() end");
+        fed.steps(1500);
+    }
+    assert_eq!(fed.run("print(require(3))"), ["42"]);
 }
 
 #[test]

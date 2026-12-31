@@ -98,6 +98,8 @@ pub(crate) struct Collecting {
     /// last looked at. One that no script holds has it until Luau has collected it.
     held: RefCell<Gone>,
     luau: Cell<Luau>,
+    /// What a `Content` was made from, which gives it again as its `Object`.
+    in_content: RefCell<Gone>,
     /// When the tweens are next looked through.
     tweens: Cell<f64>,
 }
@@ -122,6 +124,12 @@ impl Collecting {
             collector: RefCell::new(Collector::new(model)),
             ..Collecting::default()
         }
+    }
+
+    /// Has what a `Content` was made from stay for good: a `Content` is a value, and
+    /// nothing counts those there are.
+    pub(crate) fn note_content(&self, id: InstanceId) {
+        self.in_content.borrow_mut().insert(id);
     }
 
     /// Notes whether scripts seem to hold an instance that is to go once they do not.
@@ -163,6 +171,8 @@ impl Shared {
             || self.sound.is_listener(id)
             || self.teleport.holds(id)
             || self.actions.has_button(id)
+            || self.modules.is_of_asset(id)
+            || self.collecting.in_content.borrow().contains(&id)
             || self.core_gui.is_event(id)
             // Its client goes by the `Player` until it leaves.
             || self.players.borrow().has(id)
