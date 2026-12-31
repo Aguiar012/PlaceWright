@@ -271,6 +271,11 @@ const RULES: &[Rule] = &[
                 why: "reads the message of a caught panic of a pipeline's work, not a role",
             },
             Allow {
+                path: "crates/render/src/device/threaded.rs",
+                item: Some("fn words_of"),
+                why: "reads the message of a caught panic of the drawing's thread, not a role",
+            },
+            Allow {
                 path: "crates/server/src/game/host.rs",
                 item: Some("fn ended"),
                 why: "reads the message of a game server thread's panic, not a role",
