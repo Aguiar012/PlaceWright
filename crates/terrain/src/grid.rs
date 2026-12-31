@@ -20,8 +20,13 @@ pub(crate) const MESH_PAD: i32 = 2;
 /// How many voxels of a bank water soaks into, beyond which nothing of it is meshed: as many
 /// more round a chunk may change its water. See `Mesher::soak`.
 pub(crate) const SOAKS: usize = 3;
-/// How far a voxel may be from a chunk whose mesh it changes.
-const MESH_REACH: i32 = MESH_PAD + SOAKS as i32;
+/// How far along each axis a voxel near water may be from a chunk whose mesh it changes:
+/// water soaks one voxel down, and [`SOAKS`] out.
+const WET_REACH: [i32; 3] = [
+    MESH_PAD + SOAKS as i32,
+    MESH_PAD + 1,
+    MESH_PAD + SOAKS as i32,
+];
 /// How many chunks are kept unpacked for writing before the oldest are packed again.
 const DENSE_LIMIT: usize = 256;
 /// A chunk with more runs than this is kept unpacked: runs would hold little less.
@@ -423,6 +428,9 @@ struct Stamp {
     content: u64,
     /// When a voxel its mesh is made from changed.
     mesh: u64,
+    /// Whether it has ever held water: what is changed near where some was is meshed again
+    /// too.
+    wet: bool,
 }
 
 /// A terrain's voxels. A chunk is named by its place among chunks: chunk `[0, 0, 0]`
@@ -698,14 +706,30 @@ impl Grid {
     /// `high` of the grid.
     fn stamp(&mut self, chunk: [i32; 3], low: [i32; 3], high: [i32; 3]) {
         let revision = self.revision;
+        let wet = self.chunks.get(&chunk).is_some_and(|c| c.liquid > 0);
         let stamp = self.stamps.entry(chunk).or_default();
+        stamp.wet |= wet;
         if stamp.content != revision {
             self.content_log.remove(&(stamp.content, chunk));
             self.content_log.insert((revision, chunk));
             stamp.content = revision;
         }
-        let from = low.map(|v| (v - MESH_REACH).div_euclid(CHUNK));
-        let to = high.map(|v| (v + MESH_REACH).div_euclid(CHUNK));
+        let reached = |by: [i32; 3]| -> [[i32; 3]; 2] {
+            [
+                std::array::from_fn(|a| (low[a] - by[a]).div_euclid(CHUNK)),
+                std::array::from_fn(|a| (high[a] + by[a]).div_euclid(CHUNK)),
+            ]
+        };
+        let dry = reached([MESH_PAD; 3]);
+        let near = reached(WET_REACH);
+        // Water is looked for only where it would make a difference.
+        let wet = near != dry
+            && chunks_of(
+                chunk.map(|c| (c - 1) * CHUNK),
+                chunk.map(|c| (c + 1) * CHUNK),
+            )
+            .any(|at| self.stamps.get(&at).is_some_and(|stamp| stamp.wet));
+        let [from, to] = if wet { near } else { dry };
         for x in from[0]..=to[0] {
             for y in from[1]..=to[1] {
                 for z in from[2]..=to[2] {

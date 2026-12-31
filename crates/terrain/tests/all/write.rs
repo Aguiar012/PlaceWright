@@ -234,6 +234,51 @@ fn meshing_only_changed_chunks_gives_the_whole_mesh() {
     }
 }
 
+/// Water soaks into the ground round it, further than a chunk's ground is meshed from: a
+/// write by a shore changes the water of chunks further off. Where there is none it
+/// changes no more than it did.
+#[test]
+fn a_write_by_a_shore_meshes_again_as_far_as_water_soaks() {
+    let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
+    let sand = Material::from_name("Sand").unwrap();
+    let mut grid = Grid::new();
+    grid.fill([-12, -12, -12], [12, 3, 12], Voxel::full(sand));
+    let since = grid.revision();
+    grid.set([4, 3, 4], Voxel::EMPTY);
+    assert_eq!(grid.meshes_changed_since(since).count(), 1);
+    let mut meshes: BTreeMap<[i32; 3], ChunkMesh> = BTreeMap::new();
+    let mut seen = 0;
+    for round in 0..400 {
+        let now = grid.revision();
+        for chunk in grid.meshes_changed_since(seen).collect::<Vec<_>>() {
+            meshes.insert(chunk, mesh_chunk(&grid, chunk));
+        }
+        seen = now;
+        for (x, y, z) in (0..8).map(|i| (-(i & 1), -(i >> 1 & 1), -(i >> 2))) {
+            let kept = meshes.get(&[x, y, z]).cloned().unwrap_or_default();
+            let fresh = mesh_chunk(&grid, [x, y, z]);
+            assert_eq!(kept, fresh, "chunk {:?} in round {round}", [x, y, z]);
+        }
+        // Holes, water and part full ground, all near where the chunks meet.
+        let at: [i32; 3] = std::array::from_fn(|_| dice.below(14) - 7);
+        let (solid, liquid) = match dice.below(4) {
+            0 => (0, 0),
+            1 => (0, 255),
+            2 => (255, 0),
+            _ => (dice.below(255) as u8 + 1, 0),
+        };
+        let material = if solid > 0 { sand } else { Material::AIR };
+        grid.set(
+            at,
+            Voxel {
+                material,
+                solid,
+                liquid,
+            },
+        );
+    }
+}
+
 #[test]
 fn changed_chunks_carry_a_grid_to_another() {
     let mut dice = Dice(0x1234_5678_9abc_def1);
