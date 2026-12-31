@@ -423,16 +423,65 @@ pub(crate) fn read_details(
     Ok(())
 }
 
+/// The properties told most often, each of which crosses as one byte: its place here,
+/// counted from one. Any other is a zero and its name. The order is part of the format.
+const OFTEN: [&str; 24] = [
+    "CFrame",
+    "AssemblyLinearVelocity",
+    "AssemblyAngularVelocity",
+    "Position",
+    "Orientation",
+    "Size",
+    "Color",
+    "Transparency",
+    "Name",
+    "Value",
+    "Text",
+    "Visible",
+    "Enabled",
+    "Anchored",
+    "CanCollide",
+    "C0",
+    "C1",
+    "Force",
+    "Torque",
+    "ThrottleFloat",
+    "SteerFloat",
+    "MoveDirection",
+    "FloorMaterial",
+    "Health",
+];
+
+fn write_property(out: &mut Writer, property: &str) {
+    match OFTEN.iter().position(|often| *often == property) {
+        Some(at) => out.u8(at as u8 + 1),
+        None => {
+            out.u8(0);
+            out.str(property);
+        }
+    }
+}
+
+fn read_property(payload: &mut Reader<'_>) -> Result<String, FrameError> {
+    let name = match usize::from(payload.u8()?) {
+        0 => payload.str()?,
+        at => OFTEN
+            .get(at - 1)
+            .ok_or_else(|| FrameError::Payload(format!("a property of number {at}")))?,
+    };
+    Ok(name.to_owned())
+}
+
 fn write_change(out: &mut Writer, change: &Change) {
     match change {
         Change::Service { id, class } => {
             out.u8(SERVICE);
-            out.u64(id.0);
+            out.varint(id.0);
             out.str(class);
         }
         Change::Create { id, class } => {
             out.u8(CREATE);
-            out.u64(id.0);
+            out.varint(id.0);
             out.str(class);
         }
         Change::Set {
@@ -441,29 +490,29 @@ fn write_change(out: &mut Writer, change: &Change) {
             value,
         } => {
             out.u8(SET);
-            out.u64(id.0);
-            out.str(property);
+            out.varint(id.0);
+            write_property(out, property);
             write_value(out, value);
         }
         Change::Parent { id, parent } => {
             out.u8(PARENT);
-            out.u64(id.0);
-            out.u64(parent.0);
+            out.varint(id.0);
+            out.varint(parent.0);
         }
         Change::Remove { id } => {
             out.u8(REMOVE);
-            out.u64(id.0);
+            out.varint(id.0);
         }
         Change::StreamOut { id } => {
             out.u8(STREAM_OUT);
-            out.u64(id.0);
+            out.varint(id.0);
         }
     }
 }
 
 fn read_change(payload: &mut Reader<'_>) -> Result<Change, FrameError> {
     let kind = payload.u8()?;
-    let id = NetId(payload.u64()?);
+    let id = NetId(payload.varint()?);
     Ok(match kind {
         SERVICE => Change::Service {
             id,
@@ -475,12 +524,12 @@ fn read_change(payload: &mut Reader<'_>) -> Result<Change, FrameError> {
         },
         SET => Change::Set {
             id,
-            property: payload.str()?.to_owned(),
+            property: read_property(payload)?,
             value: read_value(payload)?,
         },
         PARENT => Change::Parent {
             id,
-            parent: NetId(payload.u64()?),
+            parent: NetId(payload.varint()?),
         },
         REMOVE => Change::Remove { id },
         STREAM_OUT => Change::StreamOut { id },
@@ -523,7 +572,7 @@ impl Message for ToClient {
                 }
             }
             ToClient::LocalPlayer { player, server } => {
-                out.u64(player.0);
+                out.varint(player.0);
                 server.write(out);
             }
             ToClient::Correct {
@@ -532,27 +581,27 @@ impl Message for ToClient {
                 cframe,
             } => {
                 out.u32(*correction);
-                out.u64(root.0);
+                out.varint(root.0);
                 write_cframe(out, cframe);
             }
             ToClient::Moved(movement) => {
                 out.u32(movement.sequence);
                 out.f64(movement.time);
-                out.u64(movement.root.0);
+                out.varint(movement.root.0);
                 write_cframe(out, &movement.cframe);
                 floats(out, &movement.velocity);
                 out.u8(u8::from(movement.rest));
             }
             ToClient::States { humanoid, states } => {
-                out.u64(humanoid.0);
+                out.varint(humanoid.0);
                 write_states(out, states);
             }
             ToClient::Animation { animator, tracks } => {
-                out.u64(animator.0);
+                out.varint(animator.0);
                 write_tracks(out, tracks);
             }
             ToClient::Terrain { terrain, chunks } => {
-                out.u64(terrain.0);
+                out.varint(terrain.0);
                 out.bytes(chunks);
             }
             ToClient::Remote(remote) => remote.write(out),
@@ -570,7 +619,7 @@ impl Message for ToClient {
                 out.u32(*epoch);
                 out.u32(parts.len() as u32);
                 for part in parts {
-                    out.u64(part.0);
+                    out.varint(part.0);
                 }
             }
             ToClient::Disown { group } => out.u32(*group),
@@ -590,11 +639,11 @@ impl Message for ToClient {
             ToClient::StreamedAround(number) => out.u32(*number),
             ToClient::PersistentLoaded => {}
             ToClient::Distant { model, parts } => {
-                out.u64(model.0);
+                out.varint(model.0);
                 let parts = &parts[..parts.len().min(MAX_DISTANT)];
                 out.u32(parts.len() as u32);
                 for (name, part) in parts {
-                    out.u64(name.0);
+                    out.varint(name.0);
                     write_cframe(out, &part.cframe);
                     floats(out, &part.size);
                     floats(out, &part.color);
@@ -603,7 +652,7 @@ impl Message for ToClient {
                 }
             }
             ToClient::Effect { effect, word } => {
-                out.u64(effect.0);
+                out.varint(effect.0);
                 match word {
                     EffectWord::Emit(count) => {
                         out.u8(EMIT);
@@ -634,32 +683,32 @@ impl Message for ToClient {
                 ToClient::Changes { changes, last }
             }
             LOCAL_PLAYER => ToClient::LocalPlayer {
-                player: NetId(payload.u64()?),
+                player: NetId(payload.varint()?),
                 server: ServerFacts::read(payload)?,
             },
             CORRECT => ToClient::Correct {
                 correction: payload.u32()?,
-                root: NetId(payload.u64()?),
+                root: NetId(payload.varint()?),
                 cframe: read_cframe(payload)?,
             },
             REMOTE_MOVED => ToClient::Moved(RemoteMovement {
                 sequence: payload.u32()?,
                 time: payload.f64()?,
-                root: NetId(payload.u64()?),
+                root: NetId(payload.varint()?),
                 cframe: read_cframe(payload)?,
                 velocity: read_floats(payload)?,
                 rest: payload.u8()? != 0,
             }),
             STATES => ToClient::States {
-                humanoid: NetId(payload.u64()?),
+                humanoid: NetId(payload.varint()?),
                 states: read_states(payload)?,
             },
             REMOTE_ANIMATION => ToClient::Animation {
-                animator: NetId(payload.u64()?),
+                animator: NetId(payload.varint()?),
                 tracks: read_tracks(payload)?,
             },
             TERRAIN => ToClient::Terrain {
-                terrain: NetId(payload.u64()?),
+                terrain: NetId(payload.varint()?),
                 chunks: payload.bytes()?.to_vec(),
             },
             SERVER_REMOTE => ToClient::Remote(WireRemote::read(payload)?),
@@ -674,7 +723,7 @@ impl Message for ToClient {
                 group: payload.u32()?,
                 epoch: payload.u32()?,
                 parts: (0..payload.u32()?)
-                    .map(|_| payload.u64().map(NetId))
+                    .map(|_| payload.varint().map(NetId))
                     .collect::<Result<_, _>>()?,
             },
             DISOWN => ToClient::Disown {
@@ -698,10 +747,10 @@ impl Message for ToClient {
             STREAMED_AROUND => ToClient::StreamedAround(payload.u32()?),
             PERSISTENT => ToClient::PersistentLoaded,
             DISTANT => ToClient::Distant {
-                model: NetId(payload.u64()?),
+                model: NetId(payload.varint()?),
                 parts: (0..count(payload, MAX_DISTANT, "parts")?)
                     .map(|_| {
-                        let name = NetId(payload.u64()?);
+                        let name = NetId(payload.varint()?);
                         let part = DistantPart {
                             cframe: read_cframe(payload)?,
                             size: read_floats(payload)?,
@@ -716,7 +765,7 @@ impl Message for ToClient {
                     .collect::<Result<_, FrameError>>()?,
             },
             EFFECT => ToClient::Effect {
-                effect: NetId(payload.u64()?),
+                effect: NetId(payload.varint()?),
                 word: match payload.u8()? {
                     EMIT => EffectWord::Emit(payload.u32()?),
                     CLEAR => EffectWord::Clear,
@@ -863,7 +912,7 @@ impl Message for ToServer {
             ToServer::Moved(movement) => {
                 out.u32(movement.sequence);
                 out.u32(movement.correction);
-                out.u64(movement.root.0);
+                out.varint(movement.root.0);
                 write_cframe(out, &movement.cframe);
                 floats(out, &movement.velocity);
                 floats(out, &movement.move_direction);
@@ -874,13 +923,13 @@ impl Message for ToServer {
                 floor_material,
                 jump,
             } => {
-                out.u64(humanoid.0);
+                out.varint(humanoid.0);
                 write_states(out, states);
                 out.u32(*floor_material);
                 out.u8(u8::from(*jump));
             }
             ToServer::Animation { animator, tracks } => {
-                out.u64(animator.0);
+                out.varint(animator.0);
                 write_tracks(out, tracks);
             }
             ToServer::Remote(remote) => remote.write(out),
@@ -895,7 +944,7 @@ impl Message for ToServer {
                 playing,
                 from_start,
             } => {
-                out.u64(sound.0);
+                out.varint(sound.0);
                 out.u8(u8::from(*playing));
                 out.u8(u8::from(*from_start));
             }
@@ -904,7 +953,7 @@ impl Message for ToServer {
                 out.u32(parts.len() as u32);
                 for part in parts {
                     out.u32(part.epoch);
-                    out.u64(part.part.0);
+                    out.varint(part.part.0);
                     write_cframe(out, &part.cframe);
                     floats(out, &part.linear);
                     floats(out, &part.angular);
@@ -920,7 +969,7 @@ impl Message for ToServer {
                 let more = numbers.numbers.len() > 2 || !numbers.texts.is_empty();
                 out.u8(u8::from(about.is_some()) | u8::from(more) << 1);
                 if let Some(about) = about {
-                    out.u64(about.0);
+                    out.varint(about.0);
                 }
                 floats(out, &[numbers.number(0), numbers.number(1)]);
                 if more {
@@ -941,19 +990,19 @@ impl Message for ToServer {
             MOVED => ToServer::Moved(Movement {
                 sequence: payload.u32()?,
                 correction: payload.u32()?,
-                root: NetId(payload.u64()?),
+                root: NetId(payload.varint()?),
                 cframe: read_cframe(payload)?,
                 velocity: read_floats(payload)?,
                 move_direction: read_floats(payload)?,
             }),
             HUMANOID => ToServer::Humanoid {
-                humanoid: NetId(payload.u64()?),
+                humanoid: NetId(payload.varint()?),
                 states: read_states(payload)?,
                 floor_material: payload.u32()?,
                 jump: payload.u8()? != 0,
             },
             ANIMATION => ToServer::Animation {
-                animator: NetId(payload.u64()?),
+                animator: NetId(payload.varint()?),
                 tracks: read_tracks(payload)?,
             },
             CLIENT_REMOTE => ToServer::Remote(WireRemote::read(payload)?),
@@ -965,7 +1014,7 @@ impl Message for ToServer {
             PAUSED => ToServer::Paused(payload.u8()? != 0),
             LOW_MEMORY => ToServer::LowMemory(payload.u8()? != 0),
             SOUND => ToServer::Sound {
-                sound: NetId(payload.u64()?),
+                sound: NetId(payload.varint()?),
                 playing: payload.u8()? != 0,
                 from_start: payload.u8()? != 0,
             },
@@ -975,7 +1024,7 @@ impl Message for ToServer {
                     .map(|_| {
                         Ok(PartReport {
                             epoch: payload.u32()?,
-                            part: NetId(payload.u64()?),
+                            part: NetId(payload.varint()?),
                             cframe: read_cframe(payload)?,
                             linear: read_floats(payload)?,
                             angular: read_floats(payload)?,
@@ -988,7 +1037,7 @@ impl Message for ToServer {
                 let flags = payload.u8()?;
                 let about = match flags & 1 {
                     0 => None,
-                    _ => Some(NetId(payload.u64()?)),
+                    _ => Some(NetId(payload.varint()?)),
                 };
                 let mut numbers = Details::from(read_floats::<2>(payload)?);
                 if flags & 2 != 0 {

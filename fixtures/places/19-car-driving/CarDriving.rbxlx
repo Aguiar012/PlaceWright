@@ -23996,6 +23996,8 @@ function CarPhysics.step(self, dt: number, throttle: number, steer: number)
 		local most = if throttle > 0 then TOP_SPEED else REVERSE_SPEED
 		pull = throttle * ACCELERATION * math.clamp(1 - math.abs(speed) / most, 0, 1)
 	end
+	-- The brakes hold a car that stands, which would roll slowly on otherwise.
+	local stands = math.abs(throttle) < 0.05 and chassis.AssemblyLinearVelocity.Magnitude < 1
 
 	for _, wheel in self.wheels do
 		local hit = wheel.hit
@@ -24017,6 +24019,10 @@ function CarPhysics.step(self, dt: number, throttle: number, steer: number)
 		heading = (heading - normal * heading:Dot(normal)).Unit
 		local across = heading:Cross(normal)
 		local push = heading * (pull * share) - across * (velocity:Dot(across) * share * 13)
+		if stands then
+			local rolls = up * load - Vector3.new(0, weight, 0)
+			push -= rolls - normal * rolls:Dot(normal)
+		end
 		local most = load * GRIP
 		if push.Magnitude > most then
 			push = push.Unit * most

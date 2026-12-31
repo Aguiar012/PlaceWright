@@ -190,6 +190,14 @@ fn every_kind_of_value_crosses_unchanged() {
             value: WireValue::Instance(target),
         });
     }
+    // The properties told most often cross by number, and the last of them has one too.
+    for property in ["CFrame", "AssemblyLinearVelocity", "Health"] {
+        changes.push(Change::Set {
+            id: NetId(300),
+            property: property.to_owned(),
+            value: WireValue::Plain(Value::Bool(true)),
+        });
+    }
     assert_eq!(across(changes.clone()), changes);
 
     // A value the core does not decode cannot cross without a coder, nor with one
@@ -274,7 +282,15 @@ fn every_message_crosses_unchanged_and_a_damaged_one_is_rejected() {
         effect: NetId(12),
         word,
     });
-    let to_client = [&to_client[..], &asked].concat();
+    let owned = [
+        ToClient::Own {
+            group: 4,
+            epoch: 2,
+            parts: vec![NetId(5), NetId(500), NetId(u64::MAX)],
+        },
+        ToClient::Disown { group: 4 },
+    ];
+    let to_client = [&to_client[..], &asked, &owned].concat();
     let words = placewright_replication::teleport::samples();
     let words = words.into_iter().map(ToClient::Teleport);
     for message in to_client.iter().chain(&words.collect::<Vec<_>>()) {
@@ -340,11 +356,11 @@ fn every_message_crosses_unchanged_and_a_damaged_one_is_rejected() {
     // The movement a client says every frame is a small datagram.
     let moved = |message: &&ToServer| matches!(message, ToServer::Moved { .. });
     let movement = encode(to_server.iter().find(moved).unwrap()).unwrap();
-    assert_eq!(movement.len(), 98);
+    assert_eq!(movement.len(), 91);
     assert!(movement.len() <= LOOPBACK_MAX_DATAGRAM);
     // So is the movement of another player's character the server tells.
     let remote = encode(&to_client[3]).unwrap();
-    assert_eq!(remote.len(), 91);
+    assert_eq!(remote.len(), 84);
     assert_eq!(to_client[3].channel(), Channel::Unreliable);
 
     let mut bytes = movement;

@@ -24,7 +24,7 @@ Every call returns at once: a send queues bytes, and the frame loop drains what 
 
 ## The frame
 
-Every message crosses as one frame. A connection carries one message type, usually an enum, whose `Message` impl gives each variant a kind byte and writes and reads its payload through `Writer` and `Reader` (little-endian numbers; a string or byte run is a `u32` length, then the bytes).
+Every message crosses as one frame. A connection carries one message type, usually an enum, whose `Message` impl gives each variant a kind byte and writes and reads its payload through `Writer` and `Reader` (little-endian numbers; a string or byte run is a `u32` length, then the bytes; a `varint` is a number in as few bytes as it takes, seven bits in each).
 
 | Offset | Size | Field |
 |---|---|---|

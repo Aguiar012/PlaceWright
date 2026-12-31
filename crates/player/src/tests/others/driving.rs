@@ -261,9 +261,9 @@ fn a_car_is_told_of_as_one_body_and_one_that_stands_hardly_at_all() {
     let taken = told_in_a_second(&seats, false);
     let driven = told_in_a_second(&seats, true);
     println!("{stands} bytes a second while the cars stand, {taken} with a player in one, {driven} while it is driven");
-    assert!(stands < 1_000, "{stands} bytes a second");
-    assert!(taken < 3_000, "{taken} bytes a second");
-    assert!(driven < 20_000, "{driven} bytes a second");
+    assert!(stands < 300, "{stands} bytes a second");
+    assert!(taken < 300, "{taken} bytes a second");
+    assert!(driven < 10_000, "{driven} bytes a second");
 }
 
 #[test]
@@ -296,6 +296,21 @@ fn every_part_of_a_car_goes_with_it_on_another_players_screen() {
         }
     }
     assert!(across(chassis(&game.model(1), "Red Car"), start) > 40.0);
+}
+
+#[test]
+fn a_car_that_nobody_drives_stands_where_it_is() {
+    let mut game = driving(&[]);
+    game.join("Ada");
+    game.frames(120);
+    let cars = ["Red Car", "Blue Car"];
+    let at = |game: &Game| cars.map(|car| chassis(&game.server.runtime().model().borrow(), car));
+    let before = at(&game);
+    game.frames(600);
+    for (before, after) in before.into_iter().zip(at(&game)) {
+        let gone = across(before, after);
+        assert!(gone < 0.01, "{gone} studs in ten seconds");
+    }
 }
 
 /// The server says nothing of where a player in a seat is, as the seat has them: one who

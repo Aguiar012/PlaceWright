@@ -1,7 +1,9 @@
 //! The frame on its own: what it rejects beyond damage, and cutting frames from a
 //! stream.
 
-use placewright_transport::{decode, encode, frame_len, Control, FrameError, MAX_PAYLOAD};
+use placewright_transport::{
+    decode, encode, frame_len, Control, FrameError, Reader, Writer, MAX_PAYLOAD, PROTOCOL_VERSION,
+};
 
 /// Rewrites a frame's checksum after a deliberate change, so only the change shows.
 fn reseal(mut frame: Vec<u8>) -> Vec<u8> {
@@ -29,12 +31,29 @@ fn every_message_round_trips() {
 }
 
 #[test]
+fn a_number_takes_as_few_bytes_as_it_needs() {
+    for (number, size) in [(0, 1), (127, 1), (128, 2), (16_384, 3), (u64::MAX, 10)] {
+        let mut out = Writer::new();
+        out.varint(number);
+        let bytes = out.into_bytes();
+        assert_eq!(bytes.len(), size, "{number}");
+        assert_eq!(Reader::new(&bytes).varint(), Ok(number));
+        assert!(Reader::new(&bytes[..size - 1]).varint().is_err());
+    }
+    let too_long = [[0xff; 10].as_slice(), &[0xff; 9], &[2]].concat();
+    assert!(Reader::new(&too_long).varint().is_err());
+    assert!(Reader::new(&[&[0xff; 9][..], &[2]].concat())
+        .varint()
+        .is_err());
+}
+
+#[test]
 fn another_version_is_rejected() {
     let mut frame = encode(&Control::Ping { sequence: 1 }).unwrap();
-    frame[0] = 2;
+    frame[0] = PROTOCOL_VERSION + 1;
     assert_eq!(
         decode::<Control>(&reseal(frame)),
-        Err(FrameError::Version(2))
+        Err(FrameError::Version(PROTOCOL_VERSION + 1))
     );
 }
 

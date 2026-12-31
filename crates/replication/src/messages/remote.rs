@@ -84,12 +84,12 @@ impl WireRemote {
                 args,
             } => {
                 out.u8(if *reliable { EVENT } else { UNRELIABLE_EVENT });
-                out.u64(remote.0);
+                out.varint(remote.0);
                 out.bytes(args);
             }
             WireRemote::Invoke { remote, call, args } => {
                 out.u8(INVOKE);
-                out.u64(remote.0);
+                out.varint(remote.0);
                 out.u32(*call);
                 out.bytes(args);
             }
@@ -107,12 +107,12 @@ impl WireRemote {
     pub(crate) fn read(payload: &mut Reader<'_>) -> Result<WireRemote, FrameError> {
         Ok(match payload.u8()? {
             kind @ (EVENT | UNRELIABLE_EVENT) => WireRemote::Event {
-                remote: NetId(payload.u64()?),
+                remote: NetId(payload.varint()?),
                 reliable: kind == EVENT,
                 args: payload.bytes()?.to_vec(),
             },
             INVOKE => WireRemote::Invoke {
-                remote: NetId(payload.u64()?),
+                remote: NetId(payload.varint()?),
                 call: payload.u32()?,
                 args: payload.bytes()?.to_vec(),
             },

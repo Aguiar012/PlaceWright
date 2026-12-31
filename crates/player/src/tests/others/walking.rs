@@ -132,7 +132,7 @@ fn two_clients_see_each_other_walk_jump_and_leave() {
     let seconds = watched.path.len() as f64 / 60.0;
     assert!(datagrams > 90, "{datagrams}");
     assert!(
-        datagram_bytes / datagrams == 91,
+        datagram_bytes / datagrams == 84,
         "{datagram_bytes} {datagrams}"
     );
     let reliable = reliable_bytes as f64 / seconds;

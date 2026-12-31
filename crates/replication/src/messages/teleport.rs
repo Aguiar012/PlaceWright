@@ -151,7 +151,7 @@ impl TeleportWord {
                 out.bytes(data);
                 out.u8(u8::from(gui.is_some()));
                 if let Some(gui) = gui {
-                    out.u64(gui.0);
+                    out.varint(gui.0);
                 }
             }
             TeleportWord::Failed {
@@ -186,7 +186,7 @@ impl TeleportWord {
                 data: read_data(payload)?,
                 gui: match payload.u8()? {
                     0 => None,
-                    _ => Some(NetId(payload.u64()?)),
+                    _ => Some(NetId(payload.varint()?)),
                 },
             },
             FAILED => TeleportWord::Failed {

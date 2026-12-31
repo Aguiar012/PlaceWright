@@ -35,7 +35,7 @@ cargo run --release -p placewright-cli -- build fixtures/places/19-car-driving/p
 
 The interface is as large on a computer as it is laid out in Studio, and smaller on a screen whose shorter side is under 640 pixels, down to 0.6. `StarterGui.Hud.Show` sets the `UIScale`s, and its hint and button say what the `PreferredInput` of the moment does.
 
-The driver's client simulates the car it drives; the server simulates one that nobody drives, so its springs still hold it up.
+The driver's client simulates the car it drives; the server simulates one that nobody drives, so its springs still hold it up, and its brakes hold it where it stands.
 
 | Files in `assets/` | Are |
 |---|---|

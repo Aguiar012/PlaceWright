@@ -183,7 +183,7 @@ pub fn write_value(out: &mut Writer, value: &WireValue) {
             out.u8(INSTANCE);
             out.u8(u8::from(target.is_some()));
             if let Some(id) = target {
-                out.u64(id.0);
+                out.varint(id.0);
             }
             return;
         }
@@ -329,7 +329,7 @@ pub fn read_value(payload: &mut Reader<'_>) -> Result<WireValue, FrameError> {
     let plain = match payload.u8()? {
         INSTANCE => {
             let target = if flag(payload)? {
-                Some(NetId(payload.u64()?))
+                Some(NetId(payload.varint()?))
             } else {
                 None
             };

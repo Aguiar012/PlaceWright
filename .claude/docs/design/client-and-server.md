@@ -70,7 +70,8 @@ A change is one of:
 | `Remove` | A wire name | Destroys the instance and everything under it |
 | `StreamOut` | A wire name | Takes the instance out of its tree and [keeps it aside](streaming.md#going-out-and-coming-back) |
 
-- An instance crosses as a **wire name**, a `NetId`: a number the server gives out once and never again. An `InstanceId` never crosses. The client's `Mirror` keeps which of its instances stands for each name.
+- An instance crosses as a **wire name**, a `NetId`: a number the server gives out once and never again. It crosses as a `varint`, one to three bytes for most. An `InstanceId` never crosses. The client's `Mirror` keeps which of its instances stands for each name.
+- A **property** is one byte for each of those told most often, its place in `OFTEN` (`message.rs`), whose order is part of the format; any other is a zero and its name.
 - A **value** is a tag byte and its fields, little-endian. Every variant of [`Value`](values-and-class-data.md#values) has one. A reference to an instance the client was not told of crosses as a reference to none, and is [told again](#what-a-client-is-told) once the client has the instance.
 - An **`Other`** crosses as its type name and bytes that the replication crate does not read. The host gives the sending end a coder and the receiving end its reverse; the player gives `placewright_classdata::wire`, which knows the `rbx_types` value inside. A value the coder turns down is not told, and the rest of the instance still is.
 

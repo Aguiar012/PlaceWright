@@ -21,7 +21,7 @@ pub(crate) fn change(
 ) -> Change {
     let mut out = Writer::new();
     out.u8(word.what);
-    out.u64(word.about.and_then(net).map_or(0, |net| net.0));
+    out.varint(word.about.and_then(net).map_or(0, |net| net.0));
     write_details(&mut out, &word.details, 0);
     Change::Set {
         id: player,
@@ -45,7 +45,7 @@ pub(crate) fn read(
     };
     let mut payload = Reader::new(bytes);
     let what = payload.u8().ok()?;
-    let about = instance(NetId(payload.u64().ok()?));
+    let about = instance(NetId(payload.varint().ok()?));
     let mut details = Details::default();
     read_details(&mut payload, &mut details).ok()?;
     Some(Word {

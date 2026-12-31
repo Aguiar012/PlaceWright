@@ -198,6 +198,16 @@ impl Writer {
         self.bytes.extend_from_slice(&value.to_le_bytes());
     }
 
+    /// A number that is most often small, in as few bytes as it takes: seven bits in each,
+    /// the lowest first, and the top bit set in all but the last.
+    pub fn varint(&mut self, mut value: u64) {
+        while value > 0x7f {
+            self.u8(value as u8 | 0x80);
+            value >>= 7;
+        }
+        self.u8(value as u8);
+    }
+
     pub fn f32(&mut self, value: f32) {
         self.bytes.extend_from_slice(&value.to_le_bytes());
     }
@@ -267,6 +277,24 @@ impl<'a> Reader<'a> {
 
     pub fn u64(&mut self) -> Result<u64, FrameError> {
         self.array().map(u64::from_le_bytes)
+    }
+
+    /// A number written by [`Writer::varint`].
+    pub fn varint(&mut self) -> Result<u64, FrameError> {
+        let mut value = 0;
+        for shift in (0..u64::BITS).step_by(7) {
+            let byte = self.u8()?;
+            let bits = u64::from(byte & 0x7f);
+            // The tenth byte has room for one bit.
+            if bits << shift >> shift != bits {
+                break;
+            }
+            value |= bits << shift;
+            if byte & 0x80 == 0 {
+                return Ok(value);
+            }
+        }
+        Err(FrameError::Payload("a number that is too long".into()))
     }
 
     pub fn f32(&mut self) -> Result<f32, FrameError> {
