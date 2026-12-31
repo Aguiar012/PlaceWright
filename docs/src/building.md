@@ -27,12 +27,7 @@ The design starts at the [project overview](https://github.com/PlaceWright/Place
 
 ## Contributing
 
-Outside contributions are welcome, as [issues](https://github.com/PlaceWright/PlaceWright/issues) and as [pull requests](https://github.com/PlaceWright/PlaceWright/pulls). For a pull request:
-
-- Run `bash scripts/check.sh` before you send it.
-- Work only from public documentation, the public API dump, observed behaviour and the reflection database bundled with `rbx-dom`. Never use leaked, decompiled or reverse-engineered Roblox code.
-- Add no Roblox scripts, avatars, default assets or marketplace items.
-- Unless you say otherwise, what you contribute is licensed as PlaceWright is, under [MIT or Apache-2.0](licence.md).
+Outside contributions are welcome. [Contributing](contributing.md) has how to set up your system, the rules and how to send a pull request.
 
 ## This site
 

@@ -26,4 +26,5 @@
 # PlaceWright itself
 
 - [Building from source](building.md)
+- [Contributing](contributing.md)
 - [Licence and notices](licence.md)

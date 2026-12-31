@@ -43,7 +43,7 @@ cargo run -p placewright-wizard              # the wizard
 cargo run -p placewright-cli -- help         # the command
 ```
 
-[Building from source](https://placewright.dev/building.html) has the rest. Contributions are welcome: see [Contributing](https://placewright.dev/building.html#contributing).
+[Building from source](https://placewright.dev/building.html) has the rest. Contributions are welcome: [Contributing](https://placewright.dev/contributing.html) has how to set up your system and send a change.
 
 ## Licence
 
