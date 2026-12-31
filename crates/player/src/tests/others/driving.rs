@@ -263,7 +263,7 @@ fn a_car_is_told_of_as_one_body_and_one_that_stands_hardly_at_all() {
     println!("{stands} bytes a second while the cars stand, {taken} with a player in one, {driven} while it is driven");
     assert!(stands < 300, "{stands} bytes a second");
     assert!(taken < 300, "{taken} bytes a second");
-    assert!(driven < 10_000, "{driven} bytes a second");
+    assert!(driven < 5_000, "{driven} bytes a second");
 }
 
 #[test]

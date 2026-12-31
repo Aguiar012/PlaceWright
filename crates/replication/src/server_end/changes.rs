@@ -8,6 +8,7 @@ use placewright_core::{humanoid, sound, video, word};
 use placewright_core::{DataModel, InstanceId, Value};
 
 use crate::messages::message::Change;
+use crate::messages::rotation::rounded;
 use crate::messages::terrain::{self, Streaming};
 use crate::messages::told;
 use crate::messages::wire::WireValue;
@@ -194,6 +195,12 @@ impl Replicator {
                 model.name(id).ok().map(Value::String)
             } else {
                 model.set_value(id, &property).ok().flatten().cloned()
+            };
+            let value = match value {
+                Some(Value::CFrame(cframe)) if view.motions.is_moving(id) => {
+                    Some(Value::CFrame(rounded(&cframe)))
+                }
+                value => value,
             };
             let value =
                 value.and_then(|value| self.wire(model, view, id, &property, &value, false));

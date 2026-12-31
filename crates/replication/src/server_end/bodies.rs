@@ -11,9 +11,12 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use placewright_core::mechanism;
+use placewright_core::value::vector::{length, sub};
 use placewright_core::value::CFrame;
 use placewright_core::{DataModel, InstanceId};
 
+use crate::messages::rotation::rounded;
+use crate::server_end::often::{turns_between, PUT_ELSEWHERE};
 use crate::server_end::ownership::MOVED;
 use crate::server_end::server::Replicator;
 use crate::server_end::view::ClientView;
@@ -89,6 +92,11 @@ impl Motion {
             && near(angular, &other.velocities[1], SPEED_WITHIN)
     }
 
+    /// Whether it is so far away by then that the client is to be told.
+    fn is_elsewhere(&self, then: &Motion) -> bool {
+        length(sub(then.cframe.position, self.cframe.position)) > PUT_ELSEWHERE
+    }
+
     fn is_still(&self) -> bool {
         self.velocities == [[0.0; 3]; 2]
     }
@@ -98,7 +106,10 @@ impl Motion {
     fn told_since(&self, told: &Motion) -> (Vec<&'static str>, Motion) {
         let mut next = *told;
         if self.is_still() || !same_place(&self.cframe, &told.cframe, PLACE_WITHIN, TURN_WITHIN) {
-            next.cframe = self.cframe;
+            next.cframe = match self.is_still() {
+                true => self.cframe,
+                false => rounded(&self.cframe),
+            };
         }
         for (next, now) in next.velocities.iter_mut().zip(&self.velocities) {
             if self.is_still() || !near(now, next, SPEED_WITHIN) {
@@ -120,18 +131,35 @@ impl Motion {
     }
 }
 
+/// How many turns nothing is said of where a body is before the client is told exactly. A
+/// turn may have had no step, and an owner may be slow to say where its bodies are.
+/// **Proposed.**
+const LET_BE: u32 = 15;
+
 /// What a client was last told of the bodies' motion.
 #[derive(Debug, Default)]
 pub(super) struct Motions {
-    told: HashMap<InstanceId, Motion>,
-    /// Those that are not quite where it was told.
-    owed: HashSet<InstanceId>,
+    /// What it was told of each, and at which turn.
+    told: HashMap<InstanceId, (Motion, u64)>,
+    /// How many turns there have been.
+    turn: u64,
+    /// Those that are not quite where it was told, and for how many turns nothing was said
+    /// of each.
+    owed: HashMap<InstanceId, u32>,
+    /// Those told of this turn as they move on, whose rotations are rounded.
+    moving: HashSet<InstanceId>,
     /// The parts that go with a root part: which, and where from it they were last told
     /// to be.
     along: HashMap<InstanceId, (InstanceId, CFrame)>,
 }
 
 impl Motions {
+    /// Whether the client is told of a part this turn as it moves on: it is told where that
+    /// is with a [rounded](crate::rounded) rotation.
+    pub(super) fn is_moving(&self, part: InstanceId) -> bool {
+        self.moving.contains(&part)
+    }
+
     /// The client has a part no longer, or is told of it otherwise.
     pub(super) fn forget(&mut self, part: InstanceId) {
         self.told.remove(&part);
@@ -216,6 +244,11 @@ impl Replicator {
         if view.whole || self.bodies.root_of.is_none() {
             return sets;
         }
+        view.motions.turn += 1;
+        view.motions.moving.clear();
+        let turn = view.motions.turn;
+        // Where the client is, once it matters.
+        let mut foci = None;
         let mut left = Vec::with_capacity(sets.len());
         // The bodies met, and whether what was set of each is told as it is.
         let mut met: HashMap<InstanceId, bool> = HashMap::new();
@@ -262,12 +295,25 @@ impl Replicator {
             let mut has = now;
             match told {
                 None => left.push((id, property)),
-                Some(told) if now.is_near(&told) && !(now.is_still() && !told.is_still()) => {
-                    view.motions.owed.insert(id);
+                Some((told, _)) if now.is_near(&told) && !(now.is_still() && !told.is_still()) => {
+                    view.motions.owed.insert(id, 0);
                     continue;
                 }
-                Some(told) => {
+                Some((told, at)) => {
+                    let player = view.player;
+                    let foci = foci.get_or_insert_with(|| view.foci.all(model, player));
+                    if !now.is_still() && !told.is_elsewhere(&now) {
+                        let size = model.read(id).vector("Size").unwrap_or_default();
+                        let every = turns_between(foci, now.cframe.position, length(size));
+                        if turn - at < every {
+                            view.motions.owed.insert(id, 0);
+                            continue;
+                        }
+                    }
                     let (named, next) = now.told_since(&told);
+                    if !now.is_still() {
+                        view.motions.moving.insert(id);
+                    }
                     left.extend(named.into_iter().map(|p| (id, p.into())));
                     has = next;
                 }
@@ -275,24 +321,29 @@ impl Replicator {
             if has == now {
                 view.motions.owed.remove(&id);
             } else {
-                view.motions.owed.insert(id);
+                view.motions.owed.insert(id, 0);
             }
-            view.motions.told.insert(id, has);
-            if now.is_still() && told.is_some_and(|told| !told.is_still()) {
+            view.motions.told.insert(id, (has, turn));
+            if now.is_still() && told.is_some_and(|(told, _)| !told.is_still()) {
                 still.push(id);
             }
         }
         // One that nothing was set of has come to rest, and is told of exactly.
-        let quiet = |id: &InstanceId| !met.contains_key(id);
-        let owed = view.motions.owed.iter().copied();
-        let mut rested: Vec<InstanceId> = owed.filter(quiet).collect();
+        let mut rested = Vec::new();
+        view.motions.owed.retain(|id, quiet| {
+            *quiet += u32::from(!met.contains_key(id));
+            let is_let_be = *quiet >= LET_BE;
+            if is_let_be {
+                rested.push(*id);
+            }
+            !is_let_be
+        });
         rested.sort_unstable();
         for id in rested {
-            view.motions.owed.remove(&id);
             let Some(now) = Motion::of(model, id) else {
                 continue;
             };
-            if let Some(told) = view.motions.told.insert(id, now) {
+            if let Some((told, _)) = view.motions.told.insert(id, (now, turn)) {
                 left.extend(now.since(&told).into_iter().map(|p| (id, p.into())));
             }
             still.push(id);

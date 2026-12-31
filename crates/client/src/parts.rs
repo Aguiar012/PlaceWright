@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use placewright_core::humanoid::{self, HumanoidState, CLASS as HUMANOID, ROOT_PART_NAME};
 use placewright_core::ownership::Ownership;
 use placewright_core::{DataModel, InstanceId};
-use placewright_replication::{NetId, PartReport, ToServer, MAX_REPORTS};
+use placewright_replication::{rounded, NetId, PartReport, ToServer, MAX_REPORTS};
 use placewright_transport::{Channel, MessageConnection};
 
 use crate::Client;
@@ -162,20 +162,22 @@ impl Client {
         for (reports, surely) in [(moving, false), (resting, true)] {
             for reports in reports.chunks(MAX_REPORTS) {
                 self.parts.sequence = self.parts.sequence.wrapping_add(1);
+                let mut parts = reports.to_vec();
+                if !surely {
+                    for part in &mut parts {
+                        part.cframe = rounded(&part.cframe);
+                    }
+                }
                 let message = ToServer::Parts {
                     sequence: self.parts.sequence,
-                    parts: reports.to_vec(),
+                    parts,
                 };
                 let sent = if surely {
-                    self.connection
-                        .send_message(Channel::Reliable, &message)
-                        .map(|()| Channel::Reliable)
+                    self.connection.send_message(Channel::Reliable, &message)
                 } else {
-                    self.connection.send_datagram_message(&message)
+                    self.connection.send_datagram_message(&message).map(drop)
                 };
-                let channel =
-                    sent.map_err(|error| format!("cannot reach the game server: {error}"))?;
-                let surely = channel == Channel::Reliable;
+                sent.map_err(|error| format!("cannot reach the game server: {error}"))?;
                 for report in reports {
                     let report = *report;
                     self.parts.told.insert(report.part, Told { report, surely });

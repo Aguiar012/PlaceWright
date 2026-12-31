@@ -18,10 +18,13 @@ use std::collections::{HashMap, HashSet};
 
 use placewright_core::humanoid::{self, HumanoidState, CLASS as HUMANOID, ROOT_PART_NAME};
 use placewright_core::players;
+use placewright_core::value::vector::{length, sub};
 use placewright_core::{DataModel, InstanceId};
 
 use crate::messages::message::{RemoteMovement, ToClient, TrackReport};
+use crate::messages::rotation::rounded;
 use crate::server_end::bodies::has_hardly_moved;
+use crate::server_end::often::{turns_between, PUT_ELSEWHERE};
 use crate::server_end::server::{ClientView, Replicator};
 
 /// How long, in seconds, a character's root part must stay where it is before the
@@ -29,6 +32,9 @@ use crate::server_end::server::{ClientView, Replicator};
 /// that lost datagrams from its owner leave, so that a lost movement is not taken for
 /// a stop.
 pub const REST_AFTER: f64 = 0.25;
+
+/// The turns a server has in a second.
+const TURNS_PER_SECOND: f64 = 60.0;
 
 /// One living character of a player, as the server has it this turn.
 #[derive(Clone, Debug)]
@@ -264,6 +270,8 @@ impl Replicator {
         view.streams
             .states
             .retain(|humanoid, _| streams.humanoids.contains_key(humanoid));
+        // Where the client is, once it matters.
+        let mut foci = None;
         for character in &streams.characters {
             if Some(character.player) == mine || !view.knows(character.root) {
                 continue;
@@ -292,11 +300,18 @@ impl Replicator {
                     Some(told)
                         if !has_hardly_moved(&cframe, &told.cframe, &velocity, &told.velocity) =>
                     {
-                        Some(RemoteMovement {
+                        let at = cframe.position;
+                        let foci = foci.get_or_insert_with(|| view.foci.all(model, mine));
+                        // By the clock, as a turn's length is not quite even.
+                        let turns = (now - told.time) * TURNS_PER_SECOND + 0.5;
+                        let is_due = turns >= turns_between(foci, at, 0.0) as f64
+                            || length(sub(at, told.cframe.position)) > PUT_ELSEWHERE
+                            || velocity == [0.0; 3];
+                        is_due.then(|| RemoteMovement {
                             sequence: told.sequence.wrapping_add(1),
                             time: now,
                             root,
-                            cframe,
+                            cframe: rounded(&cframe),
                             velocity,
                             rest: false,
                         })

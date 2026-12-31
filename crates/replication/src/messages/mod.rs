@@ -4,6 +4,7 @@ pub mod close;
 pub(crate) mod made;
 pub mod message;
 pub mod remote;
+pub(crate) mod rotation;
 pub mod snapshot;
 pub mod teleport;
 pub mod terrain;

@@ -30,6 +30,7 @@ pub use client_end::{client, interpolate};
 pub use messages::remote::{
     too_large_for_a_datagram, WireRemote, MOST_FROM_CLIENT, MOST_FROM_SERVER, MOST_UNRELIABLE,
 };
+pub use messages::rotation::rounded;
 pub use messages::teleport::{ServerFacts, TeleportWish, TeleportWord, MOST_TELEPORT_DATA};
 pub use messages::{close, message, snapshot, teleport, terrain, wire};
 pub use server_end::{ownership, remote, server};

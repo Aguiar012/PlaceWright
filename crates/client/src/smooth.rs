@@ -162,9 +162,11 @@ impl Smooth {
         let Some(time) = self.time.take() else {
             return;
         };
-        // What it says nothing of did not move.
+        // What it says nothing of and that was still did not move. One that was on its way is
+        // told of less often the farther it is, or the slower, and goes on.
         for (name, moving) in &mut self.parts {
-            if !self.words.contains_key(name) {
+            let was_still = moving.last.velocity == [0.0; 3];
+            if was_still && !self.words.contains_key(name) {
                 moving.rest();
             }
         }

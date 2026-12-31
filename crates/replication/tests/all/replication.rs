@@ -356,11 +356,11 @@ fn every_message_crosses_unchanged_and_a_damaged_one_is_rejected() {
     // The movement a client says every frame is a small datagram.
     let moved = |message: &&ToServer| matches!(message, ToServer::Moved { .. });
     let movement = encode(to_server.iter().find(moved).unwrap()).unwrap();
-    assert_eq!(movement.len(), 91);
+    assert_eq!(movement.len(), 64);
     assert!(movement.len() <= LOOPBACK_MAX_DATAGRAM);
     // So is the movement of another player's character the server tells.
     let remote = encode(&to_client[3]).unwrap();
-    assert_eq!(remote.len(), 84);
+    assert_eq!(remote.len(), 57);
     assert_eq!(to_client[3].channel(), Channel::Unreliable);
 
     let mut bytes = movement;

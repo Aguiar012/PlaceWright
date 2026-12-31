@@ -15,6 +15,7 @@ mod between;
 mod chatting;
 mod coming;
 mod cost;
+mod crowd;
 mod death;
 mod driving;
 mod heard;

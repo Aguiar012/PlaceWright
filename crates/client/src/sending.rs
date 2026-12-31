@@ -3,7 +3,7 @@
 use placewright_core::humanoid::{self, HumanoidState, ROOT_PART_NAME};
 use placewright_core::word;
 use placewright_players::Request;
-use placewright_replication::{tracks_differ, Movement, NetId, ToServer, TrackReport};
+use placewright_replication::{rounded, tracks_differ, Movement, NetId, ToServer, TrackReport};
 use placewright_simulation::tracks;
 use placewright_transport::{Channel, MessageConnection};
 
@@ -66,7 +66,7 @@ impl Client {
                     == (now.root, now.cframe, now.velocity, now.move_direction)
             });
             let correction = self.correction;
-            let message = |sequence| {
+            let message = |sequence, now| {
                 ToServer::Moved(Movement {
                     sequence,
                     correction,
@@ -75,16 +75,19 @@ impl Client {
             };
             if !unchanged {
                 self.sequence = self.sequence.wrapping_add(1);
-                let channel = self
-                    .connection
-                    .send_datagram_message(&message(self.sequence))
-                    .map_err(failed)?;
-                self.told_movement = Some((now, channel == Channel::Reliable));
-            } else if let Some((told, false)) = self.told_movement {
-                // At rest: the last word again, where it cannot be lost. A copy of a
-                // datagram that did arrive is dropped by its sequence number.
+                let moving = Movement {
+                    cframe: rounded(&now.cframe),
+                    ..now
+                };
                 self.connection
-                    .send_message(Channel::Reliable, &message(self.sequence))
+                    .send_datagram_message(&message(self.sequence, moving))
+                    .map_err(failed)?;
+                self.told_movement = Some((now, false));
+            } else if let Some((told, false)) = self.told_movement {
+                // At rest: where it is exactly, and where it cannot be lost.
+                self.sequence = self.sequence.wrapping_add(1);
+                self.connection
+                    .send_message(Channel::Reliable, &message(self.sequence, now))
                     .map_err(failed)?;
                 self.told_movement = Some((told, true));
             }

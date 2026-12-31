@@ -8,6 +8,7 @@
 
 use std::rc::Rc;
 
+use crate::messages::rotation;
 use placewright_core::value::{
     CFrame, ColorSequenceKeypoint, CustomPhysicalProperties, EnumValue, Font, FontStyle,
     NumberRange, NumberSequenceKeypoint, OtherValue, Rect, UDim, UDim2,
@@ -43,6 +44,10 @@ pub type EncodeOther = fn(&OtherValue) -> Option<Vec<u8>>;
 /// Makes the value of that type name from the bytes an [`EncodeOther`] wrote, or
 /// turns them down. The host gives one to the receiving end.
 pub type DecodeOther = fn(&str, &[u8]) -> Option<Value>;
+
+/// How a frame's rotation crosses.
+const WHOLE: u8 = 0;
+const PACKED: u8 = 1;
 
 const NIL: u8 = 0;
 const BOOL: u8 = 1;
@@ -131,8 +136,18 @@ pub(crate) fn read_floats<const N: usize>(
 }
 
 /// Writes a frame: its position, then its rotation row by row.
+///
+/// A rotation that [`rounded`] gives, as one along the axes is, crosses as 8 bytes, and
+/// any other as its nine numbers. Either way what is read is what was written.
 pub fn write_cframe(out: &mut Writer, cframe: &CFrame) {
     floats(out, &cframe.position);
+    let packed = rotation::pack(cframe);
+    if rotation::unpack(packed, cframe.position).rotation == cframe.rotation {
+        out.u8(PACKED);
+        out.u64(packed);
+        return;
+    }
+    out.u8(WHOLE);
     for row in &cframe.rotation {
         floats(out, row);
     }
@@ -140,8 +155,14 @@ pub fn write_cframe(out: &mut Writer, cframe: &CFrame) {
 
 /// Reads a frame written by [`write_cframe`].
 pub fn read_cframe(payload: &mut Reader<'_>) -> Result<CFrame, FrameError> {
+    let position = read_floats(payload)?;
+    match payload.u8()? {
+        PACKED => return Ok(rotation::unpack(payload.u64()?, position)),
+        WHOLE => {}
+        other => return Err(FrameError::Payload(format!("a rotation of kind {other}"))),
+    }
     Ok(CFrame {
-        position: read_floats(payload)?,
+        position,
         rotation: [
             read_floats(payload)?,
             read_floats(payload)?,
