@@ -960,3 +960,77 @@ fn where_the_game_played_alone_sells_is_in_its_pack_and_in_no_other() {
         assert_eq!(read.subset(side).relay, None);
     }
 }
+
+#[test]
+fn a_reference_with_spaces_after_it_finds_its_asset() {
+    let mut builder = builder();
+    builder.alias(
+        "http://www.roblox.com/asset/?id=1",
+        "placewright://textures/grid",
+    );
+    let index = builder.build(BUILD, Sides::BOTH).unwrap().index;
+    let grid = index.resolve("rbxassetid://1");
+    assert!(grid.is_some());
+    for written in [
+        "http://www.roblox.com/asset/?id=1 ",
+        "rbxassetid://1  ",
+        "placewright://textures/grid  ",
+    ] {
+        assert_eq!(index.resolve(written), grid, "{written:?}");
+    }
+    // Studio loads neither of these.
+    for written in [" rbxassetid://1", "rbxassetid://1\n"] {
+        assert_eq!(index.resolve(written), None, "{written:?}");
+    }
+}
+
+#[test]
+fn an_exact_alias_with_a_space_after_it_is_found_and_wins_over_the_trimmed_one() {
+    let mut only_spaced = builder();
+    only_spaced.alias("my alias ", "placewright://animations/walk");
+    let index = only_spaced.build(BUILD, Sides::BOTH).unwrap().index;
+    assert_eq!(
+        index.resolve("my alias ").map(|(id, _)| id),
+        Some("placewright://animations/walk")
+    );
+
+    let mut both = builder();
+    both.alias("my alias", "placewright://rigs/default");
+    both.alias("my alias ", "placewright://animations/walk");
+    let index = both.build(BUILD, Sides::BOTH).unwrap().index;
+    assert_eq!(
+        index.resolve("my alias ").map(|(id, _)| id),
+        Some("placewright://animations/walk")
+    );
+    assert_eq!(
+        index.resolve("my alias").map(|(id, _)| id),
+        Some("placewright://rigs/default")
+    );
+}
+
+#[test]
+fn a_reference_with_a_space_after_it_finds_an_image_held_in_blocks_alone() {
+    use placewright_pack::ids::Form;
+    let grid = "placewright://textures/grid";
+    let drawn = Form::Drawn.of(grid);
+    let mut builder = PackBuilder::new();
+    builder.add(grid, Kind::Image, vec![1; 40]);
+    builder.add(&drawn, Kind::Texture, vec![7; 40]);
+    builder.alias("rbxassetid://1", grid);
+    let pack = builder
+        .build(BUILD, Sides::CLIENT)
+        .unwrap()
+        .images_in_blocks_alone();
+    for written in [
+        "placewright://textures/grid ",
+        "placewright://textures/grid#drawn ",
+        "rbxassetid://1#drawn ",
+        "rbxassetid://1 #drawn",
+    ] {
+        assert_eq!(
+            pack.index.resolve(written).map(|(id, _)| id),
+            Some(drawn.as_str()),
+            "{written:?}"
+        );
+    }
+}

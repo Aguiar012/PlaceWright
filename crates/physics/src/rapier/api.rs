@@ -178,6 +178,10 @@ impl PhysicsWorld for RapierWorld {
         if std::mem::take(&mut self.bodies_changed) {
             self.renew_lost();
         }
+        self.lighter.dedup();
+        for handle in std::mem::take(&mut self.lighter) {
+            self.weigh(handle);
+        }
         self.apply_forces();
         self.lift_sunk();
         let bodies = &self.world.bodies;

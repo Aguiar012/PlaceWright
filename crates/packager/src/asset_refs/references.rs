@@ -168,7 +168,9 @@ pub fn resolve(reference: &str) -> Resolution {
     if let Some(ours) = bundled::replacement(trimmed) {
         return Resolution::Replaced(ours);
     }
-    if after(trimmed, FONTS).is_some() {
+    // Roblox keeps a few meshes beside its fonts. Those are the game's to give.
+    let mesh = || trimmed.to_ascii_lowercase().ends_with(".mesh");
+    if after(trimmed, FONTS).is_some() && !mesh() {
         return Resolution::NotNeeded("a font, and the engine has its own for it");
     }
     if let Some(original) = defaults::stands_for(trimmed) {
@@ -381,6 +383,9 @@ mod tests {
             resolve("rbxasset://fonts/families/BuilderSans.json"),
             Resolution::NotNeeded(_)
         ));
+        for mesh in ["rbxasset://fonts/pawn.mesh", "rbxasset://fonts/Pawn.MESH"] {
+            assert_eq!(resolve(mesh), Resolution::Unresolved, "{mesh}");
+        }
     }
 
     #[test]

@@ -794,7 +794,9 @@ impl BrowserClient {
     /// One frame, at `now` in seconds.
     fn turn(&mut self, now: f64) -> Result<(), JsError> {
         self.tally.turn(now);
-        if self.playing && self.quality.too_soon(now - self.last_turn) {
+        // A frame cut short is gone on with at once: it is late already.
+        let anew = self.playing && !self.owes_picture;
+        if anew && self.quality.too_soon(now - self.last_turn) {
             return Ok(());
         }
         if now - self.last_turn < LONGEST_HOLD && self.is_behind() {

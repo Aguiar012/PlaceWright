@@ -96,7 +96,7 @@ impl Tally {
         let drawn = automatic.drawn();
         let side = |side: u32| (side as f32 * drawn.resolution).round();
         format!(
-            "{:.0} fps (display {:.0})\nCPU {:.1} ms, most {:.1}\nGPU {device}{passes}\nquality {}{}\n{}x{} of {width}x{height}",
+            "{:.0} fps (display {:.0})\nCPU {:.1} ms, most {:.1}\nGPU {device}{passes}\nquality {}{}{}\n{}x{} of {width}x{height}",
             a_second(was.pictures),
             a_second(was.turns),
             1000.0 * was.work / f64::from(was.pictures.max(1)),
@@ -106,6 +106,7 @@ impl Tally {
                 Quality::Automatic => ", automatic",
                 Quality::Fixed(_) => "",
             },
+            if automatic.is_even() { ", paced for 30" } else { "" },
             side(width),
             side(height),
         )

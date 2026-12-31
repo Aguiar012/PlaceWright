@@ -65,7 +65,14 @@ impl RapierWorld {
             entry.is_some_and(|entry| entry.collider.is_some())
         });
         let solids = with_solid.count() + limbs.map(Vec::len).sum::<usize>();
+        let borne = self.borne.get(&handle.into_raw_parts());
+        let borne = borne.map_or(0, |borne| borne.parts.len());
+        let without = members.iter().filter(|member| {
+            let entry = self.bodies.get(&member.id);
+            entry.is_some_and(|entry| entry.collider.is_none())
+        });
         if !whole.is_some_and(|body| body.colliders().len() == solids)
+            || (members.len() > 1 && without.count() != borne)
             || !members.iter().enumerate().all(same)
         {
             return false;
@@ -80,6 +87,7 @@ impl RapierWorld {
             let Some(entry) = self.bodies.get_mut(&member.id) else {
                 continue;
             };
+            reshaped |= entry.collider.is_none() && entry.offset != offset;
             entry.offset = offset;
             let turned = entry.made.map_or(Pose::IDENTITY, |(_, turned)| turned);
             let collider = entry.collider;
@@ -88,12 +96,11 @@ impl RapierWorld {
                 reshaped = true;
             }
         }
-        let RapierWorld { world, .. } = self;
-        if let Some(body) = world.bodies.get_mut(handle) {
+        if let Some(body) = self.world.bodies.get_mut(handle) {
             body.set_position(origin, true);
-            if reshaped {
-                body.recompute_mass_properties_from_colliders(&world.colliders);
-            }
+        }
+        if reshaped {
+            self.weigh(handle);
         }
         // A joint is held to frames on the body itself.
         if reshaped {
@@ -174,14 +181,19 @@ impl RapierWorld {
                 collider.set_density(0.0);
             }
             masses.push(collider.mass());
-            // Nothing ever meets a fixed part that does not collide, and most of a large
-            // world's leaves and grass are such: the engine is given its body alone, with
-            // the middle its solid has, and has no solid to look past at every step.
-            let unmet = members.len() == 1 && desc.motion == Motion::Fixed && !desc.collides;
-            let collider = if unmet {
-                let bulk = collider.mass_properties().transform_by(collider.position());
-                if let Some(body) = self.world.bodies.get_mut(handle) {
-                    body.set_additional_mass_properties(bulk, false);
+            // Nothing ever meets a part that does not collide, and most of a large world's
+            // leaves and grass are such, as is most of a car: the engine is given what it
+            // weighs and where, and has no solid to look past at every step.
+            let collider = if !desc.collides {
+                let bulk = collider.mass_properties();
+                if members.len() == 1 && desc.motion == Motion::Fixed {
+                    let bulk = bulk.transform_by(collider.position());
+                    if let Some(body) = self.world.bodies.get_mut(handle) {
+                        body.set_additional_mass_properties(bulk, false);
+                    }
+                } else {
+                    let borne = self.borne.entry(handle.into_raw_parts()).or_default();
+                    borne.parts.insert(member.id, bulk.transform_by(&own));
                 }
                 None
             } else {
@@ -193,14 +205,16 @@ impl RapierWorld {
                 entry.made = Some((*member, turned));
             }
         }
-        if first.desc.motion == Motion::Fixed || moving.iter().all(Option::is_none) {
+        let settled = first.desc.motion == Motion::Fixed || moving.iter().all(Option::is_none);
+        if !settled || self.borne.contains_key(&handle.into_raw_parts()) {
+            self.weigh(handle);
+        }
+        if settled {
             return;
         }
-        let RapierWorld { world, .. } = self;
-        let Some(body) = world.bodies.get_mut(handle) else {
+        let Some(body) = self.world.bodies.get_mut(handle) else {
             return;
         };
-        body.recompute_mass_properties_from_colliders(&world.colliders);
         if let [Some([linear, angular])] = moving[..] {
             body.set_linvel(linear, true);
             body.set_angvel(angular, true);
@@ -356,14 +370,25 @@ impl RapierWorld {
         self.pushed.remove(&id);
         self.belts.remove(&id);
         self.bodies_changed = true;
+        let key = entry.body.into_raw_parts();
+        let borne = self.borne.get_mut(&key);
+        let lighter = borne.is_some_and(|borne| borne.parts.remove(&id).is_some());
+        let bears = self
+            .borne
+            .get(&key)
+            .is_some_and(|borne| !borne.parts.is_empty());
         // The body stays for as long as another part is welded into it.
         let empty = self
             .world
             .bodies
             .get(entry.body)
             .is_some_and(|body| body.colliders().is_empty());
-        if empty {
+        if empty && !bears {
             self.world.remove_body(entry.body);
+            self.borne.remove(&key);
+        } else if lighter {
+            // At the next step, so that taking away many weighs it once.
+            self.lighter.push(entry.body);
         }
         true
     }
@@ -408,6 +433,74 @@ mod tests {
             let collider = &world.world.colliders[*handle];
             assert_eq!(collider.mass(), 0.0);
         }
+    }
+
+    /// A part that does not collide weighs what it would and is no solid to the engine.
+    #[test]
+    fn a_part_that_does_not_collide_is_mass_and_no_more() {
+        let part = |at: f32, collides: bool| MemberDesc {
+            id: BodyId::Free(at as u64),
+            desc: BoxDesc {
+                cframe: CFrame::from_position([at, 10.0, 0.0]),
+                size: [2.0, 1.0, 3.0],
+                shape: placewright_core::part::PartShape::Block,
+                motion: Motion::Dynamic,
+                collides,
+                surface: Surface::PLASTIC,
+                hulls: None,
+                bulk: None,
+                group: None,
+            },
+            massless: false,
+        };
+        let made = |collides: bool| {
+            let mut world = RapierWorld::new();
+            world.set_assembly(&[part(1.0, true), part(4.0, collides), part(8.0, collides)]);
+            world
+        };
+        let look = |world: &RapierWorld| {
+            let body = world.body_of(BodyId::Free(1)).unwrap();
+            let turn = body.mass_properties().effective_world_inv_inertia;
+            let turn = turn * Vector::new(1.0, 2.0, 3.0);
+            let solids = body.colliders().len();
+            (
+                solids,
+                [Vector::splat(body.mass()), body.center_of_mass(), turn],
+            )
+        };
+        let near = |one: [Vector; 3], two: [Vector; 3]| {
+            for (one, two) in one.into_iter().zip(two) {
+                assert!((one - two).length() < 1e-3, "{one} {two}");
+            }
+        };
+        let (all, solid) = look(&made(true));
+        let mut world = made(false);
+        let (one, open) = look(&world);
+        assert_eq!((all, one), (3, 1));
+        near(solid, open);
+
+        // Moved within the body.
+        let mut other = made(true);
+        for (world, collides) in [(&mut other, true), (&mut world, false)] {
+            let far = MemberDesc {
+                id: BodyId::Free(8),
+                ..part(12.0, collides)
+            };
+            world.set_assembly(&[part(1.0, true), part(4.0, collides), far]);
+        }
+        near(look(&other).1, look(&world).1);
+
+        // Taken away, all but one that does not collide: the body stays until it goes.
+        for id in [1, 8] {
+            assert!(world.remove(BodyId::Free(id)));
+            assert!(other.remove(BodyId::Free(id)));
+        }
+        world.step(1.0 / 240.0);
+        other.step(1.0 / 240.0);
+        let left = |world: &RapierWorld| world.body_of(BodyId::Free(4)).unwrap().mass();
+        assert!((left(&world) - left(&other)).abs() < 1e-3);
+        assert!(world.remove(BodyId::Free(4)));
+        assert!(world.borne.is_empty() && world.world.bodies.len() == 1);
     }
 
     #[test]

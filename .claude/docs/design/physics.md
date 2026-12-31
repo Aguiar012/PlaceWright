@@ -84,7 +84,7 @@ These see bodies where they were after the last step, and only bodies that colli
 | `Shape`, and the class | The [shape](#shapes) |
 | `Anchored` | Fixed if true, dynamic if false |
 | `Massless`, `RootPriority` | What a part weighs in an assembly, and which part is its root |
-| `CanCollide`, `CollisionGroup` | Whether it collides, and with what. Nothing meets an anchored part of no assembly whose `CanCollide` is off, so the engine is given a body for it and no collider |
+| `CanCollide`, `CollisionGroup` | Whether it collides, and with what. Nothing meets a part whose `CanCollide` is off, so the engine is given what it weighs and no collider: each one would cost every one of the 240 steps a second |
 | `CollisionFidelity`, `MeshContent` | The [hulls](#meshes) a `MeshPart` collides as |
 | `CustomPhysicalProperties` | Density, friction, elasticity and the two weights |
 | `Material` | The same five numbers where there are no custom ones, those of the part's `MaterialVariant` first, or if it states none those of the variant that [overrides](../features/parts.md#materialvariant-and-materialservice) the material: what `PhysicalProperties.new(material)` gives in Studio, by the material's name. A material not in the table is Plastic: 0.7, 0.3, 0.5, 1 and 1 |

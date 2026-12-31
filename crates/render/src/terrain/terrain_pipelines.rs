@@ -14,6 +14,11 @@ use crate::terrain::vertices::TERRAIN_VERTEX_BYTES;
 /// The pipelines that draw terrain in the picture, made from its shader.
 pub(crate) struct Shown {
     pub(super) ground: wgpu::RenderPipeline,
+    /// The ground of one image of one material, and that of it which is nearly level: drawn by
+    /// `ground` it looks the same, but takes a phone up to twice as long. See
+    /// [`Simple`](crate::terrain::vertices::Simple).
+    pub(super) one: wgpu::RenderPipeline,
+    pub(super) level: wgpu::RenderPipeline,
     pub(super) grass: wgpu::RenderPipeline,
     pub(super) water: wgpu::RenderPipeline,
 }
@@ -60,16 +65,19 @@ impl PipelineMaker {
         let water_layout = pipeline_layout(device, "water", &water_groups);
         // Drawn after what stands on it, which shows where the two are at one depth.
         let behind = Some(depth(true, wgpu::CompareFunction::Greater));
-        let ground = Recipe {
-            fragment: Some("ground"),
-            buffers: &corners,
-            primitive: triangles(false),
-            depth: behind.clone(),
-            multisample: picture_samples(),
-            target: target(self.format, None),
-            ..Recipe::new("terrain", &ground_layout, &shader)
-        }
-        .make(device);
+        let ground = |label, constants| {
+            Recipe {
+                fragment: Some("ground"),
+                constants,
+                buffers: &corners,
+                primitive: triangles(false),
+                depth: behind.clone(),
+                multisample: picture_samples(),
+                target: target(self.format, None),
+                ..Recipe::new(label, &ground_layout, &shader)
+            }
+            .make(device)
+        };
         let grass = Recipe {
             vertex: "grass_vertex",
             fragment: Some("grass"),
@@ -95,7 +103,9 @@ impl PipelineMaker {
         }
         .make(device);
         Shown {
-            ground,
+            ground: ground("terrain", &[]),
+            one: ground("terrain of one", &[("ONE", 1.0)]),
+            level: ground("level terrain", &[("ONE", 1.0), ("LEVEL", 1.0)]),
             grass,
             water,
         }

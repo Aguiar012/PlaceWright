@@ -255,7 +255,7 @@ Every reference in a place's properties (text, `Content` and a font's family) th
 | A thumbnail of a person | Mapped to our figure |
 | What the engine makes itself: the bars of a `ScrollingFrame`, a particle's detail | Not needed |
 | Asset 0, as `rbxassetid://0`, which stands for no asset | Not needed |
-| A font Studio ships, `rbxasset://fonts/...` | Mapped by family to one of [the engine's own fonts](design/text.md#the-families), which every client pack holds |
+| A font Studio ships, `rbxasset://fonts/...` | Mapped by family to one of [the engine's own fonts](design/text.md#the-families), which every client pack holds. A `.mesh` in that folder is no font: it is as anything else below |
 | Anything else with an asset id | One of [the game's own assets](#the-games-own-assets): the project's file for it, or missing |
 | Anything else | [A file named for the reference](#references-with-no-id), or missing |
 

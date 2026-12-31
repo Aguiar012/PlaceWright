@@ -36,7 +36,9 @@ impl RapierWorld {
             let own = entry
                 .collider
                 .and_then(|collider| self.world.colliders.get(collider))
-                .map_or(0.0, |collider| collider.mass());
+                .map(|collider| collider.mass())
+                .or_else(|| Some(self.borne.get(&key)?.parts.get(id)?.mass()))
+                .unwrap_or(0.0);
             *drags.entry(key).or_insert(0.0) += push.drag * own / body.mass().max(f32::EPSILON);
         }
         for (key, (handle, force, torque)) in std::mem::take(&mut self.forces) {

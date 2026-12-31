@@ -515,8 +515,18 @@ impl Index {
     /// own, the image it is of, the game's icon, or our figure for a person. An id of a
     /// [`Form`] names that form, or in a pack without it the asset itself. An image a pack
     /// holds [in blocks alone](Self::images_in_blocks_alone) is named by its own id too,
-    /// and its blocks are what is given.
+    /// and its blocks are what is given. Spaces after a reference are let pass where nothing
+    /// has it as written, as Studio does; space before it is not.
     pub fn resolve<'a>(&'a self, id: &'a str) -> Option<(&'a str, &'a Asset)> {
+        self.resolve_exact(id).or_else(|| {
+            let trimmed = id.trim_end_matches(' ');
+            (trimmed.len() != id.len())
+                .then(|| self.resolve_exact(trimmed))
+                .flatten()
+        })
+    }
+
+    fn resolve_exact<'a>(&'a self, id: &'a str) -> Option<(&'a str, &'a Asset)> {
         if let (of, Some(form)) = Form::split(id) {
             let own = self.resolve(of)?;
             // What is held ready alone is named by its form already.

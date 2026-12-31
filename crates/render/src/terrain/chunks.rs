@@ -1,12 +1,13 @@
 //! Chunks' triangles on the device, and the buffers they are put in.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use crate::device::make::vertex_buffer;
 use crate::math::{Mat4, Sides};
-use crate::terrain::vertices::{vertices_into, TERRAIN_VERTEX_BYTES};
-use crate::terrain::{TerrainChunk, TerrainTriangles};
+use crate::terrain::vertices::{simple_first, vertices_into, Simple, TERRAIN_VERTEX_BYTES};
+use crate::terrain::TerrainChunk;
 
 /// The least room a chunk's triangles are given, in corners. Room is a power of two in size, so a
 /// chunk that grows a little after an edit still fits.
@@ -120,8 +121,35 @@ impl<T> Rooms<T> {
 pub(super) struct Part {
     room: Room,
     corners: u32,
+    /// Which of them are simpler to shade, of ground.
+    simple: Simple,
     pub(super) low: [f32; 3],
     pub(super) high: [f32; 3],
+}
+
+/// Which of a part's triangles are drawn.
+#[derive(Clone, Copy)]
+pub(super) enum Run {
+    Whole,
+    /// The ground of one image of one material, nearly level.
+    Level,
+    /// The rest of that of one image of one material.
+    One,
+    /// Where materials meet.
+    Mixed,
+}
+
+impl Part {
+    /// The corners of a run of it, in its page.
+    fn run(&self, run: Run) -> Range<u32> {
+        let (from, to) = match run {
+            Run::Whole => (0, self.corners),
+            Run::Level => (0, self.simple.level),
+            Run::One => (self.simple.level, self.simple.one),
+            Run::Mixed => (self.simple.one, self.corners),
+        };
+        self.room.first + from..self.room.first + to
+    }
 }
 
 /// One chunk on the device: the chunk it was made from, its ground and its water.
@@ -140,22 +168,28 @@ pub(super) struct Buffers {
 }
 
 impl Buffers {
-    /// Puts triangles on the device, in `old`'s room if they fit it well, else in
+    /// Puts the triangles of the ground or the water of the chunk at a place on the device, in `old`'s room if they fit it well, else in
     /// another. `None` for no triangles.
     pub(super) fn upload(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        triangles: &TerrainTriangles,
+        chunk: &TerrainChunk,
+        ground: bool,
         at: [i32; 3],
-        level: u8,
         old: Option<Part>,
     ) -> Option<Part> {
+        let triangles = if ground { &chunk.solid } else { &chunk.water };
         let Some((low, high)) = triangles.bounds() else {
             self.retire(old);
             return None;
         };
-        vertices_into(triangles, at, level, &mut self.bytes);
+        vertices_into(triangles, at, chunk.level, &mut self.bytes);
+        let simple = match ground {
+            true => simple_first(&mut self.bytes),
+            // Water is seen through, so its order shows.
+            false => Simple::default(),
+        };
         let corners = (self.bytes.len() / TERRAIN_VERTEX_BYTES) as u32;
         let room = match old {
             Some(old) if Rooms::<wgpu::Buffer>::fits(old.room, corners) => old.room,
@@ -173,6 +207,7 @@ impl Buffers {
         Some(Part {
             room,
             corners,
+            simple,
             low,
             high,
         })
@@ -185,26 +220,28 @@ impl Buffers {
         }
     }
 
-    /// Draws those of the parts that can be in what `view` maps into its clip space, page by page.
+    /// Draws a run of those of the parts that can be in what `view` maps into its clip space, page by page.
     pub(super) fn draw<'p>(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         parts: impl Iterator<Item = &'p Part>,
+        run: Run,
         view: &Mat4,
     ) {
         let sides = Sides::new(view);
         let seen = parts.filter(|part| sides.hold(part.low, part.high));
-        let mut seen: Vec<(u32, u32, u32)> = seen
-            .map(|part| (part.room.page, part.room.first, part.corners))
+        let mut seen: Vec<(u32, Range<u32>)> = seen
+            .map(|part| (part.room.page, part.run(run)))
+            .filter(|(_, corners)| !corners.is_empty())
             .collect();
-        seen.sort_unstable();
+        seen.sort_unstable_by_key(|(page, corners)| (*page, corners.start));
         for same in seen.chunk_by(|a, b| a.0 == b.0) {
             let Some(page) = self.rooms.pages.get(&same[0].0) else {
                 continue;
             };
             pass.set_vertex_buffer(0, page.buffer.slice(..));
-            for (_, first, corners) in same {
-                pass.draw(*first..*first + *corners, 0..1);
+            for (_, corners) in same {
+                pass.draw(corners.clone(), 0..1);
             }
         }
     }

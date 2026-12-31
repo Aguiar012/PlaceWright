@@ -63,7 +63,7 @@ struct Entry {
     /// The steady push on the part, if there is one.
     push: Option<Push>,
     /// The collider of a part or a capsule; none for a body made of pieces, and for a
-    /// fixed part that does not collide.
+    /// part that does not collide.
     collider: Option<ColliderHandle>,
     /// What a body made of surfaces of triangles, such as terrain, is made of. Each piece
     /// is a fixed body of its own to the engine, which goes over all of a body's colliders
@@ -135,6 +135,10 @@ pub struct RapierWorld {
     limbs: BTreeMap<BodyId, Vec<Limb>>,
     /// What each of those solids is carried by.
     carried: BTreeMap<BodyId, BodyId>,
+    /// What each body bears that it has no collider for.
+    borne: BTreeMap<(u32, u32), Borne>,
+    /// The bodies that lost one of those parts since they were last weighed.
+    lighter: Vec<RigidBodyHandle>,
     /// The bodies with riders.
     laden: Vec<RigidBodyHandle>,
     /// The parts whose riders are solid.
@@ -144,6 +148,15 @@ pub struct RapierWorld {
     grounds: Boxes,
     /// The bodies the ground lifts in this step.
     sunk: BTreeSet<(u32, u32)>,
+}
+
+/// What a body bears that it has no collider for.
+#[derive(Default)]
+struct Borne {
+    /// The parts of it that do not collide, each with its mass as seen from the part.
+    parts: BTreeMap<BodyId, MassProperties>,
+    /// Its riders.
+    riders: MassProperties,
 }
 
 /// A solid a body carries: what it was made from, and its collider.
@@ -198,6 +211,8 @@ impl RapierWorld {
             belts: BTreeMap::new(),
             limbs: BTreeMap::new(),
             carried: BTreeMap::new(),
+            borne: BTreeMap::new(),
+            lighter: Vec::new(),
             laden: Vec::new(),
             ridden: BTreeSet::new(),
             sunk: BTreeSet::new(),

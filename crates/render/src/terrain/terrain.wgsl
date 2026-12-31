@@ -163,6 +163,12 @@ fn face_read(corner: u32) -> u32 {
     return corner;
 }
 
+// Whether the ground drawn is of one image of one material, and so nearly level that only
+// what is laid along Y shows. The same is worked out either way, but a phone takes up to
+// twice as long where it might be more, even where it is not.
+override ONE: bool = false;
+override LEVEL: bool = false;
+
 // The light one of a material's faces gives off where its glow map is white.
 fn face_light(material: u32, face: u32) -> vec3<f32> {
     switch face {
@@ -268,9 +274,9 @@ fn material_at(
     var rough = 0.0;
     var metal = 0.0;
     var glow = 0.0;
-    for (var axis = 0u; axis < 3u; axis++) {
+    for (var axis = select(0u, 1u, LEVEL); axis < 3u; axis++) {
         let plane = one_of(planes, axis);
-        if plane <= 0.01 {
+        if !LEVEL && plane <= 0.01 {
             continue;
         }
         let at = laid_along(world, axis) / span;
@@ -333,6 +339,9 @@ fn material_at(
             along = vec3<f32>(g.x, -g.y, 0.0);
         }
         slope += plane * along;
+        if LEVEL {
+            break;
+        }
     }
     // The widest patches, seen from above, against the image's mean, the smallest copy,
     // so the image's own colour stays as it is on the whole. Less the steeper the ground,
@@ -402,17 +411,13 @@ fn lighting(world: vec3<f32>, normal: vec3<f32>, to_eye: vec3<f32>, edges: bool)
     return out;
 }
 
-@fragment
-fn ground(in: CornerOut) -> @location(0) vec4<f32> {
-    let normal = normalize(in.normal);
-
-    // Each material's share: how near the pixel is to the corners that have it, raised
-    // by how far it reaches, put out of line by a little noise and then sharpened, so
-    // where two materials meet is a narrow, ragged edge, not a fade over the whole
-    // triangle. Two images of one material meet as two materials do.
-    let shown = in.materials;
+// Each material's share: how near the pixel is to the corners that have it, raised
+// by how far it reaches, put out of line by a little noise and then sharpened, so
+// where two materials meet is a narrow, ragged edge, not a fade over the whole
+// triangle. Two images of one material meet as two materials do.
+fn shares(world: vec3<f32>, corners: vec3<f32>, shown: vec3<u32>) -> vec3<f32> {
     let m = shown & vec3<u32>(63u);
-    var near = in.near;
+    var near = corners;
     let xy = shown.y == shown.x;
     let xz = shown.z == shown.x;
     if xy {
@@ -431,16 +436,28 @@ fn ground(in: CornerOut) -> @location(0) vec4<f32> {
     var ragged = vec3<f32>(0.0);
     if !xy || !xz {
         ragged = vec3<f32>(
-            noise(in.world * 0.6),
-            noise(in.world * 0.6 + vec3<f32>(31.0, 17.0, 5.0)),
-            noise(in.world * 0.6 + vec3<f32>(11.0, 43.0, 23.0)),
+            noise(world * 0.6),
+            noise(world * 0.6 + vec3<f32>(31.0, 17.0, 5.0)),
+            noise(world * 0.6 + vec3<f32>(11.0, 43.0, 23.0)),
         );
     }
     let reach = vec3<f32>(terrain.surface[m.x].z, terrain.surface[m.y].z, terrain.surface[m.z].z);
     let raised = (near + reach + BLEND_RAGGED * ragged) * present;
     let top = max(raised.x, max(raised.y, raised.z));
     near = max(raised - (top - BLEND_EDGE), vec3<f32>(0.0)) * present;
-    near /= max(near.x + near.y + near.z, 0.0001);
+    return near / max(near.x + near.y + near.z, 0.0001);
+}
+
+@fragment
+fn ground(in: CornerOut) -> @location(0) vec4<f32> {
+    let normal = normalize(in.normal);
+
+    let shown = in.materials;
+    let m = shown & vec3<u32>(63u);
+    var near = vec3<f32>(1.0, 0.0, 0.0);
+    if !ONE {
+        near = shares(in.world, in.near, shown);
+    }
 
     let across = dpdx(in.world);
     let down = dpdy(in.world);
@@ -474,6 +491,9 @@ fn ground(in: CornerOut) -> @location(0) vec4<f32> {
             glow += share * terrain.surface[material].y;
             metal += share * sampled.metal;
             given += share * sampled.glow;
+        }
+        if ONE {
+            break;
         }
     }
     slope *= detail;

@@ -410,3 +410,53 @@ fn ids_added_by_hand_are_listed_and_packed_like_any_other() {
         assert!(error.line.is_some());
     }
 }
+
+#[test]
+fn an_image_reference_with_a_space_after_it_is_aliased_without_it() {
+    let place = r#"<roblox version="4">
+  <Item class="StarterGui" referent="G">
+    <Properties><string name="Name">StarterGui</string></Properties>
+    <Item class="ImageLabel" referent="I">
+      <Properties>
+        <Content name="Image"><url>http://www.roblox.com/asset/?id=501 </url></Content>
+      </Properties>
+    </Item>
+  </Item>
+</roblox>
+"#;
+    let project = common::project_in(&common::folder("assets", "spaced-alias"), place, "", "");
+    supply(&project, "501.png", &png());
+    let built = build(&project).unwrap();
+    let trimmed = "http://www.roblox.com/asset/?id=501";
+    let spaced = "http://www.roblox.com/asset/?id=501 ";
+    assert!(
+        built.client.index.aliases.contains_key(trimmed),
+        "{:?}",
+        built.client.index.aliases
+    );
+    assert_eq!(load(&built.client, Side::Client, spaced), png());
+}
+
+#[test]
+fn a_blank_asset_reference_creates_no_empty_alias() {
+    let place = r#"<roblox version="4">
+  <Item class="StarterGui" referent="G">
+    <Properties><string name="Name">StarterGui</string></Properties>
+    <Item class="ImageLabel" referent="I">
+      <Properties>
+        <Content name="Image"><url>   </url></Content>
+      </Properties>
+    </Item>
+    <Item class="ImageLabel" referent="J">
+      <Properties>
+        <Content name="Image"><url>http://www.roblox.com/asset/?id=502</url></Content>
+      </Properties>
+    </Item>
+  </Item>
+</roblox>
+"#;
+    let project = common::project_in(&common::folder("assets", "blank-alias"), place, "", "");
+    supply(&project, "502.png", &png());
+    let built = build(&project).unwrap();
+    assert!(!built.client.index.aliases.contains_key(""));
+}

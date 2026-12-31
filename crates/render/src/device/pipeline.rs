@@ -14,6 +14,8 @@ pub(crate) struct Recipe<'a> {
     pub vertex: &'a str,
     /// The entry that colours a pixel, or `None` for depth alone.
     pub fragment: Option<&'a str>,
+    /// What the shader's `override`s are, those that are not as it says.
+    pub constants: &'a [(&'a str, f64)],
     pub buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
     pub primitive: wgpu::PrimitiveState,
     pub depth: Option<wgpu::DepthStencilState>,
@@ -34,6 +36,7 @@ impl<'a> Recipe<'a> {
             module,
             vertex: "vertex",
             fragment: None,
+            constants: &[],
             buffers: &[],
             primitive: Default::default(),
             depth: None,
@@ -59,7 +62,10 @@ impl<'a> Recipe<'a> {
             fragment: self.fragment.map(|entry| wgpu::FragmentState {
                 module: self.module,
                 entry_point: Some(entry),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: self.constants,
+                    ..Default::default()
+                },
                 targets: targets.as_slice(),
             }),
             multiview_mask: None,
