@@ -93,9 +93,9 @@ fn a_device_lost_again_and_again_ends_the_run() {
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{errors}");
     let count = |words: &str| errors.matches(words).count();
-    assert_eq!(
-        count("the drawing stopped and is made again"),
-        3,
+    // How many depends on how fast the machine draws: those of the last minute count.
+    assert!(
+        count("the drawing stopped and is made again") >= 3,
         "{errors}"
     );
     assert!(errors.contains("Nothing more can be drawn"), "{errors}");
