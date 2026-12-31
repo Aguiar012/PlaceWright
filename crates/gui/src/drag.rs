@@ -157,11 +157,11 @@ impl Gui {
         (drag.id == id).then_some((owner, drag))
     }
 
-    /// The nearest object at or round a target that can be dragged. With `scrolls`, a
-    /// frame that scrolls is dragged by what is in it instead.
+    /// The uppermost of the targets that can be dragged. With `scrolls`, a frame
+    /// that has somewhere to scroll does that, rather than drag what is under or round it.
     pub(crate) fn draggable(&self, targets: &[Target], scrolls: bool) -> Option<usize> {
-        let mut index = targets.first().map(|target| target.index);
-        while let Some(at) = index {
+        for target in targets {
+            let at = target.index;
             let object = self.tree.object(at)?;
             let drag = self.tree.get(at).parts.drag.as_ref();
             if object.draggable || drag.is_some_and(|drag| drag.enabled) {
@@ -171,7 +171,6 @@ impl Gui {
             if scrolls && object.scroll.is_some() && reach != [0.0; 2] {
                 return None;
             }
-            index = self.tree.owner(at);
         }
         None
     }

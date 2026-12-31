@@ -167,13 +167,13 @@ Positions a script is given, `InputObject.Position` and the numbers of the mouse
 
 ## Dragging
 
-`drag.rs` moves what has a `UIDragDetector`, or `Draggable` set. A press on the object, or on a child that does not sink it, takes hold; the object then follows the pointer wherever it goes until it is let go.
+`drag.rs` moves what has a `UIDragDetector`, or `Draggable` set. A press takes hold of the uppermost object it reaches that can be dragged, so one under a clear frame is dragged through it; the object then follows the pointer wherever it goes until it is let go.
 
 - `DragStyle` is a plane, a line along `DragAxis`, a turn about the object's middle, or a script's. `DragSpace` and `ReferenceUIInstance` say in which axes, and `ResponseStyle` whether the pixels or the scale of `Position` change, or nothing but `DragUDim2` and `DragRotation`, for a script to use.
 - `BoundingUI` keeps the object in another: all of it, or the point it is held by, as `BoundingBehavior` says. `Automatic` is all of it once it has been wholly inside.
 - With a gamepad or keys the selected object is moved by `push_choice`, at `SelectionModeDragSpeed` and `SelectionModeRotateSpeed`.
 - A detector with functions of a script's is handed over as a `Proposal` before each move: `take_proposals`, and `make_proposed` with what the script made of it. A function that waits gives nothing (**Proposed**).
-- A finger on something that is dragged does not scroll what it is in.
+- A finger on something that is dragged does not scroll what it is in. A finger on a `ScrollingFrame` that has room to scroll does not drag what is under or round it, whatever its `Active`.
 
 **Proposed:** the limits, `MinDragTranslation` and its kin, are of all the drags together, from where the object was made.
 

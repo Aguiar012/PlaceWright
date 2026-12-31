@@ -21,6 +21,8 @@ pub(crate) struct Ogg {
     clip: Clip,
     /// How many samples there are to be, as far as the file says.
     room: usize,
+    /// How many frames there are up to the end of the file, and the stream that says so.
+    end: Option<(u64, u32)>,
 }
 
 /// How many frames of samples a file has: its last page says how many there are up to its
@@ -67,7 +69,13 @@ impl Ogg {
         };
         let room = frames.map(|frames| frames as usize * usize::from(clip.channels));
         let room = room.unwrap_or(0).min(size * MOST_A_BYTE);
-        Ok(Ogg { stream, clip, room })
+        let end = frames.map(|frames| (frames, stream.stream_serial()));
+        Ok(Ogg {
+            stream,
+            clip,
+            room,
+            end,
+        })
     }
 
     pub(crate) fn rate(&self) -> u32 {
@@ -84,6 +92,12 @@ impl Ogg {
             let Some(packet) = self.stream.read_dec_packet_itl().map_err(failed)? else {
                 // It is kept for as long as the game runs: with no room to spare.
                 let mut samples = std::mem::take(&mut self.clip.samples);
+                // Its last packets go on past its end, and `lewton` leaves some of that in:
+                // a loop would have a gap in it, which is heard as a thump.
+                if let Some((frames, _)) = self.end {
+                    let whole = usize::try_from(frames).unwrap_or(usize::MAX);
+                    samples.truncate(whole.saturating_mul(self.clip.channels.into()));
+                }
                 samples.shrink_to_fit();
                 let done = Clip {
                     samples,
@@ -91,7 +105,10 @@ impl Ogg {
                 };
                 return Ok(Some(done));
             };
-            // One file may hold several streams, one after another.
+            // One file may hold several streams, one after another. The last of them says
+            // only how long it is itself.
+            let serial = self.stream.stream_serial();
+            self.end = self.end.filter(|(_, first)| *first == serial);
             let head = &self.stream.ident_hdr;
             if u16::from(head.audio_channels) != self.clip.channels
                 || head.audio_sample_rate != self.clip.rate
