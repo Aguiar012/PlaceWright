@@ -23,7 +23,7 @@ bash scripts/release.sh        # the release folder and zip, in target/release/d
 
 ## How it is built inside
 
-The design starts at the [project overview](https://github.com/PlaceWright/PlaceWright/blob/main/.claude/docs/project-overview.md) and the [roadmap](https://github.com/PlaceWright/PlaceWright/blob/main/.claude/docs/roadmap.md). Outside contributions are not accepted yet; [issues](https://github.com/PlaceWright/PlaceWright/issues) are welcome.
+The design starts at the [project overview](https://github.com/PlaceWright/PlaceWright/blob/main/.claude/docs/project-overview.md) and the [roadmap](https://github.com/PlaceWright/PlaceWright/blob/main/.claude/docs/roadmap.md). Outside contributions are not officially accepted yet, but we love it when a GOAT sends one anyway; [issues](https://github.com/PlaceWright/PlaceWright/issues) are welcome.
 
 ## This site
 
