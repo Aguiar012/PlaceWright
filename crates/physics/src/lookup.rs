@@ -95,8 +95,7 @@ impl<W: PhysicsWorld> Physics<W> {
         let mut best = part.map(PartHit::from);
         if let Some(ground) = self.ground_for(filter) {
             let short = best.map_or(reach, |hit| hit.distance);
-            let others = |body: BodyId| body != ground;
-            let hit = self.world.cast_ray_where(origin, way, short, &others);
+            let hit = self.world.cast_ray_onto(ground, origin, way, short);
             best = hit.and_then(|hit| self.of_ground(hit)).or(best);
         }
         let short = best.map_or(reach, |hit| hit.distance);

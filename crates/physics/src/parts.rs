@@ -2,6 +2,7 @@
 //! the pushes a script gives it.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use placewright_core::ownership::{Ownership, Wish};
 use placewright_core::value::vector::{add, cross, scale, sub};
@@ -39,19 +40,20 @@ impl<W: PhysicsWorld> Physics<W> {
         crate::solids::surface_of(model, part).0
     }
 
-    fn together(&mut self, model: &DataModel, part: InstanceId) -> Option<Together> {
+    fn together(&mut self, model: &DataModel, part: InstanceId) -> Option<Rc<Together>> {
         self.solids.refresh(model);
         let leads = self.leads();
         self.solids.assembly(model, part, &leads)
     }
 
     /// The parts of characters that have a body: their root parts.
-    fn leads(&self) -> BTreeSet<InstanceId> {
-        let claimed = self.claimed.iter();
-        claimed
-            .filter(|id| self.world.contains(BodyId::Instance(**id)))
-            .copied()
-            .collect()
+    fn leads(&mut self) -> Rc<BTreeSet<InstanceId>> {
+        let kept = self.leads.get_or_insert_with(|| {
+            let claimed = self.claimed.iter();
+            let led = claimed.filter(|id| self.world.contains(BodyId::Instance(**id)));
+            Rc::new(led.copied().collect())
+        });
+        Rc::clone(kept)
     }
 
     fn whole(&self, together: &Together) -> MassProperties {
@@ -83,20 +85,26 @@ impl<W: PhysicsWorld> Physics<W> {
     /// The assembly a part is in; none for a part outside `Workspace`.
     pub fn assembly(&mut self, model: &DataModel, part: InstanceId) -> Option<AssemblyView> {
         let together = self.together(model, part)?;
-        let whole = self.whole(&together);
+        let (mass, center) = self.heft(&together);
+        Some(AssemblyView {
+            root: together.root,
+            members: together.members.clone(),
+            mass,
+            center,
+        })
+    }
+
+    /// The mass of an assembly and its centre, in the world.
+    fn heft(&self, together: &Together) -> (f32, [f32; 3]) {
+        let whole = self.whole(together);
         // The mass of one that is held is without end, and all of it is where it is held.
-        let held = self.is_held(&together);
+        let held = self.is_held(together);
         let own = self.solids.get(together.root).filter(|_| held);
         let (mass, center) = match own {
             Some(root) => (f32::INFINITY, root.at * root.mass().local_com),
             None => (whole.mass(), whole.local_com),
         };
-        Some(AssemblyView {
-            root: together.root,
-            members: together.members,
-            mass,
-            center: array(center),
-        })
+        (mass, array(center))
     }
 
     /// The torque that gives a part's assembly an angular acceleration, or with `back`
@@ -239,9 +247,8 @@ impl<W: PhysicsWorld> Physics<W> {
         part: InstanceId,
         point: [f32; 3],
     ) -> [f32; 3] {
-        let assembly = self.assembly(model, part);
-        let (root, centre) = match &assembly {
-            Some(assembly) => (assembly.root, assembly.center),
+        let (root, centre) = match self.together(model, part) {
+            Some(together) => (together.root, self.heft(&together).1),
             None => {
                 let at = model.read(part).finite_vector("Position");
                 (part, at.unwrap_or_default())
@@ -357,11 +364,11 @@ impl<W: PhysicsWorld> Physics<W> {
         else {
             return Vec::new();
         };
-        let others = together.members.into_iter().filter(|id| *id != part);
+        let others = together.members.iter().filter(|id| **id != part);
         others
             .filter_map(|id| {
-                let at = self.solids.part(id)?.desc.cframe;
-                Some((id, to.times(&from.times(&at))))
+                let at = self.solids.part(*id)?.desc.cframe;
+                Some((*id, to.times(&from.times(&at))))
             })
             .collect()
     }

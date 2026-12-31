@@ -477,14 +477,14 @@ pub trait PhysicsWorld {
         ignore: Option<BodyId>,
     ) -> Option<RayHit>;
 
-    /// As [`cast_ray`](Self::cast_ray), but leaves out every body `skip` says yes to,
-    /// so the ray passes through them to what is behind.
-    fn cast_ray_where(
+    /// As [`cast_ray`](Self::cast_ray), but meets one body made of surfaces alone, such as
+    /// a terrain, and passes through all else.
+    fn cast_ray_onto(
         &self,
+        id: BodyId,
         origin: [f32; 3],
         direction: [f32; 3],
         max_distance: f32,
-        skip: &dyn Fn(BodyId) -> bool,
     ) -> Option<RayHit>;
 
     /// What a body would land on if it dropped straight down by up to `max_distance`

@@ -17,8 +17,11 @@ impl Properties {
         self.0.binary_search_by(|(own, _)| (**own).cmp(name))
     }
 
+    /// The value under a name. Most names differ in length, so that going over them all
+    /// compares fewer letters than a search by their order does.
     pub(super) fn get(&self, name: &str) -> Option<&Value> {
-        self.find(name).ok().map(|at| &self.0[at].1)
+        let mut all = self.0.iter();
+        all.find_map(|(own, value)| (**own == *name).then_some(value))
     }
 
     /// The name and the value that are there, to change the value where it is.

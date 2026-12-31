@@ -1,8 +1,8 @@
 //! What Luau's C runtime needs from the module it is linked into, as the browser spike
 //! found (`.claude/docs/spikes.md`, "Three rules for the client crate"):
 //!
-//! 1. One allocator: Rust allocates through the C runtime's `posix_memalign` and
-//!    `free`, so both sides manage the same memory.
+//! 1. One allocator: Rust allocates through the C runtime's own functions, so both
+//!    sides manage the same memory.
 //! 2. The C runtime is initialised once, by [`initialise`]. Referring to
 //!    `__wasm_call_ctors` here is also what stops the linker from wrapping every
 //!    exported function in a constructor and destructor call.
@@ -19,6 +19,7 @@ use std::sync::Once;
 extern "C" {
     fn posix_memalign(out: *mut *mut c_void, align: usize, size: usize) -> i32;
     fn malloc(size: usize) -> *mut c_void;
+    fn realloc(pointer: *mut c_void, size: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
     fn __wasm_call_ctors();
 }
@@ -51,27 +52,59 @@ fn set_aside() {
     PAGES.store(core::arch::wasm32::memory_size::<0>(), Relaxed);
 }
 
+/// What the C runtime aligns all it gives to: the most any plain type of C needs.
+/// `posix_memalign` cuts what it gives out of something larger, for a smaller alignment
+/// than this too, which takes several times as long.
+const PLAIN: usize = 16;
+
 struct CAllocator;
 
-// SAFETY: `posix_memalign` returns memory of at least `size` bytes aligned to `align`,
-// or fails and is reported as null, which `GlobalAlloc` allows. `align` is raised to
-// the pointer size, the least `posix_memalign` accepts; a layout's alignment is always
-// a power of two. `free` takes exactly what `posix_memalign` gave.
+// SAFETY: `malloc` and `posix_memalign` return memory of at least `size` bytes, or fail
+// and are reported as null, which `GlobalAlloc` allows. The first aligns it to `PLAIN`;
+// the second to `align`, which is above that and so above the pointer size, the least it
+// accepts, and a layout's alignment is always a power of two. `free` and `realloc` take
+// exactly what either gave.
 unsafe impl GlobalAlloc for CAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let mut pointer = std::ptr::null_mut();
-        let align = layout.align().max(std::mem::size_of::<usize>());
-        // SAFETY: `pointer` is a valid place to write the result; see above.
-        if unsafe { posix_memalign(&mut pointer, align, layout.size()) } != 0 {
-            return std::ptr::null_mut();
-        }
+        let pointer = if layout.align() <= PLAIN {
+            // SAFETY: see above.
+            unsafe { malloc(layout.size()) }
+        } else {
+            let mut pointer = std::ptr::null_mut();
+            // SAFETY: `pointer` is a valid place to write the result; see above.
+            if unsafe { posix_memalign(&mut pointer, layout.align(), layout.size()) } != 0 {
+                return std::ptr::null_mut();
+            }
+            pointer
+        };
         set_aside();
         pointer.cast()
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, _: Layout) {
-        // SAFETY: `pointer` came from `alloc`, so from `posix_memalign`.
+        // SAFETY: `pointer` came from `alloc` or `realloc`, so from the C runtime.
         unsafe { free(pointer.cast()) }
+    }
+
+    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        if layout.align() <= PLAIN {
+            // SAFETY: `pointer` came from the C runtime, and what this gives is aligned as
+            // what `malloc` does. If it fails, what there was stays.
+            let pointer = unsafe { realloc(pointer.cast(), size) };
+            set_aside();
+            return pointer.cast();
+        }
+        // SAFETY: the caller sees to it that `size` is above zero and not too large.
+        let new = unsafe { self.alloc(Layout::from_size_align_unchecked(size, layout.align())) };
+        if !new.is_null() {
+            // SAFETY: both are at least that long, and the new one is apart from the old,
+            // which is let go of once.
+            unsafe {
+                std::ptr::copy_nonoverlapping(pointer, new, layout.size().min(size));
+                self.dealloc(pointer, layout);
+            }
+        }
+        new
     }
 }
 

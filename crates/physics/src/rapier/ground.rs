@@ -5,6 +5,7 @@
 //! For a body whose middle is under the surface that way is down, into ground that is
 //! hollow to the engine, and the body would fall out of the world.
 
+use rapier3d::parry::query::RayIntersection;
 use rapier3d::parry::shape::FeatureId;
 use rapier3d::pipeline::ModifiableManifold;
 
@@ -66,14 +67,16 @@ impl RapierWorld {
     /// nothing in the step to come.
     pub(super) fn lift_sunk(&mut self) {
         let mut sunk: BTreeMap<(u32, u32), Vector> = BTreeMap::new();
+        // One over several pieces of ground is in a pair with each.
+        let mut looked = BTreeSet::new();
         for pair in self.world.contact_pairs() {
             let get = |handle| self.world.colliders.get(handle);
             let (Some(one), Some(two)) = (get(pair.collider1), get(pair.collider2)) else {
                 continue;
             };
-            let (ground, solid) = match (is_ground(one), is_ground(two)) {
-                (true, false) => (one, two),
-                (false, true) => (two, one),
+            let (ground, solid, which) = match (is_ground(one), is_ground(two)) {
+                (true, false) => (one, two, pair.collider2),
+                (false, true) => (two, one, pair.collider1),
                 _ => continue,
             };
             let Some(handle) = solid.parent() else {
@@ -83,6 +86,9 @@ impl RapierWorld {
             let moves = body.is_some_and(|body| body.is_dynamic() && !body.is_sleeping());
             let meet = solid.collision_groups().test(ground.collision_groups());
             if !moves || !meet || solid.is_sensor() || sunk.contains_key(&handle.into_raw_parts()) {
+                continue;
+            }
+            if !looked.insert(which.into_raw_parts()) {
                 continue;
             }
             if let Some(over) = self.surface_through(solid) {
@@ -102,23 +108,44 @@ impl RapierWorld {
         self.sunk = sunk.into_keys().collect();
     }
 
+    /// The first ground along a way, of the colliders `takes` says yes to.
+    pub(super) fn first_ground(
+        &self,
+        along: Way,
+        solid: bool,
+        takes: impl Fn(ColliderHandle) -> bool,
+    ) -> Option<(&Collider, RayIntersection)> {
+        let ray = Ray::new(along.origin, along.way);
+        let best = self
+            .grounds
+            .first_along(along, Vector::ZERO, |index, best| {
+                let (ground, handle) = self.world.colliders.get_unknown_gen(index)?;
+                if !takes(handle) {
+                    return None;
+                }
+                let shape = ground.shape();
+                let hit = shape.cast_ray_and_get_normal(ground.position(), &ray, best, solid)?;
+                Some((hit.time_of_impact, (ground, hit)))
+            });
+        best.map(|(_, met)| met)
+    }
+
     /// The surface over the middle of a solid that is under it and reaches through it.
     fn surface_through(&self, solid: &Collider) -> Option<Face> {
         let middle = solid.position().translation;
         let bounds = solid.compute_aabb();
-        let up = Ray::new(middle, Vector::Y);
-        // Steep ground may be further over the middle than the solid's own top.
-        let reach = (bounds.maxs - bounds.mins).length() * 2.0;
-        let of_ground = |_: ColliderHandle, collider: &Collider| is_ground(collider);
-        let filter = QueryFilter::default().predicate(&of_ground);
-        let (ground, hit) = self
-            .world
-            .cast_ray_and_get_normal(&up, reach, false, filter)?;
+        let up = Way {
+            origin: middle,
+            way: Vector::Y,
+            // Steep ground may be further over the middle than the solid's own top.
+            reach: (bounds.maxs - bounds.mins).length() * 2.0,
+        };
+        let (ground, hit) = self.first_ground(up, false, |_| true)?;
         // Met from the front it is a roof, with the solid in the open under it.
         if hit.feature != FROM_BEHIND {
             return None;
         }
-        let over = Face::of(self.world.colliders.get(ground)?, hit.subshape)?;
+        let over = Face::of(ground, hit.subshape)?;
         let [_, above] = over.reach(solid);
         (-over.before(middle) < above).then_some(over)
     }

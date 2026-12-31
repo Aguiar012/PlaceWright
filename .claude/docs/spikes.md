@@ -41,7 +41,7 @@ The route is the one in `mlua`'s public `docs/wasm32.md`: Rust targets `wasm32-u
 
 ### Three rules for the client crate
 
-1. **One allocator.** Rust's global allocator must be the C runtime's (`posix_memalign` and `free`), so both sides manage the same memory.
+1. **One allocator.** Rust's global allocator must be the C runtime's (`malloc`, `posix_memalign`, `realloc` and `free`), so both sides manage the same memory.
 2. **Initialise the C runtime once.** The crate must reference `__wasm_call_ctors` and call it once at start-up. Without that reference the linker wraps every exported function in a constructor and destructor call; the first call into the module works and the second hangs. `mlua`'s notes do not mention this, because their example makes a single call.
 3. **Provide eight WASI functions from the page.** The module imports `environ_get`, `environ_sizes_get`, `clock_time_get`, `fd_close`, `fd_fdstat_get`, `fd_seek`, `fd_write` and `proc_exit`. A 40-line script supplies them: output goes to the console, the clock is the page clock. The page must give that script the module's memory before the runtime initialises, so start-up is an explicit call from the page and not an automatic start function.
 
