@@ -38,7 +38,8 @@ pub fn add(
     // The assets that others stand for, and those that are in the pack as they are.
     let mut stand_ins = HashMap::new();
     let mut held = HashSet::new();
-    for (id, path) in files::numbered(folder) {
+    let files = files::numbered(folder);
+    for (id, path) in files.iter().cloned() {
         let bytes = files::read(&path)?;
         let ours = ids::asset(id);
         if FileType::of(&bytes) == FileType::Model {
@@ -60,7 +61,7 @@ pub fn add(
                 stand_ins.extend(of.map(|of| (id, of)));
             }
             if wanted(Kind::Model) && !file.is_animation() {
-                let unions = file.make_unions(&|reference| asset(folder, reference));
+                let unions = file.make_unions(&|reference| asset(&files, reference));
                 add_unions(builder, &unions);
                 if let Ok(model) = file.write() {
                     builder.add(&ids::model(id), Kind::Model, model);
@@ -121,16 +122,23 @@ pub fn open(
     let place = place.as_ref();
     let (mut model, report) = load_with_report(&files::read(place)?, classes)
         .map_err(|error| format!("cannot load `{}`: {error}", place.display()))?;
-    let unions = make_unions(&mut model, &|reference| asset(&folder(place), reference));
+    // The folder is listed once, however many parts of however many unions are looked for.
+    let files = std::cell::OnceCell::new();
+    let unions = make_unions(&mut model, &|reference| {
+        asset(
+            files.get_or_init(|| files::numbered(&folder(place))),
+            reference,
+        )
+    });
     Ok((model, report, unions))
 }
 
-/// The bytes of an asset in an assets folder, by the reference a place has to it.
-fn asset(folder: &Path, reference: &str) -> Option<Vec<u8>> {
+/// The bytes of an asset, of the files of an assets folder in order, by the reference a
+/// place has to it.
+fn asset(files: &[(u64, PathBuf)], reference: &str) -> Option<Vec<u8>> {
     let id = asset_id(reference)?;
-    let all = files::numbered(folder);
-    let (_, path) = all.into_iter().find(|(known, _)| *known == id)?;
-    files::read(path).ok()
+    let (known, path) = files.get(files.partition_point(|(known, _)| *known < id))?;
+    (*known == id).then(|| files::read(path).ok()).flatten()
 }
 
 /// Adds the meshes a place's unions were made into.
