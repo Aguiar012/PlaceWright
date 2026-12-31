@@ -273,6 +273,14 @@ pub trait Renderer {
         None
     }
 
+    /// How long the device took over the passes of each name in a frame, in seconds, on
+    /// average since this was last asked, in the order they are first drawn.
+    /// Passes are measured from the first call on. A device that draws in tiles works at
+    /// more than one at once, so they may come to more than the [whole](Self::device_time).
+    fn passes_took(&mut self) -> Vec<(&'static str, f64)> {
+        Vec::new()
+    }
+
     /// Within how long the device was done with the last frame known to be done, in seconds: the
     /// most it can have taken, where it does not tell its own
     /// [time](Self::device_time). `None` where nobody watches.

@@ -415,6 +415,7 @@ impl WgpuRenderer {
             drawn_maps: Default::default(),
             stills: Default::default(),
             steady: Default::default(),
+            waited: Default::default(),
             blocks_move: Default::default(),
             kept_maps: Default::default(),
             kept_roofs: None,
@@ -441,6 +442,7 @@ impl WgpuRenderer {
         self.drawn_maps = Default::default();
         self.stills = Default::default();
         self.steady = Default::default();
+        self.waited = Default::default();
         self.kept_maps = Default::default();
         self.kept_roofs = None;
     }

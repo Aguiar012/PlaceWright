@@ -123,8 +123,13 @@ impl Maker {
             };
             [first.make(device), then.make(device)]
         };
+        let lit = match variant.pass {
+            Pass::Cut => "fragment_cut",
+            Pass::Solid => "fragment_solid",
+            Pass::Over | Pass::Clear => "fragment",
+        };
         Drawing {
-            lit: one("model", if cut { "fragment_cut" } else { "fragment" }).make(device),
+            lit: one("model", lit).make(device),
             twice: cut.then(twice),
         }
     }

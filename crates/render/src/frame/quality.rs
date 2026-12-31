@@ -20,6 +20,10 @@ pub struct Detail {
     /// Between which distances, in studs, the ground's relief and roughness maps fade
     /// out. They are not read past the second.
     pub relief: [f32; 2],
+    /// How many frames each of the sun's shadow maps may go undrawn while only things that
+    /// move in it have changed, the nearest first. What moves far off then has a shadow a
+    /// few frames late.
+    pub shadow_waits: [u32; 3],
     /// Within how many studs every blade of grass is drawn; past it the share drawn
     /// falls as the distance grows.
     pub grass_full: f32,
@@ -63,6 +67,7 @@ impl Detail {
         shadow_size: 2048,
         shadow_edges: true,
         relief: [30.0, 110.0],
+        shadow_waits: [0; 3],
         grass_full: 26.0,
         grass_reach: 360.0,
         mirror_steps: 20,
@@ -84,6 +89,7 @@ impl Detail {
     pub fn in_hand(self) -> Detail {
         Detail {
             shadow_size: IN_HAND_SHADOWS.min(self.shadow_size),
+            shadow_waits: IN_HAND_WAITS,
             ..self
         }
     }
@@ -91,6 +97,10 @@ impl Detail {
 
 /// How many texels wide and high the sun's shadow maps are on a device held in the hand.
 const IN_HAND_SHADOWS: u32 = 1024;
+
+/// How many frames each of them may wait there: the second is drawn every other frame and the
+/// third every fourth.
+const IN_HAND_WAITS: [u32; 3] = [0, 1, 3];
 
 impl Default for Detail {
     fn default() -> Self {
@@ -160,6 +170,7 @@ impl Level {
                 shadow_size: Detail::FULL.shadow_size,
                 shadow_edges: false,
                 relief: [0.0, 0.0],
+                shadow_waits: [0; 3],
                 grass_full: 7.0,
                 grass_reach: 0.0,
                 mirror_steps: 0,
@@ -234,6 +245,7 @@ impl Level {
                 shadow_size: Detail::FULL.shadow_size,
                 shadow_edges: false,
                 relief: [20.0, 80.0],
+                shadow_waits: [0; 3],
                 grass_full: 18.0,
                 grass_reach: 150.0,
                 mirror_steps: 12,

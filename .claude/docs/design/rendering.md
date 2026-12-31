@@ -120,7 +120,7 @@ What a level gives particles, lights and post effects is in [effects](effects.md
 
 - Late frames lower it though the host is late too, as the two share their heat and their power. The least resolution is 0.6, 0.5 at level 2 and 0.4 at level 1. Four frames are enough to decide on.
 - It is given more only while the device is known to have room, or after 30 seconds in time in which neither the host nor the device took more than 0.75 of a sixtieth.
-- The sun's shadow maps are 1024 pixels square at every level (`Detail::in_hand`): a device that draws in tiles spends more on filling a map than on what is in it.
+- The sun's shadow maps are 1024 pixels square at every level (`Detail::in_hand`): a device that draws in tiles spends more on filling a map than on what is in it. For the same reason the second is drawn again no more than every other frame, and the third every fourth, while only what moves in it has changed (`Detail::shadow_waits`): the shadow of what moves far off is then up to three frames late. A map that the camera or the sun calls for anew is drawn at once.
 - Of pictures less than 10 ms apart every other is left out (`too_soon`), as a display of 120 a second costs twice the heat of 60.
 
 **Proposed:** all of these numbers.

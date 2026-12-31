@@ -369,7 +369,7 @@ impl GuiPainter {
                 "gui group",
                 &layer.groups[inner].canvas.view,
                 wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                timed(false),
+                timed("gui groups", false),
             );
             mark(&mut pass, "between passes");
             pass.set_pipeline(&pipelines.group);
@@ -470,8 +470,8 @@ pub(crate) struct Job<'a, 't> {
     pub encoder: &'a mut wgpu::CommandEncoder,
     /// The image held under a name.
     pub image: &'a dyn Fn(&str) -> Option<wgpu::TextureView>,
-    /// What a pass writes for the frame's timer, given whether it is the last.
-    pub timed: &'a mut dyn FnMut(bool) -> Option<wgpu::RenderPassTimestampWrites<'t>>,
+    /// What a pass writes for the frame's timer, given its name and whether it is the last.
+    pub timed: &'a mut dyn FnMut(&'static str, bool) -> Option<wgpu::RenderPassTimestampWrites<'t>>,
     /// Stamps what the time up to now was spent on.
     pub mark: &'a mut dyn FnMut(&mut wgpu::RenderPass<'_>, &'static str),
 }

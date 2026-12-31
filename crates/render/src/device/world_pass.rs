@@ -57,7 +57,7 @@ impl WgpuRenderer {
                 },
                 true,
                 !water && !highlit,
-                timed(!water && !highlit && world.last),
+                timed("world", !water && !highlit && world.last),
             );
             mark(&mut pass, "between passes");
             pass.set_bind_group(0, &self.globals_group, &[]);
@@ -135,7 +135,7 @@ impl WgpuRenderer {
                 (!highlit).then_some(target),
                 false,
                 !highlit,
-                timed(!highlit && world.last),
+                timed("world after water", !highlit && world.last),
             );
             mark(&mut pass, "between passes");
             pass.set_bind_group(0, &self.globals_group, &[]);
@@ -161,7 +161,7 @@ impl WgpuRenderer {
                 &self.targets.depth,
                 mark,
             );
-            let last = timed(world.last);
+            let last = timed("over highlights", world.last);
             let mut pass = self.main_pass(encoder, Some(target), false, true, last);
             mark(&mut pass, "between passes");
             pass.set_bind_group(0, &self.globals_group, &[]);

@@ -6,9 +6,10 @@ use std::sync::Arc;
 use crate::support::{close, near, renderer, rgb};
 use placewright_mesh::{Bone, FacePose, Frame as Rest, Mesh, Vertex};
 use placewright_render::{
-    Adorn, AdornCorner, AdornDepth, AlphaMode, Block, Blocks, Camera, Color, Face, Fidelity, Fit,
-    Frame, Image, Lay, Lighting, MapKind, Maps, Material, Model, ModelMap, ModelMesh, Placing,
-    Renderer, Shade, Shape, Skin, Surface, Texture, Tiling, Transform, WgpuRenderer,
+    Adorn, AdornCorner, AdornDepth, AlphaMode, Block, Blocks, Camera, Color, Detail, Face,
+    Fidelity, Fit, Frame, Image, Lay, Lighting, MapKind, Maps, Material, Model, ModelMap,
+    ModelMesh, Placing, Renderer, Shade, Shape, Skin, Surface, Texture, Tiling, Transform,
+    WgpuRenderer,
 };
 
 const SIZE: u32 = 400;
@@ -146,6 +147,34 @@ fn models_are_drawn_as_they_are_asked_for() {
     an_image_in_blocks_is_drawn_as_its_pixels_are(&mut device);
     what_is_kept_from_the_last_frame_is_drawn_as_if_laid_out_anew(&mut device);
     shadows_kept_while_some_move_are_as_if_all_were_drawn_anew(&mut device, &mut processor);
+    a_shadow_that_waits_is_late_and_then_right(&mut device, &mut processor);
+}
+
+/// A mesh moves before a wall and stops, where each shadow map may wait three frames.
+fn a_shadow_that_waits_is_late_and_then_right(late: &mut WgpuRenderer, prompt: &mut WgpuRenderer) {
+    late.set_detail(Detail {
+        shadow_waits: [3; 3],
+        ..Detail::FULL
+    });
+    let shown = |turn: usize| {
+        let mut wall = block("", [40.0, 40.0, 1.0]);
+        wall.model = None;
+        wall.transform.position = [0.0, 0.0, -9.0];
+        let mut one = block("kept box", [0.8; 3]);
+        one.transform.position = [turn.min(10) as f32 * 0.1, 0.0, -6.0];
+        let mut frame = frame(vec![wall, one], Vec::new());
+        frame.lighting.global_shadows = true;
+        frame.lighting.sun_direction = [-0.41, 0.41, 0.82];
+        frame
+    };
+    let mut lates = 0;
+    for turn in 0..14 {
+        let (was, now) = (draw(late, &shown(turn)), draw(prompt, &shown(turn)));
+        lates += usize::from(differs(&was, &now) > 0);
+        assert!(turn < 13 || was == now, "at turn {turn}");
+    }
+    assert!((5..=10).contains(&lates), "{lates} pictures had it late");
+    late.set_detail(Detail::FULL);
 }
 
 /// Some meshes before a wall, of which one always moves, so that what stands still gets a

@@ -17,8 +17,9 @@ use crate::models::level::Sight;
 use crate::parts::block_pipelines::instance_buffer;
 use crate::Frame;
 
-/// What a pass writes for the frame's timer, given whether it is the last.
-pub(super) type Timed<'a, 't> = dyn FnMut(bool) -> Option<wgpu::RenderPassTimestampWrites<'t>> + 'a;
+/// What a pass writes for the frame's timer, given its name and whether it is the last.
+pub(super) type Timed<'a, 't> =
+    dyn FnMut(&'static str, bool) -> Option<wgpu::RenderPassTimestampWrites<'t>> + 'a;
 /// Stamps what the time up to now was spent on.
 pub(super) type Mark<'a> = dyn FnMut(&mut wgpu::RenderPass<'_>, &'static str) + 'a;
 
@@ -95,9 +96,9 @@ impl WgpuRenderer {
         let mut timer = self.timer.take();
         let timing = timer.as_ref().filter(|timer| timer.free());
         let mut first_pass = true;
-        let mut timed = |last: bool| {
+        let mut timed = |name: &'static str, last: bool| {
             let first = std::mem::take(&mut first_pass);
-            timing.and_then(|timer| timer.writes(first, last))
+            timing.and_then(|timer| timer.writes(name, first, last))
         };
         let aspect = self.config.width as f32 / self.config.height as f32;
         let view_projection = math::view_projection(&frame.camera, aspect);
@@ -286,7 +287,7 @@ impl WgpuRenderer {
         whole &= self.draw_world(&mut encoder, &world, &mut timed, &mut mark);
         if finish.is_some() {
             let last = small.is_none() && !over && !pointer_last;
-            self.post.run(&mut encoder, finished, timed(last));
+            self.post.run(&mut encoder, finished, timed("post", last));
         }
         // The shown picture as the numbers it is stored as, where the device can view it so:
         // it is stretched, and an interface's colours are mixed, as those.
@@ -303,7 +304,13 @@ impl WgpuRenderer {
                 Some(_) => ("stretch", wgpu::LoadOp::Clear(wgpu::Color::BLACK)),
                 None => ("gui", wgpu::LoadOp::Load),
             };
-            let mut pass = picture_pass(&mut encoder, label, &flat, load, timed(!pointer_last));
+            let mut pass = picture_pass(
+                &mut encoder,
+                label,
+                &flat,
+                load,
+                timed(label, !pointer_last),
+            );
             if let Some(((_, group), stretch)) = stretched {
                 pass.set_pipeline(stretch);
                 pass.set_bind_group(0, group, &[]);
@@ -321,7 +328,7 @@ impl WgpuRenderer {
                 "pointer",
                 shown,
                 wgpu::LoadOp::Load,
-                timed(true),
+                timed("pointer", true),
             );
             whole &= self.draw_pointer(&mut pass, &self.pointer_last, frame, encodes);
         }

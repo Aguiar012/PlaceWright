@@ -12,6 +12,9 @@ use crate::math::Mat4;
 /// of its own.
 const STEADY: u32 = 8;
 
+/// What each map is called where passes are timed: the sun's, and the roofs'.
+const SHADOW_NAMES: [&str; 4] = ["shadow 1", "shadow 2", "shadow 3", "roofs"];
+
 /// Draws into each part of a map, or into all of it: `draw` is given what can reach there, and
 /// whether it is a part, to which the pass is then held.
 fn draw_parts(
@@ -86,9 +89,17 @@ impl WgpuRenderer {
             let held = &self.shadow_maps[at];
             // A map is drawn again only where what it would show has changed.
             let was = self.drawn_maps[at].take();
+            // The roofs' map, after the sun's, waits for nothing.
+            let waits = self.detail.shadow_waits.get(at).copied().unwrap_or(0);
+            if was.as_ref().is_some_and(|was| was.is_of(map)) && self.waited[at] < waits {
+                self.waited[at] += 1;
+                self.drawn_maps[at] = was;
+                continue;
+            }
             let (redraw, now) = Drawn::follow(was.as_ref(), map, &casters, size, Those::All);
             self.drawn_maps[at] = Some(now);
             let parts = match redraw {
+                // It may change in the next frame, and is then drawn at once.
                 Redraw::Nothing => continue,
                 Redraw::All => {
                     self.stills[at] = None;
@@ -104,6 +115,7 @@ impl WgpuRenderer {
                     Some(parts)
                 }
             };
+            self.waited[at] = 0;
             held.send(&self.queue, &map.matrix);
             // Where a map stays and things in it keep moving, what stands still is drawn once.
             if self.steady[at] >= STEADY {
@@ -125,7 +137,8 @@ impl WgpuRenderer {
                 if let Some(parts) = parts {
                     let keep = parts.is_some();
                     let label = "still shadow map";
-                    let mut pass = shadow_pass(encoder, label, &still.view, keep, timed(false));
+                    let mut pass =
+                        shadow_pass(encoder, label, &still.view, keep, timed(label, false));
                     mark(&mut pass, "between passes");
                     pass.set_bind_group(0, &held.group, &[]);
                     draw_parts(
@@ -148,7 +161,8 @@ impl WgpuRenderer {
                 }
             }
             let still = self.stills[at].as_ref();
-            let mut pass = held.pass(encoder, "shadow map", parts.is_some(), timed(false));
+            let name = SHADOW_NAMES[at];
+            let mut pass = held.pass(encoder, "shadow map", parts.is_some(), timed(name, false));
             mark(&mut pass, "between passes");
             pass.set_bind_group(0, &held.group, &[]);
             draw_parts(
@@ -207,7 +221,12 @@ impl WgpuRenderer {
             }
             let held = &self.local_lights.layers[map.layer];
             held.send(&self.queue, &map.matrix);
-            let mut pass = held.pass(encoder, "light shadow map", false, timed(false));
+            let mut pass = held.pass(
+                encoder,
+                "light shadow map",
+                false,
+                timed("light shadows", false),
+            );
             mark(&mut pass, "between passes");
             pass.set_bind_group(0, &held.group, &[]);
             pass.set_pipeline(&pipelines.blocks);

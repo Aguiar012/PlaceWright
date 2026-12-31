@@ -11,17 +11,30 @@ fn sky_light(normal: vec3<f32>) -> vec3<f32> {
         + mix(globals.sky_light[5].rgb, globals.sky_light[2].rgb, step(0.0, normal.z)) * share.z;
 }
 
-// Where the taps of a shadow lookup lie: evenly over a disc of radius 1.
-fn disc_tap(index: i32, count: i32) -> vec2<f32> {
-    let radius = sqrt((f32(index) + 0.5) / f32(count));
-    let angle = f32(index) * 2.39996323;
-    return vec2<f32>(cos(angle), sin(angle)) * radius;
+// The taps of a shadow lookup lie evenly over a disc of radius 1, each this far round from
+// the last: its way from the middle, and how far along it. The way is turned from tap to
+// tap, as a sine and a cosine for each cost a phone more than the lookup.
+fn next_way(way: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(
+        way.x * GOLDEN.x - way.y * GOLDEN.y,
+        way.x * GOLDEN.y + way.y * GOLDEN.x,
+    );
 }
+
+fn disc_radius(index: i32, count: i32) -> f32 {
+    return sqrt((f32(index) + 0.5) / f32(count));
+}
+
+// The cosine and the sine of the golden angle, 2.39996323, and of 32 and 40 times it.
+const GOLDEN: vec2<f32> = vec2<f32>(-0.73736888, 0.67549029);
+const WAY_32: vec2<f32> = vec2<f32>(0.16937616, 0.98555148);
+const WAY_40: vec2<f32> = vec2<f32>(-0.17898359, 0.98385206);
 
 // One tap of a shadow lookup: whether the point at `uv` in map `index` is lit, asked
 // at the tap's own place on the disc and its own gap in front.
 fn shadow_tap(
     tap: i32,
+    way: vec2<f32>,
     uv: vec2<f32>,
     index: i32,
     depth: f32,
@@ -29,7 +42,7 @@ fn shadow_tap(
     side: f32,
     studs_deep: f32,
 ) -> f32 {
-    let off = disc_tap(tap, SHADOW_TAPS) * reach;
+    let off = way * (disc_radius(tap, SHADOW_TAPS) * reach);
     let gap = SHADOW_GAP * (f32(tap % 3) + 0.5) / 3.0;
     return textureSampleCompareLevel(
         shadow_map,
@@ -88,15 +101,19 @@ fn lit_share(world: vec3<f32>, normal: vec3<f32>, facing: f32, ahead: f32, edges
     // as lit where all 48 taps would shade it a little. With less detail drawn the rest
     // are never taken. A choice of how many of them to take, which would be a loop of a
     // length the compiler does not know, takes some devices half as long again.
-    var lit = shadow_tap(0, uv, index, depth, reach, side, studs_deep);
+    var lit = shadow_tap(0, vec2<f32>(1.0, 0.0), uv, index, depth, reach, side, studs_deep);
+    var way = WAY_40;
     for (var tap = RIM_FROM; tap < SHADOW_TAPS; tap++) {
-        lit += shadow_tap(tap, uv, index, depth, reach, side, studs_deep);
+        lit += shadow_tap(tap, way, uv, index, depth, reach, side, studs_deep);
+        way = next_way(way);
     }
     let probes = f32(1 + SHADOW_TAPS - RIM_FROM);
     var share = lit / probes;
     if lit > 0.0 && lit < probes && edges {
+        way = GOLDEN;
         for (var tap = 1; tap < RIM_FROM; tap++) {
-            lit += shadow_tap(tap, uv, index, depth, reach, side, studs_deep);
+            lit += shadow_tap(tap, way, uv, index, depth, reach, side, studs_deep);
+            way = next_way(way);
         }
         share = lit / f32(SHADOW_TAPS);
     }
@@ -124,9 +141,9 @@ const ROOF_TAPS: i32 = 40;
 // The first of the outer ring's taps, taken first as `lit_share` does.
 const ROOF_RIM: i32 = 32;
 
-fn roof_tap(tap: i32, uv: vec2<f32>, depth: f32) -> f32 {
+fn roof_tap(tap: i32, way: vec2<f32>, uv: vec2<f32>, depth: f32) -> f32 {
     // The map's half width in studs is one over the matrix's first number.
-    let off = disc_tap(tap, ROOF_TAPS) * (ROOF_ROUND * 0.5 * globals.roof_map[0].x);
+    let off = way * (disc_radius(tap, ROOF_TAPS) * ROOF_ROUND * 0.5 * globals.roof_map[0].x);
     return textureSampleCompareLevel(shadow_map, shadow_sampler, uv + off, 3, depth);
 }
 
@@ -144,15 +161,19 @@ fn open_above(world: vec3<f32>, normal: vec3<f32>) -> f32 {
         return 1.0;
     }
     let uv = vec2<f32>(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5);
-    var open = roof_tap(0, uv, at.z);
+    var open = roof_tap(0, vec2<f32>(1.0, 0.0), uv, at.z);
+    var way = WAY_32;
     for (var tap = ROOF_RIM; tap < ROOF_TAPS; tap++) {
-        open += roof_tap(tap, uv, at.z);
+        open += roof_tap(tap, way, uv, at.z);
+        way = next_way(way);
     }
     let probes = f32(1 + ROOF_TAPS - ROOF_RIM);
     var share = open / probes;
     if open > 0.0 && open < probes {
+        way = GOLDEN;
         for (var tap = 1; tap < ROOF_RIM; tap++) {
-            open += roof_tap(tap, uv, at.z);
+            open += roof_tap(tap, way, uv, at.z);
+            way = next_way(way);
         }
         share = open / f32(ROOF_TAPS);
     }

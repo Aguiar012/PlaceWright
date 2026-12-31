@@ -87,10 +87,16 @@ impl Tally {
             (None, Some(within)) => format!("at most {:.1} ms", within * 1000.0),
             (None, None) => "not told".to_owned(),
         };
+        let mut passes = String::new();
+        for (at, (name, took)) in renderer.passes_took().into_iter().enumerate() {
+            // Two to a line, so that it leaves some of a phone's screen to see.
+            passes += if at % 2 == 0 { "\n" } else { ", " };
+            passes += &format!("{name} {:.1}", took * 1000.0);
+        }
         let drawn = automatic.drawn();
         let side = |side: u32| (side as f32 * drawn.resolution).round();
         format!(
-            "{:.0} fps (display {:.0})\nCPU {:.1} ms, most {:.1}\nGPU {device}\nquality {}{}\n{}x{} of {width}x{height}",
+            "{:.0} fps (display {:.0})\nCPU {:.1} ms, most {:.1}\nGPU {device}{passes}\nquality {}{}\n{}x{} of {width}x{height}",
             a_second(was.pictures),
             a_second(was.turns),
             1000.0 * was.work / f64::from(was.pictures.max(1)),
@@ -128,6 +134,9 @@ mod tests {
         fn done_within(&mut self) -> Option<f64> {
             Some(0.0084)
         }
+        fn passes_took(&mut self) -> Vec<(&'static str, f64)> {
+            vec![("shadow 1", 0.002), ("world", 0.005), ("gui", 0.0014)]
+        }
     }
 
     #[test]
@@ -144,6 +153,7 @@ mod tests {
         assert_eq!(
             tally.tell(12.0, &automatic, &mut Untold, [1830, 824]),
             "15 fps (display 60)\nCPU 11.0 ms, most 40.0\nGPU at most 8.4 ms\n\
+             shadow 1 2.0, world 5.0\ngui 1.4\n\
              quality 2, automatic\n1098x494 of 1830x824"
         );
     }

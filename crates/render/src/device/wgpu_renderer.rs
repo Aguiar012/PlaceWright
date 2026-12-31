@@ -135,6 +135,8 @@ pub struct WgpuRenderer {
     /// What stands still of each, once it has been drawn again in part for so many frames.
     pub(super) stills: [Option<Still>; MAPS],
     pub(super) steady: [u32; MAPS],
+    /// For how many frames each has waited to be drawn again.
+    pub(super) waited: [u32; MAPS],
     /// Whether blocks move, so that what stands still is without them.
     pub(super) blocks_move: Restless,
     /// The sun's maps the last frame looked in, which the next may look in again.
@@ -309,6 +311,11 @@ impl Renderer for WgpuRenderer {
             self.timer = FrameTimer::new(&self.device, &self.queue);
         }
         self.timer.as_mut()?.last(&self.device)
+    }
+
+    fn passes_took(&mut self) -> Vec<(&'static str, f64)> {
+        self.device_time();
+        self.timer.as_mut().map_or(Vec::new(), FrameTimer::parts)
     }
 
     fn set_image(&mut self, name: &str, image: &Image) {

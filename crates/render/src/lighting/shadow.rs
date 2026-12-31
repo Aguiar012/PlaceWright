@@ -323,6 +323,11 @@ pub(crate) struct Casters<'a> {
 }
 
 impl Drawn {
+    /// Whether it is a drawing of `map`, whatever has moved in it since.
+    pub(crate) fn is_of(&self, map: &Cascade) -> bool {
+        self.matrix == map.matrix.map(|column| column.map(f32::to_bits))
+    }
+
     /// How much of `map`, which was drawn from `was`, if from anything, must be drawn again to
     /// show what casts shadows now, and what it is then drawn from. Where what casts them alone
     /// has changed, that is where something came, went or moved. A map of `those` that stand still

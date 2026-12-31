@@ -369,6 +369,14 @@ fn fragment(in: ModelOut, @builtin(front_facing) front: bool) -> @location(0) ve
     return drawn(in, front, at, texel, false, 1.0);
 }
 
+// What is solid all over, which no image on a face is. It never discards: a device that
+// draws in tiles leaves out what something nearer hides only where no shader may.
+@fragment
+fn fragment_solid(in: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let at = laid(in);
+    return drawn(in, front, at, image_at(color_map, at), false, 1.0);
+}
+
 // How much of a pixel is left of what the colour image cuts out: what its alpha is over a
 // half of, its edge as wide as a pixel.
 fn left_of(alpha: f32) -> f32 {
