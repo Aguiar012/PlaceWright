@@ -144,6 +144,10 @@ pub const HEALTH: DefaultScript = DefaultScript {
 
 /// The name of a place's own script that replaces the default control and camera.
 pub const PLACE_PLAYER_MODULE: &str = "PlayerModule";
+/// The names of the scripts that replace the default control and the default camera in an
+/// older place, one each.
+pub const PLACE_CONTROL: &str = "ControlScript";
+pub const PLACE_CAMERA: &str = "CameraScript";
 /// The name of a place's own script that replaces the default animation script.
 pub const PLACE_ANIMATE: &str = "Animate";
 
@@ -334,8 +338,9 @@ fn add(
 ///
 /// - the control and camera scripts go into `StarterPlayerScripts`, unless it holds a
 ///   child named `PlayerModule` or `StarterPlayer.CreateDefaultPlayerModule` is false.
-///   Either is left out on its own if a child already has its name. The player module
-///   comes with the control script;
+///   Either is left out on its own if a child already has its name, or the one an older
+///   place gives its own: `ControlScript` or `CameraScript`. The player module comes with
+///   the control script;
 /// - the animation script goes into `StarterCharacterScripts`, unless it holds a
 ///   child named `Animate`, which is the script's own name too;
 /// - the sounds script goes into `StarterPlayerScripts`, unless it holds a child
@@ -359,11 +364,15 @@ pub fn install(model: &mut DataModel, wanted: Wanted) -> Result<Installed, Error
         Ok(Value::Bool(false))
     );
     if create_module && !has_child(model, player_scripts, &[PLACE_PLAYER_MODULE]) {
-        if wanted.control && !has_child(model, player_scripts, &[CONTROL.name]) {
+        let own_control = [PLACE_CONTROL, CONTROL.name];
+        if wanted.control && !has_child(model, player_scripts, &own_control) {
             add(model, player_scripts, PLAYER_MODULE, &mut installed)?;
         }
-        for (script, wanted) in [(CONTROL, wanted.control), (CAMERA, wanted.camera)] {
-            if wanted && !has_child(model, player_scripts, &[script.name]) {
+        for (script, own, wanted) in [
+            (CONTROL, PLACE_CONTROL, wanted.control),
+            (CAMERA, PLACE_CAMERA, wanted.camera),
+        ] {
+            if wanted && !has_child(model, player_scripts, &[own, script.name]) {
                 add(model, player_scripts, script, &mut installed)?;
             }
         }

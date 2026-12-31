@@ -225,6 +225,28 @@ fn a_places_own_scripts_replace_the_defaults() {
 }
 
 #[test]
+fn an_older_places_control_and_camera_scripts_each_replace_ours() {
+    for (own, left_out) in [
+        ("ControlScript", &[PLAYER_MODULE.name, CONTROL.name][..]),
+        ("CameraScript", &[CAMERA.name][..]),
+    ] {
+        let mut model = place();
+        let player_scripts = starter_container(&model, "StarterPlayerScripts");
+        add_script(&mut model, "LocalScript", own, "", player_scripts);
+        let installed = defaults::install(&mut model, Wanted::ALL).unwrap();
+        for script in defaults::ALL {
+            let is_in = installed.scripts.contains(&script.name);
+            assert_eq!(
+                is_in,
+                !left_out.contains(&script.name),
+                "{own}: {}",
+                script.name
+            );
+        }
+    }
+}
+
+#[test]
 fn the_host_chooses_which_defaults_it_wants() {
     let mut model = place();
     let wanted = Wanted {
