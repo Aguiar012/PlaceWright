@@ -98,29 +98,27 @@ impl RapierWorld {
         })
     }
 
-    pub(super) fn cast_ray_where(
+    pub(super) fn cast_ray_onto(
         &self,
+        id: BodyId,
         origin: [f32; 3],
         direction: [f32; 3],
         max_distance: f32,
-        skip: &dyn Fn(BodyId) -> bool,
     ) -> Option<RayHit> {
         if !finite(origin) || !finite(direction) || max_distance.is_nan() {
             return None;
         }
-        let direction = vector(direction).try_normalize()?;
-        let ray = Ray::new(vector(origin), direction);
-        let keep = |collider: ColliderHandle, _: &Collider| {
-            self.id_of(collider).is_some_and(|id| !skip(id))
+        let along = Way {
+            origin: vector(origin),
+            way: vector(direction).try_normalize()?,
+            reach: max_distance.max(0.0),
         };
-        let filter = self.filter(None).predicate(&keep);
-        let (collider, hit) =
-            self.world
-                .cast_ray_and_get_normal(&ray, max_distance.max(0.0), true, filter)?;
+        let own = |collider| self.id_of(collider) == Some(id);
+        let (_, hit) = self.first_ground(along, true, own)?;
         Some(RayHit {
-            body: self.id_of(collider)?,
+            body: id,
             distance: hit.time_of_impact,
-            point: array(ray.point_at(hit.time_of_impact)),
+            point: array(along.origin + along.way * hit.time_of_impact),
             normal: array(hit.normal),
         })
     }

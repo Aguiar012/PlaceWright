@@ -321,14 +321,14 @@ impl PhysicsWorld for RapierWorld {
         self.cast_ray(origin, direction, max_distance, ignore)
     }
 
-    fn cast_ray_where(
+    fn cast_ray_onto(
         &self,
+        id: BodyId,
         origin: [f32; 3],
         direction: [f32; 3],
         max_distance: f32,
-        skip: &dyn Fn(BodyId) -> bool,
     ) -> Option<RayHit> {
-        self.cast_ray_where(origin, direction, max_distance, skip)
+        self.cast_ray_onto(id, origin, direction, max_distance)
     }
 
     fn ground(&self, id: BodyId, max_distance: f32) -> Option<GroundHit> {

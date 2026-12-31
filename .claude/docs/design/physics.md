@@ -35,7 +35,7 @@ A body is named by a `BodyId` the caller chooses: `Instance(InstanceId)` for a p
 | `wake` | Wakes a body asleep |
 | `is_asleep` | Whether a body has come to rest and is no longer simulated |
 | `cast_ray(origin, direction, max_distance, ignore)` | The first body hit: which, how far, where, and the surface normal |
-| `cast_ray_where(origin, direction, max_distance, skip)` | The same, passing through every body `skip` says yes to |
+| `cast_ray_onto(id, origin, direction, max_distance)` | The same for one body made of surfaces, such as the terrain, passing through all else. It looks through a tree of such surfaces alone, so it costs nothing by how many parts there are |
 | `ground(id, max_distance)` | The body's own shape swept straight down: what it would land on, how far below, and the normal there. A body is grounded when the distance is near zero and the normal points mostly up |
 | `sweep(id, offset, direction, max_distance, skip)` | The body's own shape, moved by `offset`, swept along `direction`, passing through every body `skip` says yes to: what it meets first |
 
@@ -113,7 +113,7 @@ A part a script puts somewhere by its `CFrame` takes its assembly along at once:
 
 `Solids` in `solids/` keeps every part under `Workspace` as the tree has it now: its solid, its settings and its box in a bounding volume tree (`parry`'s `Bvh`, in `solids/boxes.rs`). The tree holds each box with 2 studs of room round it, and a part that leaves that room is taken out and put in again: a box moved in place would only ever widen what is above it, until every ray looks into most of the tree. It holds what the Rapier world does not: parts that do not collide, a character's limbs, and a client's parts between the server's words.
 
-It follows the tree by a journal of its own (`DataModel::follow`), so bringing it up to date costs by what changed and not by the size of the place, and a query between two steps sees what a script has just moved. It also keeps the joints between parts, for assemblies, `GetJoints`, `IsGrounded` and the like.
+It follows the tree by a journal of its own (`DataModel::follow`), so bringing it up to date costs by what changed and not by the size of the place, and a query between two steps sees what a script has just moved. It also keeps the joints between parts, for assemblies, `GetJoints`, `IsGrounded` and the like. Which parts make an assembly is kept too, until a joint of theirs changes, or what says which part leads: a script reads it many times a frame, as with `AssemblyLinearVelocity` and `GetVelocityAtPosition`.
 
 A `WorldModel` a script asks about has an index of its own, let go when nobody has asked for 120 steps. Its parts are not in the world and do not move by themselves.
 

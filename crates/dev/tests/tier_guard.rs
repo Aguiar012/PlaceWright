@@ -273,7 +273,7 @@ const RULES: &[Rule] = &[
             Allow {
                 path: "crates/render/src/device/threaded.rs",
                 item: Some("fn words_of"),
-                why: "reads the message of a caught panic of the drawing's thread, not a role",
+                why: "reads the message of the drawing thread's caught panic, not a role",
             },
             Allow {
                 path: "crates/server/src/game/host.rs",

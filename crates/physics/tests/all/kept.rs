@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use placewright_core::value::CFrame;
 use placewright_core::{DataModel, InstanceId, Value};
-use placewright_physics::Physics;
+use placewright_physics::{CapsuleDesc, Physics, PhysicsWorld};
 use placewright_testkit::tree;
 
 use crate::support::{steps, DT};
@@ -210,4 +210,36 @@ fn a_part_that_is_set_and_put_under_another_parent_at_once_is_as_it_was_set() {
     physics.step(&mut model, DT);
     assert_eq!(across(&physics, 0.0), None);
     assert_eq!(across(&physics, 60.0), Some(old));
+}
+
+/// A character's root part leads what it is welded to for as long as it has a body, from
+/// the moment it is given one.
+#[test]
+fn a_claimed_part_leads_from_when_it_is_given_a_body_until_it_loses_it() {
+    let mut model = tree::model();
+    let workspace = model.create_service("Workspace").unwrap();
+    let [small, large] = [2.0, 8.0].map(|size| {
+        let part = tree::child(&mut model, "Part", workspace);
+        let size = Value::Vector3([size; 3]);
+        model.set(part, "Size", size).unwrap();
+        part
+    });
+    let weld = tree::child(&mut model, "Weld", workspace);
+    for (end, part) in [("Part0", small), ("Part1", large)] {
+        model.set(weld, end, Value::Instance(Some(part))).unwrap();
+    }
+    let mut physics = Physics::new();
+    physics.set_claimed([small].into());
+    physics.sync(&model);
+    let root = |physics: &mut Physics| {
+        let together = physics.assembly(&model, small).unwrap();
+        assert_eq!(physics.root_of(&model, small), Some(together.root));
+        together.root
+    };
+    assert_eq!(root(&mut physics), large);
+    let capsule = CapsuleDesc::new([0.0; 3], 1.0, 5.0);
+    physics.world_mut().set_capsule(small.into(), &capsule);
+    assert_eq!(root(&mut physics), small);
+    physics.world_mut().remove(small.into());
+    assert_eq!(root(&mut physics), large);
 }

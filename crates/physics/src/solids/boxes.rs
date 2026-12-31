@@ -10,7 +10,7 @@ const STRAY: f32 = 2.0;
 
 /// The boxes, each by a number of the caller's.
 #[derive(Default)]
-pub(super) struct Boxes {
+pub(crate) struct Boxes {
     tree: Bvh,
     /// Where each may be and stay at its place in the tree.
     room: Vec<Option<Aabb>>,
@@ -18,11 +18,11 @@ pub(super) struct Boxes {
 
 /// A way through the boxes.
 #[derive(Clone, Copy)]
-pub(super) struct Way {
-    pub(super) origin: Vector,
+pub(crate) struct Way {
+    pub(crate) origin: Vector,
     /// Of length 1.
-    pub(super) way: Vector,
-    pub(super) reach: f32,
+    pub(crate) way: Vector,
+    pub(crate) reach: f32,
 }
 
 impl Boxes {
@@ -31,7 +31,7 @@ impl Boxes {
     /// The tree makes the boxes above one that moves larger and never smaller again, so
     /// one that goes far would leave them reaching all along its way, and every search
     /// would look into them. It is taken out and put in at its new place instead.
-    pub(super) fn put(&mut self, slot: u32, bounds: Aabb) {
+    pub(crate) fn put(&mut self, slot: u32, bounds: Aabb) {
         let at = slot as usize;
         if at >= self.room.len() {
             self.room.resize(at + 1, None);
@@ -46,7 +46,7 @@ impl Boxes {
         self.tree.insert(bounds, slot);
     }
 
-    pub(super) fn remove(&mut self, slot: u32) {
+    pub(crate) fn remove(&mut self, slot: u32) {
         if let Some(room) = self.room.get_mut(slot as usize) {
             if room.take().is_some() {
                 self.tree.remove(slot);
@@ -56,7 +56,7 @@ impl Boxes {
 
     /// The best of what `meet` finds in the boxes along a way, each made larger by `half`
     /// on every side. It is told how far the best so far is.
-    pub(super) fn first_along<L: BvhLeafCost>(
+    pub(crate) fn first_along<L: BvhLeafCost>(
         &self,
         along: Way,
         half: Vector,
@@ -81,7 +81,7 @@ impl Boxes {
     }
 
     /// The boxes that share space with one.
-    pub(super) fn near<'a>(&'a self, bounds: &'a Aabb) -> impl Iterator<Item = u32> + 'a {
+    pub(crate) fn near<'a>(&'a self, bounds: &'a Aabb) -> impl Iterator<Item = u32> + 'a {
         self.tree
             .leaves(move |node: &BvhNode| node.aabb().intersects(bounds))
     }

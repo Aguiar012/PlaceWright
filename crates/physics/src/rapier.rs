@@ -32,6 +32,7 @@ use self::convert::{finite, valid};
 use self::surfaces::{needs_weighing, with_surface, Weighted};
 use crate::constraint::chains;
 use crate::shape::{solid, Hulls, MIN_HALF_EXTENT};
+use crate::solids::boxes::{Boxes, Way};
 use crate::solids::query::{shares_space, sweep_onto, Swept};
 use crate::world::{
     BodyId, BoxDesc, CapsuleDesc, Contact, Form, GroundHit, JointAxis, JointDesc, JointId,
@@ -138,6 +139,9 @@ pub struct RapierWorld {
     laden: Vec<RigidBodyHandle>,
     /// The parts whose riders are solid.
     ridden: BTreeSet<BodyId>,
+    /// The colliders that are ground, by where the engine keeps each: a ray that seeks
+    /// ground goes past all else, and parts are many times as many.
+    grounds: Boxes,
     /// The bodies the ground lifts in this step.
     sunk: BTreeSet<(u32, u32)>,
 }
@@ -197,6 +201,7 @@ impl RapierWorld {
             laden: Vec::new(),
             ridden: BTreeSet::new(),
             sunk: BTreeSet::new(),
+            grounds: Boxes::default(),
         }
     }
 

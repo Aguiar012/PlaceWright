@@ -143,6 +143,8 @@ pub struct Physics<W: PhysicsWorld = RapierWorld> {
     pub(crate) water_reads: u64,
     /// Parts something else simulates.
     pub(crate) claimed: BTreeSet<InstanceId>,
+    /// Those of them that have a body, until one of them may be given or lose one.
+    pub(crate) leads: Option<Rc<BTreeSet<InstanceId>>>,
     /// The welds between parts.
     pub(crate) welds: Welds,
     /// Parts welded to one something else moves, in an order they can be placed in:
@@ -224,6 +226,7 @@ impl<W: PhysicsWorld> Physics<W> {
             water_points: 0,
             water_reads: 0,
             claimed: BTreeSet::new(),
+            leads: None,
             welds: Welds::default(),
             hanging: Vec::new(),
             constraints: Constraints::default(),
@@ -254,6 +257,7 @@ impl<W: PhysicsWorld> Physics<W> {
 
     /// The world, to add, move or push bodies that are not parts.
     pub fn world_mut(&mut self) -> &mut W {
+        self.leads = None;
         &mut self.world
     }
 
@@ -281,6 +285,7 @@ impl<W: PhysicsWorld> Physics<W> {
             self.stirred
                 .extend(self.claimed.symmetric_difference(&claimed));
             self.claimed = claimed;
+            self.leads = None;
         }
     }
 
@@ -325,6 +330,7 @@ impl<W: PhysicsWorld> Physics<W> {
         if self.tracked.remove(&id).is_some() {
             self.moving.remove(&id);
             self.world.remove(BodyId::Instance(id));
+            self.leads = None;
         }
     }
 
