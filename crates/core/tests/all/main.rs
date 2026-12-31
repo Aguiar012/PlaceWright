@@ -8,6 +8,7 @@ mod players;
 mod scheduler_steps;
 mod tree_basics;
 mod tree_clone;
+mod tree_collect;
 mod tree_events;
 mod tree_support;
 mod value_types;

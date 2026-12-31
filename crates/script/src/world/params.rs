@@ -12,6 +12,7 @@ use placewright_core::world::Filter;
 use placewright_core::{DataModel, EnumKey, InstanceId, Value};
 
 use crate::runtime::call::{cannot_cast, fail, guard, instance_of, key_text, Args};
+use crate::runtime::collecting::Keep;
 use crate::runtime::Shared;
 use crate::values::{from_lua, glue_meta, join, library, script_type_name, value_text};
 
@@ -94,7 +95,7 @@ impl Params {
         }
         if let LuaValue::UserData(data) = given {
             if let Ok(params) = data.borrow::<ParamsRef>() {
-                let params = params.0.borrow();
+                let params = params.params.borrow();
                 if params.kind == kind {
                     return Ok(params.clone());
                 }
@@ -305,16 +306,52 @@ pub(crate) fn listed(given: &LuaValue) -> mlua::Result<Vec<InstanceId>> {
 }
 
 /// The params as a script holds them.
-pub(crate) struct ParamsRef(RefCell<Params>);
+pub(crate) struct ParamsRef {
+    params: RefCell<Params>,
+    /// A script may read the lists again.
+    kept: RefCell<Vec<Keep>>,
+}
+
+impl ParamsRef {
+    fn set(&self, shared: &Shared, key: &str, value: &LuaValue) -> mlua::Result<()> {
+        let mut params = self.params.borrow_mut();
+        params.set(shared, key, value)?;
+        if key.ends_with("Instances") {
+            let newer = [&params.excluded, &params.included];
+            let all = newer
+                .into_iter()
+                .flatten()
+                .chain([&params.listed])
+                .flatten();
+            self.kept.replace(all.map(|id| shared.keep(*id)).collect());
+        }
+        Ok(())
+    }
+
+    fn add(&self, shared: &Shared, given: &LuaValue) -> mlua::Result<()> {
+        let mut params = self.params.borrow_mut();
+        let before = params.listed.len();
+        params.add(given)?;
+        let more = params.listed.iter().skip(before);
+        self.kept
+            .borrow_mut()
+            .extend(more.map(|id| shared.keep(*id)));
+        Ok(())
+    }
+}
 
 /// New ones, as a script's `new` gives them.
 pub(crate) fn blank(lua: &Lua, kind: Kind) -> mlua::Result<AnyUserData> {
-    lua.create_userdata(ParamsRef(RefCell::new(Params::new(kind))))
+    let params = RefCell::new(Params::new(kind));
+    lua.create_userdata(ParamsRef {
+        params,
+        kept: RefCell::default(),
+    })
 }
 
 /// What a cast hit, as a script holds it.
 pub(crate) struct ResultRef {
-    pub(crate) instance: InstanceId,
+    pub(crate) instance: Keep,
     pub(crate) distance: f32,
     pub(crate) position: [f32; 3],
     pub(crate) normal: [f32; 3],
@@ -349,7 +386,7 @@ impl ResultRef {
 
     pub(crate) fn field(&self, key: &str) -> Option<Value> {
         Some(match key {
-            "Instance" => Value::Instance(Some(self.instance)),
+            "Instance" => Value::Instance(Some(self.instance.id)),
             "Distance" => Value::Number(self.distance.into()),
             "Position" => Value::Vector3(self.position),
             "Normal" => Value::Vector3(self.normal),
@@ -362,7 +399,7 @@ impl ResultRef {
     pub(crate) fn text(&self, shared: Option<&Shared>) -> String {
         let instance = shared.and_then(|shared| {
             let model = shared.model.try_borrow().ok()?;
-            model.name(self.instance).ok()
+            model.name(self.instance.id).ok()
         });
         let material = match &self.material {
             Some(material) => value_text(shared, material),
@@ -384,14 +421,14 @@ impl UserData for ParamsRef {
     }
 
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_meta_method("__tostring", |_, this, ()| Ok(this.0.borrow().text()));
+        methods.add_meta_method("__tostring", |_, this, ()| Ok(this.params.borrow().text()));
     }
 }
 
 /// What `typeof` gives for one of these.
 pub(crate) fn type_name(data: &AnyUserData) -> Option<&'static str> {
     let params = data.borrow::<ParamsRef>().ok()?;
-    let kind = params.0.borrow().kind;
+    let kind = params.params.borrow().kind;
     Some(kind.name())
 }
 
@@ -419,7 +456,7 @@ pub(crate) fn register(
                 if key == "AddToFilter" {
                     return Ok((LuaValue::Nil, true));
                 }
-                params.0.borrow().field(lua, &s, &key)?
+                params.params.borrow().field(lua, &s, &key)?
             } else {
                 None
             };
@@ -442,19 +479,20 @@ pub(crate) fn register(
                 return fail("attempt to index a value of another type");
             };
             match data.borrow::<ParamsRef>() {
-                Ok(params) => params.0.borrow_mut().set(&s, &key, args.get(2)),
+                Ok(params) => params.set(&s, &key, args.get(2)),
                 Err(_) => fail(format!("{key} cannot be assigned to")),
             }
         })?,
     )?;
 
     let methods = lua.create_table()?;
+    let s = shared.clone();
     methods.raw_set(
         "AddToFilter",
-        guard(lua, "AddToFilter", |_, args: Args| {
+        guard(lua, "AddToFilter", move |_, args: Args| {
             if let LuaValue::UserData(data) = args.get(0) {
                 if let Ok(params) = data.borrow::<ParamsRef>() {
-                    return params.0.borrow_mut().add(args.get(1));
+                    return params.add(&s, args.get(1));
                 }
             }
             crate::runtime::call::not_its_method("AddToFilter")

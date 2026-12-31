@@ -61,7 +61,7 @@ impl Buttons {
         made.iter().find(|(own, _)| own == name).map(|(_, id)| *id)
     }
 
-    fn named(&self, id: InstanceId) -> Option<String> {
+    pub(super) fn named(&self, id: InstanceId) -> Option<String> {
         let made = self.made.borrow();
         made.iter()
             .find(|(_, own)| *own == id)

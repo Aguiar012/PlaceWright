@@ -9,7 +9,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | File | Read when |
 |---|---|
 | [values-and-class-data.md](design/values-and-class-data.md) | Working with `Value`, linked properties, what the reflection database leaves out, the table of the script API or the bytes of `SerializeValue` |
-| [instance-tree.md](design/instance-tree.md) | Working on the tree, its journal, signals, deferred and immediate events, or the observed order of events |
+| [instance-tree.md](design/instance-tree.md) | Working on the tree, its journal, when what was destroyed is freed, signals, deferred and immediate events, or the observed order of events |
 | [scheduler-and-luau.md](design/scheduler-and-luau.md) | Working on the task scheduler, resumption points, the Luau binding or setting properties from scripts |
 | [parallel-luau.md](design/parallel-luau.md) | Working on `Actor`, the parallel phase, thread safety, messages between actors or `SharedTable` |
 | [place-loading.md](design/place-loading.md) | Loading place files, or the headless `placewright-cli tree` and `run` commands |

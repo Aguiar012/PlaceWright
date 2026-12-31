@@ -201,6 +201,13 @@ pub(crate) struct TeleportState {
     client: arriving::ClientSide,
 }
 
+impl TeleportState {
+    /// Whether the instance is an interface that is shown on the way.
+    pub(crate) fn holds(&self, id: InstanceId) -> bool {
+        self.client.gui.get() == Some(id) || self.client.arrived_gui.get() == Some(id)
+    }
+}
+
 /// The value a carried argument is fired with.
 fn leaf(value: Value) -> Argument {
     Argument::Leaf(RemoteLeaf::Value(value))

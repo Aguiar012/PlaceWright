@@ -146,6 +146,9 @@ pub(crate) struct Solids {
     fresh: Fresh,
 }
 
+/// How many joints may have changed before they are read with nothing asking.
+const MOST_UNREAD: usize = 1024;
+
 /// What the simulation has to look at again.
 #[derive(Debug, Default)]
 pub(crate) struct Fresh {
@@ -261,7 +264,7 @@ impl Solids {
                         continue;
                     }
                     if ["DesiredAngle", "MaxVelocity"].contains(&&*property) {
-                        self.turning.insert(id);
+                        self.may_turn(id);
                         continue;
                     }
                     self.joints.changed(model, id, Some(&property));
@@ -302,6 +305,17 @@ impl Solids {
             self.material_changes += 1;
             self.read_again(model, |part| part.varied);
         }
+        // Where nothing asks what is joined, what came and went is not noted for ever.
+        if self.joints.unread() > MOST_UNREAD {
+            self.joints(model);
+        }
+    }
+
+    /// Has the simulation look at an older motor, which it does for those of `Workspace`.
+    fn may_turn(&mut self, id: InstanceId) {
+        if self.own.is_none() {
+            self.turning.insert(id);
+        }
     }
 
     fn moved_in_tree(&mut self, model: &DataModel, id: InstanceId) {
@@ -321,7 +335,7 @@ impl Solids {
         for each in std::iter::once(id).chain(below) {
             self.joints.changed(model, each, None);
             if model.is_a(each, "Motor") == Ok(true) {
-                self.turning.insert(each);
+                self.may_turn(each);
             }
             if inside {
                 // What moved may have been set as well, which was dropped for this.
@@ -350,7 +364,11 @@ impl Solids {
         for id in in_world(model, workspace) {
             self.read(model, id);
         }
-        for class in ["Motor", "Motor6D"] {
+        // Only those of `Workspace` are turned.
+        for class in ["Motor", "Motor6D"]
+            .into_iter()
+            .filter(|_| self.own.is_none())
+        {
             self.turning.extend(model.instances_of(class));
         }
     }
@@ -459,6 +477,9 @@ impl Solids {
             return false;
         };
         self.boxes.remove(slot);
+        for parts in self.waiting.values_mut() {
+            parts.remove(&id);
+        }
         self.slots[slot as usize] = None;
         self.free.push(slot);
         self.note(id);

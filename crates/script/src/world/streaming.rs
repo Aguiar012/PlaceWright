@@ -207,16 +207,4 @@ impl Runtime {
             self.shared.streaming.early.set(Some(player));
         }
     }
-
-    /// Whether no script has anything to do with any of the instances: none holds one,
-    /// listens to one or is one that runs. A client that streamed them out may then let go
-    /// of them.
-    pub fn is_unused(&self, all: &[InstanceId]) -> bool {
-        let model = self.shared.model.borrow();
-        all.iter().all(|&id| {
-            !self.shared.is_held(id)
-                && !self.shared.running.is_running(id)
-                && model.connection_count(id) <= self.shared.scripts.own_connections(id)
-        })
-    }
 }

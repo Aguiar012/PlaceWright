@@ -258,8 +258,8 @@ fn texts(lua: &Lua, texts: impl Iterator<Item = Rc<str>>) -> mlua::Result<LuaVal
     Ok(LuaValue::Table(table))
 }
 
-fn signal(lua: &Lua, id: InstanceId, signal: Signal) -> mlua::Result<LuaValue> {
-    let signal = lua.create_userdata(SignalRef { id, signal })?;
+fn signal(lua: &Lua, shared: &Shared, id: InstanceId, signal: Signal) -> mlua::Result<LuaValue> {
+    let signal = lua.create_userdata(SignalRef::new(shared, id, signal))?;
     Ok(LuaValue::UserData(signal))
 }
 
@@ -282,11 +282,11 @@ const ASKS: &[(&str, Ask)] = &[
         let all = s.model.borrow().all_tags();
         texts(lua, all.into_iter())
     }),
-    ("GetInstanceAddedSignal", |lua, _, id, args| {
-        signal(lua, id, tags::added_signal(&args.string(1)?))
+    ("GetInstanceAddedSignal", |lua, s, id, args| {
+        signal(lua, s, id, tags::added_signal(&args.string(1)?))
     }),
-    ("GetInstanceRemovedSignal", |lua, _, id, args| {
-        signal(lua, id, tags::removed_signal(&args.string(1)?))
+    ("GetInstanceRemovedSignal", |lua, s, id, args| {
+        signal(lua, s, id, tags::removed_signal(&args.string(1)?))
     }),
     ("GetCollection", |lua, s, _, args| {
         let class = args.string(1)?;
@@ -395,7 +395,7 @@ const ASKS: &[(&str, Ask)] = &[
         if scriptable(&s.model.borrow(), id, &name).is_none() {
             return fail(format!("{name} is not a valid property name."));
         }
-        signal(lua, id, Signal::named(format!("Styled {name}")))
+        signal(lua, s, id, Signal::named(format!("Styled {name}")))
     }),
 ];
 

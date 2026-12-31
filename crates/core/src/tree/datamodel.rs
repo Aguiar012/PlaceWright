@@ -4,6 +4,7 @@
 //! them out and runs them while holding no borrow of the [`DataModel`], so a listener
 //! can read and change the tree.
 
+mod collect;
 mod error;
 mod foretold;
 mod journal;
@@ -25,6 +26,7 @@ use crate::tree::placed::{Marks, Places};
 use crate::tree::tags::{self, TagIndex};
 use crate::value::{CFrame, Value, ValueType};
 
+pub use collect::Collector;
 pub use error::Error;
 pub use journal::{Follower, TreeChange};
 pub use signals::{
@@ -112,6 +114,10 @@ pub(super) struct Instance {
     connections: Vec<Connection>,
     pub(super) destroyed: bool,
     parent_locked: bool,
+    /// How many properties of other instances name it, and its own that do.
+    named: u32,
+    /// How far a [`Collector`] is with it.
+    stage: collect::Stage,
     /// How many times a property's value has changed.
     edits: u32,
     pub(super) marks: Marks,
@@ -124,6 +130,9 @@ struct Slot {
 
 /// What is told of the instances that are about to leave the tree.
 pub type Leaving = Rc<dyn Fn(&DataModel, &[InstanceId])>;
+
+/// What is kept with one instance, by its type.
+type Attached = Vec<(TypeId, Rc<dyn Any>)>;
 
 /// Owns every instance of one tree.
 pub struct DataModel {
@@ -158,13 +167,15 @@ pub struct DataModel {
     /// Where what moves was, while that is recorded.
     pub(super) places: Places,
     /// What other crates keep with an instance, one thing of each type.
-    attached: RefCell<FxHashMap<(InstanceId, TypeId), Rc<dyn Any>>>,
+    attached: RefCell<FxHashMap<InstanceId, Attached>>,
+    /// What was destroyed and is no longer named, for the one that collects it.
+    let_go: Option<collect::LetGo>,
 }
 
 impl fmt::Debug for DataModel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DataModel")
-            .field("instances", &(self.slots.len() - self.free.len()))
+            .field("instances", &self.instance_count())
             .field("pending", &self.pending.len())
             .finish_non_exhaustive()
     }
@@ -198,6 +209,7 @@ impl DataModel {
             leaving: None,
             places: Places::default(),
             attached: RefCell::new(FxHashMap::default()),
+            let_go: None,
         };
         model.root = model.allocate(ROOT_CLASS.into(), "Game".into());
         if let Some(root) = model.slots.first_mut().and_then(|s| s.instance.as_mut()) {
@@ -238,6 +250,8 @@ impl DataModel {
             connections: Vec::new(),
             destroyed: false,
             parent_locked: false,
+            named: 0,
+            stage: collect::Stage::default(),
             edits: 0,
             marks: Marks::default(),
         };
@@ -424,6 +438,9 @@ impl DataModel {
         }
         let cutoff = self.next_seq;
         for current in done {
+            if let Some(let_go) = &mut self.let_go {
+                let_go.destroyed.push(current);
+            }
             let Ok(instance) = self.inst_mut(current) else {
                 continue;
             };
@@ -440,9 +457,15 @@ impl DataModel {
         Ok(self.inst(id)?.destroyed)
     }
 
+    /// How many instances there are, in the tree and out of it, with those that were
+    /// destroyed and not freed.
+    pub fn instance_count(&self) -> usize {
+        self.slots.len() - self.free.len()
+    }
+
     /// Frees a destroyed instance. The host calls this when nothing refers to the
-    /// instance any more; from then on its id is stale. Fails unless the instance is
-    /// destroyed and has no children.
+    /// instance any more, which a [`Collector`] finds out; from then on its id is stale.
+    /// Fails unless the instance is destroyed and has no children.
     pub fn release(&mut self, id: InstanceId) -> Result<(), Error> {
         let instance = self.inst(id)?;
         if !instance.destroyed || !instance.children.is_empty() {
@@ -452,23 +475,25 @@ impl DataModel {
             .slots
             .get_mut(id.index as usize)
             .ok_or(Error::StaleInstance)?;
-        if let Some(instance) = slot.instance.take() {
-            if let Some(made) = self.of_class.get_mut(&instance.class) {
-                made.remove(&instance.serial);
-            }
-            for connection in instance.connections {
-                connection.cutoff.set(0);
-                self.connections.remove(&connection.id);
-            }
-        }
-        let attached = self.attached.get_mut();
-        if !attached.is_empty() {
-            attached.retain(|key, _| key.0 != id);
-        }
+        let freed = slot.instance.take();
         // A slot whose generation would wrap is retired, so no id is ever reused.
         if let Some(next) = slot.generation.checked_add(1) {
             slot.generation = next;
             self.free.push(id.index);
+        }
+        self.attached.get_mut().remove(&id);
+        let Some(instance) = freed else {
+            return Ok(());
+        };
+        if let Some(made) = self.of_class.get_mut(&instance.class) {
+            made.remove(&instance.serial);
+        }
+        for connection in instance.connections {
+            connection.cutoff.set(0);
+            self.connections.remove(&connection.id);
+        }
+        for (_, value) in instance.properties.iter() {
+            self.no_longer_named(value);
         }
         Ok(())
     }
@@ -480,12 +505,17 @@ impl DataModel {
     pub fn attached<T: Default + 'static>(&self, id: InstanceId) -> Result<Rc<T>, Error> {
         self.inst(id)?;
         let mut attached = self.attached.borrow_mut();
-        let kept = attached
-            .entry((id, TypeId::of::<T>()))
-            .or_insert_with(|| Rc::new(T::default()));
-        Rc::clone(kept)
-            .downcast::<T>()
-            .map_err(|_| Error::StaleInstance)
+        let kept = attached.entry(id).or_default();
+        let found = kept.iter().find(|(of, _)| *of == TypeId::of::<T>());
+        let found = match found {
+            Some((_, found)) => Rc::clone(found),
+            None => {
+                let made: Rc<dyn Any> = Rc::new(T::default());
+                kept.push((TypeId::of::<T>(), Rc::clone(&made)));
+                made
+            }
+        };
+        found.downcast::<T>().map_err(|_| Error::StaleInstance)
     }
 
     // ----- Properties -----
@@ -872,7 +902,15 @@ impl DataModel {
                 self.retag(id, before.as_ref(), &value);
                 return Ok(());
             }
-            instance.properties.insert(property, value);
+            let named = matches!(value, Value::Instance(Some(_))).then(|| value.clone());
+            let before = instance.properties.insert(property, value);
+            // The new one is counted first: it may be the same instance.
+            if let Some(Value::Instance(Some(target))) = named {
+                self.now_named(target);
+            }
+            if let Some(before) = before {
+                self.no_longer_named(&before);
+            }
             for name in fires {
                 self.queue_changed(id, name);
             }

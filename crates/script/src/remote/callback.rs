@@ -144,7 +144,7 @@ pub(super) fn run_callback(
     shared: &Rc<Shared>,
     id: InstanceId,
     name: &'static str,
-    invocation: Invocation,
+    mut invocation: Invocation,
 ) {
     let Invocation { call, from, .. } = invocation;
     let target = from.map_or(RemoteTarget::Server, RemoteTarget::Player);
@@ -155,6 +155,7 @@ pub(super) fn run_callback(
             let held = queue.iter().map(|invocation| &invocation.arguments);
             let full = is_full(held, &invocation.arguments);
             if !full {
+                invocation.kept = invocation.arguments.keep(shared);
                 queue.push_back(invocation);
             }
             full

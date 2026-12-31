@@ -208,7 +208,8 @@ mod made {
     #[derive(Default)]
     pub(in crate::runtime) struct Native {
         runner: RefCell<Option<Runner>>,
-        /// What was loaded before the host lent threads.
+        /// What was loaded before the host lent threads. Once the game steps, a host that
+        /// has lent none has none to lend.
         early: RefCell<Vec<(Function, Rc<[u8]>)>>,
         /// The chunks whose code is still to be made.
         due: RefCell<Vec<(Function, Name)>>,
@@ -279,6 +280,7 @@ mod made {
         /// Gives the chunks whose code has been made since the last time their code. No
         /// script may be running.
         pub(in crate::runtime) fn take(&self, lua: &Lua) {
+            self.early.borrow_mut().clear();
             let mut due = self.due.borrow_mut();
             if due.is_empty() {
                 return;

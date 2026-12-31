@@ -15,7 +15,7 @@ Everything here is Built unless its note says otherwise. None of it has been com
 | `WaitForChild(name, timeout)` | Also resumes for a child that is renamed to the name |
 | `GetChildren`, `GetDescendants`, `QueryDescendants(selector)` | Selectors by class, `.tag`, `#name`, `[property]`, `[$attribute]`, `:not`, `:has`, `:in-radius`, `>` and `>>` |
 | `IsA`, `IsAncestorOf`, `IsDescendantOf`, `GetFullName`, `GetActor` | `GetActor` finds the closest [`Actor`](scripts.md#parallel-luau), the instance itself among them |
-| `Clone`, `Destroy`, `ClearAllChildren`, `Remove` | |
+| `Clone`, `Destroy`, `ClearAllChildren`, `Remove` | A destroyed instance that nothing holds is [freed](../design/instance-tree.md#letting-go-of-what-was-destroyed) some seconds later |
 | `AddTag`, `RemoveTag`, `HasTag`, `GetTags` | Tags load from place files and replicate |
 | `GetAttribute`, `SetAttribute`, `GetAttributes`, `GetAttributeChangedSignal` | Of every type an attribute may have, `TweenInfo` and `Path2DControlPoint` among them |
 | `GetPropertyChangedSignal`, `IsPropertyModified`, `ResetPropertyToDefault` | |

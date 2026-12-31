@@ -327,7 +327,14 @@ fn advance(shared: &Shared, animator: InstanceId, dt: f64) {
     if shared.model.borrow().is_destroyed(animator).unwrap_or(true) {
         state.players.borrow_mut().remove(&animator);
         let mut tracks = state.tracks.borrow_mut();
-        tracks.retain(|_, (of, _)| *of != animator);
+        let mut over = Vec::new();
+        tracks.retain(|track, (of, _)| {
+            if *of == animator {
+                over.push(*track);
+            }
+            *of != animator
+        });
+        crate::runtime::services::loosen(shared, over);
         return;
     }
     graph::evaluate(shared, animator);

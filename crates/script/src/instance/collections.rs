@@ -292,7 +292,7 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
         guard(lua, "event_of", move |lua, args| {
             let id = args.this()?;
             let signal = signal_named(&s.model.borrow(), id, &args.string(1)?);
-            let signal = signal.map(|signal| lua.create_userdata(SignalRef { id, signal }));
+            let signal = signal.map(|signal| lua.create_userdata(SignalRef::new(&s, id, signal)));
             signal.transpose()
         })?,
     )

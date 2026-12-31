@@ -17,7 +17,7 @@ The root is the `DataModel` instance itself (`game`). It cannot be destroyed or 
 | `get(id, property)` | Fails with "`X` is not a valid member of `Class` \"`Full.Name`\"" for an unknown property. An unset property with no known default reads as nil |
 | `set(id, property, value)` | Same failure for unknown; fails for read-only ("Unable to assign property `X`. Property is read only") and for a wrong type ("Unable to assign property `X`. `Vector3` expected, got `number`"). An integer is accepted where a number is wanted, a number where an integer or a string is wanted, nil for an instance reference, and a string for content; the binding accepts [more](scheduler-and-luau.md#setting-a-property-from-a-script). Equal value: no change, no event. `set_unchecked` stores any value under any name, for the loader |
 | `set_parent(id, parent)` | Fails if the parent is the instance itself, if it would create a cycle, or if the instance is destroyed (its parent is locked) |
-| `destroy(id)` | Fires `Destroying`, sets the parent to nothing and locks it, then destroys each child the same way. Only the parent is locked: the other properties of a destroyed instance can still be read and set. Listeners still receive the events of the destruction itself; after those are queued, every connection in the destroyed subtree is disconnected. The id stays valid until `release(id)` frees it |
+| `destroy(id)` | Fires `Destroying`, sets the parent to nothing and locks it, then destroys each child the same way. Only the parent is locked: the other properties of a destroyed instance can still be read and set. Listeners still receive the events of the destruction itself; after those are queued, every connection in the destroyed subtree is disconnected. The id stays valid until `release(id)` frees it, which happens [some seconds later](#letting-go-of-what-was-destroyed) |
 | `children`, `descendants`, `find_first_child`, `find_first_child_of_class`, `full_name`, `is_a`, `is_descendant_of`, `service` | As the script API of the same name |
 
 `Name` and `Parent` are handled as properties by `get` and `set` too, so the binding has one path.
@@ -29,6 +29,29 @@ The root is the `DataModel` instance itself (`game`). It cannot be destroyed or 
 **The journal.** After `record_changes()` the tree keeps a list of what changed, in order, until `take_changes()` empties it: `Property { id, property }` for each stored property that took another value, `Name` among them, and `Parent { id, from }`, with the parent it had, for each instance that went under another parent or under none. Destroying records every instance of the subtree. An entry says what changed and not what to; whoever takes the journal reads the tree as it is by then. It is below signals: a change is recorded however it was made, [quietly](physics.md#keeping-it-in-step-with-the-tree) too, and no listener runs. A tree that was never asked keeps none. [Replication](client-and-server.md#what-a-client-is-told) uses it. `follow()` opens another list that is read and let go on its own, so one reader does not empty the next one's; [the parts index](physics.md#the-parts-index) has one, and so have [collections](#tags) while there are any. A change of `CFrame` or `Transform` is written once in each list until that list is read, since a part that moves is written several times a frame and an entry does not say where to: each instance keeps a mark for every list that has it (`journal.rs`). `set_value(id, property)` reads a stored value by the name the journal gives.
 
 **What moved, and from where.** From `record_places()` to `take_places()` the tree notes the first `CFrame` each instance had before it changed, and the `Transform` of each `Bone`, however it was changed. What came into `Workspace` meanwhile is left out. A client has [the last step](client-and-server.md#one-frame-of-both-sides) noted, to show it.
+
+## Letting go of what was destroyed
+
+A destroyed instance is freed once nothing can come to it any more, on every side alike. A script sees none of it: one that holds a destroyed instance finds it as it was for as long as it holds it. An instance that was never destroyed is never freed, whether or not it has a parent.
+
+**In the tree.** Each instance counts the properties of others that name it, which is every reference the tree itself holds. A `Collector` (`tree/datamodel/collect.rs`) is told of each instance that is destroyed and looks at it 5 seconds later (**Proposed**). One that no property names and that the host has no use for is freed. From one that is named it goes on to all that it names, that is under it and that it is under: what is named only from among those, and used by nobody, goes as a whole, so a circle goes too. One that cannot go waits as long again, or until the last property that named it lets go.
+
+**What the runtime has a use for** (`runtime/collecting.rs` in the script crate). An instance stays while:
+
+- a script holds it, in a variable, a table or a thread that waits: the runtime's cache of userdata is weak and has it until Luau has collected it;
+- something a script holds would give it again: an event taken from it, a connection to a constraint, `RaycastParams` and `OverlapParams` that list it, a `RaycastResult`. Each holds a `Keep`, a count that falls when it is dropped, as does each message of a remote that waits for a listener;
+- it has a listener other than the runtime's own, or is a script that runs;
+- the runtime gives it again by itself, as it does the stores, the `PlayerMouse` and the settings, or goes by it: the sound's listener, a teleport's interface, the button of an action, the `Player` of a client that has not left.
+
+Nothing is freed while an event, a deferred thread or a message to an actor waits, since those name instances by their ids: the turn is then put off to where the next step begins. A client that lets go of what [streamed out](streaming.md) asks the same question, with `Runtime::is_unused`.
+
+**What it costs.** With nothing destroyed, a step looks at two empty lists. Else it looks at a 240th of all that wait, and at 100 at least and 1000 at most, each with what is named with it, at most 1024 (**Proposed**, all four). A larger circle is never freed.
+
+**Luau's part.** Luau collects its own heap only once that has about doubled, and there an instance is far smaller than in the tree. So once 64 destroyed instances seem to be held, and after that twice as many as really were, Luau is made to go through its heap twice, a little in each of 600 steps (**Proposed**). It is never made to do so at once.
+
+**What is kept by an instance's id.** What the runtime keeps so is dropped as the instance is freed. A reader of the journal hears of the destruction long before, and drops its own then. One that comes later finds a stale id, which reads as an instance that is gone and never as another, since no id is used twice. `Shared::instance` gives a script nil for one. The server and a client free their copies each in its own time: the server takes back an instance's name on the wire as it is destroyed and never gives the name again, so a late message about it names nothing.
+
+**What stays.** A required `ModuleScript` that is destroyed stays while the value it gave is there, as that names it through `script`. So do an instance whose own callback, as `OnInvoke` of a `BindableFunction`, holds it, a remote whose waiting messages name it, and whatever a thread that is never resumed holds.
 
 ## Signals
 

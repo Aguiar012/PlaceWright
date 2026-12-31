@@ -16,6 +16,7 @@ use placewright_core::value::OtherValue;
 use placewright_core::{DataModel, EnumKey, InstanceId, Value};
 
 use crate::runtime::call::{fail, instance_of};
+use crate::runtime::collecting::Keep;
 use crate::runtime::Shared;
 use crate::values::{from_lua, EnumRef};
 use crate::world::params::ResultRef;
@@ -60,6 +61,16 @@ impl Arguments {
             Arguments::Local { .. } => 0,
             Arguments::Remote { args, .. } => args.iter().map(Argument::weight).sum(),
         }
+    }
+
+    /// Holds what the arguments from the other side name, while they wait.
+    pub(super) fn keep(&self, shared: &Shared) -> Vec<Keep> {
+        let Arguments::Remote { player, args } = self else {
+            return Vec::new();
+        };
+        let mut all: Vec<InstanceId> = player.iter().copied().collect();
+        args.iter().for_each(|arg| arg.instances(&mut all));
+        all.into_iter().map(|id| shared.keep(id)).collect()
     }
 
     /// Copies arguments that stay in this runtime, from the script that runs now.

@@ -54,7 +54,7 @@ pub(crate) struct ClientSide {
     arriving: Cell<bool>,
     data: RefCell<Option<Argument>>,
     /// The interface that was shown on the way.
-    arrived_gui: Cell<Option<InstanceId>>,
+    pub(super) arrived_gui: Cell<Option<InstanceId>>,
 }
 
 type Answer = mlua::Result<MultiValue>;

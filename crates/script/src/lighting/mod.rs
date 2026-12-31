@@ -8,6 +8,7 @@ use placewright_core::{DataModel, InstanceId, Listener, Signal, Value};
 
 use crate::instance::set_any;
 use crate::runtime::call::{add_methods, Args, Method};
+use crate::runtime::collecting::Gone;
 use crate::runtime::signal::fire;
 use crate::runtime::Shared;
 
@@ -206,4 +207,14 @@ fn tell(shared: &Rc<Shared>, service: InstanceId, sky: bool) {
 #[derive(Default)]
 pub(crate) struct LightingState {
     attended: std::cell::RefCell<std::collections::HashSet<InstanceId>>,
+}
+
+impl LightingState {
+    /// Forgets instances that are gone.
+    pub(crate) fn forget(&self, gone: &Gone) {
+        let mut attended = self.attended.borrow_mut();
+        for id in gone {
+            attended.remove(id);
+        }
+    }
 }

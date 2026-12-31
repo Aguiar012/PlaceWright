@@ -50,8 +50,10 @@ impl Runtime {
         cache.set_metatable(Some(cache_meta))?;
         let coroutine: Table = globals.raw_get("coroutine")?;
 
+        let collecting = super::collecting::Collecting::new(&mut model.borrow_mut());
         let shared = Rc::new(Shared {
             model,
+            collecting,
             scheduler: RefCell::new(Scheduler::new()),
             sink,
             lua: lua.weak(),

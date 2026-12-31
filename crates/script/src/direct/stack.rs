@@ -188,6 +188,9 @@ impl Call {
                 return;
             }
             ffi::lua_pop(self.state, 1);
+            if self.shared().is_gone(id) {
+                return ffi::lua_pushnil(self.state);
+            }
             held::push(self.state, id);
             ffi::lua_pushnumber(self.state, number);
             ffi::lua_pushvalue(self.state, -2);

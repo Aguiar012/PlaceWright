@@ -19,6 +19,7 @@ use rbx_types::{Attributes, BinaryString, ColorSequence, ColorSequenceKeypoint, 
 use rbx_types::{NumberRange, NumberSequence, NumberSequenceKeypoint, Variant};
 
 use crate::runtime::call::{fail, guard, or_fail};
+use crate::runtime::collecting::{forget, Gone};
 use crate::runtime::signal::{flush_if_immediate, SignalRef};
 use crate::runtime::Shared;
 use crate::values::region::variant;
@@ -37,6 +38,13 @@ const NAME_LIMIT: usize = 100;
 #[derive(Default)]
 pub(crate) struct AttributeState {
     told: RefCell<HashMap<InstanceId, All>>,
+}
+
+impl AttributeState {
+    /// Forgets instances that are gone.
+    pub(crate) fn forget(&self, gone: &Gone) {
+        forget(&self.told, gone);
+    }
 }
 
 /// The attributes of the types that are kept apart, by name.
@@ -329,7 +337,7 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<Shared>, raw: &Table) -> mlua::Res
             let (id, name) = (args.this()?, args.string(1)?);
             watch(&s, id);
             let signal = signal_of(&name);
-            lua.create_userdata(SignalRef { id, signal })
+            lua.create_userdata(SignalRef::new(&s, id, signal))
         })?,
     )
 }

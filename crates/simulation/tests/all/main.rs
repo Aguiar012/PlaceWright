@@ -2,6 +2,7 @@
 
 mod animations;
 mod characters;
+mod collecting;
 mod controllers;
 mod driven;
 mod frames;

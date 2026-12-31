@@ -105,7 +105,8 @@ pub(super) fn is_made(shared: &Shared, source: Source) -> bool {
 
 /// Forgets the object of a finger that has left: the next is another.
 pub(super) fn forget(shared: &Shared, source: Source) {
-    shared.input.objects.0.borrow_mut().remove(&source);
+    let object = shared.input.objects.0.borrow_mut().remove(&source);
+    crate::runtime::services::loosen(shared, object.into_iter().collect());
 }
 
 /// Updates the object of the report's source and returns it.

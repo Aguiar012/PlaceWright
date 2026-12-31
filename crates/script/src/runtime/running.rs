@@ -7,7 +7,7 @@
 //! starts in the same way, but is never stopped: it is shared by whoever required it.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use mlua::thread::ThreadStatus;
@@ -21,6 +21,9 @@ pub(crate) type RunId = i64;
 
 /// How many connections a run holds before those that have ended are looked for.
 const FEW_CONNECTIONS: usize = 32;
+
+/// How many runs there may be before those that are of no more use are looked for.
+const FEW_RUNS: usize = 256;
 
 struct Run {
     /// The script or module, or `None` for a chunk of source the host ran.
@@ -41,6 +44,8 @@ pub(crate) struct Running {
     /// The run of each script that is not a module.
     by_script: RefCell<HashMap<InstanceId, RunId>>,
     last: Cell<RunId>,
+    /// How many runs there may be before those of modules that are gone are looked for.
+    room: Cell<usize>,
     /// The run of each thread and of each environment, keyed weakly by it.
     owners: Table,
     /// The run whose thread the host is resuming.
@@ -59,7 +64,21 @@ impl Running {
             last: Cell::new(0),
             owners,
             current: Cell::new(None),
+            room: Cell::new(FEW_RUNS),
         })
+    }
+
+    /// Forgets the runs of modules that are gone and of whose code nothing is left. Looks
+    /// through the runs each time they have doubled.
+    pub(super) fn tidy(&self, is_there: impl Fn(InstanceId) -> bool) {
+        if self.runs.borrow().len() < self.room.get() {
+            return;
+        }
+        let owned = self.owners.pairs::<LuaValue, RunId>();
+        let owned: HashSet<RunId> = owned.flatten().map(|(_, run)| run).collect();
+        let mut runs = self.runs.borrow_mut();
+        runs.retain(|id, run| run.stops || run.script.is_none_or(&is_there) || owned.contains(id));
+        self.room.set((runs.len() * 2).max(FEW_RUNS));
     }
 
     /// Whether the script runs now: it was started and has not been stopped since. One

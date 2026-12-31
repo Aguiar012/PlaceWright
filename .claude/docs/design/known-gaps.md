@@ -32,7 +32,6 @@ These are not built. Each is needed by the milestone named.
 37. **A dead character built with `AnimationConstraint`s** does not go limp: they hold as they did, with `BreakJointsOnDeath` on or off. One that did goes on stirring by about 0.02 studs a second, so its parts are sent until it is gone.
 38. **`Player.Presence` says `Connected` from the start.**
 40. **A `ForceField` is a plain ball,** with no sparkle and with flat sides at its rim, and only `TakeDamage` asks about it.
-41. **Destroyed instances are never released.** A destroyed character leaves the tree but keeps its slots in the `DataModel`, as every destroyed instance does: nothing knows when no script refers to it any more.
 42. **The spawn locations are found by walking every instance under `Workspace`.**
 43. **One thin ray finds what is in the camera's way,** so the edge of the view can still cut into a wall or the ground.
 46. **Not everything is shown between steps.** What a tween or a script does to the interface, a size, a colour or the controls of a face also goes once a step.

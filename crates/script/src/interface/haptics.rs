@@ -9,6 +9,7 @@ use placewright_core::{InstanceId, Value};
 
 use super::{item, nothing, one, Methods};
 use crate::runtime::call::Args;
+use crate::runtime::collecting::{forget, Gone};
 use crate::runtime::signal::fire;
 use crate::runtime::Shared;
 
@@ -56,6 +57,14 @@ pub(crate) struct HapticState {
     keys: RefCell<HashMap<InstanceId, Vec<[f32; 2]>>>,
     /// The same as scripts gave them.
     given: RefCell<HashMap<InstanceId, mlua::Table>>,
+}
+
+impl HapticState {
+    /// Forgets instances that are gone.
+    pub(crate) fn forget(&self, gone: &Gone) {
+        forget(&self.keys, gone);
+        forget(&self.given, gone);
+    }
 }
 
 /// How hard an effect shakes at a time, and how long it lasts.

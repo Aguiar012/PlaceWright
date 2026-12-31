@@ -444,13 +444,10 @@ fn advance_one(shared: &Shared, id: u64) {
 }
 
 /// Forgets the tweens nobody can play again: their `Tween` is destroyed, or no script
-/// holds it and it does not move. Looks through them each time they have doubled.
-fn sweep(shared: &Shared) {
+/// holds it and it does not move. A `Tween` nothing has to do with is destroyed, so that it
+/// no longer names what it moved. Making one does this each time there are twice as many.
+pub(crate) fn sweep(shared: &Shared) {
     let state = &shared.tweens;
-    let count = state.tweens.borrow().len();
-    if count < state.sweep_at.get().max(FIRST_SWEEP) {
-        return;
-    }
     let gone: Vec<u64> = {
         let model = shared.model.borrow();
         let tweens = state.tweens.borrow();
@@ -458,9 +455,15 @@ fn sweep(shared: &Shared) {
             let Some(instance) = tween.instance else {
                 return false;
             };
-            !tween.playback.is_active()
-                && (model.is_destroyed(instance) != Ok(false)
-                    || (!shared.is_held(instance) && model.parent(instance) == Ok(None)))
+            if tween.playback.is_active() {
+                return false;
+            }
+            if model.is_destroyed(tween.target) != Ok(false) {
+                let held = shared.is_held(instance);
+                shared.collecting.note(instance, held);
+            }
+            model.is_destroyed(instance) != Ok(false)
+                || (!shared.is_held(instance) && model.parent(instance) == Ok(None))
         };
         tweens
             .iter()
@@ -469,7 +472,16 @@ fn sweep(shared: &Shared) {
             .collect()
     };
     for id in gone {
+        let instance = state.tweens.borrow().get(&id).and_then(|t| t.instance);
         state.remove(id);
+        let mut model = shared.model.borrow_mut();
+        let over = instance.filter(|instance| {
+            model.parent(*instance) == Ok(None) && !shared.is_used(&model, *instance)
+        });
+        if let Some(instance) = over {
+            // Fails only for one that is gone already.
+            let _ = model.destroy(instance);
+        }
     }
     state.sweep_at.set(state.tweens.borrow().len() * 2);
 }
@@ -504,7 +516,11 @@ fn create(shared: &Shared, args: &Args) -> mlua::Result<InstanceId> {
         }
     }
     let goals = check_goals(shared, target, goals)?;
-    sweep(shared);
+    let state = &shared.tweens;
+    let count = state.tweens.borrow().len();
+    if count >= state.sweep_at.get().max(FIRST_SWEEP) {
+        sweep(shared);
+    }
     let instance = {
         let mut model = shared.model.borrow_mut();
         let made = model.create_unchecked("Tween").and_then(|id| {

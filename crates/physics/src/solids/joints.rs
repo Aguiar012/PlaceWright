@@ -109,6 +109,11 @@ impl Joints {
         self.read(model, world);
     }
 
+    /// How many are to be read again.
+    pub(super) fn unread(&self) -> usize {
+        self.touched.len()
+    }
+
     /// Reads the joints that changed.
     pub(super) fn read(&mut self, model: &DataModel, world: Option<InstanceId>) {
         for id in std::mem::take(&mut self.touched) {

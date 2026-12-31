@@ -39,6 +39,7 @@ use placewright_core::value::asset::canonical;
 use placewright_core::{DataModel, InstanceId, Listener, Signal, Value};
 use placewright_sound::{Command, Mix, Reading};
 
+use crate::runtime::collecting::{forget, Gone};
 use crate::runtime::Shared;
 
 pub(crate) use playing::{play_for_client, PlayedAs};
@@ -112,6 +113,16 @@ pub(crate) struct SoundState {
 }
 
 impl SoundState {
+    /// Forgets instances that are gone.
+    pub(crate) fn forget(&self, gone: &Gone) {
+        forget(&self.access, gone);
+    }
+
+    /// Whether the instance is what `SetListener` was given.
+    pub(crate) fn is_listener(&self, id: InstanceId) -> bool {
+        matches!(&*self.listener.borrow(), Some((_, Value::Instance(Some(own)))) if *own == id)
+    }
+
     fn push(&self, command: Command) {
         if self.heard.get() {
             self.commands.borrow_mut().push(command);

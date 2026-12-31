@@ -17,6 +17,7 @@ use placewright_gui::INSET;
 
 use crate::instance::set_if_changed;
 use crate::runtime::call::{add_methods, cannot_cast, fail, instance_of, missing, Args, Method};
+use crate::runtime::collecting::{forget, Gone};
 use crate::runtime::signal::fire;
 use crate::runtime::{OutputLevel, Shared};
 use crate::values::from_lua;
@@ -77,6 +78,14 @@ pub(crate) struct CameraState {
     travels: RefCell<Vec<Travel>>,
     /// The subject each camera was last given.
     subjects: RefCell<HashMap<InstanceId, InstanceId>>,
+}
+
+impl CameraState {
+    /// Forgets instances that are gone.
+    pub(crate) fn forget(&self, gone: &Gone) {
+        forget(&self.rolls, gone);
+        forget(&self.subjects, gone);
+    }
 }
 
 /// Each method only cameras have, with their class.

@@ -385,18 +385,12 @@ fn status(lua: &Lua, shared: &Rc<Shared>, _: InstanceId, args: &Args) -> mlua::R
 
 fn status_changed(
     lua: &Lua,
-    _: &Rc<Shared>,
+    shared: &Rc<Shared>,
     service: InstanceId,
     args: &Args,
 ) -> mlua::Result<MultiValue> {
     let signal = signal_of(&content_id(args.get(1), 1)?);
-    one(
-        lua,
-        SignalRef {
-            id: service,
-            signal,
-        },
-    )
+    one(lua, SignalRef::new(shared, service, signal))
 }
 
 /// The number of an asset, which only one that has it may have a key for.

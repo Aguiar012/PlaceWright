@@ -563,7 +563,7 @@ fn styled_signal(lua: &Lua, s: &Shared, id: InstanceId, args: &Args) -> mlua::Re
         });
     }
     let signal = Signal::named(format!("{STYLED}{name}"));
-    let signal = lua.create_userdata(SignalRef { id, signal })?;
+    let signal = lua.create_userdata(SignalRef::new(s, id, signal))?;
     Ok(MultiValue::from_iter([LuaValue::UserData(signal)]))
 }
 

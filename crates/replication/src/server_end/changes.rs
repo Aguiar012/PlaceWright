@@ -434,6 +434,13 @@ impl Replicator {
                     false => &mut view.unresolved,
                 };
                 let holders = holders.entry(*target).or_default();
+                if holders.len() == holders.capacity() {
+                    // Before it grows, those that are gone are let go of.
+                    holders.retain(|(holder, _)| {
+                        view.told.contains_key(holder) || view.out.contains_key(holder)
+                    });
+                    holders.reserve(holders.len().max(1));
+                }
                 holders.insert((id, Rc::from(property)));
             }
         }

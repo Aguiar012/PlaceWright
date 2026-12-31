@@ -186,6 +186,11 @@ impl Server {
         self.players.iter().map(|entry| entry.player).collect()
     }
 
+    /// Whether the instance is the `Player` of one of them.
+    pub fn has(&self, player: InstanceId) -> bool {
+        self.players.iter().any(|entry| entry.player == player)
+    }
+
     /// A player joins: a `Player` under `Players` with an empty `PlayerGui`,
     /// `PlayerScripts` and `Backpack`, and `PlayerAdded` fires. The player has no
     /// character yet: the host lets the listeners of `PlayerAdded` run and then calls

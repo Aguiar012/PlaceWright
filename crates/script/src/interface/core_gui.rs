@@ -212,6 +212,13 @@ pub(crate) struct CoreState {
     bar: Cell<f64>,
 }
 
+impl CoreState {
+    /// Whether the instance is one of the events `GetCore` gives.
+    pub(crate) fn is_event(&self, id: InstanceId) -> bool {
+        self.events.borrow().values().any(|event| *event == id)
+    }
+}
+
 impl Default for CoreState {
     fn default() -> Self {
         CoreState {

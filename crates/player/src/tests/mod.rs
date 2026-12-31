@@ -31,6 +31,7 @@ use crate::server::{Door, GameServer};
 
 mod between;
 mod changes;
+mod collecting;
 mod controllers;
 mod costs;
 mod frames;

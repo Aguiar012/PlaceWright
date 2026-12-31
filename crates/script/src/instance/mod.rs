@@ -544,7 +544,7 @@ pub(crate) fn register(
                     drop(model);
                     crate::interface::styles::watch(&s, id);
                 }
-                let signal = lua.create_userdata(SignalRef { id, signal })?;
+                let signal = lua.create_userdata(SignalRef::new(&s, id, signal))?;
                 return Ok(LuaValue::UserData(signal));
             }
             if let Some(child) = or_fail(model.find_first_child(id, key))? {
@@ -725,7 +725,7 @@ pub(crate) fn register(
         }
         let signal = Signal::property_changed(name);
         Ok(LuaValue::UserData(
-            lua.create_userdata(SignalRef { id, signal })?,
+            lua.create_userdata(SignalRef::new(s, id, signal))?,
         ))
     })?;
     method("GetService", |lua, s, id, args| {

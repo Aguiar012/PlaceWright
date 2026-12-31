@@ -98,7 +98,7 @@ fn add_constraint(lua: &Lua, s: &Rc<Shared>, id: InstanceId, args: &Args) -> Ans
     let number = functions(s, id).add_constraint(priority, Rc::new(constrain));
     one(
         lua,
-        lua.create_userdata(ConnectionRef::Constraint(id, number))?,
+        lua.create_userdata(ConnectionRef::Constraint(s.keep(id), number))?,
     )
 }
 

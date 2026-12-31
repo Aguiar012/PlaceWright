@@ -8,6 +8,7 @@ use mlua::{Value as LuaValue, Variadic};
 use placewright_core::{ConnectionId, DataModel, InstanceId, Listener, PendingCall, Signal, Value};
 
 use crate::runtime::call::{fail, guard, not_its_method, or_fail, Args};
+use crate::runtime::collecting::Keep;
 use crate::runtime::parallel::{Call, Source};
 use crate::runtime::{OutputLevel, Shared};
 use crate::values::glue_meta;
@@ -31,8 +32,17 @@ const NEEDS_ACTOR: &str = "The script must be a descendant of an Actor to connec
 
 /// One signal of one instance.
 pub(crate) struct SignalRef {
-    pub(crate) id: InstanceId,
-    pub(crate) signal: Signal,
+    of: Keep,
+    signal: Signal,
+}
+
+impl SignalRef {
+    pub(crate) fn new(shared: &Shared, id: InstanceId, signal: Signal) -> SignalRef {
+        SignalRef {
+            of: shared.keep(id),
+            signal,
+        }
+    }
 }
 
 impl UserData for SignalRef {
@@ -43,7 +53,7 @@ impl UserData for SignalRef {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_meta_function("__eq", |_, (a, b): (AnyUserData, AnyUserData)| {
             Ok(match (a.borrow::<SignalRef>(), b.borrow::<SignalRef>()) {
-                (Ok(a), Ok(b)) => a.id == b.id && a.signal == b.signal,
+                (Ok(a), Ok(b)) => a.of.id == b.of.id && a.signal == b.signal,
                 _ => false,
             })
         });
@@ -79,7 +89,7 @@ pub(crate) enum ConnectionRef {
     /// One that `UIDragDetector:AddConstraintFunction` gave.
     Drag(u64),
     /// One that `DragDetector:AddConstraintFunction` gave.
-    Constraint(InstanceId, u64),
+    Constraint(Keep, u64),
 }
 
 impl UserData for ConnectionRef {
@@ -241,7 +251,7 @@ pub(crate) fn fire(shared: &Shared, id: InstanceId, name: &str, args: &[Value]) 
 fn signal_of(args: &Args) -> mlua::Result<(InstanceId, Signal)> {
     if let LuaValue::UserData(data) = args.get(0) {
         if let Ok(signal) = data.borrow::<SignalRef>() {
-            return Ok((signal.id, signal.signal.clone()));
+            return Ok((signal.of.id, signal.signal.clone()));
         }
     }
     fail("Expected ':' not '.' calling member function of RBXScriptSignal")
@@ -455,6 +465,6 @@ fn connection_of(value: &LuaValue) -> Option<Connection> {
         ConnectionRef::Bound(id) => Connection::Bound(*id),
         ConnectionRef::Message(id) => Connection::Message(*id),
         ConnectionRef::Drag(id) => Connection::Drag(*id),
-        ConnectionRef::Constraint(detector, id) => Connection::Constraint(*detector, *id),
+        ConnectionRef::Constraint(detector, id) => Connection::Constraint(detector.id, *id),
     })
 }

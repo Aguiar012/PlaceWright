@@ -69,7 +69,7 @@ fn result(lua: &Lua, s: &Shared, hit: Option<PartHit>) -> mlua::Result<MultiValu
     };
     let material = material_of(s, &hit);
     let found = ResultRef {
-        instance: hit.part,
+        instance: s.keep(hit.part),
         distance: hit.distance,
         position: hit.point,
         normal: hit.normal,

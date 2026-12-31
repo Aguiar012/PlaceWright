@@ -104,9 +104,9 @@ pub(super) fn register(
                 tracks::adjust_weight(s, track, weight, fade);
                 nothing()
             }),
-            ("GetMarkerReachedSignal", |lua, _, id, args| {
+            ("GetMarkerReachedSignal", |lua, s, id, args| {
                 let signal = Signal::named(tracks::marker_signal(&args.cast_string(1)?));
-                let signal = lua.create_userdata(SignalRef { id, signal })?;
+                let signal = lua.create_userdata(SignalRef::new(s, id, signal))?;
                 Ok(LuaValue::UserData(signal))
             }),
             ("GetTimeOfKeyframe", |_, s, track, args| {

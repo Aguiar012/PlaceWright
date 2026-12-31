@@ -20,12 +20,13 @@ use std::rc::Rc;
 use mlua::chunk::ChunkMode;
 use mlua::{Function, Lua, MultiValue, Table, Thread, Value as LuaValue};
 use placewright_core::remote::{RemoteMessage, RemoteTarget};
-use placewright_core::{InstanceId, Signal};
+use placewright_core::{DataModel, InstanceId, Signal};
 
 use self::callback::{callback, run_callback};
 pub(crate) use self::callback::{set_callback, unreadable};
 use self::carry::Arguments;
 use crate::runtime::call::{fail, guard, Args};
+use crate::runtime::collecting::{forget, Gone, Keep};
 use crate::runtime::signal::{flush_if_immediate, flush_round};
 use crate::runtime::task::Task;
 use crate::runtime::{OutputLevel, Runtime, Shared, GLUE_NAME};
@@ -83,7 +84,12 @@ struct Invocation {
     call: u32,
     arguments: Arguments,
     from: Option<InstanceId>,
+    /// What it names, once it waits.
+    kept: Vec<Keep>,
 }
+
+/// An event nothing has heard yet, and what it names.
+type Waiting = (Arguments, Vec<Keep>);
 
 /// The remotes' state in one runtime.
 #[derive(Default)]
@@ -92,7 +98,7 @@ pub(crate) struct RemoteState {
     carried: Cell<bool>,
     outbox: RefCell<Vec<(RemoteTarget, RemoteMessage)>>,
     /// The events that arrived on a remote nothing listened to, oldest first.
-    waiting: RefCell<HashMap<InstanceId, VecDeque<Arguments>>>,
+    waiting: RefCell<HashMap<InstanceId, VecDeque<Waiting>>>,
     callbacks: RefCell<HashMap<(InstanceId, &'static str), Function>>,
     /// The invocations that arrived before their callback was set.
     invoked: RefCell<HashMap<InstanceId, VecDeque<Invocation>>>,
@@ -105,6 +111,34 @@ pub(crate) struct RemoteState {
     /// Runs a callback and hands on what came of it; see `remote.luau`.
     runner: OnceCell<Function>,
     pub(crate) session: session::SessionState,
+}
+
+impl RemoteState {
+    /// Drops what a destroyed `RemoteFunction` would call: the other side does not reach
+    /// it any more, and a function that names the instance would hold it for ever.
+    pub(crate) fn drop_callbacks(&self, model: &DataModel, id: InstanceId) {
+        let mut callbacks = self.callbacks.borrow_mut();
+        if !callbacks.is_empty() && model.is_destroyed(id) == Ok(true) {
+            for name in [ON_SERVER_INVOKE, ON_CLIENT_INVOKE] {
+                callbacks.remove(&(id, name));
+            }
+        }
+    }
+
+    /// Forgets instances that are gone.
+    pub(crate) fn forget(&self, gone: &Gone) {
+        forget(&self.waiting, gone);
+        forget(&self.invoked, gone);
+        forget(&self.unanswered, gone);
+        let mut told = self.told.borrow_mut();
+        for id in gone {
+            told.remove(id);
+        }
+        let mut callbacks = self.callbacks.borrow_mut();
+        if !callbacks.is_empty() {
+            callbacks.retain(|(id, _), _| !gone.contains(id));
+        }
+    }
 }
 
 /// Whether scripts here are a server's.
@@ -335,9 +369,10 @@ pub(crate) fn receive(shared: &Rc<Shared>, message: RemoteMessage, from: Option<
                     waiting.retain(|id, _| model.contains(*id));
                 }
                 let queue = waiting.entry(remote).or_default();
-                let full = is_full(queue.iter(), &arguments);
+                let full = is_full(queue.iter().map(|(held, _)| held), &arguments);
                 if !full {
-                    queue.push_back(arguments);
+                    let kept = arguments.keep(shared);
+                    queue.push_back((arguments, kept));
                 }
                 drop(waiting);
                 if full {
@@ -359,6 +394,7 @@ pub(crate) fn receive(shared: &Rc<Shared>, message: RemoteMessage, from: Option<
                 call,
                 arguments,
                 from,
+                kept: Vec::new(),
             };
             run_callback(shared, remote, name, invocation);
         }
@@ -446,7 +482,7 @@ fn deliver_waiting(shared: &Rc<Shared>, id: InstanceId, signal: Signal) {
             }
             next
         };
-        let Some(arguments) = next else {
+        let Some((arguments, _kept)) = next else {
             return;
         };
         let args = [arguments.into_value()];

@@ -13,6 +13,7 @@ use placewright_core::{DataModel, InstanceId};
 use crate::assets::models;
 use crate::instance::source_of;
 use crate::runtime::call::{fail, guard, instance_of, or_fail, Args};
+use crate::runtime::collecting::Gone;
 use crate::runtime::services::settle;
 use crate::runtime::Shared;
 
@@ -63,6 +64,16 @@ impl Modules {
 
     fn is_loading(&self, module: Copy) -> bool {
         matches!(self.all.borrow().get(&module), Some(Module::Loading(_)))
+    }
+
+    /// Forgets the modules that are gone, which nobody can require again.
+    pub(super) fn forget_modules(&self, gone: &Gone) {
+        self.all
+            .borrow_mut()
+            .retain(|(_, module), _| !gone.contains(module));
+        self.needs
+            .borrow_mut()
+            .retain(|(_, module), _| !gone.contains(module));
     }
 
     /// Drops what the actors that are gone have loaded.

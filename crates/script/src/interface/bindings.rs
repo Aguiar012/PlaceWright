@@ -13,6 +13,7 @@ use placewright_core::value::CFrame;
 use placewright_core::{DataModel, InstanceId, Reader, Value};
 
 use super::Methods;
+use crate::runtime::collecting::{forget, Gone};
 use crate::runtime::Shared;
 
 pub(super) use hearing::{button, hear, moved, note, sensed};
@@ -134,6 +135,19 @@ pub(crate) struct BindingState {
     turned: Cell<Option<CFrame>>,
     /// The actions whose movement ended with the last frame.
     at_rest: RefCell<Vec<InstanceId>>,
+}
+
+impl BindingState {
+    /// Forgets instances that are gone.
+    pub(crate) fn forget(&self, gone: &Gone) {
+        forget(&self.pressed, gone);
+        forget(&self.fired, gone);
+        forget(&self.states, gone);
+        let mut told = self.told.borrow_mut();
+        if !told.is_empty() {
+            told.retain(|(binding, _), _| !gone.contains(binding));
+        }
+    }
 }
 
 /// The nearest ancestor that is a context.

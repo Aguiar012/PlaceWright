@@ -11,7 +11,7 @@ use placewright_core::{DataModel, InstanceId, Value};
 use crate::interface::input;
 use crate::runtime::simulating::{self, Phase};
 use crate::runtime::task::Task;
-use crate::runtime::{actors, parallel, signal, OutputLevel, Runtime, Shared};
+use crate::runtime::{actors, collecting, parallel, signal, OutputLevel, Runtime, Shared};
 
 /// A step that [`Runtime::open_step`] began and [`Runtime::close_step`] ends.
 #[must_use = "a step that is begun must be ended"]
@@ -91,6 +91,7 @@ impl Runtime {
         let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
         let shared = &self.shared;
         shared.native.take(&self.lua);
+        collecting::catch_up(shared);
         self.shared.tweens.begin(dt);
         // What the stores answered resumes its threads in this step.
         crate::stores::poll(&self.shared, &self.lua);
@@ -168,12 +169,13 @@ impl Runtime {
     }
 
     /// Runs what a step has after the simulation: the server's turn, `PostSimulation`,
-    /// `Heartbeat` and the resumption point.
+    /// `Heartbeat` and the resumption point. Last, some of what was destroyed is let go.
     pub fn close_step(&self, mut step: OpenStep) -> StepReport {
         let mut host = StepDriver::new(&self.shared);
         host.after_simulation(step.seconds / f64::from(step.parts.max(1)), step.seconds);
         run_resumption_point(&self.shared.scheduler, &mut host, &mut step.report);
         self.report_limit(&step.report);
+        collecting::step(&self.shared);
         step.report
     }
 

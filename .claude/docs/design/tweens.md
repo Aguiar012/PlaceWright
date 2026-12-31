@@ -44,7 +44,7 @@ Each value goes through the tree's `set`, so change signals fire and a server's 
 - **Proposed:** a tween of no length ends in the next step.
 - `RepeatCount` below zero never ends. A run of a tween that reverses is there and back, twice `Time`.
 - When the tweened instance is destroyed the tween is cancelled in the next step; when the `Tween` itself is destroyed it stops. **Proposed** for both.
-- A tween nobody can play again, because no script holds its `Tween` and it does not move, is forgotten: each time the number of tweens has doubled they are looked through. The `Tween` instance stays in the tree, as [every instance does](known-gaps.md).
+- A tween nobody can play again, because no script holds its `Tween` and it does not move, is forgotten: they are looked through every 5 seconds, and each time their number has doubled. Its `Tween` is destroyed, so that it no longer keeps what it moved, and [goes](instance-tree.md#letting-go-of-what-was-destroyed).
 
 `Create` checks each goal at once. The words are the ones Studio is commonly reported to give; **Proposed** until compared:
 

@@ -84,6 +84,11 @@ pub(crate) struct ActionState {
 }
 
 impl ActionState {
+    /// Whether the instance is the button of an action.
+    pub(crate) fn has_button(&self, id: InstanceId) -> bool {
+        self.buttons.named(id).is_some()
+    }
+
     pub(super) fn prepare(&self, lua: &Lua) -> mlua::Result<()> {
         self.answers.prepare(lua)
     }

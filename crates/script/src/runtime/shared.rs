@@ -38,6 +38,8 @@ pub(crate) struct Shared {
     pub(crate) routes: crate::direct::Routes,
     /// The enum items scripts have named, by enum and number.
     pub(crate) enum_cache: Table,
+    /// What lets go of destroyed instances.
+    pub(crate) collecting: crate::runtime::collecting::Collecting,
     pub(crate) modules: require::Modules,
     /// Scheduled threads by address, for `task.cancel`, each with the run it is of.
     pub(super) scheduled: RefCell<HashMap<usize, (TaskHandle, Option<RunId>)>>,
@@ -158,9 +160,20 @@ impl Shared {
         if let LuaValue::UserData(data) = self.instance_cache.raw_get(key)? {
             return Ok(LuaValue::UserData(data));
         }
+        // One that was let go is there no more, and what still names it names nothing.
+        if self.is_gone(id) {
+            return Ok(LuaValue::Nil);
+        }
         let data = crate::direct::new_instance(lua, id)?;
         self.instance_cache.raw_set(key, &data)?;
         Ok(LuaValue::UserData(data))
+    }
+
+    /// Whether the tree has let go of the instance.
+    pub(crate) fn is_gone(&self, id: InstanceId) -> bool {
+        self.model
+            .try_borrow()
+            .is_ok_and(|model| !model.contains(id))
     }
 
     /// Whether a script may still hold a reference to the instance. One that no script

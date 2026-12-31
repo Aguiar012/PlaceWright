@@ -43,6 +43,16 @@ impl Argument {
         };
         std::mem::size_of::<Self>() + inside
     }
+
+    /// Adds each instance the argument names to a list.
+    pub fn instances(&self, all: &mut Vec<InstanceId>) {
+        match self {
+            Carried::Leaf(RemoteLeaf::Value(Value::Instance(Some(id)))) => all.push(*id),
+            Carried::Nil | Carried::Leaf(_) => {}
+            Carried::Array(list) => list.iter().for_each(|value| value.instances(all)),
+            Carried::Map(map) => map.iter().for_each(|(_, value)| value.instances(all)),
+        }
+    }
 }
 
 /// A value of an [`Argument`] that is not a table.
