@@ -346,7 +346,7 @@ fn block(
         faded_here: own_transparency(model, id) <= 0.0 && transparency(model, id) > 0.0,
         material,
         reflectance: model.read(id).number("Reflectance", 0.0),
-        finish: if matches!(shape, Shape::Ball | Shape::Cylinder) {
+        finish: if matches!(shape, Shape::Ball | Shape::Cylinder) || clothing::on_body(model, id) {
             [Finish::Smooth; 6]
         } else {
             look::finish(model, id, material)
