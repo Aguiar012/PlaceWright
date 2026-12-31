@@ -130,6 +130,11 @@ impl LocalLights {
         maps
     }
 
+    /// Every map must be drawn again.
+    pub fn forget(&mut self) {
+        self.drawn.fill(None);
+    }
+
     /// Whether a map must be drawn again, being now of what `key` stands for.
     pub fn changed(&mut self, layer: usize, key: u64) -> bool {
         self.drawn

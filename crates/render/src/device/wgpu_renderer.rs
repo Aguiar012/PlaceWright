@@ -134,6 +134,9 @@ pub struct WgpuRenderer {
     pub(super) detail: Detail,
     /// What each shadow map was last drawn from, if it holds a drawing.
     pub(super) drawn_maps: [Option<Drawn>; MAPS],
+    /// Whether custom meshes can be drawn into them yet: what draws them there is made beside
+    /// the frames.
+    pub(super) models_cast: bool,
     /// What stands still of each, once it has been drawn again in part for so many frames.
     pub(super) stills: [Option<Still>; MAPS],
     pub(super) steady: [u32; MAPS],

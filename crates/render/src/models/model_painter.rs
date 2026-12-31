@@ -593,6 +593,11 @@ impl ModelPainter {
         whole
     }
 
+    /// Whether what draws meshes into shadow maps is made.
+    pub fn casts(&self) -> bool {
+        self.shadow.get().is_some()
+    }
+
     /// Draws into a shadow map the meshes of `those` that can cast into what `to_map` maps to its
     /// clip space, each by the least of its levels of detail that strays by less than
     /// `finest` studs. The pass has the map's group bound at 0.
