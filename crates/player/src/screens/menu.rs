@@ -1,8 +1,8 @@
 //! The core menu: the round button with the PlaceWright mark at the top left of the
 //! game, and the menu it opens over the game: rows for fullscreen, the graphics quality,
-//! the player's look where the game lets it be chosen and the player's login, with
-//! **Logoff**, in a game with a login screen; and under them **Leave**, **Reset** and
-//! **Resume**.
+//! the player's look where the game lets it be chosen and the player's account, with
+//! **Delete account** where there is one to delete and **Logoff** in a game with a login
+//! screen; and under them **Leave**, **Reset** and **Resume**.
 //! It is laid out as the menu players know from Roblox, with nothing of
 //! Roblox's in it.
 //!
@@ -37,6 +37,8 @@ pub enum Choice {
     Leave,
     /// Logs the player off, back to the login screen.
     Logoff,
+    /// Leads to where the player deletes their account.
+    Delete,
     /// Fills the screen, or goes back to a window.
     Fullscreen,
     /// Draws in this much detail from now on.
@@ -74,6 +76,8 @@ pub struct Allowed {
     pub policy: bool,
     /// Whether the player logged in, and so may log off.
     pub logoff: bool,
+    /// Whether the game's server keeps an account of the player, a guest's too.
+    pub delete: bool,
 }
 
 impl Default for Allowed {
@@ -84,6 +88,7 @@ impl Default for Allowed {
             look: false,
             policy: false,
             logoff: false,
+            delete: false,
         }
     }
 }
@@ -93,7 +98,7 @@ impl Default for Allowed {
 pub struct Menu {
     open: bool,
     allowed: Allowed,
-    /// The name of the player who is logged in, once it is known.
+    /// The name of the player, once it is known.
     player: Option<String>,
     /// Whose Escape is, while it is down: the menu's or the game's. A key held down is
     /// told of over and over.
@@ -126,7 +131,7 @@ impl Menu {
         self.allowed
     }
 
-    /// Whom it says is logged in from now on.
+    /// Whom it says plays from now on.
     pub fn name_player(&mut self, name: Option<String>) {
         self.player = name;
     }
@@ -210,7 +215,8 @@ impl Menu {
             return choice;
         }
         // Drawn smaller where the window has no room for it.
-        let rows = [self.allowed.look, self.allowed.policy, self.allowed.logoff];
+        let account = self.allowed.logoff || self.allowed.delete;
+        let rows = [self.allowed.look, self.allowed.policy, account];
         let more = ROW * rows.into_iter().filter(|has| *has).count() as f32;
         let less = if self.in_hand { ROW } else { 0.0 };
         let size = SIZE + Vec2::new(0.0, more - less);
@@ -327,22 +333,43 @@ impl Menu {
             }
         }
 
-        if self.allowed.logoff {
+        if account {
             let row = part(0.0, top, SIZE.x, 56.0);
             painter.rect_filled(row, round, PANEL);
-            let value = Pos2::new(row.right() - 130.0 * k, row.center().y);
-            let rect = Rect::from_center_size(value, Vec2::new(160.0, 40.0) * k);
-            if labelled(ui, rect, "core-menu-logoff", ("Logoff", 18.0, None), k) {
-                choice = Some(Choice::Logoff);
+            let mut right = row.right() - 50.0 * k;
+            for (has, id, words, chosen) in [
+                (
+                    self.allowed.logoff,
+                    "core-menu-logoff",
+                    "Logoff",
+                    Choice::Logoff,
+                ),
+                (
+                    self.allowed.delete,
+                    "core-menu-delete",
+                    "Delete account",
+                    Choice::Delete,
+                ),
+            ] {
+                if !has {
+                    continue;
+                }
+                let middle = Pos2::new(right - 80.0 * k, row.center().y);
+                let rect = Rect::from_center_size(middle, Vec2::new(160.0, 40.0) * k);
+                if labelled(ui, rect, id, (words, 18.0, None), k) {
+                    choice = Some(chosen);
+                }
+                right = rect.left() - 16.0 * k;
             }
             let name = match &self.player {
-                Some(name) => format!("Logged in as {name}"),
+                Some(name) if self.allowed.logoff => format!("Logged in as {name}"),
+                Some(name) => format!("Playing as {name}"),
                 None => "Account".to_owned(),
             };
             // A name too long for its place ends in dots.
             let left = row.left() + 20.0 * k;
             let mut words = LayoutJob::simple_singleline(name, font(18.0), TEXT);
-            words.wrap = TextWrapping::truncate_at_width(rect.left() - 16.0 * k - left);
+            words.wrap = TextWrapping::truncate_at_width(right - left);
             let words = painter.layout_job(words);
             let at = Pos2::new(left, row.center().y - words.size().y / 2.0);
             painter.galley(at, words, TEXT);
@@ -709,6 +736,7 @@ mod tests {
                 look: false,
                 policy: false,
                 logoff: false,
+                delete: false,
             });
             let reset = click(&mut menu, size, middle + low);
             assert_eq!(reset, Some(Choice::Reset));
@@ -864,6 +892,39 @@ mod tests {
                     text.ends_with('…') && long.right() < button.left(),
                     "{text}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn deleting_the_account_is_beside_logoff_and_alone_for_a_guest() {
+        for (size, scale) in WINDOWS {
+            for logoff in [false, true] {
+                let mut menu = Menu::default();
+                menu.toggle();
+                menu.allow(Allowed {
+                    logoff,
+                    delete: true,
+                    ..Allowed::default()
+                });
+                menu.name_player(Some("W".repeat(50)));
+                let (texts, boxes) = drawn(&mut menu, size, scale);
+                let at = |words: &str| texts.iter().find(|(text, _)| text == words).unwrap().1;
+                let delete = at("Delete account");
+                let button = box_of(delete, &boxes);
+                assert!(button.contains_rect(delete), "{size:?}");
+                let says = if logoff {
+                    "Logged in as W"
+                } else {
+                    "Playing as W"
+                };
+                let name = texts.iter().find(|(text, _)| text.starts_with(says));
+                assert!(name.unwrap().1.right() < button.left(), "{size:?}");
+                if logoff {
+                    assert!(button.right() < box_of(at("Logoff"), &boxes).left());
+                }
+                let chosen = click(&mut menu, size, delete.center());
+                assert_eq!(chosen, Some(Choice::Delete), "{size:?}");
             }
         }
     }

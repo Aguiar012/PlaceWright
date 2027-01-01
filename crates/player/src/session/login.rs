@@ -1,12 +1,13 @@
 //! The player logging in: what the login screen asks of the coordinator, the trip to a
 //! provider's page in the player's browser, or Google's picker where the system has one, and
-//! the login that comes of it. Nothing here
-//! waits: each frame takes it a turn on.
+//! the login that comes of it. A player who deletes their account shows in the same ways
+//! that it is theirs. Nothing here waits: each frame takes it a turn on.
 
 use placewright_login::pages::{Provider, Trip};
 use placewright_login::LoginStore;
 use placewright_roles::{
     hex, Challenge, CoordinatorLink, EnterAs, GameId, LoginAsk, LoginReply, Logins, Secret, SignIn,
+    UserId,
 };
 
 use crate::machine::google::{Picker, Why};
@@ -104,6 +105,26 @@ enum Stage {
     Picking(Challenge, f64),
     /// The identity role is deciding.
     Proving,
+    /// The account is being deleted.
+    Deleting,
+    /// The login of another account than the one to delete is being ended.
+    SigningOff,
+}
+
+/// Whose account is to be deleted: who played until now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Leaver {
+    pub user: UserId,
+    /// Whether they are a guest, whom this machine's key proves.
+    pub guest: bool,
+}
+
+/// How a deletion ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    Deleted,
+    /// The player kept the account.
+    Kept,
 }
 
 /// The login screen's state.
@@ -111,6 +132,9 @@ pub struct LogIn {
     stage: Stage,
     pub form: Form,
     notice: String,
+    /// Whose account the player is deleting, if they are not logging in to play.
+    leaver: Option<Leaver>,
+    ended: Option<Ended>,
 }
 
 impl LogIn {
@@ -120,17 +144,39 @@ impl LogIn {
             stage: Stage::Choosing,
             form: Form::default(),
             notice: notice.into(),
+            leaver: None,
+            ended: None,
         }
+    }
+
+    /// For a player who deletes their account.
+    pub fn deleting(leaver: Leaver) -> LogIn {
+        LogIn {
+            leaver: Some(leaver),
+            ..LogIn::new("")
+        }
+    }
+
+    /// How the deletion ended, once it has.
+    pub fn ended(&self) -> Option<Ended> {
+        self.ended
     }
 
     /// What the screen shows, and the form it is typed in.
     pub fn shown(&mut self) -> (Shown<'_>, &mut Form) {
         let shown = match &self.stage {
-            Stage::Choosing => Shown::Choosing(&self.notice),
+            Stage::Choosing => match &self.leaver {
+                Some(leaver) => Shown::Deleting {
+                    notice: &self.notice,
+                    guest: leaver.guest,
+                },
+                None => Shown::Choosing(&self.notice),
+            },
             Stage::Away(trip, _) if trip.provider == Provider::Steam => Shown::Away("Steam"),
             Stage::Away(..) => Shown::Away("Google"),
             Stage::Picking(..) => Shown::Picking,
-            Stage::Leaving(_) | Stage::Proving => Shown::Busy,
+            Stage::Deleting => Shown::Busy("Deleting your account…"),
+            Stage::Leaving(_) | Stage::Proving | Stage::SigningOff => Shown::Busy("Logging in…"),
         };
         (shown, &mut self.form)
     }
@@ -164,6 +210,14 @@ impl LogIn {
         let password = Secret(form.password.clone());
         self.stage = match choice {
             Choice::Guest => return Some(EnterAs::Guest),
+            Choice::Keep => {
+                self.ended = Some(Ended::Kept);
+                return None;
+            }
+            Choice::Delete => {
+                link.ask_login(LoginAsk::Delete(game, EnterAs::Guest));
+                Stage::Deleting
+            }
             Choice::Cancel => {
                 ways.pages.stop();
                 if let Some(picker) = &mut ways.picker {
@@ -245,7 +299,7 @@ impl LogIn {
             }
         }
         match (link.poll_login()?, &self.stage) {
-            (Err(why), Stage::Leaving(_) | Stage::Proving) => self.back(why),
+            (Err(why), Stage::Leaving(_) | Stage::Proving | Stage::Deleting) => self.back(why),
             (Ok(LoginReply::Challenge(challenge)), Stage::Leaving(provider)) => {
                 if let (Provider::GoogleToken, Some(picker)) = (provider, &mut ways.picker) {
                     let client = ways.logins.google_web_client.as_deref();
@@ -259,8 +313,25 @@ impl LogIn {
                 }
             }
             (Ok(LoginReply::SignedIn(signed_in)), Stage::Proving) => {
-                return Some(EnterAs::Session(signed_in.token));
+                let session = EnterAs::Session(signed_in.token.clone());
+                match &self.leaver {
+                    None => return Some(session),
+                    Some(leaver) if leaver.user == signed_in.user.user => {
+                        link.ask_login(LoginAsk::Delete(game, session));
+                        self.stage = Stage::Deleting;
+                    }
+                    // They proved who they are, and it is not who played.
+                    Some(_) => {
+                        link.ask_login(LoginAsk::SignOff(signed_in.token));
+                        self.stage = Stage::SigningOff;
+                    }
+                }
             }
+            (Ok(LoginReply::Deleted), Stage::Deleting) => self.ended = Some(Ended::Deleted),
+            (_, Stage::SigningOff) => self.back(
+                "That is another account than the one you played with. Log in to the one you \
+                 want to delete.",
+            ),
             // An answer to something given up since.
             _ => {}
         }

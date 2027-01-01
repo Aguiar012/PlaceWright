@@ -125,6 +125,38 @@ fn a_player_registers_stays_logged_in_logs_off_and_comes_back() {
     );
     assert_eq!(next.unwrap(), [guest.as_str(), guest.as_str()]);
 
+    // A guest deletes the account with one button, and is somebody new; for an account it
+    // takes the password. Both buttons are beside where Logoff is.
+    let delete = LOG_OFF.replace("830 444", "654 444");
+    let input = format!(
+        "{delete}login 0.3 screenshot {}\nlogin 0.5 key down Tab\nlogin 0.6 key down Return\n\
+         login 1.0 screenshot {}\nlogin 1.1 close\n",
+        shot("delete-guest"),
+        shot("deleted-guest"),
+    );
+    assert_eq!(play(&dir, &pack, 2000, &input).unwrap(), [guest.as_str()]);
+    let to_guest = format!("{tabs}login 0.95 key down Return\n0.5 close\n");
+    let said = play(&dir, &pack, 2000, &to_guest).unwrap();
+    assert!(
+        said.len() == 1 && said[0].starts_with("Guest") && said[0] != *guest,
+        "{said:?}"
+    );
+
+    play(&dir, &pack, 2000, &format!("{LOG_OFF}login 0.3 close\n")).unwrap();
+    assert_eq!(play(&dir, &pack, 2000, again).unwrap(), [ada.as_str()]);
+    assert!(kept.is_file());
+    let input = format!(
+        "{delete}login 0.3 text ada@example.com\nlogin 0.4 key down Tab\n\
+         login 0.5 text correct horse\nlogin 0.55 screenshot {}\n\
+         login 0.6 key down Return\nlogin 1.0 screenshot {}\nlogin 1.1 close\n",
+        shot("delete"),
+        shot("deleted"),
+    );
+    assert_eq!(play(&dir, &pack, 2000, &input).unwrap(), [ada.as_str()]);
+    assert!(!kept.exists(), "the login is still kept");
+    let gone = format!("{again}login 1.0 close\n");
+    assert!(play(&dir, &pack, 2000, &gone).unwrap().is_empty());
+
     // The screen covers the window, and says more once a login has failed.
     let login = process::picture(&picture("login"));
     assert_eq!(process::pixel(&login, 20, 20), [0x14, 0x17, 0x1c]);

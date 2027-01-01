@@ -25,7 +25,7 @@ use serde_json::json;
 use crate::machine::google::{Picker, Why};
 use crate::machine::pages::{Fields, Pages};
 use crate::screens::login::{Choice, Shown};
-use crate::session::login::{LogIn, Ways};
+use crate::session::login::{Ended, Leaver, LogIn, Ways};
 use crate::session::roles::{GAME, PLACE};
 
 const BACK_TO: &str = "http://127.0.0.1:5000/signed-in";
@@ -238,7 +238,8 @@ impl Setup {
         } = self;
         for _ in 0..5000 {
             let entry = log_in.turn(ways, link, GAME, now);
-            if entry.is_some() || log_in.waits_for_player() {
+            let done = log_in.ended().is_some();
+            if entry.is_some() || done || log_in.waits_for_player() {
                 return entry;
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -248,8 +249,8 @@ impl Setup {
 
     fn notice(&mut self) -> String {
         match self.log_in.shown().0 {
-            Shown::Choosing(notice) => notice.to_owned(),
-            Shown::Busy => panic!("busy"),
+            Shown::Choosing(notice) | Shown::Deleting { notice, .. } => notice.to_owned(),
+            Shown::Busy(_) => panic!("busy"),
             Shown::Away(provider) => panic!("away at {provider}"),
             Shown::Picking => panic!("at the picker"),
         }
@@ -332,6 +333,59 @@ fn a_refused_login_says_why_and_a_guest_needs_no_answer() {
     assert_eq!(s.turns(0.0), None);
     assert_eq!(s.notice(), "The email or the password is wrong.");
     assert_eq!(s.choose(Choice::Guest), Some(EnterAs::Guest));
+}
+
+#[test]
+fn an_account_is_deleted_once_its_own_login_is_shown_again() {
+    let mut s = setup();
+    let register = |s: &mut Setup, email: &str| {
+        s.log_in = LogIn::new("");
+        s.log_in.form.registering = true;
+        s.log_in.form.email = email.to_owned();
+        s.log_in.form.name = email[..3].to_owned();
+        s.log_in.form.password = "correct horse".to_owned();
+        s.choose(Choice::Email);
+        let entry = s.turns(0.0).unwrap();
+        s.link.enter_as(entry);
+        s.link.ask_join(GAME, PLACE);
+        s.link.poll_join().unwrap().unwrap().1.user
+    };
+    let ada = register(&mut s, "ada@example.com");
+    register(&mut s, "bob@example.com");
+    let leaver = Leaver {
+        user: ada,
+        guest: false,
+    };
+    s.log_in = LogIn::deleting(leaver);
+    let tries = [
+        ("bob@example.com", "correct horse", "another account"),
+        ("ada@example.com", "wrong horse", "password is wrong"),
+    ];
+    for (email, password, why) in tries {
+        s.log_in.form.email = email.to_owned();
+        s.log_in.form.password = password.to_owned();
+        s.choose(Choice::Email);
+        assert_eq!(s.turns(0.0), None);
+        assert!(s.notice().contains(why), "{}", s.notice());
+        assert_eq!(s.log_in.ended(), None);
+    }
+    s.choose(Choice::Keep);
+    assert_eq!(s.log_in.ended(), Some(Ended::Kept));
+
+    s.log_in = LogIn::deleting(leaver);
+    s.log_in.form.email = "ada@example.com".to_owned();
+    s.log_in.form.password = "correct horse".to_owned();
+    s.choose(Choice::Email);
+    assert_eq!(s.turns(0.0), None);
+    assert_eq!(s.log_in.ended(), Some(Ended::Deleted));
+    // Nobody is there to log in to, and the address is free again.
+    s.log_in = LogIn::new("");
+    s.log_in.form.email = "ada@example.com".to_owned();
+    s.log_in.form.password = "correct horse".to_owned();
+    s.choose(Choice::Email);
+    assert_eq!(s.turns(0.0), None);
+    assert!(s.notice().contains("password is wrong"));
+    assert_ne!(register(&mut s, "ada@example.com"), ada);
 }
 
 #[test]

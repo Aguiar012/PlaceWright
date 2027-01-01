@@ -46,10 +46,10 @@ use placewright_pack::{Index, Logins, Side};
 use placewright_payments::{Alone, Internet, Practice, Provider, Relay};
 use placewright_quic::{QuicConfig, QuicConnector, QuicListener, ServerIdentity};
 use placewright_roles::{
-    Coordinator, CoordinatorLink, EnterAs, GameId, InProcessCoordinator, InProcessLauncher,
-    InProcessLink, InProcessMemoryHub, InProcessMessageHub, Joined, LaunchError, LocalIdentity,
-    Login, LoginAsk, LoginReply, PlaceId, RunningServer, ServerAddress, ServerId, ServerNotice,
-    ServerReply, ServerSpec, UserId, BUILD_ID,
+    Coordinator, CoordinatorLink, DataError, EnterAs, GameId, InProcessCoordinator,
+    InProcessLauncher, InProcessLink, InProcessMemoryHub, InProcessMessageHub, Joined, LaunchError,
+    LocalIdentity, Login, LoginAsk, LoginReply, PlaceId, PlayerKeys, RunningServer, ServerAddress,
+    ServerId, ServerNotice, ServerReply, ServerSpec, UserId, BUILD_ID,
 };
 use placewright_script::{terminal_output, Outside, Stores};
 use placewright_simulation::{
@@ -62,6 +62,7 @@ use placewright_transport::{Connector, Listener, LoopbackNetwork};
 use placewright_web::Settings;
 use placewright_websocket::WebSocketConnector;
 
+use crate::erasing::{self, Erasing};
 use crate::face::{Asked, Face};
 use crate::hearing::Hearing;
 use crate::host::{Served, ServerThread};
@@ -107,6 +108,8 @@ pub struct Places {
     pub player_list: bool,
     /// The ways its players may log in.
     pub logins: Logins,
+    /// Which keys of its data stores are about one player.
+    pub player_keys: Vec<PlayerKeys>,
 }
 
 impl Places {
@@ -126,6 +129,7 @@ impl Places {
             all,
             player_list: index.is_none_or(|index| index.options.player_list),
             logins: index.map_or_else(Logins::default, |index| index.logins.clone()),
+            player_keys: index.map_or_else(Vec::new, |index| index.player_keys.clone()),
         }
     }
 
@@ -307,11 +311,13 @@ fn single_player_link(
     places.tell(&mut coordinator, 1);
     let coordinator = Hearing::new(Box::new(coordinator), notices);
     if places.logins.has_screen() {
-        return Ok(Box::new(DeskLink::new(
+        let link = DeskLink::new(
             Box::new(coordinator),
             Box::new(accounts(&places.logins, save)?),
             placewright_store::guest_key(save)?,
-        )));
+        );
+        let erasing = Erasing::start(stores(&places, save), None)?;
+        return Ok(Box::new(AloneLink { link, erasing }));
     }
     // Alone, the player is the fixed local user.
     let identity = Box::new(LocalIdentity::default());
@@ -320,6 +326,58 @@ fn single_player_link(
         identity,
         Login::Local,
     )))
+}
+
+/// Where what the game keeps of its players is: all of it in the save folder.
+fn stores(places: &Places, save: &Path) -> erasing::Stores {
+    let (people, data) = (save.to_path_buf(), save.to_path_buf());
+    let words = |error: DataError| error.to_string();
+    erasing::Stores {
+        game: places.target.game,
+        people: Arc::new(move || Ok(Box::new(SqliteUserRecords::open_in(&people)?))),
+        data: Some(Arc::new(move || {
+            Ok(Box::new(SqliteDataStore::open_in(&data).map_err(words)?))
+        })),
+        keys: places.player_keys.clone(),
+    }
+}
+
+/// The link of a player alone who logs in, and the erasing of whom they delete.
+struct AloneLink {
+    link: DeskLink,
+    erasing: Erasing,
+}
+
+impl CoordinatorLink for AloneLink {
+    fn ask_join(&mut self, game: GameId, place: PlaceId) {
+        self.link.ask_join(game, place);
+    }
+
+    fn poll_join(&mut self) -> Option<Joined> {
+        self.link.poll_join()
+    }
+
+    fn enter_as(&mut self, entry: EnterAs) {
+        self.link.enter_as(entry);
+    }
+
+    fn session_ended(&self) -> bool {
+        self.link.session_ended()
+    }
+
+    fn ask_login(&mut self, ask: LoginAsk) {
+        self.link.ask_login(ask);
+    }
+
+    fn poll_login(&mut self) -> Option<Result<LoginReply, String>> {
+        // Nobody else plays, and who deletes their account has left the game for it.
+        self.erasing.turn(None);
+        self.link.poll_login()
+    }
+
+    fn poll_left(&mut self, game: GameId, server: ServerId, user: UserId) -> bool {
+        self.link.poll_left(game, server, user)
+    }
 }
 
 /// The identity role of a game's players, their records in the save folder. A provider's
@@ -674,7 +732,8 @@ fn coordinate(
     let mut coordinator = InProcessCoordinator::new(Box::new(signer));
     coordinator.add_launcher(Box::new(launcher));
     places.tell(&mut coordinator, FRIENDS_TO_A_SERVER);
-    let mut coordinator = Hearing::new(Box::new(coordinator), notices);
+    let mut coordinator = Hearing::new(coordinator, notices);
+    let mut erasing = Erasing::start(stores(&places, save), None)?;
     let mut identity = accounts(&places.logins, save)?;
     let mut desk = Desk::default();
     let (ask, asks) = mpsc::channel();
@@ -700,6 +759,7 @@ fn coordinate(
             let _ = answer.send(bytes);
         }
         coordinator.poll();
+        erasing.turn(Some(coordinator.inner()));
     }
     // No more requests; then every server is stopped, telling its players why.
     face.stop();

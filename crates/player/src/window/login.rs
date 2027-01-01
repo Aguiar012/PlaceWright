@@ -1,5 +1,6 @@
 //! The login screen in the window: shown once the game's files have come, until the player
-//! has a login to join with; and logging off, which comes back to it.
+//! has a login to join with; logging off, which comes back to it; and deleting the account,
+//! which is done on it.
 
 use placewright_gui::{ReturnKey, TextKind};
 use placewright_roles::{EnterAs, LoginAsk, LoginReply};
@@ -20,7 +21,7 @@ use crate::screens::login::{self, Choice};
 use crate::screens::ui::Ui;
 use crate::session::game::Game;
 use crate::session::join::{reach_words, Join};
-use crate::session::login::LogIn;
+use crate::session::login::{Ended, Leaver, LogIn};
 
 /// How long a run that ends waits to hear that a session has ended.
 const SIGN_OFF_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -149,12 +150,31 @@ impl App {
             event_loop.exit();
             return Phase::LogIn(log_in);
         }
+        match log_in.ended() {
+            Some(Ended::Deleted) => {
+                self.login.forget();
+                self.timings.mark("deleted the account");
+                return self.show_login("Your account was deleted.");
+            }
+            // Back into the game with the login they had.
+            Some(Ended::Kept) => {
+                self.screen_goes();
+                return self.log_in_or_join();
+            }
+            None => {}
+        }
         let Some(entry) = entry else {
             self.hidden_turn();
             return Phase::LogIn(log_in);
         };
         self.login.keep(entry);
         self.timings.mark("logged in");
+        self.screen_goes();
+        self.log_in_or_join()
+    }
+
+    /// Gives the window back to the game after the login screen.
+    fn screen_goes(&mut self) {
         if let Some(view) = &mut self.view {
             view.ui.forget();
             // The player may still be looking at the browser.
@@ -163,7 +183,6 @@ impl App {
                 view.window.focus_window();
             }
         }
-        self.log_in_or_join()
     }
 
     fn draw_login(&mut self, log_in: &mut LogIn, time: f64) -> Option<Choice> {
@@ -250,6 +269,24 @@ impl App {
             self.coordinator.ask_login(LoginAsk::SignOff(token));
             self.signing_off = true;
         }
+        self.leave_for_screen(game);
+        self.show_login("")
+    }
+
+    /// Leaves the game for the screen where the player deletes their account. What the game
+    /// saves of them as they leave is then saved before it is erased.
+    pub fn ask_to_delete(&mut self, game: Game) -> Phase {
+        let session =
+            self.login.logins.has_screen() && matches!(self.login.entry, Some(EnterAs::Session(_)));
+        let leaver = Leaver {
+            user: game.user,
+            guest: !session,
+        };
+        self.leave_for_screen(game);
+        Phase::LogIn(Box::new(LogIn::deleting(leaver)))
+    }
+
+    fn leave_for_screen(&mut self, game: Game) {
         self.close_menu();
         self.draw_loading(Step::Joining, None, &empty_frame());
         self.leave(game);
@@ -261,7 +298,6 @@ impl App {
             view.window.set_ime_allowed(false);
             view.ui.forget();
         }
-        self.show_login("")
     }
 
     /// Takes the answer to a session's end, if it has come.

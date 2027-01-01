@@ -1,5 +1,6 @@
 //! The login screen: the ways the game lets its players log in, over the loading
-//! screen's background. The Steam and Google buttons are the ones each provider gives out
+//! screen's background; and the same where the player deletes their account, for which they
+//! show anew who they are. The Steam and Google buttons are the ones each provider gives out
 //! for this, drawn as they are; see `assets/signin/SOURCES.md`.
 
 use egui::text::{ByteIndex, CCursor, CCursorRange};
@@ -169,8 +170,15 @@ impl Form {
 pub enum Shown<'a> {
     /// The ways to log in, with why the last try failed, if it did.
     Choosing(&'a str),
-    /// Waiting for the identity role.
-    Busy,
+    /// Waiting for the identity role, with what for.
+    Busy(&'a str),
+    /// What is lost with the player's account, and how they have it deleted.
+    Deleting {
+        /// Why the last try failed, if it did.
+        notice: &'a str,
+        /// Whether they are a guest, whom this machine alone proves.
+        guest: bool,
+    },
     /// Waiting for the player to come back from this provider's page.
     Away(&'a str),
     /// Waiting for the player to pick a Google account from what the system shows.
@@ -186,6 +194,10 @@ pub enum Choice {
     Guest,
     /// Gives up a provider's page.
     Cancel,
+    /// Has the guest deleted.
+    Delete,
+    /// Keeps the account, and goes back to the game.
+    Keep,
 }
 
 /// A part of the screen, top to bottom.
@@ -201,6 +213,8 @@ enum Row {
     Google,
     Guest,
     Cancel,
+    Delete,
+    Keep,
 }
 
 impl Row {
@@ -236,7 +250,7 @@ pub fn draw(
         |words: &str, size: f32, colour| screen::centred(&painter, whole, words, size, colour);
     let mut rows = vec![Row::Text(text(name, 28.0, TEXT)), Row::Gap(18.0)];
     match shown {
-        Shown::Busy => rows.push(Row::Text(text("Logging in…", 16.0, QUIET))),
+        Shown::Busy(words) => rows.push(Row::Text(text(words, 16.0, QUIET))),
         Shown::Away(provider) => {
             let words = format!("Finish signing in to {provider} in your browser.");
             rows.push(Row::Text(text(&words, 16.0, QUIET)));
@@ -246,7 +260,23 @@ pub fn draw(
             rows.push(Row::Text(text("Choose a Google account.", 16.0, QUIET)));
             rows.extend([Row::Gap(18.0), Row::Cancel]);
         }
-        Shown::Choosing(notice) => {
+        Shown::Choosing(notice) | Shown::Deleting { notice, .. } => {
+            if let Shown::Deleting { guest, .. } = shown {
+                let lost = format!(
+                    "This deletes your account in {name} for good: your name, how you log in, \
+                     and what the game saved of you, such as your progress and what you \
+                     bought. No money is given back, and it cannot be undone."
+                );
+                rows.push(Row::Text(text("Delete your account?", 20.0, TEXT)));
+                rows.push(Row::Gap(12.0));
+                rows.push(Row::Text(text(&lost, 16.0, QUIET)));
+                rows.push(Row::Gap(12.0));
+                if !guest {
+                    let again = "To delete it, log in once more.";
+                    rows.push(Row::Text(text(again, 16.0, TEXT)));
+                    rows.push(Row::Gap(12.0));
+                }
+            }
             if !notice.is_empty() {
                 rows.push(Row::Text(text(
                     notice,
@@ -255,7 +285,14 @@ pub fn draw(
                 )));
                 rows.push(Row::Gap(14.0));
             }
-            choices(logins, form.registering, &mut rows);
+            match shown {
+                Shown::Deleting { guest: true, .. } => rows.push(Row::Delete),
+                Shown::Deleting { .. } => to_delete(logins, &mut rows),
+                _ => choices(logins, form.registering, &mut rows),
+            }
+            if matches!(shown, Shown::Deleting { .. }) {
+                rows.extend([Row::Gap(18.0), Row::Keep]);
+            }
         }
     }
 
@@ -335,13 +372,19 @@ pub fn draw(
                     choice = Some(Choice::Google);
                 }
             }
-            Row::Guest | Row::Cancel => {
+            Row::Guest | Row::Cancel | Row::Delete | Row::Keep => {
+                let by_form = matches!(shown, Shown::Deleting { guest: false, .. });
                 let (id, words, chosen) = match row {
                     Row::Guest => ("login-guest", "Play as guest", Choice::Guest),
+                    Row::Delete if by_form => ("login-delete", "Delete account", Choice::Email),
+                    Row::Delete => ("login-delete", "Delete account", Choice::Delete),
+                    Row::Keep => ("login-keep", "Keep my account", Choice::Keep),
                     _ => ("login-cancel", "Cancel", Choice::Cancel),
                 };
+                let deletes = matches!(row, Row::Delete);
+                let fill = if deletes { FAULT } else { TRACK };
                 let rect = Rect::from_center_size(centre, Vec2::new(180.0, HIGH));
-                if button(ui, rect, id, words, TRACK) {
+                if button(ui, rect, id, words, fill) || deletes && by_form && entered {
                     choice = Some(chosen);
                 }
             }
@@ -370,6 +413,15 @@ fn bottom_of_focused(ui: &egui::Ui, rows: &[Row]) -> Option<f32> {
     None
 }
 
+/// The rows of the ways to show whose the account is. A guest has none.
+fn to_delete(logins: &Logins, rows: &mut Vec<Row>) {
+    if logins.email {
+        rows.extend([Row::Email, Row::Gap(GAP), Row::Password, Row::Gap(GAP)]);
+        rows.push(Row::Delete);
+    }
+    others(logins, false, rows);
+}
+
 /// The rows of the ways a game has.
 fn choices(logins: &Logins, registering: bool, rows: &mut Vec<Row>) {
     if logins.email {
@@ -383,10 +435,15 @@ fn choices(logins: &Logins, registering: bool, rows: &mut Vec<Row>) {
             return;
         }
     }
+    others(logins, logins.guest, rows);
+}
+
+/// The ways that are one button, under the form if there is one.
+fn others(logins: &Logins, guest: bool, rows: &mut Vec<Row>) {
     let others = [
         (logins.steam, Row::Steam),
         (logins.google, Row::Google),
-        (logins.guest, Row::Guest),
+        (guest, Row::Guest),
     ];
     let mut before = logins.email;
     for (index, row) in others
@@ -558,10 +615,29 @@ mod tests {
             ),
             [Choice::Google, Choice::Guest]
         );
-        assert_eq!(down_the_middle(&every, &Shown::Busy), []);
+        assert_eq!(down_the_middle(&every, &Shown::Busy("")), []);
         assert_eq!(
             down_the_middle(&every, &Shown::Away("Steam")),
             [Choice::Cancel]
+        );
+    }
+
+    #[test]
+    fn an_account_is_deleted_by_showing_whose_it_is_and_a_guest_by_one_button() {
+        let every = Logins {
+            steam: true,
+            google: true,
+            email: true,
+            ..Logins::default()
+        };
+        let shown = |guest| Shown::Deleting { notice: "", guest };
+        assert_eq!(
+            down_the_middle(&every, &shown(false)),
+            [Choice::Email, Choice::Steam, Choice::Google, Choice::Keep]
+        );
+        assert_eq!(
+            down_the_middle(&every, &shown(true)),
+            [Choice::Delete, Choice::Keep]
         );
     }
 

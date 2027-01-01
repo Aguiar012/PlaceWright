@@ -137,14 +137,18 @@ impl App {
         }
         if let Some(menu) = &mut self.menu {
             let runtime = &game.client.runtime;
+            let logoff = self.login.logins.has_screen();
+            // Alone with no login screen, they are nobody that anything is kept of by name.
+            let delete = logoff || !self.stands_alone;
             menu.allow(menu::Allowed {
                 button: runtime.has_top_bar(),
                 reset: runtime.can_reset(),
                 look: game.client.offers_look(),
                 policy: self.setup.privacy_policy.is_some(),
-                logoff: self.login.logins.has_screen(),
+                logoff,
+                delete,
             });
-            if menu.is_open() && self.login.logins.has_screen() {
+            if menu.is_open() && (logoff || delete) {
                 menu.name_player(game.client.player_name());
             }
         }
@@ -184,6 +188,7 @@ impl App {
                 self.open_page(address.unwrap_or_default());
             }
             Some(Choice::Logoff) => return self.log_off(*game),
+            Some(Choice::Delete) => return self.ask_to_delete(*game),
             // As closing the window does.
             Some(Choice::Leave) => close = true,
         }
