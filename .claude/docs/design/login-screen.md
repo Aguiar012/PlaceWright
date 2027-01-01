@@ -10,7 +10,7 @@ A game's developer chooses one or more in [`[login]`](../packager.md#the-project
 |---|---|---|
 | Guest Key | Gives nothing | The [key](identity.md) kept on their machine |
 | Steam Login | Logs in on Steam's own page, in their browser | Their SteamID64 |
-| Google Login | Logs in on Google's own page, in their browser | The `sub` of Google's ID token |
+| Google Login | Logs in on Google's own page, in their browser; on Android picks an account of the phone's | The `sub` of Google's ID token, the same for every client of one Google Cloud project |
 | Email/Password | Registers an email, a user name and a password with the game, then logs in with them | The email, in lower case |
 
 - Each way is a user of its own: one person who logs in by two of them is two players.
@@ -40,7 +40,27 @@ The native player draws it with `egui`, as the [loading screen](loading-screen.m
 - **Steam** is OpenID 2.0. The fields that come back go to the identity role, which asks Steam to confirm them.
 - **Google** is OpenID Connect: an authorization code with a proof key (PKCE, S256), which the identity role gives to Google for the ID token.
 
-**In a browser** the page itself goes to the provider's and comes back, the trip waiting in the tab's `sessionStorage`. Google is asked for the ID token itself (`response_type=id_token`), since a page can keep no secret, under a client id of its own; without `google-web-client` the page has no Google button. A page shown inside another site's frame offers a link to itself in a tab of its own instead, since neither provider shows its page in a frame.
+**In a browser** the page itself goes to the provider's and comes back, the trip waiting in the tab's `sessionStorage`. Google is asked for the ID token itself (`response_type=id_token`), since a page can keep no secret, under a client id of its own; without `google-web-client` the page has no Google button. The [phone's picker](#the-phones-picker) makes no such trip. A page shown inside another site's frame offers a link to itself in a tab of its own instead, since neither provider shows its page in a frame.
+
+### The phone's picker
+
+On Android there is no page: [the system's picker](../android.md#google-logins-picker) opens over the login screen, which says "Choose a Google account." and has **Cancel**. `Picker` in `machine/google.rs` is the way to it, `None` on a computer, and a stand-in takes its place in the tests. What it gives goes to the identity role as `SignIn::GoogleToken`, as a page's does.
+
+As on a page, there is no Google button without `google-web-client`. If that leaves no way to log in, the screen says so. When nobody is picked, the screen is back with every way on it and these words:
+
+| Why | What the player is told |
+|---|---|
+| The picker was put away, or 5 minutes went by | The sign-in was not finished. |
+| No Google account on the phone | There is none to log in with; add one in the settings, or log in another way |
+| No Google Play services, or too old | Google Login needs them; log in another way |
+| The app id, the key or the web client is not known to Google | Google does not let this app log you in; its developer has to register it |
+| Anything else | Google could not log you in, with Google's number for it |
+
+Google has no one sign for an app it does not know: number 28444, its words "developer console", and "Account reauth failed" are taken for it. It may also say that the player cancelled, which cannot be told apart.
+
+**Logoff** has the system forget who was picked, so the next login asks again.
+
+**Proposed:** the button flow, which shows every account at each login; the words; and no button without a web client.
 
 ## The kept login
 
@@ -68,7 +88,10 @@ Steam's site answers "Access Denied" to a login that would come back to the play
 
 1. Make a project, and fill in Google Auth Platform's branding and audience. The scopes used are `openid` and `profile`. While the app is in testing only the test users listed can log in; publish it for everyone.
 2. Make a client of the type **Desktop app**. Its id is `google-client`, and its secret `google-client-secret`. Google asks a desktop app for its secret and does not count on it staying one. The hosted game keeps it in `server.toml` alone. The single-player game has to have it in its own files. Keep a project file that holds it out of a public repository.
-3. For the browser client, make a second client of the type **Web application**, with the address of the game's page, without its query, as an authorised redirect URI, as `https://play.example.com:50000/`. Its id is `google-web-client`. It needs no secret.
+3. For the browser client and for Android, make a second client of the type **Web application**. For the browser client give it the address of the game's page, without its query, as an authorised redirect URI, as `https://play.example.com:50000/`. Its id is `google-web-client`. It needs no secret.
+4. For Android, make a client of the type **Android** for each app id with each key that signs it: the developer's own, and each that Google Play shows under Play app signing. It takes the app id as the package name, and the key's SHA-1. Its id goes nowhere, but Google gives a token for the web client only to an app that has one in the same project.
+
+`check`, and the wizard's Game step under the login, say what is to be made for Android (`Project::google_login_on_android`): the web client first, and then the Android clients with the app ids and the key's SHA-1. Nothing can tell whether it was done. A project for Android with Google Login as its only way and no `google-web-client` is refused, as one for browsers is.
 
 ## Tests
 

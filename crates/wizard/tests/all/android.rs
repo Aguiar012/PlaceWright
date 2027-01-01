@@ -344,3 +344,36 @@ fn the_android_card_is_filled_in_and_drawn() {
     assert!(project::parse(Path::new(FILE_NAME), &text).is_ok());
     assert!(text.contains("key = \"moved\""), "{text}");
 }
+
+/// Google Login with a game for Android asks for the web client, and says what Google Cloud
+/// is to be told.
+#[test]
+fn google_login_on_android_says_what_it_needs() {
+    let folder = common::folder("android-google-login");
+    let mut wizard = Wizard::new();
+    wizard.start_new();
+    let place = common::small_place(&folder, "Game.rbxlx");
+    wizard.add_place(&place).unwrap();
+    wizard.set_android(true, false);
+    wizard.set_app_ids(ONE, "");
+    let mut logins = wizard.project().logins.clone();
+    logins.google = true;
+    logins.google_client = Some("desktop.example".to_owned());
+    wizard.set_logins(logins.clone());
+    wizard.go(Step::Game);
+    let mut harness = harness((wizard, TestDialogs::default()), Theme::Light);
+    harness.set_size([900.0, 1300.0].into());
+    harness.run();
+    harness.get_by_label_contains("Google Login is not offered on Android yet");
+    labelled(&harness, Role::TextInput, "Google web client id").focus();
+    labelled(&harness, Role::TextInput, "Google web client id").type_text("web.example");
+    harness.run();
+    harness.get_by_label_contains(&format!("a client of the type Android for {ONE} with"));
+    picture(&mut harness, "6-game-google-on-android");
+
+    let (wizard, _) = harness.state_mut();
+    logins.guest = false;
+    wizard.set_logins(logins);
+    let why = wizard.problem(Step::Game).unwrap();
+    assert!(why.contains("on Android need a way to log in"), "{why}");
+}

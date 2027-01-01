@@ -86,6 +86,9 @@ impl Pages for SystemPages {
     }
 
     fn open(&mut self, address: &str) -> Result<(), String> {
+        if cfg!(target_os = "android") {
+            return Err("This app cannot open a page in your browser yet.".to_owned());
+        }
         let mut command = if cfg!(windows) {
             let mut command = Command::new("rundll32");
             command.arg("url.dll,FileProtocolHandler");

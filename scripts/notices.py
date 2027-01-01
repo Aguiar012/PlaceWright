@@ -93,7 +93,7 @@ OTHERS = [
     ("Google Play Billing Library, in the Android app",
      "Android Software Development Kit License Agreement, which is no open-source licence",
      "https://developer.android.com/google/play/billing", "google-play-billing"),
-    ("AndroidX Activity, Annotation, Arch Core, Collection, Lifecycle, SavedState, Tracing and "
+    ("AndroidX Activity, Annotation, Arch Core, Collection, Credentials, Lifecycle, SavedState, Tracing and "
      "VersionedParcelable, in the Android app", "Apache-2.0",
      "https://github.com/androidx/androidx", "apache-2.0"),
     ("Google's Datatransport and Firebase Encoders, in the Android app", "Apache-2.0",
@@ -104,6 +104,9 @@ OTHERS = [
      "https://github.com/google/guava", "apache-2.0"),
     ("javax.inject, in the Android app", "Apache-2.0",
      "https://github.com/javax-inject/javax-inject", "apache-2.0"),
+    ("Google's libraries for signing in, in the Android app",
+     "Android Software Development Kit License", "https://developer.android.com/studio/terms.html",
+     "play-services"),
     ("List of Dirty, Naughty, Obscene, and Otherwise Bad Words, changed, in the text filter",
      "CC-BY-4.0", "https://github.com/LDNOOBW", "ldnoobw"),
 ]

@@ -661,4 +661,22 @@ fn check_says_what_android_is_given() {
         assert!(text.contains(line), "`{line}` missing from:\n{text}");
     }
     assert!(!text.contains("app id, client"), "{text}");
+    assert!(!text.contains("Google"), "{text}");
+
+    // With Google Login, what Google Cloud is to be told.
+    let plain = std::fs::read_to_string(&project).unwrap();
+    for (more, line) in [
+        ("", "Google Login is not offered on Android yet: "),
+        (
+            "google-web-client = \"web.example\"\n",
+            "make a client of the type Android for com.studio.small with your key's SHA-1, ",
+        ),
+    ] {
+        let login = "\n[login]\ngoogle = true\ngoogle-client = \"id.example\"\n";
+        std::fs::write(&project, format!("{plain}{login}{more}")).unwrap();
+        let output = run(&["check", project.to_str().unwrap()]);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        let text = stdout(&output);
+        assert!(text.contains(line), "`{line}` missing from:\n{text}");
+    }
 }

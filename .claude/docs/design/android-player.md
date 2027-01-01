@@ -6,7 +6,8 @@ Part of the [headless core design](../core-design.md): what the player does on a
 2. [Back](#back)
 3. [Typing](#typing): the keyboard on the screen
 4. [Leaving the app and coming back](#leaving-the-app-and-coming-back)
-5. [Seen on a phone](#seen-on-a-phone): what was tried, and what was not
+5. [A change of network](#a-change-of-network)
+6. [Seen on a phone](#seen-on-a-phone): what was tried, and what was not
 
 What the system tells and is asked is in `machine/hand.rs`, and in `PlayerActivity` where only Java can: a computer has none of it, so there the same functions say nothing.
 
@@ -102,6 +103,27 @@ When Android says that memory is short, Luau's garbage is collected, and for 30 
 
 A recorded [`leave`](rendering.md#recorded-input) has the player leave for some seconds on any machine, which `crates/player/tests/all/away.rs` checks the clocks, the saves and the picture with.
 
+## A change of network
+
+A phone goes from Wi-Fi to mobile data and back, and is without either for a while. What a client of a hosted game does goes by how it came:
+
+| | Over QUIC | Over a WebSocket |
+|---|---|---|
+| Another network | Goes on | The words for a lost connection, with **Retry** |
+| None for less than 10 seconds | Goes on, on whichever network comes back | On the same network goes on after some 5 seconds, and may not after more |
+| None for longer | The words, with **Retry** | The words, with **Retry** |
+| Away from the app, while Android lets it run | Goes on | Goes on |
+| Away, and Android stopped the app or its network | The words on return, within 10 seconds, with **Retry** | The same |
+
+- **QUIC is known by its connection and not by its address.** The client's socket is bound to no one network, so what it sends next goes out by the one there is, and the server answers where it was last heard from. What was sent in between is sent again. A socket that cannot send for now is no fault.
+- **A WebSocket is TCP**, tied to the address it began at. Both ends give one up that is silent for 10 seconds, and TCP waits ever longer before it tries again.
+- **The 10 seconds** are [the idle timeout](quic-and-webtransport.md) of both.
+- **Retry** asks the coordinator anew over a connection of its own, so nothing of the old network is in its way. The player is the same user.
+
+The player is not joined again by itself. **Proposed:** that the player is asked, as a lost connection on a computer does.
+
+`crates/quic/tests/moving.rs` moves a connection to other addresses, cuts it off for a while and for too long, and `a_player_whose_network_changes_plays_on` in `crates/player/src/tests/network.rs` plays through both.
+
 ## Seen on a phone
 
 On a Galaxy A54 with Android 16 and the navigation bar of three buttons:
@@ -109,10 +131,12 @@ On a Galaxy A54 with Android 16 and the navigation bar of three buttons:
 - **The bar** is hidden in landscape either way round and in portrait, the picture goes across the whole screen, and the jump button is whole. It is hidden again after a swipe, after coming back and after the keyboard has gone. While the keyboard is up Android shows it, and the interface keeps clear of it.
 - **Leaving** for 20 returns in the Baseplate and in Car Driving, seated in a car: the place, the clocks and the picture are as they were, and [memory](../android.md#measured-on-a-phone) levels off. A process ended while its player was away starts again with the value saved in its last second. **Leave** runs `PlayerRemoving` and `BindToClose`.
 - **A hosted game**, joined over a WebSocket: after 30 seconds away the connection is still there. With the server gone the player comes back to the words for a lost connection, and **Retry** joins again.
+- **A hosted game over QUIC**, its packets carried to the computer through the USB cable: the phone and a computer see each other walk. It played on after its address changed, and after 5 seconds of nothing passing and then another address. After 13 seconds of nothing came the words, and **Retry** joined again as the same user. After 45 seconds away from the app it was still connected. With nothing passing for 15 seconds of an absence, the words were there on return.
+- **Google Login**: the system's picker opens over the login screen. Back closes it, and the screen says so with every way still there. No account was chosen.
 - **Typing** in boxes, the chat and the login: a word corrected, an emoji, a caret set in the middle, many lines, Return and Back.
 - **The GUI place and the interaction place**, each both ways round: buttons, tabs, a dialog, a click detector, a prompt and a drag.
 
-Not tried: the screen lock, a call, headphones pulled out while away, an app swiped away in the switcher, a phone with Android 12 or older, one with gestures in place of the bar, and hours away.
+Not tried: QUIC over Wi-Fi or mobile data itself, a real change between the two, an account picked, a phone with no Google account or no Google services, one with Android 13 or older at the picker, the screen lock, a call, headphones pulled out while away, an app swiped away in the switcher, a phone with Android 12 or older, one with gestures in place of the bar, and hours away.
 
 What was found and is left as it is:
 

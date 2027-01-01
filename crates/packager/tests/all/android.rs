@@ -325,6 +325,35 @@ fn a_game_for_android_alone_makes_its_key_once_and_keeps_it() {
     );
 }
 
+/// What Google Cloud is to be told for Google Login: nothing without it, the web client
+/// first, and then each app made with the key that signs it.
+#[test]
+fn what_google_login_on_android_needs_is_said() {
+    let dir = common::folder("android", "google-login");
+    let outputs = "\n[outputs]\nclient = true\ncoordinator = \"https://a.example:1\"\n\
+                   standalone-android = true\nclient-android = true\n\n\
+                   [android]\nstandalone-app-id = \"com.studio.g\"\n\
+                   client-app-id = \"com.studio.g.online\"\n";
+    let mut project = parse(outputs).unwrap();
+    project.path = dir.join("placewright.toml");
+    assert_eq!(project.google_login_on_android(), None);
+    project.logins.google = true;
+    project.logins.google_client = Some("desktop.example".to_owned());
+    let says = project.google_login_on_android().unwrap();
+    assert!(says.contains("the type Web application"), "{says}");
+    project.logins.google_web_client = Some("web.example".to_owned());
+    let says = project.google_login_on_android().unwrap();
+    assert!(says.contains("com.studio.g and com.studio.g.online with your key's SHA-1, which"));
+    give_key(&project);
+    let prints = project.android_fingerprints().unwrap().unwrap();
+    let says = project.google_login_on_android().unwrap();
+    assert!(says.contains(&prints.sha1), "{says}");
+    assert!(says.contains("under Play app signing"), "{says}");
+    project.outputs.standalone_android = false;
+    project.outputs.client_android = false;
+    assert_eq!(project.google_login_on_android(), None);
+}
+
 const FILE: &str = "[game]\nname = \"G\"\n\n[[places]]\nfile = \"G.rbxl\"\n";
 
 fn parse(more: &str) -> Result<Project, String> {

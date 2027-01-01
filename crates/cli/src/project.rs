@@ -332,6 +332,9 @@ fn describe_android(project: &Project, text: &mut String) {
         Err(why) => format!("it cannot be used: {why})"),
     };
     let _ = writeln!(text, "Android signing key: {} ({stands}", folder.display());
+    if let Some(what) = project.google_login_on_android() {
+        let _ = writeln!(text, "{what}");
+    }
 }
 
 /// Runs `build`.

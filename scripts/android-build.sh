@@ -77,7 +77,9 @@ mkdir -p "$out" "$libraries"
 # what its code is found by is in the rules it brings or goes in keep.pro, and its licence in
 # scripts/notices.py. Of its resources only the ids are taken. GameActivity's version is the one
 # `android-activity` is made for, whose README names it: they change together. After those two
-# is what Google Play's billing library needs, at the versions its POM and AndroidX's ask for.
+# is what Google Play's billing library needs, at the versions its POM and AndroidX's ask for, and
+# from `credentials` on Google Login's picker, at the versions each asks for of the next. Of
+# those in `worded` the words are taken too.
 # A class that is reached and is in none of them fails the build.
 aars=(
     "androidx/games games-activity 4.4.0 3a8b0887ac55a0a6ab56021ced7353a250539eac811278b74bccd8a5b678d9c9"
@@ -96,7 +98,18 @@ aars=(
     "com/google/android/datatransport transport-backend-cct 3.1.8 e17edd1ef7fd475c90baa4e39422332f27087d34bcb46cb48ce86af9a54a612e"
     "com/google/android/datatransport transport-runtime 3.1.8 cb9353ef1791ae17097d878ca711e25a9c32cec9042adc49b00cadfee1a7290b"
     "androidx/versionedparcelable versionedparcelable 1.1.1 57e8d93260d18d5b9007c9eed3c64ad159de90c8609ebfc74a347cbd514535a4"
+    "androidx/credentials credentials 1.6.0 9051922592ee3c92370ce3f942d66661f1e9050ac5b370932c71f0a380acf227"
+    "androidx/credentials credentials-play-services-auth 1.6.0 837a0a01988f93182bbe3e01007cbcc2a9ac9185c934153a136b37ac1bd8cc48"
+    "com/google/android/libraries/identity/googleid googleid 1.2.1 e164e1a20ba98a08e7f5280bf73c22db7fa69a2380ecc0e783c2e7ded158dfe5"
+    "com/google/android/gms play-services-auth 21.1.1 d73155e83e97875e93634ca9fd27d0159e2218f3347c53aeaaf0faa2efaa280f"
+    "com/google/android/gms play-services-identity-credentials 16.0.0-alpha08 8d001d314c54d6c7c011415c4df74a55d2fec3c2a7fc9d5fff59a8d882ff941e"
+    "com/google/android/gms play-services-base 18.5.0 59a5c0c2da12311d75d965ce1f419498536b1a167fb28ff7dfc2dfd9cefa4157"
+    "com/google/android/gms play-services-basement 18.5.0 a3df6efb29beb2ff78fb7cde712ac773bd6cdcdfc9833c901895804f609c995e"
+    "com/google/android/gms play-services-tasks 18.2.0 7f2aaa8f502068eaf54356ca92aec04271d6e7c416c52c45c0d23440fcbd1654"
 )
+# Those whose words the system may have to show, in English: that Google's services are missing
+# or old.
+worded=(play-services-base play-services-basement)
 # Those that are plain JARs, of the same repository or of Maven Central.
 google=https://dl.google.com/dl/android/maven2
 central=https://repo1.maven.org/maven2
@@ -107,15 +120,15 @@ plain=(
     "$google com/google/firebase firebase-encoders 17.0.0 282a5a703f9b7eb56508dde97ea918e95d73318b157050f457f7a86dca750150"
     "$google com/google/firebase firebase-encoders-proto 16.0.0 293db96a0d1d43f033167881b638d8fde844e4e5495f5101cf52295765295e0e"
     "$central javax/inject javax.inject 1 91c77044a50c481636c32d916fd89c9118a72195390452c81065080f957de7ff"
-    "$central org/jetbrains/kotlin kotlin-stdlib 1.8.22 03a5c3965cc37051128e64e46748e394b6bd4c97fa81c6de6fc72bfd44e3421b"
+    "$central org/jetbrains/kotlin kotlin-stdlib 2.1.20 1bcc74e8ce84e2c25eaafde10f1248349cce3062b6e36978cbeec610db1e930a"
     "$google androidx/lifecycle lifecycle-common 2.6.2 f34831b6c71cd844e1d35d1be49d5e79447c5ab856346531b1e8676fda7374b1"
     "$central com/google/guava listenablefuture 1.0 e4ad7607e5c0477c6f890ef26a49cb8d1bb4dffb650bab4502afee64644e3069"
 )
 # Downloads one that is not there yet, and sees that it is the file expected.
 fetch() { # address, file, SHA-256
     if [[ ! -f "$2" ]]; then
-        curl -fsSL --retry 3 -o "$2.part" "$1"
-        mv "$2.part" "$2"
+        curl -fsSL --retry 3 -o "$2.$$.part" "$1"
+        mv "$2.$$.part" "$2"
     fi
     if ! echo "$3 *$2" | sha256sum --check --quiet; then
         echo "android-build: $2 is not the file expected" >&2
@@ -129,7 +142,7 @@ for aar in "${aars[@]}"; do
     fetch "$google/$group/$name/$version/$name-$version.aar" "$file" "$sum"
     rm -rf "${out:?}/$name" && mkdir -p "$out/$name"
     (cd "$out/$name" && "$JAVA_HOME/bin/jar" xf "$file" \
-        classes.jar R.txt AndroidManifest.xml proguard.txt)
+        classes.jar R.txt AndroidManifest.xml proguard.txt res/values/values.xml)
     [[ -n "$stand_in" && "$name" == billing ]] || jars+=("$out/$name/classes.jar")
     [[ ! -f "$out/$name/proguard.txt" ]] || rules+=(--pg-conf "$out/$name/proguard.txt")
     # The package its code looks for the class of its ids in.
@@ -162,8 +175,8 @@ rm -rf "$out/symbols" "$out/symbols.zip" && mkdir -p "$out/symbols/$abi"
 "$JAVA_HOME/bin/jar" cfM "$out/symbols.zip" -C "$out/symbols" .
 
 # The app without its game: the icon and the manifest, and the Java. AndroidX tags what it
-# has seen of a window with numbers of its own, which aapt2 writes as a class. They are all
-# the app takes of its resources: the rest is pictures and words for notifications.
+# has seen of a window with numbers of its own, which aapt2 writes as a class. Of its resources
+# the app takes no more: the rest is pictures and words for notifications.
 link() { # out, more options
     local to="$1"
     shift
@@ -180,6 +193,13 @@ rm -rf "$out/res" && cp -r "$source/res" "$out/res" && mkdir -p "$out/res/values
     done | LC_ALL=C sort -u
     echo "</resources>"
 } >"$out/res/values/ids.xml"
+for name in "${worded[@]}"; do
+    {
+        echo '<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">'
+        grep '^<string ' "$out/$name/res/values/values.xml"
+        echo "</resources>"
+    } >"$out/res/values/$name.xml"
+done
 "$aapt2" compile --dir "$out/res" -o "$out/resources.zip"
 rm -rf "$out/java" "$out/classes" && mkdir -p "$out/java" "$out/classes"
 link "$out/template-base.apk" --java "$out/java" --extra-packages "$(IFS=: && echo "${names[*]}")"

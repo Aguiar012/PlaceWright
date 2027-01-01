@@ -1221,8 +1221,8 @@ impl Wizard {
             match logins.google_client {
                 None => "Google Login needs the game's OAuth client id from Google Cloud.",
                 Some(_) => {
-                    "Players in a browser need a way to log in: give the web client id, or choose \
-                 another way too."
+                    "Players in a browser or on Android need a way to log in: give the web \
+                     client id, or choose another way too."
                 }
             }
             .to_owned(),

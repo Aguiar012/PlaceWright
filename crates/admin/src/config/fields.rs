@@ -160,7 +160,7 @@ pub(crate) const GROUPS: &[Group] = &[
             of(
                 "google-web-client",
                 "Google web client id",
-                "For players in a browser",
+                "For players in a browser and on Android",
                 Text,
                 Restart,
             ),

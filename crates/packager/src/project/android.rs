@@ -159,6 +159,47 @@ impl Project {
     }
 }
 
+impl Project {
+    /// What the developer is still to do in Google Cloud for Google Login in the games made
+    /// for Android, in sentences; `None` if no such game has it. Nothing of Google's tells
+    /// whether it is done.
+    pub fn google_login_on_android(&self) -> Option<String> {
+        let (alone, client) = self.outputs.for_android();
+        let ids = [
+            (alone, &self.android.standalone_id),
+            (client, &self.android.client_id),
+        ];
+        let ids = ids.into_iter().filter(|(made, _)| *made);
+        let ids: Vec<_> = ids.filter_map(|(_, id)| id.as_deref()).collect();
+        if !self.logins.google || !(alone || client) {
+            return None;
+        }
+        if self.logins.google_web_client.is_none() {
+            return Some(
+                "Google Login is not offered on Android yet: in Google Cloud make a client of \
+                 the type Web application, and add its id to [login] as google-web-client"
+                    .to_owned(),
+            );
+        }
+        let key = match self.android_fingerprints() {
+            Ok(Some(prints)) => format!("your key's SHA-1, {}", prints.sha1),
+            _ => "your key's SHA-1, which is known once the first build for Android has made \
+                  the key"
+                .to_owned(),
+        };
+        let ids = match ids.is_empty() {
+            true => "the app id".to_owned(),
+            false => ids.join(" and "),
+        };
+        Some(format!(
+            "Google Login works on Android only in the apps Google Cloud knows. In the project \
+             that google-web-client is in, make a client of the type Android for {ids} with \
+             {key}. For copies installed from Google Play, make one more for each SHA-1 that \
+             the Play Console shows under Play app signing"
+        ))
+    }
+}
+
 /// What the key in a folder is known by, or `None` where there is none.
 pub fn fingerprints_in(folder: &Path) -> Result<Option<Fingerprints>, String> {
     let path = folder.join(placewright_apk::PRIVATE_FILE);

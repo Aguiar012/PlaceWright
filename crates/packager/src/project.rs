@@ -1123,7 +1123,18 @@ pub fn check_logins(
              google-client = \"<id>.apps.googleusercontent.com\" to [login]",
         ));
     }
-    if outputs.browser && logins.on_a_page().words().is_empty() {
+    if !logins.on_a_page().words().is_empty() {
+        return Ok(());
+    }
+    if outputs.for_android() != (false, false) {
+        return Err((
+            Some("google"),
+            "players on Android would have no way to log in: Google Login there needs an OAuth \
+             client id of the type Web application too. Add google-web-client to [login], or \
+             another way to log in",
+        ));
+    }
+    if outputs.browser {
         return Err((
             Some("google"),
             "players in a browser would have no way to log in: Google knows a page by an \

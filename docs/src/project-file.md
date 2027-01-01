@@ -100,7 +100,8 @@ See [How players log in](login.md). At least one must be on. A server's can be [
 |---|---|
 | `guest` | `true` |
 | `steam`, `google`, `email` | `false` |
-| `google-client`, `google-client-secret`, `google-web-client` | None |
+| `google-client`, `google-client-secret` | None. Google Login needs the first |
+| `google-web-client` | None. Google Login [in a browser and on Android](login.md#setting-up-google-login) needs it |
 
 ## `[avatar]`
 
