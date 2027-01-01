@@ -41,9 +41,9 @@ const CATALOG: &[Step] = &[
 /// What says that the single-player game sells nothing.
 const SELL_NOTHING: &str = "Sell nothing in the single-player game";
 const ALONE_HELP: &str = "On a computer players of the single-player game pay through a relay, \
-    which you put on a host below; on Android they pay in the app. What a player bought there is kept in their save, on their computer alone: a \
-    lost save or another computer does not bring it back. A game that sells nothing needs no \
-    relay, and tells a player who wants to buy that it is not for sale.";
+    which you put on a host below. What a player bought is kept in their save, on that device \
+    alone: a lost save or another device does not bring it back. A game that sells nothing needs \
+    no relay, and tells a player who wants to buy that it is not for sale.";
 
 /// Who takes the players' money: one or more of those there are, each for the systems it
 /// sells on.

@@ -2,7 +2,7 @@
 
 How a game sells through Google Play on Android: the provider `google-play` in `crates/payments/src/google_play`. What becomes of an order is in [purchases](purchases.md), and what a [store of the device](purchases.md#a-store-of-the-device) is.
 
-**No game can choose it yet.** The server's half, the single-player game's check and the sending of the list are built; [the app's half](#the-apps-half) is not, and a game that chose it would promise its players a shop that is not there. So it is in `planned()` and not in `providers()`, and a project file that names it is told so. Moving it from the one to the other is all that lets games choose it.
+**No game can choose it yet.** The server's half, the single-player game's check and the sending of the list are built; [the app's half](#the-apps-half) is not, and a game that chose it would promise its players a shop that is not there. So it is in `planned()` and not in `providers()`, and a project file that names it is told so. Moving it from the one to the other is all that lets games choose it, in the wizard too, whose [side](../wizard.md#setting-up) is built.
 
 **It has not been tried with Google.** Everything here is from Google's public documentation, and the tests ask a stand-in made from that.
 
@@ -13,10 +13,10 @@ How a game sells through Google Play on Android: the provider `google-play` in `
 | Field | For | Where it goes |
 |---|---|---|
 | `app-id` | Both | The project file; the server's `payments.toml`; the single-player game's pack. Several have commas between them, for a game whose client and single-player game are two apps |
-| `service-account` | A hosted game | **Secret**: the whole text of the JSON file Google gives for a service account's key. `payments.toml`, or the environment as `PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT`; never the project file, a pack, a client or a log |
+| `service-account` | A hosted game, and sending the list | **Secret**: the whole text of the JSON file Google gives for a service account's key. `payments.toml`, or the environment as `PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT`; never the project file, a pack, a client or a log |
 | `licence-key` | The single-player game | The project file and the single-player game's pack. It is public: the half of a key that [Play Console shows](https://support.google.com/googleplay/android-developer/answer/186113) under Licensing on the app's Monetization setup page |
 
-In `payments.toml` the JSON is one TOML text in `'...'`. On a command line it is the file's text in the variable: `PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT="$(cat key.json)"`, or `$env:PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT = Get-Content -Raw key.json`. It is the text and not the file's path, so that it goes the way of PayPal's secret everywhere. What is wrong with it is said without repeating any of it.
+In `payments.toml` the JSON is one TOML text in `'...'`. On a command line it is the file's text in the variable: `PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT="$(cat key.json)"`, or `$env:PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT = Get-Content -Raw key.json`. In the wizard the developer chooses the file, and it keeps the four fields that are used (`service::Account::short`), on one line. It is the text and not the file's path, so that it goes the way of PayPal's secret everywhere. What is wrong with it is said without repeating any of it.
 
 `check` asks for a token with the key, and for the list of [voided purchases](https://developers.google.com/android-publisher/voided-purchases) of each app, which needs no purchase to ask by. It tells apart a key Google does not take, an API that is not turned on, an account that is not let in, an app that is not there, too many questions, and Google being out of order. It cannot tell whether the account may consume: that shows at the first purchase. Nor can anyone be asked whether a licence key is the app's.
 
