@@ -10,6 +10,7 @@ Part of the [headless core design](../core-design.md): a web page, served by the
 - Its first version does everything below, and does not only show it: kicking and banning, starting and stopping servers, saving settings, editing saved data, changing the password.
 - Its first screen is the game's health and what is going on now.
 - Every screen is headed by the game's name and how it is doing. Beside the name is the project's `icon`, or the game's initials when it has none; nothing in the panel needs another picture.
+- PlaceWright's name and logo are in a slim bar above that, and above the sign-in card, smaller than the game's name. The logo is the one place its blue is used; the panel is otherwise white, grey and black, with colour for states and charts.
 
 ## The screens
 
