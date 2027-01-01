@@ -86,11 +86,12 @@ impl App {
             return None;
         }
         self.menu_drawn = Some(now);
-        let fullscreen = view.window.fullscreen().is_some();
+        let fullscreen = view.is_fullscreen();
+        let corner = view.display.corner().map(|n| n / view.display.scale());
         let quality = self.automatic.chosen();
         self.timings.part("menu", || {
             view.ui.draw(view.renderer.as_mut(), size, time, |ui| {
-                menu.show(ui, fullscreen, quality)
+                menu.show(ui, corner, fullscreen, quality)
             })
         })
     }

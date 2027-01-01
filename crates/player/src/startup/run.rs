@@ -19,7 +19,7 @@ use crate::dev::replay::Replay;
 use crate::dev::timings::Timings;
 use crate::machine::gamepads::Gamepads;
 use crate::machine::pages::{NoPages, Pages, SystemPages};
-use crate::machine::program::{self, Program};
+use crate::machine::program::{self, Program, IN_HAND};
 use crate::machine::typing::TextEntry;
 use crate::machine::{graphics, haste, log};
 use crate::screens::menu::Menu;
@@ -27,6 +27,7 @@ use crate::session::login::Ways;
 use crate::session::roles::{self, JoinWays, Roles, ServerSetup, Target};
 use crate::session::{pack, saves};
 use crate::window::app::{App, Coming, Going, Phase, Setup};
+use crate::window::away::Away;
 use crate::window::events::Pace;
 
 /// Why a run failed: words for the player, and whether the window has shown them.
@@ -329,7 +330,7 @@ pub fn run(options: &Options, program: &Program) -> Result<(), Failure> {
         failed: Rc::new(Cell::new(false)),
         view: None,
         phase: Phase::Opening,
-        menu: (!game_options.hide_core_menu).then(Menu::default),
+        menu: (!game_options.hide_core_menu).then(|| Menu::new(IN_HAND)),
         menu_drawn: None,
         over_time: 0.0,
         content: Coming::Thread(Some(content)),
@@ -341,7 +342,10 @@ pub fn run(options: &Options, program: &Program) -> Result<(), Failure> {
         },
         locale: options.locale.clone(),
         opened: Instant::now(),
-        client_started: Instant::now(),
+        stands_alone: roles.clock.is_some(),
+        clock: roles.clock.unwrap_or_default(),
+        away: Away::default(),
+        client_started: 0.0,
         focused: false,
         frames_left: options.frames,
         failure: None,

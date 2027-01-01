@@ -295,6 +295,14 @@ impl Client {
         self.player_list = options.player_list;
     }
 
+    /// Has all that is heard of the game fall silent where it is, or play on from there, as
+    /// while the player is away.
+    pub fn pause_sound(&mut self, paused: bool) {
+        if let Some(sounds) = &mut self.sounds {
+            sounds.pause(paused);
+        }
+    }
+
     /// Says what the machine's language and country are set to, as the system names them,
     /// such as `de-AT` or `de_AT.UTF-8`. The host does it before the client joins.
     pub fn set_locale(&mut self, locale: &str) {

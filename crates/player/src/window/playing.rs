@@ -53,7 +53,8 @@ impl App {
             (Vec::new(), false)
         };
         let menu_open = self.menu.as_ref().is_some_and(Menu::is_open);
-        game.tell_window(menu_open, view.window.fullscreen().is_some());
+        game.tell_window(menu_open, view.is_fullscreen());
+        game.take_typed(&self.menu);
         let clock = || began.elapsed().as_secs_f64();
         let length = if game.shown && !self.restoring.is_going_on() {
             PLAYING_WORK
@@ -73,7 +74,7 @@ impl App {
                 "steps run"
             });
         }
-        let frame = match game.step(view, self.focused, &budget, &mut self.timings) {
+        let frame = match game.step(view, self.focused, &self.clock, &budget, &mut self.timings) {
             Ok(frame) => frame,
             Err(words) => return self.failed(words, Some(game)),
         };
@@ -84,7 +85,7 @@ impl App {
         if !game.shown {
             // The screen goes once a whole frame of the world can be presented.
             // Natively every frame is whole.
-            let now = game.started.elapsed().as_secs_f64();
+            let now = self.clock.seconds() - game.started;
             let waits = game.loading.look(&game.client, &game.world, now);
             let ready = waits.is_none();
             if ready && game.warmed {
@@ -222,6 +223,9 @@ impl App {
         if let Some(how) = game.loses.take() {
             self.loses_again |= how == Loss::Again;
             view.renderer.lose(how == Loss::Panic);
+        }
+        if let Some(seconds) = game.leaves.take() {
+            self.away.until = Some(Instant::now() + seconds);
         }
         if presented == Presented::Yes {
             self.timings.shown();

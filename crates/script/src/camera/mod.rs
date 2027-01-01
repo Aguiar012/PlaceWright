@@ -3,7 +3,7 @@
 
 pub(crate) mod lens;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -78,6 +78,9 @@ pub(crate) struct CameraState {
     travels: RefCell<Vec<Travel>>,
     /// The subject each camera was last given.
     subjects: RefCell<HashMap<InstanceId, InstanceId>>,
+    /// How far the picture goes on beyond `ViewportSize`, in its pixels: left, above, right
+    /// and below.
+    pub(crate) beyond: Cell<[f32; 4]>,
 }
 
 impl CameraState {
@@ -103,7 +106,8 @@ fn roll_of(shared: &Shared, camera: InstanceId) -> f32 {
 }
 
 pub(crate) fn lens(shared: &Shared, model: &DataModel, camera: InstanceId) -> Lens {
-    Lens::of(model, camera, roll_of(shared, camera))
+    let beyond = shared.camera.beyond.get();
+    Lens::of(model, camera, roll_of(shared, camera), beyond)
 }
 
 // ----- Properties -----

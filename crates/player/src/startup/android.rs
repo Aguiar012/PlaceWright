@@ -9,8 +9,8 @@
 use winit::platform::android::activity::{AndroidApp, WindowManagerFlags};
 
 use super::options::{parse, USAGE};
-use crate::machine::log;
 use crate::machine::program::Program;
+use crate::machine::{hand, log};
 
 /// More options of the command line, one word to a line, in the app's own folder. Nobody can
 /// write there but the app, and whoever develops it where it is installed to be debugged.
@@ -20,6 +20,7 @@ const ARGUMENTS: &str = "arguments.txt";
 #[no_mangle]
 fn android_main(app: AndroidApp) {
     log::start();
+    hand::hold(app.clone());
     // A game is watched for longer than it is touched.
     app.set_window_flags(
         WindowManagerFlags::KEEP_SCREEN_ON,

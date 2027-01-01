@@ -1,16 +1,133 @@
 package dev.placewright.player;
 
+import android.os.Build;
+import android.os.Bundle;
 import android.os.Process;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.window.OnBackInvokedDispatcher;
 import com.google.androidgamesdk.GameActivity;
 
 /** The game's only screen. It loads the player's library, which does the rest. */
 public final class PlayerActivity extends GameActivity {
+    // In crates/player/src/machine/life.rs. Each is said before the event itself goes to the
+    // game's thread, which that wakes.
+    private static native void sayHere();
+
+    private static native void sayAway();
+
+    private static native void sayOver();
+
+    private static native void waitUntilSaved();
+
+    // In crates/player/src/machine/hand.rs.
+    private static native void pressBack();
+
+    private static native void pressReturn();
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        // The picture is drawn beside and under a camera in the screen as well.
+        WindowManager.LayoutParams window = getWindow().getAttributes();
+        window.layoutInDisplayCutoutMode =
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                        ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                        : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        getWindow().setAttributes(window);
+        hideBars();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getOnBackInvokedDispatcher()
+                    .registerOnBackInvokedCallback(
+                            OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> pressBack());
+        }
+    }
+
     /**
-     * Ends the process with the game, which has closed by now: the library can be started
-     * once in each.
+     * Hides the system's bars. A swipe from an edge shows them for a moment. The system is asked
+     * itself: AndroidX's class for this needs a library that is not in the app.
+     */
+    @SuppressWarnings("deprecation")
+    private void hideBars() {
+        View view = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController bars = view.getWindowInsetsController();
+            if (bars != null) {
+                bars.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                bars.hide(WindowInsets.Type.systemBars());
+            }
+            return;
+        }
+        view.setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+    }
+
+    /** What was over the game, such as a question of the system's, may have brought them back. */
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) {
+            hideBars();
+        }
+    }
+
+    /** Back, where it is still told as a key: before Android 13. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() != KeyEvent.KEYCODE_BACK
+                || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return super.dispatchKeyEvent(event);
+        }
+        if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+            pressBack();
+        }
+        return true;
+    }
+
+    /** The return key of the keyboard on the screen, in a box of one line. */
+    @Override
+    public void onEditorAction(int action) {
+        pressReturn();
+    }
+
+    /** Has the screen held this way, one of `ActivityInfo`'s. The game's thread calls it. */
+    public void turn(int way) {
+        runOnUiThread(() -> setRequestedOrientation(way));
+    }
+
+    @Override
+    protected void onStart() {
+        sayHere();
+        super.onStart();
+    }
+
+    /**
+     * The player has left the app, which the system may end from now on with no word. So this
+     * returns once the game has saved.
+     */
+    @Override
+    protected void onStop() {
+        sayAway();
+        super.onStop();
+        waitUntilSaved();
+    }
+
+    /**
+     * Closes the game, as closing its window does on a computer, and waits for that. Then it
+     * ends the process: the library can be started once in each.
      */
     @Override
     protected void onDestroy() {
+        sayOver();
         super.onDestroy();
         Process.killProcess(Process.myPid());
     }

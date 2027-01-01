@@ -36,6 +36,8 @@ pub trait Output {
     fn mix(&mut self, mix: &Mix);
     /// What it measures of what it plays, or None for one that plays nothing.
     fn reading(&mut self) -> Option<Reading>;
+    /// Falls silent where it is, or plays on from there.
+    fn pause(&mut self, _paused: bool) {}
 }
 
 /// An output that plays nothing: for a host with no audio device, or one told to

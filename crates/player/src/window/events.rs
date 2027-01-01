@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use placewright_render::{Attached, Renderer, Threaded, WgpuRenderer};
+use placewright_script::{InputEvent, Key};
 use placewright_view::Display;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
@@ -14,10 +15,13 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 use super::app::{App, Phase};
+use super::away::UNSEEN_FRAME;
 use super::view::{picture_size, Cursor, View};
 use crate::machine::graphics;
-use crate::machine::log;
+use crate::machine::hand::Press;
+use crate::machine::life::{self, Said};
 use crate::machine::program::IN_HAND;
+use crate::machine::{hand, log, memory};
 use crate::screens::screen::Choice;
 use crate::screens::ui::Ui;
 
@@ -59,6 +63,34 @@ impl App {
         match IN_HAND {
             true => Display::in_hand(scale),
             false => Display::new(scale),
+        }
+    }
+
+    /// The same with what of the window is no place for an interface now.
+    fn fitted(&self, scale: f64) -> Display {
+        let share = self.share(scale);
+        let beyond = hand::beyond().map(|side| side * share);
+        self.display(scale).with_beyond(beyond)
+    }
+
+    /// Follows how the device is held, and what of its screen is safe then; and has it held
+    /// as the game asks.
+    fn follow_hand(&mut self) {
+        const SENSOR: u32 = 4;
+        let asked = self
+            .game_mut()
+            .map_or(SENSOR, |game| game.client.runtime.screen_orientation());
+        hand::turn(self.setup.options.orientation(asked));
+        let Some(view) = &self.view else {
+            return;
+        };
+        let display = self.fitted(view.window.scale_factor());
+        if display != view.display {
+            if let Some(view) = &mut self.view {
+                view.display = display;
+            }
+            self.menu_drawn = None;
+            self.tell_size();
         }
     }
 
@@ -113,7 +145,7 @@ impl App {
         };
         self.graphics = None;
         let (renderer, beside) = self.renderer(*attached, &window);
-        let display = self.display(window.scale_factor());
+        let display = self.fitted(window.scale_factor());
         let cursors = Cursor::all(event_loop, display);
         let ui = Ui::new(display.scale());
         self.view = Some(View {
@@ -161,6 +193,43 @@ impl App {
     }
 }
 
+impl App {
+    /// Does what one of the buttons of a fault does.
+    fn choose(&mut self, choice: Choice, event_loop: &ActiveEventLoop) {
+        if !matches!(self.phase, Phase::Failed { .. }) {
+            return;
+        }
+        if let Phase::Failed { words, fault, game } =
+            std::mem::replace(&mut self.phase, Phase::Opening)
+        {
+            self.phase = self.chosen(Some(choice), words, fault, game, event_loop);
+        }
+    }
+
+    /// Takes in what no key tells of. Back does what Escape does: it leaves the box that is
+    /// typed in, or opens or closes the core menu, or is the game's where that is hidden, and
+    /// closes a fault.
+    fn pressed(&mut self, press: Press, event_loop: &ActiveEventLoop) {
+        let (key, drawn) = match press {
+            Press::Back => (Key::Escape, egui::Key::Escape),
+            Press::Return => (Key::Return, egui::Key::Enter),
+        };
+        match &mut self.phase {
+            Phase::Playing(game) if game.shown => {
+                game.hear(&mut self.menu, InputEvent::KeyDown(key));
+                game.hear(&mut self.menu, InputEvent::KeyUp(key));
+            }
+            Phase::LogIn(_) => {
+                if let Some(view) = &mut self.view {
+                    view.ui.key(drawn);
+                }
+            }
+            Phase::Failed { .. } if press == Press::Back => self.choose(Choice::Close, event_loop),
+            _ => {}
+        }
+    }
+}
+
 /// The event with where it happened in the picture's pixels, of which one of the window's is
 /// `share`.
 fn on_picture(mut event: WindowEvent, share: f32) -> WindowEvent {
@@ -177,6 +246,7 @@ fn on_picture(mut event: WindowEvent, share: f32) -> WindowEvent {
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.view.is_some() || self.opening.is_some() {
+            self.away.window_taken = false;
             return;
         }
         // The window is shown once its first frame is drawn, so it never shows a
@@ -213,7 +283,7 @@ impl ApplicationHandler for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = &event {
-            let display = self.display(*scale_factor);
+            let display = self.fitted(*scale_factor);
             let share = self.share(*scale_factor);
             if let Some(view) = self.view.as_mut() {
                 view.display = display;
@@ -274,11 +344,7 @@ impl ApplicationHandler for App {
                     PhysicalKey::Code(KeyCode::Escape) => Choice::Close,
                     _ => return,
                 };
-                if let Phase::Failed { words, fault, game } =
-                    std::mem::replace(&mut self.phase, Phase::Opening)
-                {
-                    self.phase = self.chosen(Some(choice), words, fault, game, event_loop);
-                }
+                self.choose(choice, event_loop);
                 return;
             }
             _ => {}
@@ -298,6 +364,9 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.follow_player(event_loop) {
+            return;
+        }
         // Every frame is driven from here, once the events that have come are taken.
         // A frame drawn only when the window system asks for a repaint is held back
         // for as long as input keeps coming, which a moving mouse does: the picture
@@ -313,6 +382,10 @@ impl ApplicationHandler for App {
             return;
         }
         let started = Instant::now();
+        self.follow_hand();
+        for press in hand::take_presses() {
+            self.pressed(press, event_loop);
+        }
         self.run_frame(event_loop);
         // The window is shown once its first frame is drawn.
         if !self.visible {
@@ -328,6 +401,7 @@ impl ApplicationHandler for App {
         // does, and keeps a display's pace once the game is shown, as it waits a turn
         // a frame under the loading screen already.
         let shortest = match (self.setup.hidden, self.shown_game().is_some()) {
+            _ if self.away.is() => UNSEEN_FRAME,
             // With no device there is no display to wait for either.
             (false, _) if self.restoring.is_making() => HIDDEN_FRAME,
             (false, true) => {
@@ -367,16 +441,38 @@ impl ApplicationHandler for App {
         }
     }
 
-    /// Android has taken the window away, as it does when the player leaves the app. Nothing
-    /// can be drawn from here on, so the run ends as it does when a window is closed.
+    /// Android takes the window away, as it does when the player leaves the app. Nothing may
+    /// be drawn to it once this returns.
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
-        log::note("the window was taken away");
-        self.view = None;
-        self.opening = None;
-        event_loop.exit();
+        self.away.window_taken = true;
+        if !self.follow_player(event_loop) && event_loop.exiting() {
+            self.let_go();
+        }
+    }
+
+    /// The system runs short of memory. What the scripts hold no more is let go of at once,
+    /// and the server is asked for less of the world with the next frames. Android says the
+    /// same to every app the player leaves, which tells nothing of how much there is.
+    fn memory_warning(&mut self, _: &ActiveEventLoop) {
+        let left = self.away.is() || self.away.window_taken || life::said() == Said::Away;
+        if !left {
+            memory::warned();
+        }
+        let before = memory::used();
+        if let Some(game) = self.game_mut() {
+            game.client.runtime.collect_garbage();
+        }
+        let megabytes = |used: Option<u64>| used.unwrap_or(0) >> 20;
+        log::note(&format!(
+            "the system asks for memory: {} MB in use, {} MB after letting go",
+            megabytes(before),
+            megabytes(memory::used())
+        ));
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        // A game that stands still is left as any is, with what its scripts do as it ends.
+        self.go_on();
         // Let go of the renderer and the window while the event loop is still alive.
         self.view = None;
     }

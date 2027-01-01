@@ -23,6 +23,8 @@ pub struct Ui {
     copied: Option<String>,
     /// Whether a finger was the last pointer.
     touched: bool,
+    /// Whether a finger was lifted since this was last asked.
+    tapped: bool,
     /// The caller's time at the last frame, and the layout's own.
     given: f64,
     time: f64,
@@ -41,6 +43,7 @@ impl Ui {
             modifiers: egui::Modifiers::NONE,
             copied: None,
             touched: false,
+            tapped: false,
             given: 0.0,
             time: 0.0,
         }
@@ -83,9 +86,24 @@ impl Ui {
         self.context.egui_wants_keyboard_input()
     }
 
+    /// What the screens are laid out with, for one whose boxes the system types in itself.
+    pub fn context(&self) -> &egui::Context {
+        &self.context
+    }
+
+    /// How many of the picture's pixels a point of layout is.
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
     /// Whether the player last pointed with a finger.
     pub fn is_touched(&self) -> bool {
         self.touched
+    }
+
+    /// Whether the player lifted a finger since this was last asked.
+    pub fn take_tapped(&mut self) -> bool {
+        std::mem::take(&mut self.tapped)
     }
 
     /// The pointer's first button went down or came up where the pointer is.
@@ -206,6 +224,7 @@ impl Ui {
                     TouchPhase::Ended | TouchPhase::Cancelled => {
                         if touch.phase == TouchPhase::Ended {
                             self.pointer_button(false);
+                            self.tapped = true;
                         }
                         self.finger = None;
                         self.pointer_gone();

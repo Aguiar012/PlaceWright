@@ -27,7 +27,7 @@ A game with any way but Guest Key shows it once the loading screen has read the 
 
 It is the same in the single-player game, whose [roles](roles.md#the-players-wiring) hold the same identity role in the player's own process, with its records in the save folder. Every check is made there, so a player who changes the files of their own copy can be whoever they like in it.
 
-The native player draws it with `egui`, as the [loading screen](loading-screen.md#drawing) (`screens/login.rs`); Tab, Shift+Tab, Enter, copy, cut and paste work. `session/login.rs` is what it does and `window/login.rs` when. An input method (IME) does not compose in its boxes. In a hidden run it opens no browser, and recorded input lines that start `login ` are for it.
+The native player draws it with `egui`, as the [loading screen](loading-screen.md#drawing) (`screens/login.rs`); Tab, Shift+Tab, Enter, copy, cut and paste work. Enter with no password typed yet goes on to the next box. `session/login.rs` is what it does and `window/login.rs` when. An input method (IME) does not compose in its boxes. In a hidden run it opens no browser, and recorded input lines that start `login ` are for it.
 
 **The providers' buttons** are the images Steam and Google give out for this, as they are, in `assets/signin`; [where each is from and its terms](../../../assets/signin/SOURCES.md). They are compiled into the player, and `scripts/build-web.sh` puts them beside the page. The rest is drawn in the engine's own style.
 

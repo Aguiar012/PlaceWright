@@ -2,8 +2,14 @@
 //! screen's background. The Steam and Google buttons are the ones each provider gives out
 //! for this, drawn as they are; see `assets/signin/SOURCES.md`.
 
+use egui::text::{ByteIndex, CCursor, CCursorRange};
+use egui::text_edit::TextEditState;
+use egui::text_selection::text_cursor_state::{
+    byte_index_from_char_index, char_index_from_byte_index,
+};
 use egui::{Align2, Color32, CornerRadius, FontId, Id, Key, Pos2, Rect, Sense, Stroke, StrokeKind};
 use egui::{TextEdit, Vec2};
+use placewright_gui::{TextKind, Typed};
 use placewright_pack::image::decode_png;
 use placewright_pack::Logins;
 
@@ -30,6 +36,9 @@ pub struct Form {
     pub password: String,
     /// Whether its first box is still to be given the keyboard.
     fresh: bool,
+    /// The box that Enter goes on to. It has the keyboard from the next frame, as it would
+    /// take the same Enter as its own.
+    next: Option<&'static str>,
 }
 
 impl Default for Form {
@@ -40,7 +49,69 @@ impl Default for Form {
             name: String::new(),
             password: String::new(),
             fresh: true,
+            next: None,
         }
+    }
+}
+
+/// The id of each box.
+const EMAIL: &str = "login-email";
+const NAME: &str = "login-name";
+const PASSWORD: &str = "login-password";
+
+impl Form {
+    /// Has Enter go on to the `next` box while there is no password yet. Whether it does.
+    fn goes_on(&mut self, next: &'static str) -> bool {
+        let goes = self.password.is_empty();
+        if goes {
+            self.next = Some(next);
+        }
+        goes
+    }
+
+    /// The box that has the keyboard, what it is for and its words.
+    fn focused(&mut self, context: &egui::Context) -> Option<(Id, TextKind, &mut String)> {
+        let has = context.memory(|memory| memory.focused())?;
+        [
+            (EMAIL, TextKind::Email, &mut self.email),
+            (NAME, TextKind::Username, &mut self.name),
+            (PASSWORD, TextKind::Password, &mut self.password),
+        ]
+        .into_iter()
+        .map(|(id, kind, words)| (Id::unique(id), kind, words))
+        .find(|(id, ..)| *id == has)
+    }
+
+    /// The same as a keyboard that keeps the text itself is told of it: the box, what it is
+    /// for, its words and where the caret is.
+    pub fn typed(&mut self, context: &egui::Context) -> Option<(Id, TextKind, Typed)> {
+        let (id, kind, words) = self.focused(context)?;
+        let range = TextEditState::load(context, id).and_then(|state| state.cursor.char_range());
+        let place = |at: CCursor| byte_index_from_char_index(words, at.index).0;
+        let caret = range.map_or(words.len(), |range| place(range.primary));
+        let other = range.map_or(caret, |range| place(range.secondary));
+        let typed = Typed {
+            text: words.clone(),
+            caret,
+            anchor: (other != caret).then_some(other),
+            composing: None,
+        };
+        Some((id, kind, typed))
+    }
+
+    /// Takes what such a keyboard made of them.
+    pub fn take(&mut self, context: &egui::Context, typed: &Typed) {
+        let Some((id, _, words)) = self.focused(context) else {
+            return;
+        };
+        typed.text.clone_into(words);
+        let place = |at: usize| CCursor::new(char_index_from_byte_index(words, ByteIndex(at)));
+        let caret = place(typed.caret);
+        let other = typed.anchor.map_or(caret, place);
+        let mut state = TextEditState::load(context, id).unwrap_or_default();
+        let range = CCursorRange::two(other, caret);
+        state.cursor.set_char_range(Some(range));
+        state.store(context, id);
     }
 }
 
@@ -93,15 +164,19 @@ impl Row {
     }
 }
 
-/// Draws the screen over the whole of `ui`; `name` is the game's. Returns what the player
-/// chose.
+/// Draws the screen over the whole of `ui`; `name` is the game's, and a keyboard covers all
+/// from `covered` down. Returns what the player chose.
 pub fn draw(
     ui: &mut egui::Ui,
+    covered: Option<f32>,
     name: &str,
     logins: &Logins,
     shown: &Shown,
     form: &mut Form,
 ) -> Option<Choice> {
+    if let Some(next) = form.next.take() {
+        ui.memory_mut(|memory| memory.request_focus(Id::unique(next)));
+    }
     let whole = ui.max_rect();
     let painter = ui.painter().clone();
     painter.rect_filled(whole, CornerRadius::ZERO, BACKGROUND);
@@ -131,6 +206,10 @@ pub fn draw(
     let height: f32 = rows.iter().map(Row::height).sum();
     // A window with no room for it all shows its top.
     let mut top = (whole.center().y - height / 2.0).max(whole.top() + 8.0);
+    // The box that is typed in is shown above a keyboard that would cover it.
+    if let (Some(from), Some(bottom)) = (covered, bottom_of_focused(ui, &rows)) {
+        top -= (top + bottom + 8.0 - from).max(0.0);
+    }
     let middle = whole.center().x;
     let mut choice = None;
     let mut entered = false;
@@ -142,19 +221,20 @@ pub fn draw(
             Row::Gap(_) => {}
             Row::Text(galley) => painter.galley(Pos2::new(middle, top), galley, TEXT),
             Row::Email => {
-                let edit = field(ui, line, "login-email", "Email", &mut form.email, false);
+                let edit = field(ui, line, EMAIL, "Email", &mut form.email, false);
                 if std::mem::take(&mut form.fresh) {
                     edit.request_focus();
                 }
-                entered |= enters(ui, &edit);
+                let next = if form.registering { NAME } else { PASSWORD };
+                entered |= enters(ui, &edit) && !form.goes_on(next);
             }
             Row::Name => {
-                let edit = field(ui, line, "login-name", "User name", &mut form.name, false);
-                entered |= enters(ui, &edit);
+                let edit = field(ui, line, NAME, "User name", &mut form.name, false);
+                entered |= enters(ui, &edit) && !form.goes_on(PASSWORD);
             }
             Row::Password => {
                 let words = &mut form.password;
-                let edit = field(ui, line, "login-password", "Password", words, true);
+                let edit = field(ui, line, PASSWORD, "Password", words, true);
                 entered |= enters(ui, &edit);
             }
             Row::Submit => {
@@ -213,6 +293,25 @@ pub fn draw(
         top += high;
     }
     choice
+}
+
+/// How far below the first row the one with the box that has the keyboard ends.
+fn bottom_of_focused(ui: &egui::Ui, rows: &[Row]) -> Option<f32> {
+    let has = ui.memory(|memory| memory.focused())?;
+    let mut bottom = 0.0;
+    for row in rows {
+        bottom += row.height();
+        let id = match row {
+            Row::Email => EMAIL,
+            Row::Name => NAME,
+            Row::Password => PASSWORD,
+            _ => continue,
+        };
+        if Id::unique(id) == has {
+            return Some(bottom);
+        }
+    }
+    None
 }
 
 /// The rows of the ways a game has.
@@ -329,7 +428,7 @@ mod tests {
                 ..Default::default()
             };
             let mut full = context.run_ui(input, |ui| {
-                chosen.extend(draw(ui, "Game", logins, shown, form));
+                chosen.extend(draw(ui, None, "Game", logins, shown, form));
             });
             full.textures_delta.clear();
         }
@@ -427,6 +526,59 @@ mod tests {
         assert_eq!(form.email, "ada@example.com");
         assert_eq!(form.password, "correct horse");
         assert!(!form.registering);
+    }
+
+    #[test]
+    fn enter_goes_on_to_a_password_not_yet_typed() {
+        let logins = only(|logins| logins.email = true);
+        let mut form = Form::default();
+        let text = |words: &str| Event::Text(words.to_owned());
+        let turns = vec![
+            vec![],
+            vec![text("a@b.c")],
+            vec![key(Key::Enter)],
+            vec![text("secret12")],
+        ];
+        let chosen = run(&logins, &Shown::Choosing(""), &mut form, turns);
+        assert!(chosen.is_empty());
+        assert_eq!((&*form.email, &*form.password), ("a@b.c", "secret12"));
+    }
+
+    #[test]
+    fn a_keyboard_that_keeps_the_text_types_in_the_box_above_it() {
+        let email = only(|logins| logins.email = true);
+        let mut form = Form::default();
+        let context = egui::Context::default();
+        let turn = |form: &mut Form, events, covered| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+                events,
+                focused: true,
+                ..Default::default()
+            };
+            let mut full = context.run_ui(input, |ui| {
+                draw(ui, covered, "Game", &email, &Shown::Choosing(""), form);
+            });
+            full.textures_delta.clear();
+        };
+        turn(&mut form, vec![], None);
+        turn(&mut form, vec![], None);
+        let typed = Typed {
+            text: "ada@é".to_owned(),
+            caret: 4,
+            ..Typed::default()
+        };
+        form.take(&context, &typed);
+        turn(&mut form, vec![], None);
+        assert_eq!(form.email, "ada@é");
+        let (id, kind, now) = form.typed(&context).unwrap();
+        assert_eq!((kind, now), (TextKind::Email, typed));
+        // Under a keyboard that covers nearly all, the box is above it.
+        let at = |context: &egui::Context| context.read_response(id).unwrap().rect;
+        assert!(at(&context).bottom() > 200.0);
+        turn(&mut form, vec![], Some(200.0));
+        turn(&mut form, vec![], Some(200.0));
+        assert!(at(&context).bottom() <= 193.0, "{:?}", at(&context));
     }
 
     #[test]

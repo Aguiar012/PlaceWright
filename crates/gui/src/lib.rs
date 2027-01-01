@@ -36,7 +36,7 @@ use placewright_core::{DataModel, InstanceId, Value};
 use placewright_text::{Fonts, TextLayout};
 
 pub use drag::Proposal;
-pub use entry::{Clipboard, Edit, Entry, ReturnKey, TextKind};
+pub use entry::{Clipboard, Edit, Entry, ReturnKey, TextKind, Typed};
 pub use input::{Blocked, Carries, Fire, InputPhase, Response};
 pub use navigate::Way;
 pub use paging::Turn;
@@ -167,6 +167,12 @@ pub struct Gui {
     pub clipboard: Option<Box<dyn Clipboard>>,
     /// Whether the on-screen keyboard is up, whose return key a box tells of.
     pub screen_keyboard: bool,
+    /// Where the on-screen keyboard begins, in pixels from the window's top, for a host whose
+    /// system does not itself move what is typed in clear of it: the interface is then shown
+    /// higher.
+    pub clear_of: Option<f32>,
+    /// How much higher.
+    lift: f32,
     tree: Tree,
     pages: Pages,
     player: Option<InstanceId>,
@@ -198,11 +204,14 @@ impl Default for Gui {
             surroundings: Surroundings::default(),
             clipboard: Some(Box::new(entry::Kept::default())),
             screen_keyboard: false,
+            clear_of: None,
+            lift: 0.0,
             tree: Tree::default(),
             pages: Pages::default(),
             player: None,
             view: View {
                 size: [0.0; 2],
+                beyond: [0.0; 4],
                 camera: None,
             },
             generation: 0,
@@ -220,6 +229,11 @@ impl Default for Gui {
 }
 
 impl Gui {
+    /// How far the picture goes on beyond the corner pixels are counted from, left and up.
+    pub fn corner(&self) -> [f32; 2] {
+        [self.view.beyond[0], self.view.beyond[1]]
+    }
+
     /// How far from the left of the top bar what is the game's own begins.
     pub fn start_of_bar(&self) -> f32 {
         self.taken_of_bar + self.taken_by_list
@@ -365,8 +379,12 @@ impl Gui {
         for index in solver.tree.layers.clone() {
             let node = solver.tree.get(index);
             let layer = solver.tree.layer(index);
-            let (mut size, place, distance) =
+            let (mut size, mut place, distance) =
                 world::locate(model, node.id, layer, view, self.scale, self.player);
+            if let (LayerKind::Screen { .. }, Where::Screen { offset }) = (&layer.kind, &mut place)
+            {
+                offset[1] -= self.lift;
+            }
             let yields = world::is_past_reach(&layer.kind, &place, size, hand);
             let away = world::told_distance(model, node.id, layer, view);
             let origin = match layer.kind {
@@ -377,7 +395,8 @@ impl Gui {
                     size[0] -= left;
                     [left, -INSET]
                 }
-                LayerKind::Screen { .. } => [0.0, -INSET],
+                LayerKind::Screen { insets: 1, .. } => [0.0, -INSET],
+                LayerKind::Screen { .. } => [-view.beyond[0], -INSET - view.beyond[1]],
                 _ => [0.0; 2],
             };
             let clips = layer.clips;
@@ -427,6 +446,7 @@ impl Gui {
         }
         let placed = solver.placed;
         self.follow_caret();
+        self.lift = self.lift_for_keyboard();
         self.tell(model, placed);
     }
 

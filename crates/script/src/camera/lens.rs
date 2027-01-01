@@ -18,9 +18,16 @@ pub(crate) struct Lens {
     pub cframe: CFrame,
     /// In pixels.
     pub size: [f32; 2],
+    /// How far the picture goes on beyond that, left, above, right and below.
+    beyond: [f32; 4],
     projection: Projection,
     /// How many times as much it takes in across and up as it would were its pixels square.
     takes_in: [f32; 2],
+}
+
+/// The size of a picture that goes on this far beyond a viewport's size.
+fn whole([wide, high]: [f32; 2], [left, top, right, bottom]: [f32; 4]) -> [f32; 2] {
+    [wide + left + right, high + top + bottom]
 }
 
 /// The half of an orthographic picture's height, in studs, from the length of the axis
@@ -54,17 +61,19 @@ fn stretched(stretch: f32, orthographic: Option<u32>, [wide, high]: [f32; 2]) ->
 }
 
 impl Lens {
-    /// A camera's lens. `roll` is what `SetRoll` turned it by.
-    pub fn of(model: &DataModel, camera: InstanceId, roll: f32) -> Lens {
+    /// A camera's lens. `roll` is what `SetRoll` turned it by, and `beyond` how far the
+    /// picture goes on past `ViewportSize`.
+    pub fn of(model: &DataModel, camera: InstanceId, roll: f32, beyond: [f32; 4]) -> Lens {
         let of = model.read(camera);
         let cframe = of.cframe("CFrame").unwrap_or(CFrame::IDENTITY);
         let size = of.pair("ViewportSize").unwrap_or([1.0; 2]);
+        let picture = whole(size, beyond);
         let turned = CFrame::from_axis_angle([0.0, 0.0, 1.0], f64::from(roll));
         let mode = (of.item("ProjectionType", 0) == 1).then(|| of.item("OrthographicMode", 0));
-        let takes_in = stretched(of.number("ViewStretch", 1.0), mode, size);
+        let takes_in = stretched(of.number("ViewStretch", 1.0), mode, picture);
         let projection = if let Some(mode) = mode {
             let long = of.number("OrthographicSize", 35.0).max(0.01);
-            Projection::Orthographic(half_height(mode, long, size))
+            Projection::Orthographic(half_height(mode, long, picture))
         } else {
             let angle = of.number("FieldOfView", 70.0).clamp(1.0, 120.0);
             Projection::Perspective((angle / 2.0).to_radians().tan())
@@ -76,14 +85,21 @@ impl Lens {
                 cframe.times(&turned)
             },
             size,
+            beyond,
             projection,
             takes_in,
         }
     }
 
+    /// The size of the whole picture, which the camera looks at the middle of.
+    fn whole(&self) -> [f32; 2] {
+        whole(self.size, self.beyond)
+    }
+
     /// Half of what it takes in across and up, from half of what it would up.
     fn half_size(&self, half: f32) -> [f32; 2] {
-        let aspect = self.size[0].max(1e-3) / self.size[1].max(1e-3);
+        let [wide, high] = self.whole();
+        let aspect = wide.max(1e-3) / high.max(1e-3);
         [half * aspect * self.takes_in[0], half * self.takes_in[1]]
     }
 
@@ -93,15 +109,16 @@ impl Lens {
             Projection::Perspective(half) => half * -self.cframe.point_to_object(point)[2],
             Projection::Orthographic(half) => half,
         };
-        2.0 * self.half_size(half)[1] / self.size[1].max(1e-3)
+        2.0 * self.half_size(half)[1] / self.whole()[1].max(1e-3)
     }
 
     /// Where a line through a pixel starts, `depth` studs from the camera, and its
     /// direction, of length 1.
     pub fn ray(&self, pixel: [f32; 2], depth: f32) -> ([f32; 3], [f32; 3]) {
         // From -1 to 1, right and up.
-        let across = 2.0 * pixel[0] / self.size[0].max(1e-3) - 1.0;
-        let up = 1.0 - 2.0 * pixel[1] / self.size[1].max(1e-3);
+        let (whole, [left, top, ..]) = (self.whole(), self.beyond);
+        let across = 2.0 * (pixel[0] + left) / whole[0].max(1e-3) - 1.0;
+        let up = 1.0 - 2.0 * (pixel[1] + top) / whole[1].max(1e-3);
         match self.projection {
             Projection::Perspective(half) => {
                 let [wide, high] = self.half_size(half);
@@ -135,9 +152,10 @@ impl Lens {
         let [wide, high] = self.half_size(half);
         let across = x / wide;
         let up = y / high;
+        let (whole, [left, top, ..]) = (self.whole(), self.beyond);
         let pixel = [
-            (across + 1.0) / 2.0 * self.size[0],
-            (1.0 - up) / 2.0 * self.size[1],
+            (across + 1.0) / 2.0 * whole[0] - left,
+            (1.0 - up) / 2.0 * whole[1] - top,
         ];
         let inside = depth > 0.0
             && pixel[0] >= 0.0
@@ -190,6 +208,7 @@ mod tests {
         Lens {
             cframe: CFrame::look_at([3.0, 4.0, 5.0], [0.0, 1.0, -9.0], [0.0, 1.0, 0.0]),
             size: [800.0, 600.0],
+            beyond: [0.0; 4],
             projection,
             takes_in: [0.5, 1.0],
         }
@@ -208,6 +227,22 @@ mod tests {
             assert!(depth > 20.0 && inside);
             assert!(!lens.project(add(from, scale(direction, -90.0))).2);
         }
+    }
+
+    #[test]
+    fn what_is_beyond_the_viewport_moves_its_corner_and_not_what_is_seen() {
+        let all = lens(Projection::Perspective(0.7));
+        let part = Lens {
+            size: [700.0, 580.0],
+            beyond: [70.0, 20.0, 30.0, 0.0],
+            ..all
+        };
+        let ([x, y], ..) = all.project([1.0, 2.0, -20.0]);
+        let ([own_x, own_y], ..) = part.project([1.0, 2.0, -20.0]);
+        assert!((x - 70.0 - own_x).abs() < 1e-2 && (y - 20.0 - own_y).abs() < 1e-2);
+        let (_, one) = all.ray([x, y], 0.0);
+        let (_, other) = part.ray([own_x, own_y], 0.0);
+        assert!(length(add(one, scale(other, -1.0))) < 1e-4);
     }
 
     #[test]

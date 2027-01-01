@@ -143,8 +143,7 @@ impl Provider for GooglePlay {
             ),
             Step::on(
                 "In Play Console choose Invite new users and give the service account's email \
-                 address. Give it \"View financial data, orders, and cancellation survey \
-                 responses\", \"Manage orders and subscriptions\" and, to send your products \
+                 address. Give it \"View financial data\", \"Manage orders and subscriptions\" and, to send your products \
                  there, \"Manage store presence\".",
                 "Open users and permissions",
                 "https://play.google.com/console/users-and-permissions",

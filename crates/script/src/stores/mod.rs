@@ -230,6 +230,19 @@ fn call_transform(
     Ok(result?.into_vec())
 }
 
+/// Has the data store carry out what was asked of it, with no step: what waits for its
+/// budget is sent all the same, and each answer that has come resumes its thread at the next
+/// resumption point. Says whether nothing more is waited for.
+pub(crate) fn settle(shared: &Rc<Shared>, lua: &Lua) -> bool {
+    data::send_all(shared);
+    let replies = match shared.stores.handles.borrow_mut().as_mut() {
+        Some(stores) => stores.data.poll(),
+        None => return true,
+    };
+    data::step(shared, lua, replies);
+    data::is_idle(shared)
+}
+
 /// Polls each role and hands what has arrived to whatever waits for it. The threads
 /// resume at the next resumption point. The runtime calls this at the start of each
 /// step.

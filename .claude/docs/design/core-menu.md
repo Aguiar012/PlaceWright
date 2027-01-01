@@ -45,6 +45,10 @@ The page has the menu once a game is joined, and not in the static scene of a pa
 
 **Proposed:** Logoff in a row of its own, the last, with the player's name; one row for the quality, with Automatic below 1; the row for the player's look; F11; no question before leaving; the start in a window for `--host` and `--size`; the menu's sizes and colours; in a browser, fullscreen at the first press, landscape for `Sensor` and either way round, the menu that opens for an Escape the browser kept, and the words after leaving.
 
+## On a phone
+
+In the [Android app](android-player.md) the menu is the native player's, and names no keys. It has no Fullscreen row, as an app always fills the screen. Back does as Escape does. The button is beside a camera in the screen, as the game's top bar is.
+
 ## Not built
 
 - A gamepad neither opens the menu nor moves about in it.

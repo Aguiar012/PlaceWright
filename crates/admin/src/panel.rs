@@ -5,12 +5,13 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::net::{TcpListener, TcpSocket};
 use tokio::sync::{oneshot, Mutex};
 
 use crate::ask::{Ask, Reply};
+use crate::config::Config;
 use crate::guard::Admin;
 use crate::kept::{Desk, Kept};
 use crate::own::Own;
@@ -20,6 +21,9 @@ use crate::{serve, wall_clock};
 
 /// How often a panel with no password looks whether it has been given one.
 const LOOK_EVERY: Duration = Duration::from_millis(500);
+/// How long a port is waited for at a restart, and how often it is tried.
+const LET_GO: Duration = Duration::from_secs(3);
+const TRY_EVERY: Duration = Duration::from_millis(50);
 
 /// How the panel is started.
 pub struct Options {
@@ -36,6 +40,8 @@ pub struct Options {
     /// there must be one.
     pub tls: Option<Arc<rustls::ServerConfig>>,
     pub front: Front,
+    /// What the game was started with.
+    pub config: Config,
     /// The game's own records.
     pub kept: Kept,
 }
@@ -66,6 +72,7 @@ impl Panel {
     /// game on this machine has its panel there.
     pub fn start(options: Options) -> Result<Option<Panel>, String> {
         let listen = options.listen;
+        let again = options.config.restarted.is_some();
         if serve::needs_https(listen.ip()) && options.tls.is_none() {
             return Err(format!(
                 "the admin panel is served over HTTPS alone on `{listen}`, and there is no \
@@ -80,7 +87,7 @@ impl Panel {
             format!("the admin panel cannot listen on {listen} (`admin-listen`): {error}")
         };
         let ready = match runtime.block_on(with_password(&options.folder)) {
-            Some(store) => match runtime.block_on(TcpListener::bind(listen)) {
+            Some(store) => match runtime.block_on(bind(listen, again)) {
                 Ok(listener) => Some((store, listener)),
                 Err(error) if options.listen_given => return Err(taken(error)),
                 Err(error) => {
@@ -154,6 +161,18 @@ impl Drop for Panel {
     }
 }
 
+/// Listens there. The one before a restart may not have let go of its port yet, so then it is
+/// tried for a while.
+async fn bind(listen: SocketAddr, again: bool) -> std::io::Result<TcpListener> {
+    let until = Instant::now() + LET_GO;
+    loop {
+        match TcpListener::bind(listen).await {
+            Err(_) if again && Instant::now() < until => tokio::time::sleep(TRY_EVERY).await,
+            bound => return bound,
+        }
+    }
+}
+
 /// Whether `listen` can be had, found by taking it for a moment without listening.
 async fn could_listen(listen: SocketAddr) -> std::io::Result<()> {
     let socket = match listen {
@@ -204,6 +223,10 @@ struct Inner {
     front: Front,
     desk: Desk,
     door: Mutex<()>,
+    folder: PathBuf,
+    config: Config,
+    saving: Mutex<()>,
+    started_ms: i64,
 }
 
 impl Shared {
@@ -222,6 +245,10 @@ impl Shared {
             front: options.front.clone(),
             desk: Desk::new(options.kept.clone()),
             door: Mutex::new(()),
+            folder: options.folder.clone(),
+            config: options.config.clone(),
+            saving: Mutex::new(()),
+            started_ms: wall_clock(),
         }))
     }
 
@@ -246,6 +273,25 @@ impl Shared {
     /// Where the panel listens.
     pub(crate) fn listen(&self) -> SocketAddr {
         self.0.listen
+    }
+
+    /// The save folder.
+    pub(crate) fn folder(&self) -> &Path {
+        &self.0.folder
+    }
+
+    pub(crate) fn config(&self) -> &Config {
+        &self.0.config
+    }
+
+    /// Held while the config file is changed.
+    pub(crate) fn saving(&self) -> &Mutex<()> {
+        &self.0.saving
+    }
+
+    /// When the panel was started, which is when the game was.
+    pub(crate) fn started_ms(&self) -> i64 {
+        self.0.started_ms
     }
 
     /// Held while a password is looked at, so that attempts made at once are counted one

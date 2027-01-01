@@ -31,7 +31,11 @@ pub struct Device {
     #[cfg_attr(not(test), allow(dead_code))]
     asked: Arc<AtomicU64>,
     /// Held so that it plays; dropped, it stops.
-    _stream: cpal::Stream,
+    stream: cpal::Stream,
+    /// Whether it stands still, and the last mix it was given since, which it is told once it
+    /// plays on: the device's thread takes nothing meanwhile.
+    paused: bool,
+    held: Option<Mix>,
 }
 
 impl Device {
@@ -70,7 +74,9 @@ impl Device {
             events,
             measured,
             asked,
-            _stream: stream,
+            stream,
+            paused: false,
+            held: None,
         })
     }
 
@@ -143,7 +149,26 @@ impl Output for Device {
     }
 
     fn mix(&mut self, mix: &Mix) {
-        self.send(Event::Mix(mix.clone()));
+        match self.paused {
+            true => self.held = Some(mix.clone()),
+            false => self.send(Event::Mix(mix.clone())),
+        }
+    }
+
+    fn pause(&mut self, paused: bool) {
+        if std::mem::replace(&mut self.paused, paused) == paused {
+            return;
+        }
+        if let Some(mix) = self.held.take() {
+            self.send(Event::Mix(mix));
+        }
+        let done = match paused {
+            true => self.stream.pause(),
+            false => self.stream.play(),
+        };
+        if let Err(error) = done {
+            eprintln!("placewright-player: the audio device does not pause or go on: {error}");
+        }
     }
 
     fn reading(&mut self) -> Option<Reading> {

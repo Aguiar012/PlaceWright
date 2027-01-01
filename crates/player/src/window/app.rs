@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use placewright_gui::Clipboard;
+use placewright_native::clock::GameClock;
 use placewright_pack::GameOptions;
 use placewright_render::{Automatic, Detail};
 use placewright_rig::Clip;
@@ -18,6 +19,7 @@ use placewright_view::Restoring;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Fullscreen, Window};
 
+use super::away::Away;
 use super::events::Pace;
 use super::playing::{LOADING_WORK, PLAYING_WORK};
 use super::view::View;
@@ -26,6 +28,7 @@ use crate::dev::replay::Replay;
 use crate::dev::timings::{self, Timings};
 use crate::machine::gamepads::Gamepads;
 use crate::machine::pages::SystemPages;
+use crate::machine::program::IN_HAND;
 use crate::machine::typing::TextEntry;
 use crate::machine::{graphics, log, memory};
 use crate::screens::menu::{self, Menu};
@@ -143,8 +146,14 @@ pub struct App {
     pub locale: String,
     /// The window's own clock, for what moves on the loading screen.
     pub opened: Instant,
-    /// When the client being joined started its clock.
-    pub client_started: Instant,
+    /// The clock the game runs by. It can be made to stand still where all of the game stands
+    /// alone in this process, and nobody else plays on.
+    pub clock: GameClock,
+    pub stands_alone: bool,
+    /// Whether the player is away from the app.
+    pub away: Away,
+    /// What the clock read when the client being joined was made.
+    pub client_started: f64,
     /// Whether the window has the keyboard, so the pointer is the game's to hold.
     pub focused: bool,
     pub frames_left: Option<u64>,
@@ -238,7 +247,8 @@ impl App {
 
     fn frame(&mut self, event_loop: &ActiveEventLoop) {
         // A run that is ending draws no more.
-        if self.view.is_none() || self.failure.is_some() || event_loop.exiting() {
+        let still = self.away.is() && self.clock.stands();
+        if self.view.is_none() || still || self.failure.is_some() || event_loop.exiting() {
             return;
         }
         if !self.restore(event_loop) {
@@ -414,7 +424,11 @@ impl App {
     /// Fills the screen the window is on, or goes back to the window it was. A window
     /// kept off the screen stays as it is.
     pub fn toggle_fullscreen(&self) {
-        let Some(view) = self.view.as_ref().filter(|_| !self.setup.hidden) else {
+        let Some(view) = self
+            .view
+            .as_ref()
+            .filter(|_| !self.setup.hidden && !IN_HAND)
+        else {
             return;
         };
         let to = match view.window.fullscreen() {

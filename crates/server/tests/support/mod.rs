@@ -2,6 +2,8 @@
 //! executable run as a coordinator.
 #![allow(dead_code)]
 
+pub mod panel;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -50,7 +52,12 @@ impl Coordinator {
     /// Starts the executable with `args`, which make it a coordinator, and waits until
     /// it says where it is.
     pub fn start(args: &[&str], save: PathBuf) -> Coordinator {
-        let mut process = Process::start(server().args(args).arg("--save").arg(&save));
+        let process = Process::start(server().args(args).arg("--save").arg(&save));
+        Coordinator::of(process, save)
+    }
+
+    /// A coordinator that has been started, once it says where it is.
+    pub fn of(mut process: Process, save: PathBuf) -> Coordinator {
         let url = process.coordinator_address();
         let url = CoordinatorUrl::parse(&url).unwrap();
         let key = std::fs::read_to_string(save.join(placewright_http::PUBLIC_FILE))

@@ -2,7 +2,6 @@
 
 **Games on Android are not ready for players yet.** A game runs on a phone, but:
 
-- leaving the app ends it;
 - Google Login and Steam Login do not work;
 - nothing can be sold in it.
 
@@ -49,6 +48,14 @@ Google is bringing in [developer verification](https://developer.android.com/dev
 | To 50 devices at most | A free [limited distribution account](https://developer.android.com/developer-verification/guides/limited-distribution) |
 
 You register the app id and the key it is signed with, so a lost key cannot be registered. The console asks for the key's SHA-256 fingerprint, which `placewright-cli check` shows. For an app id that is already in use outside Play it may also ask for an APK with a text of its own inside, which PlaceWright cannot make yet. Installing with `adb` needs none of this.
+
+## When a player leaves the app
+
+A phone can end an app at any time after its player has left it, so save as the game goes on.
+
+- **A single-player game stands still.** Its clocks, physics and sound stop, and what it has asked `DataStoreService` to save is written to the phone. It goes on when the player comes back.
+- **`PlayerRemoving` and `BindToClose` do not run then,** since the player may come straight back. They run when the player chooses Leave in the menu. A game that saves only in those loses what came after its last save if Android ends the app.
+- **The client of a hosted game stays connected** while Android lets it run. If the connection is lost, the player is told and can try again.
 
 ## Upload to Google Play
 

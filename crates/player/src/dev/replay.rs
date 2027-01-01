@@ -57,8 +57,11 @@
 //! gives, in a run with `--timings`, `quality` has the world drawn from then on as `--quality`
 //! does, and at the share after it as `--resolution` does, `lose` loses the graphics device
 //! as a driver that resets does, `lose panic` has the drawing panic as well as it may then,
-//! `lose again` loses each one made after it too, as soon as it is there, `crash` has the
+//! `lose again` loses each one made after it too, as soon as it is there, `leave` has the
+//! player leave the app for so many seconds, as on a phone, `crash` has the
 //! program panic, to see what its log says of that, and `close` ends the run.
+
+use std::time::Duration;
 
 use placewright_core::input::{Devices, PadButton, PadKind, Stick, TouchPhase};
 use placewright_render::Quality;
@@ -105,6 +108,8 @@ pub enum Action {
     /// Lose the graphics device, as a driver that resets does: told by the device, or by a
     /// panic of the drawing's.
     Lose(Loss),
+    /// Leave the app, as a phone's player does, and come back after this long.
+    Leave(Duration),
     /// Panic, as a fault of the program's would have it, to see what is said of one.
     Crash,
     /// End the run.
@@ -326,6 +331,11 @@ impl FrameClock {
         } else {
             real
         };
+        self.now
+    }
+
+    /// The time of the last frame.
+    pub fn last(&self) -> f64 {
         self.now
     }
 
@@ -557,6 +567,12 @@ fn parse_line(line: &str) -> Result<(f64, Line), String> {
             Some("again") => Action::Lose(Loss::Again),
             Some(other) => return Err(format!("`{other}` is no way to lose the graphics")),
         },
+        "leave" => {
+            let seconds = number(words.next(), "how long")?;
+            let seconds =
+                Duration::try_from_secs_f32(seconds).map_err(|error| error.to_string())?;
+            Action::Leave(seconds)
+        }
         "crash" => Action::Crash,
         "close" => Action::Close,
         other => return Err(format!("`{other}` is not an event")),
@@ -630,6 +646,14 @@ mod tests {
         assert_eq!(replay.due(1.0), [Action::Lose(Loss::Once)]);
         assert_eq!(replay.due(2.0), [Action::Lose(Loss::Panic)]);
         assert_eq!(replay.due(3.0), [Action::Lose(Loss::Again)]);
+    }
+
+    #[test]
+    fn a_recording_leaves_the_app_for_a_while() {
+        let mut replay = Replay::parse("1 leave 2.5\n").unwrap();
+        let long = Duration::from_millis(2500);
+        assert_eq!(replay.due(1.0), [Action::Leave(long)]);
+        assert!(Replay::parse("1 leave\n").is_err() && Replay::parse("1 leave -1\n").is_err());
     }
 
     /// The pointer put at a pixel, from the one before.

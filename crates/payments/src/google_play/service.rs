@@ -296,7 +296,7 @@ impl<A: Asks> Google<A> {
         match reply.status {
             200 => Ok(()),
             _ => {
-                let may = "View financial data, orders, and cancellation survey responses";
+                let may = "View financial data";
                 Err(self.fault(&reply, app, may))
             }
         }

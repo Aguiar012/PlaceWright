@@ -28,6 +28,7 @@ const FILES: &[File] = web![
     "lib.js" as SCRIPT,
     "page.css" as CSS,
     "page.js" as SCRIPT,
+    "restart.js" as SCRIPT,
     "screens/access.js" as SCRIPT,
     "screens/data.js" as SCRIPT,
     "screens/log.js" as SCRIPT,

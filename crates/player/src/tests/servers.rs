@@ -147,6 +147,7 @@ fn a_server_stops_once_what_is_bound_to_its_close_has_run() {
         stores(),
         sink,
         &[("closing".to_owned(), script.to_owned())],
+        &Default::default(),
         || panic!("the script failed"),
     )
     .unwrap();
@@ -177,4 +178,108 @@ fn a_client_knows_its_servers_job_id() {
     let model = client.runtime.model().borrow();
     let job = model.read(model.root()).text("JobId");
     assert_eq!(job.as_deref(), Some("this one"));
+}
+
+/// What a server printed.
+fn told(output: &Output) -> Vec<String> {
+    let said = output.borrow();
+    said.iter().map(|(_, text)| text.clone()).collect()
+}
+
+/// The clock stands still, as while a phone's player is away: the server runs no step, but
+/// what its scripts asked of the data store by then is in the file, even what waited for its
+/// turn and an update that has yet to read. Then it goes on as if no time had passed.
+#[test]
+fn a_server_that_stands_still_has_saved_what_was_asked_of_it() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/tmp")
+        .join(format!("stands-still-{}", std::process::id()));
+    let start = |network: &LoopbackNetwork, script: &str, clock| {
+        let (output, sink) = recording();
+        let data = placewright_store::SqliteDataStore::open_in(&folder).unwrap();
+        let served = crate::host::Served::start(
+            place(),
+            Box::new(network.listen("game").unwrap()),
+            door(),
+            Stores {
+                data: Box::new(data),
+                ..stores()
+            },
+            sink,
+            &[("script".to_owned(), script.to_owned())],
+            clock,
+            || panic!("the script failed"),
+        );
+        (served.unwrap(), output)
+    };
+    // One key takes only so much in a minute, so the second of its writes waits.
+    let saves = r#"
+        local store = game:GetService("DataStoreService"):GetDataStore("saves")
+        task.wait(0.1)
+        local much = string.rep("x", 3000000)
+        for _, last in {"first", "second"} do
+            task.spawn(store.SetAsync, store, "much", much .. last)
+        end
+        local was, clock, now = time(), os.clock(), os.time()
+        task.spawn(function()
+            local new = store:UpdateAsync("updated", function(old) return (old or 0) + 1 end)
+            store:SetAsync("after", new)
+            print("updated")
+        end)
+        task.wait(0.5)
+        print(time() - was < 1, os.clock() - clock < 1, os.time() - now >= 1)
+    "#;
+    let clock = placewright_native::clock::GameClock::default();
+    let network = LoopbackNetwork::new();
+    let (mut served, output) = start(&network, saves, &clock);
+    let turn = |served: &mut crate::host::Served| {
+        let wait = crate::host::Turns::turn(served);
+        std::thread::sleep(Duration::from_secs_f64(wait.clamp(0.001, 0.05)));
+    };
+    // The script asks in the step after its wait, and the clock is stopped at once.
+    let waits = "was added to queue";
+    let began = std::time::Instant::now();
+    while !told(&output).iter().any(|line| line.contains(waits)) {
+        turn(&mut served);
+        assert!(began.elapsed() < Duration::from_secs(60), "nothing waited");
+    }
+    clock.stop();
+    let steps = served.server.runtime().step_count();
+    while !clock.until_at_rest(Duration::ZERO) {
+        turn(&mut served);
+        assert!(began.elapsed() < Duration::from_secs(60), "it never rested");
+    }
+    assert_eq!(served.server.runtime().step_count(), steps);
+    assert!(told(&output).contains(&"updated".to_owned()));
+
+    // Another that opens the file, as after the app was ended, finds it all.
+    let reads = r#"
+        local store = game:GetService("DataStoreService"):GetDataStore("saves")
+        print((store:GetAsync("much"):sub(3000001)), (store:GetAsync("after")))
+    "#;
+    let (mut reader, found) = start(&LoopbackNetwork::new(), reads, &Default::default());
+    while told(&found).is_empty() {
+        turn(&mut reader);
+        assert!(
+            began.elapsed() < Duration::from_secs(60),
+            "nothing was read"
+        );
+    }
+    let saved = told(&found)[0].clone();
+    drop(reader);
+
+    std::thread::sleep(Duration::from_secs(1));
+    clock.go();
+    let says = "true true true".to_owned();
+    while !told(&output).contains(&says) {
+        turn(&mut served);
+        assert!(
+            began.elapsed() < Duration::from_secs(60),
+            "{:?}",
+            told(&output)
+        );
+    }
+    drop(served);
+    let _ = std::fs::remove_dir_all(&folder);
+    assert_eq!(saved, "second 1");
 }

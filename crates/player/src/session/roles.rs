@@ -40,6 +40,7 @@ use placewright_http::{
 };
 use placewright_identity::{AccountIdentity, Https};
 use placewright_login::{Desk, DeskLink};
+use placewright_native::clock::GameClock;
 use placewright_native::loose;
 use placewright_pack::{Index, Logins, Side};
 use placewright_payments::{Alone, Internet, Practice, Provider, Relay};
@@ -185,6 +186,9 @@ pub struct Roles {
     pub coordinator: Box<dyn CoordinatorLink>,
     /// Reaches the address a join is answered with.
     pub connector: Box<dyn Connector>,
+    /// The clock all of the game runs by, where it is wholly in this process with one player,
+    /// so that it can be made to stand still. None where others play on.
+    pub clock: Option<GameClock>,
 }
 
 /// What the game servers of this process share: the memory store, messaging, and the files
@@ -261,25 +265,30 @@ impl Roles {
         let network = LoopbackNetwork::new();
         let connector = Box::new(network.connector());
         let save = save.to_owned();
-        let link = LinkThread::start(move || single_player_link(setup, &save, &network))?;
+        let clock = GameClock::default();
+        let runs_by = clock.clone();
+        let make = move || single_player_link(setup, &save, &network, &runs_by);
+        let link = LinkThread::start_by(&clock, make)?;
         Ok(Roles {
             coordinator: Box::new(link),
             connector,
+            clock: Some(clock),
         })
     }
 }
 
 /// The link of one player to a coordinator and launcher of its own, made on the
 /// thread [`LinkThread`] runs them on: the places of `setup`, whose servers
-/// keep their data in `save`, listening on `network`.
+/// keep their data in `save` and run by `clock`, listening on `network`.
 fn single_player_link(
     setup: ServerSetup,
     save: &Path,
     network: &LoopbackNetwork,
+    clock: &GameClock,
 ) -> Result<Box<dyn CoordinatorLink>, String> {
     let (tell, notices) = mpsc::channel();
     let places = setup.places.clone();
-    let servers = Servers::new(setup, save, tell);
+    let servers = Servers::new(setup, save, tell, clock);
     let launcher = {
         let network = network.clone();
         InProcessLauncher::new(move |spec| {
@@ -377,6 +386,7 @@ impl Roles {
         Ok(Roles {
             coordinator: Box::new(HttpsCoordinator::new(client, guest)?),
             connector: Box::new(connector),
+            clock: None,
         })
     }
 
@@ -443,6 +453,9 @@ impl Roles {
 /// asked nothing.
 const LINK_POLL: Duration = Duration::from_millis(5);
 
+/// The same while the game stands still.
+const LINK_RESTS: Duration = Duration::from_millis(500);
+
 /// What is answered for a thread that has ended.
 const STOPPED: &str = "the game's coordinator has stopped";
 
@@ -476,10 +489,13 @@ pub struct LinkThread {
 }
 
 impl LinkThread {
-    /// Makes a link with `make` on a thread of its own, and waits until it is made.
-    pub fn start(
+    /// Makes a link with `make` on a thread of its own, and waits until it is made. It looks
+    /// for answers less often while `clock` stands still.
+    pub fn start_by(
+        clock: &GameClock,
         make: impl FnOnce() -> Result<Box<dyn CoordinatorLink>, String> + Send + 'static,
     ) -> Result<LinkThread, String> {
+        let clock = clock.clone();
         let (asks, asked) = mpsc::channel::<Ask>();
         let (answer, answers) = mpsc::channel();
         let (ready, readied) = mpsc::channel();
@@ -495,7 +511,11 @@ impl LinkThread {
                 };
                 let _ = ready.send(Ok(()));
                 loop {
-                    match asked.recv_timeout(LINK_POLL) {
+                    let turn = match clock.stands() {
+                        true => LINK_RESTS,
+                        false => LINK_POLL,
+                    };
+                    match asked.recv_timeout(turn) {
                         Ok(Ask::Join(game, place)) => link.ask_join(game, place),
                         Ok(Ask::Left(game, server, user, reply)) => {
                             let _ = reply.send(link.poll_left(game, server, user));
@@ -641,7 +661,7 @@ fn coordinate(
 ) -> Result<(), String> {
     let (tell, notices) = mpsc::channel();
     let places = setup.places.clone();
-    let servers = Servers::new(setup, save, tell);
+    let servers = Servers::new(setup, save, tell, &GameClock::default());
     let launcher = InProcessLauncher::new(move |spec| {
         let identity = ServerIdentity::generate()?;
         let at = SocketAddr::new(ip, 0).to_string();
@@ -698,15 +718,23 @@ struct Servers {
     hubs: Hubs,
     /// Tells the coordinator who has left.
     tell: mpsc::Sender<ServerNotice>,
+    /// What they run by.
+    clock: GameClock,
 }
 
 impl Servers {
-    fn new(setup: ServerSetup, save: &Path, tell: mpsc::Sender<ServerNotice>) -> Servers {
+    fn new(
+        setup: ServerSetup,
+        save: &Path,
+        tell: mpsc::Sender<ServerNotice>,
+        clock: &GameClock,
+    ) -> Servers {
         Servers {
             setup,
             save: save.to_owned(),
             hubs: Hubs::new(),
             tell,
+            clock: clock.clone(),
         }
     }
 
@@ -718,15 +746,17 @@ impl Servers {
         address: ServerAddress,
         listener: impl Listener + Send + 'static,
     ) -> Result<Box<dyn RunningServer>, LaunchError> {
-        let (spec, setup, save, hubs, tell) = (
+        let (spec, setup, save, hubs, tell, clock) = (
             spec.clone(),
             self.setup.clone(),
             self.save.clone(),
             self.hubs.clone(),
             self.tell.clone(),
+            self.clock.clone(),
         );
         let (answers, replies) = mpsc::channel();
-        let start = move || start_server(&spec, &setup, listener, &save, &hubs, tell, replies);
+        let start =
+            move || start_server(&spec, &setup, listener, &save, &hubs, tell, replies, &clock);
         Ok(Box::new(LocalServer {
             thread: ServerThread::spawn(address, answers, start)?,
             failed: Arc::clone(&self.setup.failed),
@@ -770,6 +800,7 @@ type Loaders<'a> = Box<dyn Fn() -> Result<Option<placewright_pack::Loader>, Stri
 /// Starts a game server, on its own thread: loads the place into a tree of its own,
 /// opens its own handles on the game's data, memory store and messaging, lets in the holders of the coordinator's
 /// tickets, and runs the scripts it was set up with.
+#[allow(clippy::too_many_arguments)]
 fn start_server(
     spec: &ServerSpec,
     setup: &ServerSetup,
@@ -778,6 +809,7 @@ fn start_server(
     hubs: &Hubs,
     tell: mpsc::Sender<ServerNotice>,
     replies: Replies,
+    clock: &GameClock,
 ) -> Result<Served, String> {
     let classes = Rc::new(placewright_classdata::class_db());
     // The place, and what the server reads of its content while it runs: the meshes its
@@ -852,7 +884,7 @@ fn start_server(
     let sink = terminal_output(move || failed.store(true, Ordering::Relaxed));
     let listener = Box::new(listener);
     let scripts = &setup.scripts;
-    let mut served = Served::start(model, listener, door, stores, sink, scripts, || {
+    let mut served = Served::start(model, listener, door, stores, sink, scripts, clock, || {
         setup.failed.store(true, Ordering::Relaxed)
     })?;
     // A place played from its file is one being made: what it sells is bought at once and
