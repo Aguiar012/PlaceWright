@@ -172,6 +172,52 @@ tbody th { color: var(--ink); font-weight: 600; }
 tbody tr:last-child > * { border-bottom: 0; }
 .right { text-align: right !important; }
 
+tbody tr.chosen > * { background: #f1f1f3; }
+/* What opens more of a row. */
+.opens { min-height: 44px; margin: -10px 0; border: 0; padding: 0; background: none; color: var(--ink); font-weight: 600; text-align: left; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+
+/* A list beside what is chosen in it. */
+.beside-it { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; }
+.beside-it > :first-child { display: flex; flex: 2 1 540px; flex-direction: column; gap: 20px; min-width: 0; }
+.beside-it > .card { display: flex; flex: 1 1 300px; flex-direction: column; gap: 16px; }
+.beside-it h2 { overflow-wrap: anywhere; }
+.beside-it > .card > h2 { font-size: 20px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.more { display: flex; flex-direction: column; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+.facts { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px 12px; margin: 0; }
+.facts dt { color: var(--soft); }
+.facts dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+
+/* What is wrong, or to be known. */
+.tell { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 14px 18px; border: 1px solid var(--warn-line); border-radius: 12px; background: var(--warn-tint); }
+.tell > :first-child { flex: 1 1 380px; min-width: 0; overflow-wrap: anywhere; }
+.tell strong { color: var(--warn); }
+.tell.bad { border-color: var(--bad-line); background: var(--bad-tint); }
+.tell.bad strong { color: var(--bad); }
+.card > .tell { margin-top: 14px; padding: 12px 14px; border: 0; border-radius: 8px; }
+
+/* Lines of a card: a figure of today, a machine, something that happened. */
+.figure { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-top: 1px solid var(--line); }
+.figure b { display: block; color: var(--ink); font-weight: 600; }
+.figure > strong { color: var(--ink); font-size: 26px; line-height: 1.25; white-space: nowrap; }
+.machine { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line); }
+.machine > div { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.machine > :first-child { justify-content: space-between; }
+.machine > :first-child strong { min-width: 0; color: var(--ink); font-size: 15px; overflow-wrap: anywhere; }
+.machine .named { flex: none; width: 62px; color: var(--soft); }
+.machine .amount { flex: none; width: 100px; text-align: right; font-variant-numeric: tabular-nums; }
+.gauge { flex: 1; height: 8px; overflow: hidden; border-radius: 4px; background: var(--line); }
+.gauge > div { height: 8px; border-radius: 4px; background: var(--ink); }
+.gauge.warn > div { background: var(--second); }
+.events { margin: 0; padding: 0; list-style: none; }
+.events li { display: flex; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.events time { flex: none; min-width: 44px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.events span { min-width: 0; overflow-wrap: anywhere; }
+.events strong { color: var(--bad); }
+
+.long-check { display: flex; align-items: flex-start; gap: 10px; }
+.long-check input { flex: none; margin-top: 2px; }
+
 /* PlaceWright's bar, and the heading. */
 .brand { display: flex; align-items: center; gap: 8px; }
 .brand b { font-size: 17px; letter-spacing: -0.01em; color: var(--ink); }

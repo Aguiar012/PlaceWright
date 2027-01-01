@@ -27,8 +27,8 @@ Each line is Built, Partial or Not built, as in the feature list. A game of its 
 | `PreferredPlayers` | Partial | Held; the coordinator fills a server up to `MaxPlayers` |
 | `GetFriendsAsync` | Platform | `FriendPages` with nobody in them, for any user |
 | `GetProfileConfigurationFromUserIdAsync` | Platform | On the server: an empty dictionary, a player who chose no background and no frame |
-| `BanAsync` | Platform | Fails: nothing would keep the player out. A game can keep its own list in a data store and `Kick` |
-| `UnbanAsync`, `GetBanHistoryAsync` | Platform | On the server: does nothing, and `BanHistoryPages` with nothing in them, since nobody is banned |
+| `BanAsync` | Platform | Fails: a script's ban is not written to the [host's bans](../design/admin-panel.md#bans), so nothing would keep the player out. A game can keep its own list in a data store and `Kick` |
+| `UnbanAsync`, `GetBanHistoryAsync` | Platform | On the server: does nothing, and `BanHistoryPages` with nothing in them, since no script bans anyone |
 | `BubbleChat`, `ClassicChat` | Not built | Of the legacy [chat](chat.md) |
 
 ## Player

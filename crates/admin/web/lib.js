@@ -54,7 +54,13 @@ for (const what of ["pointerdown", "keydown", "wheel", "touchstart"]) {
   addEventListener(what, () => (active = true), { capture: true, passive: true });
 }
 
+// A new password ends the session that what is on its way was asked in, and begins another.
+// So a refusal of that, when something was done meanwhile, does not mean that nobody is signed in.
+let doing = 0;
+let done = 0;
+
 async function request(path, options, byItself) {
+  const before = done;
   const headers = { ...options.headers };
   if (byItself && !active) headers["X-By-Itself"] = "1";
   else active = false;
@@ -67,7 +73,7 @@ async function request(path, options, byItself) {
   const given = await answer.json().catch(() => null);
   if (answer.ok) return given;
   const refused = new Refused(answer.status, given?.error ?? `The server answered ${answer.status}.`, given);
-  if (answer.status === 401) signedOut(refused);
+  if (answer.status === 401 && !(byItself && (doing || before !== done))) signedOut(refused);
   throw refused;
 }
 
@@ -75,8 +81,15 @@ async function request(path, options, byItself) {
 export const read = (path, byItself = false) => request(path, { method: "GET" }, byItself);
 
 /** Has the server do something: `await send("access/limits", { tries: 5 })`. */
-export const send = (path, body = {}) =>
-  request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, false);
+export async function send(path, body = {}) {
+  doing += 1;
+  try {
+    return await request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, false);
+  } finally {
+    doing -= 1;
+    done += 1;
+  }
+}
 
 /** A path and what it asks for: `asking("data/of", { user: 12 })`. What is `null` or
  * `undefined` is left out. */
@@ -86,23 +99,34 @@ export function asking(path, fields) {
 }
 
 /** Reads a path now and every 2 seconds, while the page shows, and gives each answer to
- * `show`, and each refusal to `failed`. Returns what stops it. */
+ * `show`, and each refusal to `failed`. A path may be a function, and nothing is read while
+ * that gives `null`. Returns what stops it, whose `now` reads at once. */
 export function watch(path, show, failed = () => {}, every = 2000) {
   let stopped = false;
   let timer = null;
   let asking = false;
+  let sooner = false;
   const ask = async () => {
-    if (asking || stopped) return;
+    if (stopped) return;
+    if (asking) {
+      sooner = true;
+      return;
+    }
     asking = true;
     clearTimeout(timer);
     try {
-      const given = await read(typeof path === "function" ? path() : path, true);
-      if (!stopped) show(given);
+      const at = typeof path === "function" ? path() : path;
+      const given = at === null ? null : await read(at, true);
+      if (!stopped && at !== null) show(given);
     } catch (error) {
       if (!stopped) failed(error);
       if (!(error instanceof Refused)) console.error(error);
     }
     asking = false;
+    if (sooner) {
+      sooner = false;
+      return ask();
+    }
     if (!stopped && !document.hidden) timer = setTimeout(ask, every);
   };
   const seen = () => {
@@ -171,6 +195,31 @@ export function select(choices, now, wordsOf = String) {
   return made;
 }
 
+/** Puts a text or an element in a place that is drawn again and again, if it is not there. */
+export function set(into, value) {
+  if (value instanceof Node ? into.childNodes.length === 1 && into.firstChild === value : into.childElementCount === 0 && into.textContent === String(value ?? "")) return;
+  put(into, value);
+}
+
+/** Facts of one thing, each with its name: `facts.fill([["Place", "Track"]])`. Those that are
+ * `null` are left out. */
+export function facts() {
+  const made = el("dl", { class: "facts" });
+  made.fill = (given) => {
+    const pairs = given.filter(([, value]) => value !== null && value !== undefined);
+    while (made.children.length > pairs.length * 2) made.lastChild.remove();
+    while (made.children.length < pairs.length * 2) made.append(el("dt"), el("dd"));
+    pairs.forEach(([name, value], i) => {
+      set(made.children[i * 2], name);
+      set(made.children[i * 2 + 1], value);
+    });
+  };
+  return made;
+}
+
+/** A link that looks like a button: `linked("Log", "log")` leads to the screen. */
+export const linked = (words, screen) => el("a", { class: "button", href: `#${screen}` }, words);
+
 /** Buttons of which one is pressed: `choices` are `[value, words]`, and `then` is given the
  * value of the one pressed. */
 export function segments(name, choices, now, then) {
@@ -201,7 +250,9 @@ export function typed(box, act) {
 
 /** A table. `columns` are `{ name, width, right }`, widths in percent; `least` is the
  * narrowest it is drawn, in pixels, before it scrolls. `table.fill(rows)` gives it its
- * rows, each a list of texts or elements. Past `most` rows the rest wait for a button. */
+ * rows, each a list of texts or elements; one with a `chosen` that is true is marked. Past
+ * `most` rows the rest wait for a button. What is the same as before is left alone, so that a
+ * button in a row can be pressed while the table is filled again and again. */
 export function table(columns, { least = 640, most = 10, none = "Nothing yet." } = {}) {
   const sized = (c) => {
     const made = el("th", { scope: "col", class: c.right && "right" }, c.name);
@@ -217,9 +268,16 @@ export function table(columns, { least = 640, most = 10, none = "Nothing yet." }
   let rows = [];
   let all = false;
   const draw = () => {
-    const cell = (value, i) =>
-      el(i ? "td" : "th", { scope: i ? null : "row", class: columns[i].right && "right" }, value);
-    put(body, (all ? rows : rows.slice(0, most)).map((cells) => el("tr", {}, cells.map(cell))));
+    const shown = all ? rows : rows.slice(0, most);
+    while (body.rows.length > shown.length) body.lastChild.remove();
+    while (body.rows.length < shown.length) {
+      body.append(el("tr", {}, columns.map((c, i) => el(i ? "td" : "th", { scope: i ? null : "row", class: c.right && "right" }))));
+    }
+    shown.forEach((cells, at) => {
+      const line = body.rows[at];
+      line.classList.toggle("chosen", cells.chosen === true);
+      cells.forEach((value, i) => set(line.cells[i], value));
+    });
     drawn.hidden = !rows.length;
     empty.hidden = rows.length > 0;
     more.hidden = all || rows.length <= most;
@@ -320,7 +378,8 @@ export function when(ms) {
   return `${named} ${clock.format(at)}`;
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/** So many of something: `3 players`. */
+export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** A time of so many seconds, in its two largest parts: `4 days 6 hours`. */
 export function lasting(seconds) {
@@ -330,6 +389,29 @@ export function lasting(seconds) {
   if (hours) return left ? `${plural(hours, "hour")} ${plural(left, "minute")}` : plural(hours, "hour");
   return minutes ? plural(minutes, "minute") : "less than a minute";
 }
+
+/** A time of so many seconds, in short: `2 h 14 min`. */
+export function brief(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  const [days, hours, left] = [Math.floor(minutes / 1440), Math.floor(minutes / 60) % 24, minutes % 60];
+  if (days) return hours ? `${days} d ${hours} h` : `${days} d`;
+  if (hours) return left ? `${hours} h ${left} min` : `${hours} h`;
+  return minutes ? `${minutes} min` : `${Math.floor(seconds)} s`;
+}
+
+/** A count, as `1,284`. */
+export const number = (n) => n.toLocaleString("en-GB");
+
+/** Bytes, as `412 MB`, `2.1 GB` or `3.6 TB`. */
+export function bytes(n) {
+  const gigabytes = n / 2 ** 30;
+  if (gigabytes >= 1000) return `${(gigabytes / 1024).toFixed(1)} TB`;
+  if (gigabytes >= 1) return `${gigabytes.toFixed(gigabytes < 10 ? 1 : 0)} GB`;
+  return `${Math.round(n / 2 ** 20)} MB`;
+}
+
+/** When the day began here, in milliseconds. */
+export const midnight = () => new Date().setHours(0, 0, 0, 0);
 
 /** How long ago a time in milliseconds was, in short: `5 h ago`. */
 export function ago(ms) {

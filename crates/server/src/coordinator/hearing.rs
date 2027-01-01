@@ -16,11 +16,12 @@ use placewright_roles::{
 pub struct Hearing<C: Coordinator = Box<dyn Coordinator>> {
     coordinator: C,
     notices: mpsc::Receiver<ServerNotice>,
-    on_joined: Option<OnJoined>,
+    on_joined: Option<OnPlayer>,
+    on_left: Option<OnPlayer>,
 }
 
-/// What is told of each user a game server lets in.
-type OnJoined = Box<dyn FnMut(GameId, ServerId, UserId)>;
+/// What is told of each user a game server lets in, or of each who leaves one.
+type OnPlayer = Box<dyn FnMut(GameId, ServerId, UserId)>;
 
 impl<C: Coordinator> Hearing<C> {
     pub fn new(coordinator: C, notices: mpsc::Receiver<ServerNotice>) -> Self {
@@ -28,12 +29,18 @@ impl<C: Coordinator> Hearing<C> {
             coordinator,
             notices,
             on_joined: None,
+            on_left: None,
         }
     }
 
     /// Has `on_joined` told of each user a game server lets in from now on.
     pub fn on_joined(&mut self, on_joined: impl FnMut(GameId, ServerId, UserId) + 'static) {
         self.on_joined = Some(Box::new(on_joined));
+    }
+
+    /// Has `on_left` told of each user who leaves a game server from now on.
+    pub fn on_left(&mut self, on_left: impl FnMut(GameId, ServerId, UserId) + 'static) {
+        self.on_left = Some(Box::new(on_left));
     }
 
     /// The coordinator itself, as the wiring made it, such as to give it a launcher
@@ -55,6 +62,9 @@ impl<C: Coordinator> Hearing<C> {
                         "placewright-server: user {} left game server {server}",
                         user.0
                     );
+                    if let Some(on_left) = &mut self.on_left {
+                        on_left(game, server, user);
+                    }
                     self.coordinator.leave(game, server, user);
                 }
                 ServerNotice::Asked {
