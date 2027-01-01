@@ -372,6 +372,12 @@ const RULES: &[Rule] = &[
                       hold it; no running game reads it",
             },
             Allow {
+                path: "crates/cli/src/upload.rs",
+                item: Some("fn key"),
+                why: "takes the developer's key to Google Play for an upload, as the project file \
+                      may not hold it; no running game holds the command",
+            },
+            Allow {
                 path: "crates/packager/src/asset_refs/videos.rs",
                 item: Some("fn ready"),
                 why: "finds the developer's own `ffmpeg` on the PATH, for the packager, which no \
