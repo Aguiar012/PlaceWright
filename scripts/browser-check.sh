@@ -7,7 +7,8 @@
 # One check plays a small place by touch and by gamepad, one is teleported between the
 # places of a game, one watches the pointer, one plays over a WebSocket,
 # and one loses the page's graphics device. The last are of the admin panel's page:
-# the sign-in, its screens of saved data and purchases, and its settings.
+# the sign-in, its screens of saved data and purchases, and its settings, and the demo of it
+# that the documentation site has, which is compared with the panel.
 # Opt-in, since they need Chrome and, for the client, the WASI SDK
 # (scripts/wasm-env.sh); PLACEWRIGHT_CHROME names Chrome if it is not in a usual place.
 # The game server runs the Baseplate fixture in fixtures/places/01-baseplate, or the
@@ -32,10 +33,13 @@ rm -rf "$target/browser-check/pack"
 mkdir -p "$target/browser-check"
 "$target/debug/placewright-cli" pack "$target/browser-check/pack" --side client > /dev/null
 
+bash scripts/admin-demo.sh "$target/admin-demo" > /dev/null
+
+PLACEWRIGHT_ADMIN_DEMO="$(native "$target/admin-demo")"
 PLACEWRIGHT_WEB="$(native "$target/web")"
 PLACEWRIGHT_PACK="$(native "$target/browser-check/pack")"
 PLACEWRIGHT_PLAYER="$(native "$target/debug/placewright-player")"
-export PLACEWRIGHT_WEB PLACEWRIGHT_PACK PLACEWRIGHT_PLAYER
+export PLACEWRIGHT_ADMIN_DEMO PLACEWRIGHT_WEB PLACEWRIGHT_PACK PLACEWRIGHT_PLAYER
 baseplate="${BASEPLATE:-fixtures/places/01-baseplate/Baseplate.rbxlx}"
 if [[ -f "$baseplate" ]]; then
     PLACEWRIGHT_BASEPLATE="$(native "$baseplate")"

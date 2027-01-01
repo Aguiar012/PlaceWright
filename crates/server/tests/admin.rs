@@ -559,7 +559,9 @@ fn drive_the_page(hosted: &Hosted) {
 /// pictures, and what is given.
 fn drive(hosted: &Hosted, script: &Path, given: &[&str]) {
     let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/browser");
-    let work: PathBuf = hosted.game.save.with_file_name("page");
+    let of_demo = script == Path::new("admin-demo.mjs");
+    let pictures = if of_demo { "demo" } else { "page" };
+    let work: PathBuf = hosted.game.save.with_file_name(pictures);
     let output = Command::new("node")
         .arg(scripts.join(script))
         .arg(format!("http://{}", hosted.panel))
