@@ -150,6 +150,7 @@ fn signing_key(
     say: &mut Teller<'_>,
 ) -> Result<SigningKey, String> {
     say.say("reading the key that signs the game for Android", 0.0);
+    project.check_android_key()?;
     let folder = project.android_key_folder();
     let (key, made) = SigningKey::load_or_make(&folder, &project.name)?;
     if made {
@@ -158,8 +159,9 @@ fn signing_key(
             "the key that signs the game for Android, made now and used by every later build. \
              Back this folder up: without it, no copy installed from the APK can ever be updated. \
              Keep it private: whoever has it can sign an update as you. Its fingerprints, for \
-             Google: SHA-1 {}, SHA-256 {}",
-            prints.sha1, prints.sha256
+             Google: SHA-1 {}, SHA-256 {}. With key-sha256 = \"{}\" in [android], no build ever \
+             signs with another",
+            prints.sha1, prints.sha256, prints.sha256
         );
         written.made.push((folder, what));
     }

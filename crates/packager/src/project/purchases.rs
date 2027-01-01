@@ -14,7 +14,7 @@ use placewright_roles::{Goods, Money, Platform};
 use toml_edit::{Array, ArrayOfTables, Item, Table, TableLike};
 
 use super::relay::{self, Relay};
-use super::{put, put_ids, put_text, Checker, Note, ProjectError, LARGEST_ID};
+use super::{put, put_ids, put_text, Checker, Note, Outputs, ProjectError, LARGEST_ID};
 
 /// The most Robux a product or a pass may cost, as on Roblox.
 pub const MOST_ROBUX: u64 = 1_000_000_000;
@@ -168,6 +168,12 @@ impl Purchases {
         uses
     }
 
+    /// The ways of playing these outputs have whose players pay through a provider: none for
+    /// one that serves no output that sells.
+    pub fn uses_of(&self, provider: &dyn Provider, outputs: &Outputs) -> Vec<Use> {
+        self.sells_in(outputs.uses_on(provider.platforms()))
+    }
+
     /// The relay that a game played alone is built with.
     pub fn relay_used(&self) -> Option<&Reached> {
         self.relay.at.as_ref().filter(|_| self.sells_alone)
@@ -235,43 +241,6 @@ impl Purchases {
         self.through.iter().find(has_relay)
     }
 
-    /// The place of the one the wizard sets up: that of the relay, or else the first.
-    fn main(&self) -> usize {
-        let relayed = self.relayed().map(|paid| paid.provider().name());
-        let is = |paid: &Paid| Some(paid.provider().name()) == relayed;
-        self.through.iter().position(is).unwrap_or(0)
-    }
-
-    /// The provider the wizard sets up, which is the only one of most games.
-    pub fn provider(&self) -> &'static dyn Provider {
-        self.through[self.main()].provider()
-    }
-
-    /// What [`provider`](Self::provider) was told.
-    pub fn settings(&self) -> &Told {
-        &self.through[self.main()].settings
-    }
-
-    pub fn settings_mut(&mut self) -> &mut Told {
-        let main = self.main();
-        &mut self.through[main].settings
-    }
-
-    /// Chooses another in the place of [`provider`](Self::provider), with none of its settings
-    /// given yet. One that is chosen beside it already is not chosen twice.
-    pub fn set_provider(&mut self, chosen: &'static dyn Provider) {
-        if self.provider().name() == chosen.name() {
-            return;
-        }
-        let main = self.main();
-        self.through[main] = Paid::new(chosen);
-        let mut at = 0;
-        self.through.retain(|paid| {
-            at += 1;
-            at == main + 1 || paid.provider().name() != chosen.name()
-        });
-    }
-
     /// Takes over what the providers of another were told, and its relay's host: what a
     /// project file just written does not say of them.
     pub fn take_told(&mut self, from: &mut Purchases) {
@@ -312,16 +281,6 @@ impl Purchases {
             Goods::Product => &self.skipped_products,
             Goods::Pass => &self.skipped_passes,
         }
-    }
-
-    /// What [`provider`](Self::provider) needs for a game played in these ways.
-    pub fn fields(&self, uses: &[Use]) -> impl Iterator<Item = &'static Field> {
-        self.through[self.main()].fields(uses)
-    }
-
-    /// Those of [`fields`](Self::fields) that are not given, or will not do.
-    pub fn missing_fields(&self, uses: &[Use]) -> Vec<&'static Field> {
-        self.through[self.main()].missing_fields(uses)
     }
 
     /// Takes each secret that is not given yet from `var`, by the name [`env_var`] gives:

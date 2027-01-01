@@ -15,8 +15,8 @@ use std::fmt;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-pub use android::{check_android, Android, DEFAULT_ANDROID_KEY_FOLDER};
-use placewright_apk::{Fingerprints, SigningKey};
+pub use android::{check_android, fingerprints_in, Android, DEFAULT_ANDROID_KEY_FOLDER};
+pub use placewright_apk::Fingerprints;
 pub use placewright_pack::{GameOptions, Logins, Saves};
 use placewright_payments::{Provider, Use};
 use placewright_roles::Platform;
@@ -271,6 +271,32 @@ impl Outputs {
     pub fn uses(&self) -> Vec<Use> {
         let hosted = self.client || self.server || self.browser;
         let ways = [(hosted, Use::Hosted), (self.standalone, Use::Alone)];
+        ways.into_iter()
+            .filter_map(|(on, way)| on.then_some(way))
+            .collect()
+    }
+
+    /// The ways of playing these have for players on one of `platforms`. Where a server is
+    /// made alone, its client is made elsewhere and may be for any of them.
+    pub fn uses_on(&self, platforms: &[Platform]) -> Vec<Use> {
+        let any = |outputs: Outputs| {
+            let on = outputs.platforms();
+            on.iter().any(|platform| platforms.contains(platform))
+        };
+        let alone = Outputs {
+            client: false,
+            browser: false,
+            ..*self
+        };
+        let hosted = Outputs {
+            standalone: false,
+            ..*self
+        };
+        let is_server_alone = self.server && !self.client && !self.browser;
+        let ways = [
+            (is_server_alone || any(hosted), Use::Hosted),
+            (any(alone), Use::Alone),
+        ];
         ways.into_iter()
             .filter_map(|(on, way)| on.then_some(way))
             .collect()
@@ -568,16 +594,28 @@ const TABLES: [(&str, bool); 9] = [
 /// Reads and checks a project file. A place file it names must be there; whether it
 /// is a place is found when it is loaded.
 pub fn read(path: &Path) -> Result<Project, ProjectError> {
-    read_with(path, true)
+    read_with(path, true, placewright_payments::providers())
 }
 
 /// Reads a project file as [`read`] does, but lets places have no id yet: each such one of
 /// several has [`NO_ID`]. It is for what tells the developer the ids.
 pub fn read_unfinished(path: &Path) -> Result<Project, ProjectError> {
-    read_with(path, false)
+    read_unfinished_among(path, placewright_payments::providers())
 }
 
-fn read_with(path: &Path, needs_ids: bool) -> Result<Project, ProjectError> {
+/// As [`read_unfinished`], of a game that may choose among these payment providers.
+pub fn read_unfinished_among(
+    path: &Path,
+    providers: &[&'static dyn Provider],
+) -> Result<Project, ProjectError> {
+    read_with(path, false, providers)
+}
+
+fn read_with(
+    path: &Path,
+    needs_ids: bool,
+    providers: &[&'static dyn Provider],
+) -> Result<Project, ProjectError> {
     let text = std::fs::read_to_string(path).map_err(|error| ProjectError {
         file: path.to_owned(),
         line: None,
@@ -585,7 +623,6 @@ fn read_with(path: &Path, needs_ids: bool) -> Result<Project, ProjectError> {
             "cannot read the project file: {error}. Give the path of a {FILE_NAME} file"
         ),
     })?;
-    let providers = placewright_payments::providers();
     let project = parse_with(path, &text, needs_ids, providers)?;
     let there = |what: &str, given: &Path, file: &Path, line: Option<usize>| {
         if file.is_file() {
@@ -1305,25 +1342,6 @@ impl Project {
         self.folder().join(&self.key)
     }
 
-    /// Where the key that signs the game for Android is kept.
-    pub fn android_key_folder(&self) -> PathBuf {
-        self.folder().join(&self.android.key)
-    }
-
-    /// What that key is known by at Google, or `None` while it is not made. Nothing is
-    /// written.
-    pub fn android_fingerprints(&self) -> Result<Option<Fingerprints>, String> {
-        let path = self
-            .android_key_folder()
-            .join(placewright_apk::PRIVATE_FILE);
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.to_string()),
-        };
-        Ok(Some(SigningKey::from_pem(&text)?.fingerprints()))
-    }
-
     /// Where the files for the project's assets are.
     pub fn assets_folder(&self) -> PathBuf {
         self.folder().join(&self.assets)
@@ -1506,6 +1524,7 @@ impl Project {
             ("attach", o.attach, d.attach),
         ];
         let hosted = self.hosting != Hosting::Run
+            || self.coordinator.is_some()
             || self.coordinator_for_hosts.is_some()
             || self.locked_down
             || !self.admin_panel

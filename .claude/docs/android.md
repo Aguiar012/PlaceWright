@@ -1,6 +1,6 @@
 # Android
 
-How a game is built for Android phones and tablets: the single-player game and the client, as an APK and for Google Play. Of it are built the player, which runs on a phone; [the app](#building-the-app) it is in; [the two outputs](#the-outputs), which the packager makes of that app and a game; [who a player pays through](#purchases); and Google Play's billing, but for the app's half. The slices are in [the roadmap](roadmap.md#m11-android-xl).
+How a game is built for Android phones and tablets: the single-player game and the client, as an APK and for Google Play. Of it are built the player, which runs on a phone; [the app](#building-the-app) it is in; [the two outputs](#the-outputs), which the packager makes of that app and a game; [who a player pays through](#purchases); Google Play's billing, but for the app's half; and [the wizard's side](wizard.md#android) of it all. The slices are in [the roadmap](roadmap.md#m11-android-xl).
 
 **Proposed:** everything in this doc but these, which are decided:
 
@@ -40,7 +40,7 @@ Left out: 32-bit devices and Chromebooks with x86 processors. A device without G
 
 - **One runtime for every game.** A release ships one prebuilt Android runtime, which serves both outputs. The packager puts in the pack, the name, the icon, the version, the app id and, for the client, `join.toml`, and signs the result, all in Rust: see [how they are made](design/android-outputs.md), what the runtime must hold, and how the player finds the pack.
 - **Sizes.** Play takes [500 MB for a module, 1.5 GB for an asset pack and 4 GB for all that is installed with the app](https://support.google.com/googleplay/android-developer/answer/9859372?hl=en).
-- **The signing key** is made at the first build, kept as the [game key](packager.md#the-outputs) is, and used by every later build. A game whose key is lost cannot update the copies installed from its APK. Play signs what it hands out with a key of its own, so the two have different fingerprints.
+- **The signing key** is made at the first build, kept as the [game key](packager.md#the-outputs) is, and used by every later build. A game whose key is lost cannot update the copies installed from its APK, so the project file says which key it is and no build signs with another. Play signs what it hands out with a key of its own, so the two have different fingerprints.
 - **The project file** has [`standalone-android` and `client-android`](packager.md#the-project-file), off by default; an app id for each, as `com.studio.mygame`, which can never change once published; and a build number, a whole number that goes up with each upload, as `game.version` with its four parts does not fit in the one Android wants.
 
 Google is extending [developer verification](https://android-developers.googleblog.com/2026/03/android-developer-verification-rolling-out-to-all-developers.html?m=1) to all countries in 2027: an app installed from outside Play must then be registered by a verified developer, or its player goes through extra steps. The documentation site says so.
@@ -160,19 +160,10 @@ Google Play asks for [its own billing](https://support.google.com/googleplay/and
 - **No page.** The app shows Google's own screen and gets a purchase token, which it sends to the server. The app is given `DeviceStore`, which Android's part of the player is [still to implement](design/google-play.md#the-apps-half).
 - **The server asks Google** whether the token is good before it gives anything, with the key of a Google service account: a secret, kept as PayPal's is. The purchase is then consumed, a pass's too, since what is owned is the game's own record.
 - **The single-player game** needs no relay. It checks [Google's signature on the purchase](design/google-play.md#a-game-played-alone) with the app's public key, and the app consumes it.
-- **Products** have to be in Google Play too. What [sends the project's list there](design/google-play.md#the-products-in-google-play), with starting prices worked out from Robux, is built; the wizard does not call it yet.
+- **Products** have to be in Google Play too. What [sends the project's list there](design/google-play.md#the-products-in-google-play), with starting prices worked out from Robux, is built, and [the wizard](wizard.md#setting-up) calls it.
 - **An APK installed directly** sells to nobody but the [licence testers](https://developer.android.com/google/play/billing/test) the developer names in Play Console.
 
-What the wizard says, for a game that sells something:
-
-| Chosen | It says |
-|---|---|
-| PayPal alone, with an Android output | Android players cannot buy anything; add Google Play to sell to them |
-| Google Play alone, with another output | Players on those cannot buy anything; add PayPal to sell to them |
-| Google Play, with no Android output | Google Play is used by Android builds alone, and none is being made |
-| Google Play, with an Android output | Purchases work only in copies installed from Google Play |
-
-A provider's stages of setting up are there only when an output uses it.
+The wizard [warns](wizard.md#who-cannot-buy) where the providers and the outputs chosen leave players unable to buy, and has a provider's stages of setting up only when an output uses it. It shows Google Play as not available yet until the app's half is there.
 
 ## Risks
 
