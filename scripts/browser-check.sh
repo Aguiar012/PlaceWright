@@ -7,7 +7,7 @@
 # One check plays a small place by touch and by gamepad, one is teleported between the
 # places of a game, one watches the pointer, one plays over a WebSocket,
 # and one loses the page's graphics device. The last are of the admin panel's page:
-# the sign-in, and its screens of saved data and purchases.
+# the sign-in, its screens of saved data and purchases, and its settings.
 # Opt-in, since they need Chrome and, for the client, the WASI SDK
 # (scripts/wasm-env.sh); PLACEWRIGHT_CHROME names Chrome if it is not in a usual place.
 # The game server runs the Baseplate fixture in fixtures/places/01-baseplate, or the
@@ -43,4 +43,4 @@ if [[ -f "$baseplate" ]]; then
 else
     echo "browser-check: no Baseplate at $baseplate, so the game server runs a small place" >&2
 fi
-cargo nextest run -p placewright-server --test browser --test admin --run-ignored only --no-capture --no-fail-fast
+cargo nextest run -p placewright-server --test browser --test admin --test admin_settings --run-ignored only --no-capture --no-fail-fast

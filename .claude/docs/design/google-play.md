@@ -4,7 +4,7 @@ How a game sells through Google Play on Android: the provider `google-play` in `
 
 **No game can choose it yet.** The server's half, the single-player game's check and the sending of the list are built; [the app's half](#the-apps-half) is not, and a game that chose it would promise its players a shop that is not there. So it is in `planned()` and not in `providers()`, and a project file that names it is told so. Moving it from the one to the other is all that lets games choose it, in the wizard too, whose [side](../wizard.md#setting-up) is built.
 
-**It has not been tried with Google.** Everything here is from Google's public documentation, and the tests ask a stand-in made from that.
+**No purchase has been tried with Google.** Google has given a real service account an access token, answered a list of products that is empty with 204 and no body, and refused an account without the permission with 401 `permissionDenied`. Everything else here is from Google's public documentation, and the tests ask a stand-in made from that.
 
 **Proposed:** everything in this doc.
 

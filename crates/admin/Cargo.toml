@@ -25,6 +25,8 @@ serde_json.workspace = true
 argon2.workspace = true
 getrandom.workspace = true
 sha2.workspace = true
+# The config file, changed with its comments left alone.
+toml_edit.workspace = true
 # Reads what an address asks for.
 url.workspace = true
 

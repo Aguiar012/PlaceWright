@@ -11,12 +11,15 @@
 //! each request over on a channel; between requests the main thread polls the
 //! coordinator, which hears its servers and has its launchers look at them.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
+
+mod restart;
+mod settings;
 
 use placewright_admin::Panel;
 use placewright_http::agent::{self as agent_wire, AgentClient, AgentSecret};
@@ -51,6 +54,7 @@ use crate::commands::{flags, pack};
 use crate::launcher::child::{self, ChildSetup};
 use crate::launcher::ports::{PortPool, PortRange};
 use placewright_server::face::{Asked, Face};
+use restart::{Before, End};
 
 /// The most players one server takes unless `--max-players` or the pack says otherwise.
 const MAX_PLAYERS: usize = 50;
@@ -216,6 +220,17 @@ pub struct Options {
     max_servers: Option<usize>,
     /// Whether an agent trusts its coordinator by the game key alone.
     locked_down: bool,
+    /// The command line these came from, and the config file with it if one was read: what
+    /// a restart reads again.
+    given: Vec<String>,
+    config: Option<ConfigText>,
+}
+
+/// A config file and its text.
+#[derive(Clone)]
+struct ConfigText {
+    path: PathBuf,
+    text: String,
 }
 
 /// Turns a command's arguments into options. With no place or server pack among
@@ -242,36 +257,52 @@ pub fn parse(command: Command, args: &[String]) -> Result<Options, String> {
                     config.display()
                 ));
             }
-            let mut all = config_args(command, &config)?;
-            all.extend(args.iter().cloned());
-            match parse_flags(command, &all)? {
-                Parsed::Done(options) => Ok(*options),
-                Parsed::NoPlace(_, options) if command == Command::Coordinator => Ok(*options),
-                Parsed::NoPlace(..) => Err(format!(
-                    "`{}` names no pack: add pack = \"server-pack\"",
-                    config.display()
-                )),
-            }
+            let text = read_text(&config)?;
+            parse_with(command, args, ConfigText { path: config, text })
         }
     }
 }
 
+/// The options that a config file's text and the command line give together.
+fn parse_with(command: Command, args: &[String], config: ConfigText) -> Result<Options, String> {
+    let mut all = config_args(command, &config)?;
+    all.extend(args.iter().cloned());
+    let options = match parse_flags(command, &all)? {
+        Parsed::Done(options) => *options,
+        Parsed::NoPlace(_, options) if command == Command::Coordinator => *options,
+        Parsed::NoPlace(..) => {
+            return Err(format!(
+                "`{}` names no pack: add pack = \"server-pack\"",
+                config.path.display()
+            ))
+        }
+    };
+    Ok(Options {
+        given: args.to_vec(),
+        config: Some(config),
+        ..options
+    })
+}
+
 /// A config file's text, read as TOML.
 pub fn read_config(path: &Path) -> Result<toml_edit::DocumentMut, String> {
+    read_as_config(path, &read_text(path)?)
+}
+
+fn read_as_config(path: &Path, text: &str) -> Result<toml_edit::DocumentMut, String> {
     let shown = path.display();
-    read_text(path)?
-        .parse()
-        .map_err(|error: toml_edit::TomlError| {
-            format!("`{shown}` is not TOML: {}", error.message())
-        })
+    text.parse().map_err(|error: toml_edit::TomlError| {
+        format!("`{shown}` is not TOML: {}", error.message())
+    })
 }
 
 /// The arguments a config file stands for, each path in it read from its folder.
 /// A field that is another command's is left out; one that is no command's is an
 /// error.
-fn config_args(command: Command, path: &Path) -> Result<Vec<String>, String> {
+fn config_args(command: Command, config: &ConfigText) -> Result<Vec<String>, String> {
+    let path = &config.path;
     let shown = path.display();
-    let document = read_config(path)?;
+    let document = read_as_config(path, &config.text)?;
     let folder = path.parent().unwrap_or(Path::new(""));
     let mut args = Vec::new();
     for (field, item) in document.iter() {
@@ -568,6 +599,8 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
         coordinator,
         max_servers,
         locked_down,
+        given: args.to_vec(),
+        config: None,
     });
     if options.place.is_none() {
         return Ok(Parsed::NoPlace(config, options));
@@ -660,15 +693,13 @@ struct CoordinatorSide {
     relays: Arc<Relays>,
     /// The admin panel, unless it is turned off.
     admin: Option<placewright_admin::Options>,
+    /// Whether the host is not to be warned that players do not come over QUIC, which the
+    /// panel may change.
+    no_quic_warning: Rc<Cell<bool>>,
 }
 
-/// The API's side, and a coordinator that knows the game's places and signs tickets
-/// with a key made now, with no launcher yet.
-fn coordinator_side(
-    options: &Options,
-    save: &Path,
-    log: Option<&Capture>,
-) -> Result<(CoordinatorSide, InProcessCoordinator), String> {
+/// Where the coordinator is to listen.
+fn listen_at(options: &Options) -> Result<SocketAddr, String> {
     let listen: SocketAddr = options.listen.parse().map_err(|_| {
         format!(
             "`--listen` needs an IP address and a port, not `{}`",
@@ -683,6 +714,27 @@ fn coordinator_side(
              `--allow-plain-http-on-network` if the network itself is trusted"
         ));
     }
+    Ok(listen)
+}
+
+/// The folder of the browser client's files, if it is one.
+fn web_root(options: &Options) -> Result<Option<PathBuf>, String> {
+    match &options.web_root {
+        Some(folder) if Path::new(folder).is_dir() => Ok(Some(PathBuf::from(folder))),
+        Some(folder) => Err(format!("`--web-root` needs a folder, not `{folder}`")),
+        None => Ok(None),
+    }
+}
+
+/// The API's side, and a coordinator that knows the game's places and signs tickets
+/// with a key made now, with no launcher yet.
+fn coordinator_side(
+    options: &Options,
+    save: &Path,
+    before: &mut Before,
+    log: Option<&Capture>,
+) -> Result<(CoordinatorSide, InProcessCoordinator), String> {
+    let listen = listen_at(options)?;
     let tls = if options.plain_http {
         None
     } else if let Some((certificate, key)) = &options.certificate {
@@ -708,9 +760,8 @@ fn coordinator_side(
     coordinator.watch_machine(Box::new(move || watched.last()));
     let path = options.place.as_deref().map(Path::new);
     let places = pack::places(path, options.game, options.place_id)?;
-    for (place, most) in &places.all {
-        let most = options.max_players.or(*most).unwrap_or(MAX_PLAYERS);
-        coordinator.add_place(places.game, *place, most);
+    add_places(&mut coordinator, &places, options.max_players);
+    for (place, _) in &places.all {
         if options.keep_empty {
             coordinator.set_when_empty(places.game, *place, WhenEmpty::Keep);
         } else if options.ready_server && *place == places.start {
@@ -723,12 +774,9 @@ fn coordinator_side(
         Some(url) => Box::new(PostgresUserRecords::connect(url)?),
         None => Box::new(SqliteUserRecords::open_in(save)?),
     };
-    let web_root = match &options.web_root {
-        Some(folder) if Path::new(folder).is_dir() => Some(PathBuf::from(folder)),
-        Some(folder) => return Err(format!("`--web-root` needs a folder, not `{folder}`")),
-        None => None,
-    };
-    let listener = std::net::TcpListener::bind(listen)
+    let web_root = web_root(options)?;
+    let listener = before
+        .listen(listen)
         .map_err(|error| format!("cannot listen on {listen}: {error}"))?;
     let bound = listener
         .local_addr()
@@ -747,6 +795,12 @@ fn coordinator_side(
         pages.push(format!("{scheme}://localhost:{}", bound.port()));
     }
     let logins = logins(options, &places.logins)?;
+    if logins.google && logins.google_secret.is_none() {
+        eprintln!(
+            "warning: Google Login has no `google-client-secret`, which Google asks for when a \
+             player logs in from the game's own window"
+        );
+    }
     eprintln!(
         "placewright-server: players log in by: {}",
         logins.words().join(", ")
@@ -759,10 +813,13 @@ fn coordinator_side(
     let identity = AccountIdentity::new(logins, pages, records, wall_clock(), outside);
     let admin = match options.no_admin_panel {
         true => None,
-        false => Some(placewright_admin::Options {
-            log: log.and_then(Capture::log),
-            ..admin_panel(options, save, &places, bound, &tls)?
-        }),
+        false => {
+            let config = settings::config(options, &places, before.restarted())?;
+            Some(placewright_admin::Options {
+                log: log.and_then(Capture::log),
+                ..admin_panel(options, save, &places, bound, &tls, config)?
+            })
+        }
     };
     let side = CoordinatorSide {
         listener,
@@ -773,8 +830,18 @@ fn coordinator_side(
         places,
         relays,
         admin,
+        no_quic_warning: Rc::new(Cell::new(options.no_quic_warning)),
     };
     Ok((side, coordinator))
+}
+
+/// Tells the coordinator of the game's places and the most players a server of each takes:
+/// `most`, or else what the pack says. Servers that run keep what they were started with.
+fn add_places(coordinator: &mut InProcessCoordinator, places: &Places, most: Option<usize>) {
+    for (place, packs) in &places.all {
+        let most = most.or(*packs).unwrap_or(MAX_PLAYERS);
+        coordinator.add_place(places.game, *place, most);
+    }
 }
 
 /// The folder the game key is kept in.
@@ -794,6 +861,7 @@ fn admin_panel(
     places: &Places,
     bound: SocketAddr,
     tls: &Option<Arc<rustls::ServerConfig>>,
+    config: placewright_admin::Config,
 ) -> Result<placewright_admin::Options, String> {
     let listen = match options.admin_listen {
         Some(given) => given,
@@ -835,6 +903,7 @@ fn admin_panel(
             icon: pack.and_then(pack::icon_of),
         },
         log: None,
+        config,
         kept: panel_data::kept(Sources {
             game: places.game,
             place: pack,
@@ -903,12 +972,6 @@ fn logins(options: &Options, pack: &Logins) -> Result<Logins, String> {
                 .to_owned(),
         );
     }
-    if logins.google && logins.google_secret.is_none() {
-        eprintln!(
-            "warning: Google Login has no `google-client-secret`, which Google asks for when a \
-             player logs in from the game's own window"
-        );
-    }
     Ok(logins)
 }
 
@@ -932,7 +995,7 @@ fn payments(options: &Options) -> Result<Option<String>, String> {
     Ok(Some(file.clone()))
 }
 
-/// Serves the API, says where, and answers each request until asked to stop, doing
+/// Serves the API, says where, and answers each request until asked to stop or to restart, doing
 /// `each_turn` once before the first and after each; then does `stopping` and stops
 /// taking requests, letting those under way finish. The API is given back, to be dropped
 /// once the game servers have stopped: until then it carries their players.
@@ -944,7 +1007,7 @@ fn answer_until_stopped(
     stop: &Stop,
     mut each_turn: impl FnMut(&mut Hearing<InProcessCoordinator>),
     stopping: impl FnOnce(),
-) -> Result<Face, String> {
+) -> Result<(Face, End), String> {
     let CoordinatorSide {
         listener,
         url,
@@ -954,6 +1017,7 @@ fn answer_until_stopped(
         places,
         relays,
         admin,
+        no_quic_warning,
     } = side;
     let admin = admin.map(Panel::start).transpose()?.flatten();
     let mut admin = Answering::new(admin, places.game);
@@ -986,7 +1050,7 @@ fn answer_until_stopped(
     crate::commands::start::serving(&url);
     let mut desk = Desk::telling(HostSettings { chat: options.chat });
     each_turn(coordinator);
-    while !stop.asked() {
+    while !stop.asked() && !admin.restarts_now() {
         match asks.recv_timeout(POLL_EVERY) {
             Ok(Asked::Client(request, from, answer)) => {
                 // A sign-in is answered on a later turn.
@@ -1007,15 +1071,28 @@ fn answer_until_stopped(
         }
         each_turn(coordinator);
         coordinator.poll();
-        admin.answer(coordinator);
+        admin.answer(
+            coordinator,
+            |coordinator, live| {
+                add_places(coordinator.inner(), &places, live.max_players);
+                no_quic_warning.set(live.no_quic_warning);
+            },
+            |coordinator, text| {
+                coordinator.inner().announce(places.game, None, text);
+            },
+        );
     }
-    eprintln!("placewright-server: stopping");
+    let end = match stop.asked() {
+        true => End::Stopped,
+        false => End::Restart,
+    };
+    eprintln!("placewright-server: stopping{}", end.words());
     drop(admin);
     stopping();
     // No more requests.
     face.stop();
     drop(asks);
-    Ok(face)
+    Ok((face, end))
 }
 
 /// Where a relay on this machine finds a game server started on it, which listens at
@@ -1064,19 +1141,22 @@ fn offer_relays(
 /// Says which way each player came, and warns when hardly any come over QUIC to a
 /// machine; `host` is the machine of a game server.
 fn watch_routes(
-    options: &Options,
+    no_quic_warning: Rc<Cell<bool>>,
     coordinator: &mut Hearing<InProcessCoordinator>,
     relays: &Arc<Relays>,
     host: impl Fn(ServerId) -> Host + 'static,
 ) {
     let relays = Arc::clone(relays);
-    let mut watch = RouteWatch::new(!options.no_quic_warning);
+    let mut watch = RouteWatch::new(true);
     coordinator.on_joined(move |game, server, user| {
         let (route, by) = match relays.carried(game, server, user) {
             true => (Route::WebSocket, "WebSocket"),
             false => (Route::Quic, "QUIC"),
         };
         eprintln!("placewright-server: user {user} joined game server {server} over {by}");
+        if no_quic_warning.get() {
+            return;
+        }
         if let Some(why) = watch.joined(&host(server), user, route, Instant::now()) {
             eprintln!("warning: {why}");
         }
@@ -1135,15 +1215,6 @@ fn child_launcher(
     InProcessLauncher::new(starts(child::start)).with_begin(starts(child::begin))
 }
 
-/// Keeps what this process and its game servers write, unless the panel that shows it is
-/// turned off. It is held until all else of the command is gone.
-fn keep_log(options: &Options, save: &Path) -> Option<Capture> {
-    match options.no_admin_panel {
-        true => None,
-        false => Capture::keeping(save),
-    }
-}
-
 /// Makes a game server ready for the start place, so that the first player waits for
 /// none. Returns `false`, having warned why, if none could be.
 fn make_ready(places: &Places, coordinator: &mut InProcessCoordinator) -> bool {
@@ -1158,25 +1229,26 @@ fn make_ready(places: &Places, coordinator: &mut InProcessCoordinator) -> bool {
     true
 }
 
-/// Runs the command the options are for until asked to stop.
-pub fn start(options: &Options) -> Result<(), String> {
+/// Runs the command the options are for until asked to stop. A coordinator whose panel asks
+/// for it stops as that does and starts again, here in the same process.
+pub fn start(options: Options) -> Result<(), String> {
     match options.command {
-        Command::Run => run(options),
-        Command::Coordinator => coordinator(options),
-        Command::Agent => agent(options),
+        Command::Run => restart::until_stopped(options, run),
+        Command::Coordinator => restart::until_stopped(options, coordinator),
+        Command::Agent => agent(&options),
     }
 }
 
-/// Runs the coordinator and its launcher until asked to stop.
-fn run(options: &Options) -> Result<(), String> {
+/// Runs the coordinator and its launcher until asked to stop or to restart.
+fn run(options: &Options, before: &mut Before) -> Result<End, String> {
     let place = take_place(options.place.as_deref().unwrap_or_default())?;
     let save = save_of(options)?;
-    let log = keep_log(options, &save);
-    let (side, mut coordinator) = coordinator_side(options, &save, log.as_ref())?;
+    let log = before.log(options, &save);
+    let (side, mut coordinator) = coordinator_side(options, &save, before, log.as_deref())?;
     let places = side.places.clone();
     let stop = Stop::listen(false)?;
     let (tell, notices) = mpsc::channel();
-    let setup = child_setup(options, place, save, log.as_ref())?;
+    let setup = child_setup(options, place, save, log.as_deref())?;
     coordinator.add_launcher(Box::new(child_launcher(options, setup, tell)));
     let relays = Arc::clone(&side.relays);
     let here = local_host(options.server_bind);
@@ -1186,7 +1258,8 @@ fn run(options: &Options) -> Result<(), String> {
         ports: options.server_ports.map(|range| range.to_string()),
         ..Host::default()
     };
-    watch_routes(options, &mut coordinator, &relays, move |_| host.clone());
+    let quiet = Rc::clone(&side.no_quic_warning);
+    watch_routes(quiet, &mut coordinator, &relays, move |_| host.clone());
     let mut first = true;
     let ready = |coordinator: &mut Hearing<InProcessCoordinator>| {
         // Started once the API listens; joins asked meanwhile wait on the channel.
@@ -1194,22 +1267,23 @@ fn run(options: &Options) -> Result<(), String> {
             make_ready(&places, coordinator.inner());
         }
     };
-    let face = answer_until_stopped(options, side, None, &mut coordinator, &stop, ready, || {})?;
+    let (face, end) =
+        answer_until_stopped(options, side, None, &mut coordinator, &stop, ready, || {})?;
     // Every server is asked to stop and waited for.
     drop(coordinator);
     drop(face);
     eprintln!("placewright-server: stopped");
-    Ok(())
+    Ok(end)
 }
 
-/// Runs the coordinator alone until asked to stop: its launchers are the agents that
+/// Runs the coordinator alone until asked to stop or to restart: its launchers are the agents that
 /// join it, each proving it holds the agents' secret.
-fn coordinator(options: &Options) -> Result<(), String> {
+fn coordinator(options: &Options, before: &mut Before) -> Result<End, String> {
     if let Some(place) = &options.place {
         take_place(place)?;
     }
     let save = save_of(options)?;
-    let log = keep_log(options, &save);
+    let log = before.log(options, &save);
     let secret = options
         .agent_secret
         .as_ref()
@@ -1220,12 +1294,12 @@ fn coordinator(options: &Options) -> Result<(), String> {
         "placewright-server: the agents' secret is {how} in `{}`; each agent is given a copy",
         secret.display()
     );
-    let (side, mut coordinator) = coordinator_side(options, &save, log.as_ref())?;
+    let (side, mut coordinator) = coordinator_side(options, &save, before, log.as_deref())?;
     let places = side.places.clone();
     let stop = Stop::listen(false)?;
     let (tell, notices) = mpsc::channel();
     let agents = Agents::new(secret_key, tell, options.agent_timeout);
-    if let Some(log) = log.as_ref().and_then(Capture::log) {
+    if let Some(log) = log.as_deref().and_then(Capture::log) {
         agents.on_written(log::from_agents(log));
     }
     let relays = Arc::clone(&side.relays);
@@ -1235,7 +1309,8 @@ fn coordinator(options: &Options) -> Result<(), String> {
     });
     let mut coordinator = Hearing::new(coordinator, notices);
     let on = Arc::clone(&agents);
-    watch_routes(options, &mut coordinator, &relays, move |server| {
+    let quiet = Rc::clone(&side.no_quic_warning);
+    watch_routes(quiet, &mut coordinator, &relays, move |server| {
         match on.machine_of(server) {
             Some(machine) => Host {
                 agent: Some(machine.agent),
@@ -1258,7 +1333,7 @@ fn coordinator(options: &Options) -> Result<(), String> {
         }
     };
     let held = Arc::clone(&agents);
-    let face = answer_until_stopped(
+    let (face, end) = answer_until_stopped(
         options,
         side,
         Some(Arc::clone(&agents)),
@@ -1271,7 +1346,7 @@ fn coordinator(options: &Options) -> Result<(), String> {
     drop(coordinator);
     drop(face);
     eprintln!("placewright-server: stopped");
-    Ok(())
+    Ok(end)
 }
 
 /// Runs an agent until asked to stop: it joins the coordinator and starts the game

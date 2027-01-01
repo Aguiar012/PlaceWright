@@ -37,6 +37,11 @@ impl Refusal {
         Refusal::with(StatusCode::NOT_FOUND, words)
     }
 
+    /// What it was asked over has changed meanwhile.
+    pub(crate) fn conflict(words: impl Into<String>) -> Refusal {
+        Refusal::with(StatusCode::CONFLICT, words)
+    }
+
     /// Nobody is signed in. The page shows the sign-in again.
     pub(crate) fn signed_out(words: impl Into<String>) -> Refusal {
         Refusal::with(StatusCode::UNAUTHORIZED, words)

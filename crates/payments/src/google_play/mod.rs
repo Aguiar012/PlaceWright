@@ -6,7 +6,7 @@
 //! that key: what it believes is Google's signature on the purchase ([`alone`]), and the app
 //! consumes it. [`catalog`] puts what the game sells in Google Play.
 //!
-//! All of it is as Google's public documentation says. It has not been tried with Google.
+//! All of it is as Google's public documentation says. No purchase has been tried with Google.
 
 pub(crate) mod alone;
 pub mod catalog;

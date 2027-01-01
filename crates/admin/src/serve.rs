@@ -73,6 +73,13 @@ pub(crate) async fn serve(
         format!(", and opened at {origin}/admin/")
     });
     eprintln!("placewright-server: the admin panel is at {scheme}://{listen}{public}");
+    if let Some(why) = options.config.restarted.and_then(|how| how.failed) {
+        let what = format!("Could not restart with the new settings: {why}");
+        let noted = panel.store().add_action("the server", &what, wall_clock());
+        if let Err(error) = noted.await {
+            eprintln!("warning: the admin panel's file: {error}");
+        }
+    }
     let (tell, mut told) = tokio::sync::watch::channel(());
     let until_told = async move {
         // The other end going is the word to stop.
