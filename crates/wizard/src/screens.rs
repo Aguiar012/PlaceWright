@@ -76,9 +76,13 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            style::app_title(ui, "PlaceWright");
-            ui.add_space(16.0);
-            for (at, step) in wizard.steps().into_iter().enumerate() {
+            let steps = wizard.steps();
+            // Every step is there in the smallest window too, if the name has to go for it.
+            if steps.len() < 8 || ui.available_width() > 800.0 {
+                style::app_title(ui, "PlaceWright");
+                ui.add_space(16.0);
+            }
+            for (at, step) in steps.into_iter().enumerate() {
                 let tab = style::step_tab(
                     ui,
                     &format!("{}. {}", at + 1, step.title()),
@@ -138,10 +142,11 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
                         }
                     } else {
                         let problem = wizard.problem(wizard.step());
-                        // The Purchases step says above what holds it up once Next is pressed,
+                        // A step that is a list of stages says above what holds it up once Next is pressed,
                         // and shows it. What is to be done there first is the button that
                         // stands out until then.
-                        let says_why = problem.is_some() && wizard.step() == Step::Purchases;
+                        let is_stages = matches!(wizard.step(), Step::Purchases | Step::Android);
+                        let says_why = problem.is_some() && is_stages;
                         let next = match says_why {
                             true => style::secondary_button(ui, "Next", true),
                             false => style::primary_button(ui, "Next", wizard.can_next()),
@@ -173,9 +178,10 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
             Step::Start => start(ui, wizard, dialogs),
             Step::Places => places::show(ui, wizard, dialogs),
             Step::Assets => assets(ui, wizard, dialogs),
-            Step::Outputs => outputs(ui, wizard, dialogs),
+            Step::Outputs => outputs(ui, wizard),
             Step::Game => game(ui, wizard, dialogs),
             Step::Purchases => purchases::show(ui, wizard, dialogs),
+            Step::Android => android::show(ui, wizard, dialogs),
             Step::Build => build::show(ui, wizard, dialogs, room),
         });
     });
@@ -752,7 +758,7 @@ fn row(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, asset: &Asse
 
 /// The whole step fits the window as it opens, with no scrolling: one line a choice,
 /// with what each means in its hover text.
-fn outputs(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
+fn outputs(ui: &mut Ui, wizard: &mut Wizard) {
     style::page_title(ui, "Outputs");
     style::muted(
         ui,
@@ -863,7 +869,10 @@ fn outputs(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     }
     if wizard.android() != (false, false) {
         style::space_group(ui);
-        style::card(ui, |ui| android::show(ui, wizard, dialogs));
+        style::muted(
+            ui,
+            "The Android step asks for the app's id, and leads you through Google's pages.",
+        );
     }
     if let Some(warning) = wizard.players_who_cannot_buy() {
         style::space_group(ui);
@@ -1185,51 +1194,11 @@ fn login(ui: &mut Ui, wizard: &mut Wizard) {
         }
         style::muted(ui, &words);
     }
-    if logins.google {
-        let outputs = &wizard.project().outputs;
-        let web = outputs.browser || outputs.for_android() != (false, false);
-        for (shown, value, name, help) in [
-            (
-                true,
-                &mut logins.google_client,
-                "Google client id",
-                "In Google Cloud, under Google Auth Platform, make a client of the type Desktop \
-                 app and copy its client id here.",
-            ),
-            (
-                true,
-                &mut logins.google_secret,
-                "Google client secret",
-                "The client secret Google shows with that id. Google asks a desktop app for it \
-                 and does not count on it being secret. The hosted game keeps it on the server; \
-                 the single-player game has it in its files.",
-            ),
-            (
-                web,
-                &mut logins.google_web_client,
-                "Google web client id",
-                "For the game in a browser and on Android: a second client, of the type Web \
-                 application. For a browser, give it the address of the game's page as an \
-                 authorised redirect URI. Without it neither has a Google button.",
-            ),
-        ] {
-            if !shown {
-                continue;
-            }
-            style::setting(ui, name, SAVES_NAMES, help, |ui, label| {
-                let mut text = value.clone().unwrap_or_default();
-                let field = egui::TextEdit::singleline(&mut text).desired_width(f32::INFINITY);
-                let edit = ui.add(field).labelled_by(label.id).on_hover_text(help);
-                if edit.changed() {
-                    let text = text.trim();
-                    *value = (!text.is_empty()).then(|| text.to_owned());
-                }
-            });
-        }
-    }
     wizard.set_logins(logins);
-    if let Some(what) = wizard.project().google_login_on_android() {
-        style::muted(ui, &format!("{what}."));
+    if wizard.is_google_login_on_android() {
+        style::muted(ui, "Google Login's ids are asked for in the Android step.");
+    } else if wizard.project().logins.google {
+        android::google_fields(ui, wizard, SAVES_NAMES);
     }
 }
 

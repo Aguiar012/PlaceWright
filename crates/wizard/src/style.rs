@@ -380,6 +380,25 @@ pub fn setting(
     });
 }
 
+/// A value of ours for the developer to copy somewhere else: its name, `name_width` wide, a
+/// button that copies it, and what it is.
+pub fn copy_line(ui: &mut Ui, name: &str, name_width: f32, value: &str) {
+    ui.horizontal(|ui| {
+        let left = ui.cursor().left();
+        ui.label(name);
+        ui.add_space((left + name_width - ui.cursor().left()).max(0.0));
+        let copy = ghost_button(ui, "Copy");
+        copy.widget_info(|| {
+            let says = format!("Copy {name}");
+            egui::WidgetInfo::labeled(egui::Role::Button, true, says)
+        });
+        if copy.clicked() {
+            ui.copy_text(value.to_owned());
+        }
+        text(ui, &format!("`{value}`"));
+    });
+}
+
 /// A small question mark on a grey disc that shows `help` while the pointer is over it,
 /// and at once when it is clicked.
 pub fn help_mark(ui: &mut Ui, help: &str) -> Response {

@@ -1,6 +1,6 @@
 //! How a developer sets up a service they need: the steps, each with the page it is done on.
 
-use crate::Settings;
+use crate::{Settings, Use};
 
 /// One thing to do.
 pub struct Step {
@@ -12,6 +12,16 @@ pub struct Step {
     pub page: Option<(&'static str, &'static str)>,
     /// Only for those who gave a field this answer, by the field's key.
     pub when: Option<(&'static str, &'static str)>,
+    /// The ways of playing it is needed for; empty for every one.
+    pub needed: &'static [Use],
+    /// Whether it is of the app in the provider's store and not of the provider's account with
+    /// the game: the wizard's Android step leads through those apart.
+    pub of_store: bool,
+    /// The field that what it gives is for, by the field's key: one that is best filled in
+    /// right after it.
+    pub gives: Option<&'static str>,
+    /// Whether it wants the name of the account that the key given is of.
+    pub names_account: bool,
 }
 
 impl Step {
@@ -20,6 +30,10 @@ impl Step {
             say,
             page: None,
             when: None,
+            needed: &[],
+            of_store: false,
+            gives: None,
+            names_account: false,
         }
     }
 
@@ -28,12 +42,41 @@ impl Step {
             say,
             page: Some((page, address)),
             when: None,
+            needed: &[],
+            of_store: false,
+            gives: None,
+            names_account: false,
         }
     }
 
     pub const fn when(mut self, key: &'static str, answer: &'static str) -> Step {
         self.when = Some((key, answer));
         self
+    }
+
+    pub const fn needed_for(mut self, uses: &'static [Use]) -> Step {
+        self.needed = uses;
+        self
+    }
+
+    pub const fn of_store(mut self) -> Step {
+        self.of_store = true;
+        self
+    }
+
+    pub const fn gives(mut self, key: &'static str) -> Step {
+        self.gives = Some(key);
+        self
+    }
+
+    pub const fn names_account(mut self) -> Step {
+        self.names_account = true;
+        self
+    }
+
+    /// Whether it is for a game played in one of these ways.
+    pub fn is_for_use(&self, uses: &[Use]) -> bool {
+        self.needed.is_empty() || self.needed.iter().any(|one| uses.contains(one))
     }
 
     /// Whether it is for someone who gave these answers.

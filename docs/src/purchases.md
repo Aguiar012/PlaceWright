@@ -28,15 +28,28 @@ An item with no price is not for sale. If the single-player game should sell not
 
 ### Google Play
 
-The wizard leads you through each step, in this order:
+The wizard's **Android** step leads you through this, in this order:
 
-1. Make the app in the [Play Console](https://play.google.com/console), with a [payments profile](https://support.google.com/googleplay/android-developer/answer/3092739).
-2. Build, and [upload the bundle](android.md#upload-to-google-play) to internal testing. Google lets you make products only after that.
-3. For a hosted game, make a service account in Google Cloud and give it its rights in the Play Console. For the single-player game, paste the app's licence key. Sending the list needs the service account too.
+1. Make the app in the [Play Console](https://play.google.com/console), with a [payments profile](https://support.google.com/googleplay/android-developer/answer/3092739). Once linked it cannot be changed, and if your account is a person's, Google shows your full address to players.
+2. Build, and [upload the bundle](android.md#publish-on-google-play) to internal testing. Google lets you make products only after that.
+3. Make the [keys](#the-keys).
 4. Send your products and passes to Google Play. Your prices are starting prices there: change them in the Play Console afterwards.
-5. Build again with a higher `build-number`, and upload that.
 
-To try it, add your Google account under **Settings > License testing** in the Play Console. A [licence tester](https://developer.android.com/google/play/billing/test) pays with test cards that take no money, and can buy in an APK you installed yourself. **Nobody else can buy in an APK**: players must install the game from Google Play.
+#### The keys
+
+A service account is a login for a program. You make it in Google Cloud, and give it its rights in the Play Console, under **Users and permissions**. Choose **Apply** there and then save the page: **Apply** alone keeps nothing.
+
+| Key | For | Its rights |
+|---|---|---|
+| Of an account for the wizard | Making your products in Google Play. It stays on your computer | **Admin (all permissions)**, for this app. Google takes products from no account with less |
+| Of another account, for your server | A hosted game: seeing that a purchase was paid | **View financial data** and **Manage orders and subscriptions**, and no more |
+| The app's licence key | The single-player game. It is no secret | It is on the app's **Monetization setup** page |
+
+Never give your server the first key: whoever got into the server could publish updates and change prices. An Admin can also invite people to your developer account, so keep that file as you keep a password. You can delete the key in Google Cloud when you no longer need it.
+
+#### Try it
+
+Add your Google account under **License testing** in the Play Console: choose **Manage account**, **Play apps settings** and **Monetization settings**. A [licence tester](https://developer.android.com/google/play/billing/test) pays with test cards that take no money, and can buy in an APK you installed yourself. **Nobody else can buy in an APK**: players must install the game from Google Play.
 
 Make no promo codes for the products and do not feature them in the store. Such a purchase belongs to no player the game knows, so it gives nothing, and Google pays it back.
 
@@ -52,4 +65,4 @@ Make no promo codes for the products and do not feature them in the store. Such 
 - On [several machines](hosting.md#several-machines), payments need a shared database, `data-url`.
 - You are the seller. Tax, refunds and consumer law are yours to see to.
 
-The secrets, PayPal's and the key of Google's service account, are kept in Windows' Credential Manager and in the server's `payments.toml`, and nowhere else. Keep that file as private as the game key.
+The secrets, PayPal's and your server's key to Google Play, are kept in Windows' Credential Manager and in the server's `payments.toml`, and nowhere else. The wizard's own key to Google Play is in the Credential Manager alone. Keep `payments.toml` as private as the game key.

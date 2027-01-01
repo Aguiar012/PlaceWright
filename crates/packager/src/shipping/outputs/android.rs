@@ -2,7 +2,7 @@
 //! of the single-player game and of the client, made from the player's template by
 //! `placewright-apk`. Each takes the place of an earlier build's once it is whole.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use placewright_apk::{write_aab, write_apk, App, Game, SigningKey};
 use placewright_assets::disk;
@@ -23,6 +23,18 @@ const FORMS: [Form; 2] = [
     ("apk", "to install directly", write_apk),
     ("aab", "to upload to Google Play", write_aab),
 ];
+
+/// The bundles for Google Play that a build into `out` makes: of the single-player game and of
+/// the client.
+pub fn bundles(project: &Project, out: &Path) -> [PathBuf; 2] {
+    [STANDALONE_FOLDER, CLIENT].map(|name| {
+        let file = format!("{}-{name}.aab", project.file_name());
+        out.join(ANDROID).join(file)
+    })
+}
+
+/// What ends the names of the client's files.
+const CLIENT: &str = "client";
 
 /// How many files the outputs asked for have for Android.
 pub(super) fn files(outputs: &Outputs) -> usize {
@@ -58,7 +70,7 @@ pub(super) fn write(
         (
             client,
             "the client",
-            "client",
+            CLIENT,
             &android.client_id,
             packs.1,
             Some(join),

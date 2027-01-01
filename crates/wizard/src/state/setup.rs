@@ -9,8 +9,9 @@ use placewright_download::{Fetching, NamedKey};
 use placewright_packager::project::{Deployed, Paid, Standing};
 use placewright_payments::google_play::catalog::{Prices, Sent, LANGUAGE};
 use placewright_payments::hosts::Job;
-use placewright_payments::{Asks, Fault, Field, Host, Item, Sales, Settings, Use};
+use placewright_payments::{Asks, Fault, Field, Host, Item, Sales, Settings, Store, Use};
 
+use super::play::AFTER_RELEASE;
 use super::{plural, Notice, Wizard};
 
 /// Said where nothing on the list is for sale.
@@ -19,6 +20,14 @@ const NO_PRICES: &str = "Give what you sell its prices first.";
 /// A service to set up, in the order they are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Stage {
+    /// The apps' ids, the build number and the key that signs them.
+    App,
+    /// The apps in Play Console.
+    PlayApp,
+    /// Google Login's name, audience and clients that are not of an app.
+    GoogleClients,
+    /// How Google pays the developer, and who buys for nothing.
+    Payout,
     /// One who takes the players' money, by its name.
     Provider(&'static str),
     /// Where names and prices are looked up.
@@ -29,6 +38,14 @@ pub enum Stage {
     Relay,
     /// Putting what is sold in the store of a provider, by its name.
     Products(&'static str),
+    /// The developer's own key to the store of a provider, by its name.
+    StoreKey(&'static str),
+    /// The first release in Google Play, to testers.
+    PlayTest,
+    /// Google Login's client for each app and each key that signs it.
+    AndroidClients,
+    /// What Google asks for before everybody may have the game.
+    GoPublic,
 }
 
 /// How a stage stands.
@@ -42,6 +59,21 @@ pub enum Stands {
     /// What the service said, if it was asked.
     Done(String),
     Wrong(Fault),
+    /// So many of its parts are done, of all.
+    Part(usize, usize),
+    /// There is nothing to do in it yet: when there is.
+    Later(&'static str),
+    /// It holds nothing up, and is to be looked at again.
+    Warned(Fault),
+}
+
+impl Stands {
+    fn of(fault: &Fault) -> Stands {
+        match fault.warns {
+            true => Stands::Warned(fault.clone()),
+            false => Stands::Wrong(fault.clone()),
+        }
+    }
 }
 
 /// What a service said of what it was asked with.
@@ -164,26 +196,37 @@ fn sent_words(sent: &Sent, prices: Prices) -> Stands {
 }
 
 impl Wizard {
-    /// The stages the outputs chosen need.
+    /// The stages of the Purchases step that the outputs chosen need. The store of a phone is
+    /// set up in the Android step, where there is one.
     pub fn stages(&self) -> Vec<Stage> {
         let through = self.project.purchases.through().iter();
-        let names: Vec<_> = through.map(|paid| paid.provider().name()).collect();
+        let names = through.map(|paid| paid.provider().name());
+        let names: Vec<_> = names
+            .filter(|name| !self.is_set_up_on_android(name))
+            .collect();
         let asked = names
             .iter()
             .filter(|name| !self.provider_fields(name).is_empty());
-        let mut stages: Vec<_> = asked.map(|name| Stage::Provider(name)).collect();
+        let mut stages = Vec::new();
+        for name in asked {
+            stages.extend(self.store_used(name).map(|_| Stage::StoreKey(name)));
+            stages.push(Stage::Provider(name));
+        }
         if self.looking_up().is_some() || !self.sold_to_look_up(true).is_empty() {
             stages.push(Stage::Catalog);
         }
         if self.relayed().is_some() {
             stages.extend([Stage::Host, Stage::Relay]);
         }
-        let sends = names.iter().filter(|name| {
-            let sends = self.paid(name).and_then(|paid| paid.provider().sends());
-            sends.is_some() && !self.uses_of(name).is_empty()
-        });
+        let sends = names.iter().filter(|name| self.store_used(name).is_some());
         stages.extend(sends.map(|name| Stage::Products(name)));
         stages
+    }
+
+    /// The store of a provider that what is sold has to be put in, if anything is sold there.
+    pub fn store_used(&self, name: &str) -> Option<&'static Store> {
+        let store = self.paid(name)?.provider().store()?;
+        (!self.uses_of(name).is_empty()).then_some(store)
     }
 
     /// The provider whose payments a relay takes for the single-player game, where one does.
@@ -191,6 +234,39 @@ impl Wizard {
         let relayed = self.project.purchases.relayed()?;
         let uses = self.uses_of(relayed.provider().name());
         uses.contains(&Use::Alone).then_some(relayed)
+    }
+
+    /// What a stage is called.
+    pub fn stage_title(&self, stage: Stage) -> String {
+        let of = |name: &str| self.paid(name).map_or("", |paid| paid.provider().title());
+        match stage {
+            Stage::App => "Your app".to_owned(),
+            Stage::PlayApp => "The app at Google Play".to_owned(),
+            Stage::PlayTest => "Try it from Google Play".to_owned(),
+            Stage::GoogleClients => "Google Login".to_owned(),
+            Stage::AndroidClients => "Google Login in the app".to_owned(),
+            Stage::GoPublic => "Go public".to_owned(),
+            Stage::StoreKey(_) => "Key that makes your products".to_owned(),
+            Stage::Provider(name) if self.is_set_up_on_android(name) => {
+                let uses = self.uses_of(name);
+                let has = |one| uses.contains(&one);
+                match (has(Use::Alone), has(Use::Hosted)) {
+                    (true, false) => "Key that checks purchases",
+                    (false, _) => "Key for your server",
+                    (true, true) => "Keys that check purchases",
+                }
+                .to_owned()
+            }
+            Stage::Payout => "Getting paid".to_owned(),
+            Stage::Provider(name) => format!("{} account", of(name)),
+            Stage::Products(name) => format!("Products in {}", of(name)),
+            Stage::Catalog => "Names and prices from Roblox".to_owned(),
+            Stage::Host => {
+                let host = self.project.purchases.relay.host();
+                format!("Relay host: {}", host.title())
+            }
+            Stage::Relay => "Deploy the relay".to_owned(),
+        }
     }
 
     pub fn stands(&self, stage: Stage) -> Stands {
@@ -202,9 +278,29 @@ impl Wizard {
                 let needed = self.paid(name).map(|paid| paid.fields(&self.uses_of(name)));
                 let asked = given(self.provider_fields(name).into_iter(), &told);
                 let given = asked.and_then(|_| given(needed.into_iter().flatten(), &told));
+                if given == Ok(true) && self.asks_nothing(name) {
+                    return Stands::Done(String::new());
+                }
                 self.checked(stage, name, given)
             }
+            Stage::App
+            | Stage::PlayApp
+            | Stage::PlayTest
+            | Stage::GoogleClients
+            | Stage::AndroidClients
+            | Stage::GoPublic
+            | Stage::Payout => self.android_stands(stage),
             Stage::Products(name) => self.products_stand(name),
+            Stage::StoreKey(name) => {
+                let key = self.store_key(name);
+                let given = match (self.store_used(name), key) {
+                    (Some(store), Some(key)) => (store.key.check)(key)
+                        .map(|()| true)
+                        .map_err(|why| Fault::new("Key not valid", format!("The key {why}."))),
+                    _ => Ok(false),
+                };
+                self.checked(stage, name, given)
+            }
             Stage::Host => {
                 let given = given(relay.host().fields().iter(), &relay.told);
                 self.checked(stage, relay.host().name(), given)
@@ -244,10 +340,17 @@ impl Wizard {
         match checked.filter(|checked| checked.of == of && checked.told == told) {
             Some(checked) => match &checked.said {
                 Ok(said) => Stands::Done(said.clone()),
-                Err(fault) => Stands::Wrong(fault.clone()),
+                Err(fault) => Stands::of(fault),
             },
+            None if self.was_checked(stage) => Stands::Done(String::new()),
             None => Stands::Given,
         }
+    }
+
+    /// Whether what a provider is told for the apps made is all there is to it, with no account
+    /// to ask the service about.
+    pub fn asks_nothing(&self, name: &str) -> bool {
+        self.is_set_up_on_android(name) && !self.uses_of(name).contains(&Use::Hosted)
     }
 
     /// How what is sold stands in a provider's store, as far as is known: what was put there
@@ -255,18 +358,23 @@ impl Wizard {
     fn products_stand(&self, name: &str) -> Stands {
         let listed = self.setup.listed.as_ref().filter(|last| last.of == name);
         let Some(last) = listed else {
+            let is_early = self.is_set_up_on_android(name) && self.waits_for_a_release();
             return match self.cannot_send(name) {
+                _ if is_early && self.was_sent(name).is_none() => Stands::Later(AFTER_RELEASE),
                 Some(_) => Stands::ToDo,
+                None if self.was_sent(name) == Some(true) => Stands::Done(String::new()),
+                None if self.was_sent(name) == Some(false) => Stands::Behind,
                 None => Stands::Given,
             };
         };
-        let told = self.paid(name).map(|paid| &paid.settings.0);
-        if told != Some(&last.told) || self.project.purchases.sales != last.sales {
+        if self.told(Stage::Products(last.of)) != last.told
+            || self.project.purchases.sales != last.sales
+        {
             return Stands::Behind;
         }
         match &last.said {
             Ok(sent) => sent_words(sent, last.prices),
-            Err(fault) => Stands::Wrong(fault.clone()),
+            Err(fault) => Stands::of(fault),
         }
     }
 
@@ -294,7 +402,19 @@ impl Wizard {
     /// What was given for the stages that have fields of a service's own.
     fn told(&self, stage: Stage) -> Settings {
         match stage {
-            Stage::Provider(name) | Stage::Products(name) => self
+            // What is sent is sent to these apps, whatever it is sent with.
+            Stage::Products(name) | Stage::StoreKey(name) => {
+                let apps = self.paid(name).and_then(|paid| {
+                    let key = paid.provider().app_ids()?;
+                    Some((key.to_owned(), paid.settings.get(key)?.clone()))
+                });
+                let mut told: Settings = apps.into_iter().collect();
+                if let (Stage::StoreKey(_), Some(key)) = (stage, self.store_key(name)) {
+                    told.insert("key".to_owned(), key.to_owned());
+                }
+                told
+            }
+            Stage::Provider(name) => self
                 .paid(name)
                 .map(|paid| paid.settings.0.clone())
                 .unwrap_or_default(),
@@ -419,9 +539,14 @@ impl Wizard {
         let before = told.clone();
         let host = self.project.purchases.relay.host();
         let provider = match stage {
-            Stage::Provider(name) => self.paid(name).map(Paid::provider),
+            Stage::Provider(name) | Stage::StoreKey(name) => self.paid(name).map(Paid::provider),
             _ => None,
         };
+        let store = match stage {
+            Stage::StoreKey(name) => self.store_used(name).zip(self.store_key(name)),
+            _ => None,
+        };
+        let store = store.map(|(store, key)| (store, key.to_owned()));
         let (of, title) = match provider {
             Some(provider) => (provider.name(), provider.title()),
             None => (host.name(), host.title()),
@@ -429,6 +554,10 @@ impl Wizard {
         let running = Fetching::on_a_thread("check", move |_, say| {
             let mut told = told;
             let said = match provider {
+                Some(_) if store.is_some() => store.as_ref().map_or_else(
+                    || Ok(String::new()),
+                    |(store, key)| (store.check)(key, &told, &*asks),
+                ),
                 Some(provider) => provider.check(&told, &*asks),
                 None => host.check(&mut told, &*asks),
             };
@@ -471,9 +600,15 @@ impl Wizard {
 
     /// What must be done before what is sold can be put in a provider's store, as a sentence.
     pub fn cannot_send(&self, name: &str) -> Option<String> {
-        let missing = self.paid(name)?.missing_fields(&[Use::Hosted]);
-        if let Some(field) = missing.first() {
-            return Some(format!("Give the {} first.", field.label));
+        self.store_used(name)?;
+        if self.store_key(name).is_none() {
+            return Some("Give the key that makes your products first.".to_owned());
+        }
+        if self
+            .told(Stage::Products(self.paid(name)?.provider().name()))
+            .is_empty()
+        {
+            return Some("Give the app's id first.".to_owned());
         }
         let sales = &self.project.purchases.sales;
         let mut all = sales.products.iter().chain(&sales.passes);
@@ -489,7 +624,8 @@ impl Wizard {
             return self.refuse(why);
         }
         let provider = self.paid(name).map(Paid::provider);
-        let Some((provider, send)) = provider.and_then(|one| Some((one, one.sends()?))) else {
+        let key = self.store_key(name).unwrap_or_default().to_owned();
+        let Some((provider, store)) = provider.and_then(|one| Some((one, one.store()?))) else {
             return Ok(());
         };
         let stage = Stage::Products(provider.name());
@@ -503,7 +639,7 @@ impl Wizard {
                 say: &doing,
                 wait: wait.unwrap_or_default(),
             };
-            let said = send(&told, &sales, LANGUAGE, prices, &job);
+            let said = (store.send)(&key, &told, &sales, LANGUAGE, prices, &job);
             say(Said::Sent(Listed {
                 of: provider.name(),
                 told: told.clone(),
@@ -588,7 +724,10 @@ impl Wizard {
                 }
                 Said::Checked(checked, before) => self.take_checked(stage, checked, &before),
                 Said::Deployed(result) => self.take_deployed(result, &told),
-                Said::Sent(listed) => self.setup.listed = Some(listed),
+                Said::Sent(listed) => {
+                    self.remember_sent(listed.of, &listed.sales, listed.said.as_ref());
+                    self.setup.listed = Some(listed);
+                }
             }
         }
         if over {
@@ -604,6 +743,9 @@ impl Wizard {
             let told = checked.told.clone();
             self.set_purchases(|purchases| purchases.relay.told.0 = told);
         }
+        // It was told so much as what it is asked with now, or it is of no use to remember.
+        let is_known = checked.said.is_ok() && self.told(stage) == checked.told;
+        self.remember_checked(stage, is_known);
         self.setup.checked.insert(stage, checked);
     }
 

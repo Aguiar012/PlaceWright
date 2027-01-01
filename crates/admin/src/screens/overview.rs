@@ -17,6 +17,7 @@ use crate::panel::Shared;
 use crate::picture::{seen, Seen};
 use crate::query::Query;
 use crate::refusal::Refusal;
+use crate::samples::players_over;
 use crate::screens::sales_since;
 use crate::tasks;
 
@@ -52,7 +53,7 @@ async fn show(State(panel): State<Shared>, query: Query) -> Result<Json<Value>, 
         "servers": seen.servers(),
         "machines": seen.machines(true),
         "events": events(&panel, &seen).await?,
-        "chart": players_over_a_day(&panel).await?,
+        "chart": players_over(&panel, 24).await?,
     })))
 }
 
@@ -62,12 +63,6 @@ async fn sales_today(panel: &Shared, from_ms: u64) -> Option<Value> {
     let sales = timeout(SALES_WITHIN, sales_since(panel, from_ms)).await;
     let sales = sales.ok()?.ok()??;
     Some(json!({ "orders": sales.sales.given, "money": sales.in_words() }))
-}
-
-/// How many played over the last 24 hours, for the page's `playersChart`. Nothing keeps that yet,
-/// so the page says so.
-async fn players_over_a_day(_panel: &Shared) -> Result<Option<Value>, Refusal> {
-    Ok(None)
 }
 
 /// What happened last in the game, and what the admin did, the newest first.

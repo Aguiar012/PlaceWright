@@ -13,7 +13,7 @@ Use this to try your game on a phone. A phone's browser plays a [hosted game](ho
 
 ## Make the files
 
-Tick Android in the [wizard](wizard.md)'s **Outputs** step, or add this to your [project file](project-file.md#android), with app ids of your own. Then build:
+Tick Android in the [wizard](wizard.md)'s **Outputs** step. Its **Android** step then suggests app ids and leads you through the rest of this page. Or add this to your [project file](project-file.md#android), with app ids of your own. Then build:
 
 ```toml
 [outputs]
@@ -71,18 +71,18 @@ This is for the client of a hosted game:
 
 So let in [UDP to your server](hosting.md#ports), and mobile players stay in the game as they move about.
 
-## Upload to Google Play
+## Publish on Google Play
 
-You need a [Play Console account](https://support.google.com/googleplay/android-developer/answer/6112435), which costs $25 once. Start with [internal testing](https://support.google.com/googleplay/android-developer/answer/9845334), which gives the game to up to 100 people you name:
+The wizard's **Android** step leads you through all of this, and keeps what you have done. You need a [Play Console account](https://support.google.com/googleplay/android-developer/answer/6112435), which costs $25 once. Start with [internal testing](https://support.google.com/googleplay/android-developer/answer/9845334), which gives the game to up to 100 people you name:
 
 1. In the [Play Console](https://play.google.com/console), choose [**Create app**](https://support.google.com/googleplay/android-developer/answer/9859152). Give the app id from your project file as the package name, and accept the terms of Play App Signing.
-2. Open **Test and release > Testing > Internal testing**. On **Testers**, make a list of email addresses and save it.
+2. Open **Test and release > Testing > Internal testing**. On **Testers**, make a list of email addresses, save it, and tick it: until then nobody gets the game.
 3. Make a release there and upload the `.aab`, not the `.apk`.
-4. Publish it to internal testing, and send your testers the link that **Testers** shows. Each opens it with the Google account you listed.
+4. Roll it out, and send your testers the link that **Testers** shows, as Google sends no email. Each opens it with the Google account you listed. For some hours after the first release the link may say that nothing is there.
 
-For each later upload, raise `build-number`: Play takes each number once.
+For each later upload, raise `build-number`: Play takes each number once. The wizard does it for you once you have ticked that a release is rolled out.
 
-A personal account made after 13 November 2023 must also run [a closed test](https://support.google.com/googleplay/android-developer/answer/14151465) with at least 12 testers for 14 days before Google lets the game be public.
+Before everybody can have the game, Google asks for its store listing and the answers under **App content**, among them a privacy policy. A personal account made after 13 November 2023 must also run [a closed test](https://support.google.com/googleplay/android-developer/answer/14151465) with at least 12 testers for 14 days before Google lets the game be public.
 
 ### The two keys
 
@@ -93,7 +93,7 @@ With [Play App Signing](https://support.google.com/googleplay/android-developer/
 | The upload key | You: it is the one in `android-key` | The AAB you upload, and your APK |
 | The app signing key | Google | What players install from Play |
 
-- **Each has its own fingerprints.** The wizard's **Outputs** step and `placewright-cli check` show those of yours. Play's are on the **Play app signing** page of the Play Console. Where a service asks for your app's fingerprint, as [Google Login](login.md#for-android) does, give it both keys'. Play may show its own as a classical and a post-quantum key: Google says to give every fingerprint shown.
+- **Each has its own fingerprints.** The wizard's **Android** step and `placewright-cli check` show those of yours. Play's are on the **Play app signing** page of the Play Console. Where a service asks for your app's fingerprint, as [Google Login](login.md#for-android) does, give it both keys'. Play may show its own as a classical and a post-quantum key: Google says to give every fingerprint shown.
 - **A copy from Play and one from your APK cannot update each other,** as their keys differ. A player who changes from one to the other loses the saves on the phone.
 - **If you lose the upload key,** Google can reset it for Play. Nothing can for the APKs you gave out.
 

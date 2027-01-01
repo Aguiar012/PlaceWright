@@ -24,6 +24,7 @@ macro_rules! web {
 
 /// The files of `web/`.
 const FILES: &[File] = web![
+    "chart.js" as SCRIPT,
     "index.html" as HTML,
     "lib.js" as SCRIPT,
     "page.css" as CSS,

@@ -1,6 +1,6 @@
 # The car driving place
 
-`fixtures/places/19-car-driving/CarDriving.rbxlx` is a small game: a race track on terrain, six open-top cars, and coins to drive into. It tries the parts of the engine a driving game leans on together: custom meshes, terrain, forces from a script, ownership of a car by whoever drives it, seats, prompts, sounds and an interface. `placewright.toml` beside it makes the folder a project, and `assets/` holds its files, all our own. No asset with one of their ids exists, so Studio shows none of its meshes and plays none of its sounds.
+`fixtures/places/19-car-driving/CarDriving.rbxlx` is a small game: a race track on terrain, six open-top cars, and coins to drive into. It tries the parts of the engine a driving game leans on together: custom meshes, terrain, forces from a script, ownership of a car by whoever drives it, seats, prompts, sounds and an interface. `placewright.toml` beside it makes the folder a project, with `icon.png` as its icon, and `assets/` holds its files, all our own. No asset with one of their ids exists, so Studio shows none of its meshes and plays none of its sounds.
 
 ## Running it
 

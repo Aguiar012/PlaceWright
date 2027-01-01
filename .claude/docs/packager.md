@@ -183,7 +183,8 @@ A field the packager does not know is not an error: it is noted with its line, k
 | Function | Does |
 |---|---|
 | `project::read(path)`, `project::parse(path, text)` | Reads and checks a project file into a `Project`; `read` also checks each place file is there |
-| `project::read_unfinished(path)` | `read`, but places of several may have no id yet and get `NO_ID`, 0: for `check` and the wizard, which tell the ids |
+| `project::read_unfinished(path)` | `read`, but places of several may have no id yet and get `NO_ID`, 0: for `check` and the wizard, which tell the ids. An output for Android may have no app id, and Google Login no client id |
+| `project::parse_unfinished_among(path, text, providers)` | `parse` of a project still being filled in, with the same two let through, for the wizard to save. A build takes neither |
 | `place_ids::of_project(project, reports, settled)` | [The id of each place](#which-id-each-place-has) as the scripts tell it, with how sure it is and why, the ids no place was given and where the scripts disagree; `settled` holds ids not to doubt |
 | `place_ids::report(project, reports)`, `untold(project, reports)`, `check_id(text)` | The lines `check` prints of the ids; the teleports whose place cannot be told; and the place id a text gives |
 | `purchases::of_project(reports)`, `list(purchases, found)`, `missing(project, found)` | [What the places sell](design/purchases.md#what-is-sold), with where each id is used and the uses whose id cannot be told; that put on the project's list; and what the project's outputs need before anything can be bought |

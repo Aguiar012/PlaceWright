@@ -22,6 +22,9 @@
 //! - `Shared::ask` puts a question to the thread that holds the coordinator.
 //! - `Shared::password_again` before what an unlocked computer must not be enough for.
 //! - `Shared::record` writes down what was done. Every change does.
+//! - `Query` is what was asked for after the path's `?`.
+//! - `samples::players_over` is a chart of the players, and `store/samples.rs` what the other
+//!   charts are made of. `web/chart.js` draws them.
 //! - `Shared::desk` has the threads that ask the game's data store and its user records, and
 //!   may wait for them. `screens::sales_since` adds up sales.
 //! - `tasks::run` has the coordinator do something to the game, waits for what came of it and
@@ -45,6 +48,7 @@ mod guard;
 mod json;
 mod kept;
 mod kick;
+pub mod log;
 mod own;
 mod page;
 mod panel;
@@ -52,6 +56,7 @@ mod password;
 mod picture;
 mod query;
 mod refusal;
+pub mod samples;
 mod screens;
 mod serve;
 mod set;

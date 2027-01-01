@@ -8,6 +8,7 @@ use placewright_packager::project::{
     fingerprints_in, Android, Fingerprints, DEFAULT_ANDROID_KEY_FOLDER,
 };
 
+use super::play::Notes;
 use super::{absolute, made_for, make_for, relative_to, Wizard};
 
 /// The step's state, beside the project.
@@ -17,6 +18,10 @@ pub(super) struct Phone {
     key: Result<Option<Fingerprints>, String>,
     /// The ids that the payment provider was last given from the apps' own.
     given_ids: Option<String>,
+    /// What the developer ticked and pasted in the Android step.
+    pub(super) notes: Notes,
+    /// Whether a bundle of each app was there when it was last looked for.
+    pub(super) built: [bool; 2],
 }
 
 impl Default for Phone {
@@ -24,6 +29,8 @@ impl Default for Phone {
         Phone {
             key: Ok(None),
             given_ids: None,
+            notes: Notes::default(),
+            built: [false; 2],
         }
     }
 }
@@ -133,7 +140,7 @@ impl Wizard {
                 };
                 format!(
                     "{begins}. Put the folder back from your backup, or choose \"Key is \
-                     elsewhere...\" under Android. Signed with another key, the game can never \
+                     elsewhere...\" in the Android step. Signed with another key, the game can never \
                      update the copies players have"
                 )
             }),

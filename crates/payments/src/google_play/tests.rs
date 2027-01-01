@@ -9,7 +9,7 @@ use placewright_testkit::keys::RsaKey;
 use serde_json::{json, Value};
 
 use super::catalog::{send, Prices, Sent};
-use super::stand_in::{key_file, settings, Google};
+use super::stand_in::{key_file, key_file_of, settings, Google, ADMIN, EMAIL};
 use super::*;
 use crate::fake_store::Goes;
 use crate::hosts::Job;
@@ -276,13 +276,13 @@ const FAULTS: [(u16, &str, &str, &str); 8] = [
         401,
         "permissionDenied",
         "The current user has insufficient permissions",
-        "invite that address",
+        "see that the address is invited",
     ),
     (
         403,
         "PERMISSION_DENIED",
         "The caller does not have permission",
-        "invite that address",
+        "see that the address is invited",
     ),
     (
         403,
@@ -330,7 +330,35 @@ fn the_check_says_what_is_wrong_in_plain_words() {
     }
     google.answers(None);
     let fault = GooglePlay.check(&hosted("com.studio.none"), &google);
-    assert!(fault.unwrap_err().why.contains("has no app"));
+    let fault = fault.unwrap_err();
+    assert!(fault.why.contains("has no app") && fault.warns, "{fault:?}");
+
+    // Google goes by the permissions for purchases in hours.
+    google.allows(EMAIL, false, false);
+    let fault = GooglePlay.check(&hosted(APP), &google).unwrap_err();
+    assert!(
+        fault.warns && fault.why.contains("up to a day"),
+        "{fault:?}"
+    );
+    // A server is not to have a key that changes the app.
+    google.allows(EMAIL, true, true);
+    let fault = GooglePlay.check(&hosted(APP), &google).unwrap_err();
+    assert!(
+        fault.warns && fault.why.contains("publish updates"),
+        "{fault:?}"
+    );
+    google.allows(EMAIL, true, false);
+
+    // The developer's own may send products, or is told how to let it.
+    let store = GooglePlay.store().unwrap();
+    let check = |email: &str| {
+        let key = key_file_of(email, &ACCOUNT.pem());
+        (store.check)(&key, &settings(APP, "", ""), &google)
+    };
+    assert!(check(ADMIN).unwrap().contains(APP));
+    let fault = check(EMAIL).unwrap_err();
+    assert!(!fault.warns && fault.why.contains("then Save"), "{fault:?}");
+    assert!(google.writes().is_empty());
 
     google.break_down(true);
     assert!(GooglePlay.check(&hosted(APP), &google).is_err());
@@ -633,7 +661,9 @@ impl Sending {
             say: &say,
             wait: Duration::ZERO,
         };
-        send(&hosted(app), sales, catalog::LANGUAGE, prices, &job)
+        // The server's key is not asked for, and would not do.
+        let (key, settings) = (key_file_of(ADMIN, &ACCOUNT.pem()), settings(app, "", ""));
+        send(&key, &settings, sales, catalog::LANGUAGE, prices, &job)
     }
 }
 
@@ -756,6 +786,8 @@ fn one_product_google_refuses_does_not_keep_the_others_out() {
     for (status, reason, message, told) in FAULTS {
         sending.google.answers(Some((status, reason, message)));
         let fault = sending.send(APP, &sales(), Prices::Keep).unwrap_err();
+        let is_refusal = reason.to_ascii_uppercase().starts_with("PERMISSION");
+        let told = if is_refusal { "Admin (all" } else { told };
         assert!(fault.why.contains(told), "{fault:?}");
     }
 }

@@ -162,6 +162,12 @@ const RULES: &[Rule] = &[
                       panel, which no role's trait has: every coordinator with a panel is this one",
             },
             Allow {
+                path: "crates/server/src/commands/samples.rs",
+                item: None,
+                why: "looks at the servers and machines of that same coordinator, for the admin \
+                      panel's charts",
+            },
+            Allow {
                 path: "crates/server/src/commands/panel_seen.rs",
                 item: None,
                 why: "reads the servers and machines of that same coordinator, for the admin panel",
@@ -355,8 +361,8 @@ const RULES: &[Rule] = &[
             },
             Allow {
                 path: "crates/wizard/src/keys.rs",
-                item: Some("fn of_user"),
-                why: "finds the user's configuration folder, for the wizard's API keys, which no \
+                item: Some("fn config_folder"),
+                why: "finds the user's configuration folder, for the wizard's API keys and notes, which no \
                       running game reads",
             },
             Allow {

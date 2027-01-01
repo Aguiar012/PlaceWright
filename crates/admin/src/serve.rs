@@ -19,6 +19,7 @@ use tokio_rustls::TlsAcceptor;
 use crate::address::of_this_machine;
 use crate::ask::Ask;
 use crate::panel::{Options, Shared};
+use crate::samples::Minute;
 use crate::store::Store;
 use crate::{guard, page, screens, sign_in, wall_clock};
 
@@ -61,6 +62,7 @@ pub(crate) async fn serve(
     store: Store,
     listener: TcpListener,
     asks: mpsc::Sender<Ask>,
+    mut minutes: tokio::sync::mpsc::Receiver<Minute>,
     stopped: oneshot::Receiver<()>,
 ) {
     let listen = listener.local_addr().unwrap_or(options.listen);
@@ -70,7 +72,9 @@ pub(crate) async fn serve(
     let public = options.origin.map_or_else(String::new, |origin| {
         format!(", and opened at {origin}/admin/")
     });
-    eprintln!("placewright-server: the admin panel is at {scheme}://{listen}{public}");
+    if !options.quiet {
+        eprintln!("placewright-server: the admin panel is at {scheme}://{listen}{public}");
+    }
     if let Some(why) = options.config.restarted.and_then(|how| how.failed) {
         let what = format!("Could not restart with the new settings: {why}");
         let noted = panel.store().add_action("the server", &what, wall_clock());
@@ -97,12 +101,21 @@ pub(crate) async fn serve(
             tokio::time::sleep(TIDY_EVERY).await;
         }
     };
+    let sampling = async {
+        while let Some(minute) = minutes.recv().await {
+            if let Err(error) = panel.store().add_minute(&minute).await {
+                eprintln!("warning: the admin panel's file: {error}");
+            }
+        }
+        std::future::pending::<()>().await;
+    };
     tokio::select! {
         served = async { serving.await } => if let Err(error) = served {
             eprintln!("error: the admin panel stopped: {error}");
         },
         () = stopping => {}
         () = tidying => {}
+        () = sampling => {}
     }
 }
 
@@ -111,7 +124,8 @@ async fn tidy(panel: &Shared) {
     let tidied = async {
         let limits = panel.store().limits().await?;
         panel.store().forget_ended(&limits, now).await?;
-        panel.store().forget_old(now).await
+        panel.store().forget_old(now).await?;
+        panel.store().forget_samples(now).await
     };
     if let Err(error) = tidied.await {
         eprintln!("warning: the admin panel's file: {error}");

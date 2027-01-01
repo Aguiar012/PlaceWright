@@ -110,6 +110,13 @@ impl std::error::Error for SendError {}
 impl std::error::Error for ConnectError {}
 impl std::error::Error for ListenError {}
 
+/// Bytes a connection has carried.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Carried {
+    pub received: u64,
+    pub sent: u64,
+}
+
 /// One connection between a client and a game server. Every call returns at once.
 ///
 /// The trait does not require `Send`: the browser's WebTransport objects cannot cross
@@ -145,6 +152,12 @@ pub trait Connection {
     /// player who comes by WebSocket.
     fn relayed(&self) -> bool {
         false
+    }
+
+    /// The bytes that have come and gone over the network since the connection opened, with
+    /// all that the transport adds, as it counts them. `None` if it counts none.
+    fn carried(&self) -> Option<Carried> {
+        None
     }
 
     /// Whether the connection has closed, from either end.

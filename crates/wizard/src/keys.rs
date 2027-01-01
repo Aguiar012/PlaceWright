@@ -53,19 +53,24 @@ pub fn of_user(kept: Kept) -> Box<dyn KeyStore> {
     #[cfg(any(windows, target_os = "macos"))]
     return Box::new(System::new(kept.service));
     #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        let var = |name| {
-            std::env::var_os(name)
-                .map(PathBuf::from)
-                .filter(|path: &PathBuf| path.is_absolute())
-        };
-        let config =
-            var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|home| home.join(".config")));
-        match config {
-            Some(config) => Box::new(File::at(config.join("PlaceWright").join(kept.file))),
-            None => Box::new(Held::default()),
-        }
+    match config_folder() {
+        Some(folder) => Box::new(File::at(folder.join(kept.file))),
+        None => Box::new(Held::default()),
     }
+}
+
+/// PlaceWright's folder among the user's configuration.
+pub fn config_folder() -> Option<PathBuf> {
+    let var = |name| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path: &PathBuf| path.is_absolute())
+    };
+    let config = match cfg!(windows) {
+        true => var("APPDATA"),
+        false => var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|home| home.join(".config"))),
+    };
+    config.map(|config| config.join("PlaceWright"))
 }
 
 /// Keys remembered only while the program runs.

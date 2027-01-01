@@ -46,6 +46,8 @@
 
 mod android;
 
+pub use android::bundles;
+
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};

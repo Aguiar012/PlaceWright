@@ -228,6 +228,22 @@ pub struct News {
     pub events: Vec<Event>,
     /// How busy its machine is, once it has looked.
     pub machine: Option<AgentMachine>,
+    /// What it and its game servers wrote since. The rest waits for the next news.
+    pub log: Vec<LogLine>,
+}
+
+/// A line of what an agent or a game server of its wrote.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogLine {
+    /// The game server that wrote it; none for the agent.
+    pub server: Option<u64>,
+    /// How long ago it was written: two machines' clocks may differ.
+    pub age_ms: u64,
+    /// `error`, `warning` or `info`.
+    pub level: String,
+    /// The script that wrote it, whose name is empty where that is not known.
+    pub script: Option<String>,
+    pub text: String,
 }
 
 /// How busy an agent's machine is: a [`MachineLoad`].

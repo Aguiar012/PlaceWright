@@ -3,12 +3,10 @@
 use placewright_roles::{Begun, Bill, Looked, Order, OrderId};
 use serde_json::Value;
 
-use super::service::{is_no_app, said, Google};
-use super::{alone, apps, begin, too_many, Tags};
+use super::service::{is_no_app, said, Google, Of};
+use super::{alone, apps, begin, too_many, Tags, SERVICE_ACCOUNT};
 use crate::asks::{Asks, Method};
 use crate::{Fault, Settings, Teller};
-
-const MAY_MANAGE: &str = "Manage orders and subscriptions";
 
 pub(super) struct Hosted {
     apps: Vec<String>,
@@ -17,9 +15,10 @@ pub(super) struct Hosted {
 
 impl Hosted {
     pub fn new(settings: &Settings, asks: Box<dyn Asks>) -> Hosted {
+        let key = settings.get(SERVICE_ACCOUNT).map_or("", String::as_str);
         Hosted {
             apps: apps(settings),
-            google: Google::new(settings, asks),
+            google: Google::new(key, asks),
         }
     }
 
@@ -40,11 +39,11 @@ impl Hosted {
                 200 => {}
                 // The app's id is wrong, and not the token.
                 404 if is_no_app(&reply) => {
-                    return Err(unknown(google.fault(&reply, app, MAY_MANAGE)))
+                    return Err(unknown(google.fault(&reply, app, Of::Purchases)))
                 }
                 // Not of this app; or of none, or too old for Google to know.
                 400 | 404 | 410 => continue,
-                _ => return Err(unknown(google.fault(&reply, app, MAY_MANAGE))),
+                _ => return Err(unknown(google.fault(&reply, app, Of::Purchases))),
             }
             let bought = Bought::read(&said(&reply), id, order)?;
             if !bought.is_consumed {
@@ -55,7 +54,7 @@ impl Hosted {
                     .map_err(unknown)?;
                 // Whatever else it says, how the purchase stands is read again next time.
                 if !matches!(reply.status, 200 | 204) {
-                    return Err(unknown(google.fault(&reply, app, MAY_MANAGE)));
+                    return Err(unknown(google.fault(&reply, app, Of::Purchases)));
                 }
             }
             return Ok(Looked::Paid {

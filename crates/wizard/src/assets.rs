@@ -32,6 +32,9 @@ pub struct Services {
     pub asks: Arc<dyn Asks>,
     /// How long a deployment waits before it asks again whether it is done.
     pub asks_again: Duration,
+    /// The folder where what was ticked and pasted for Android is remembered, a file for each
+    /// project; `None` remembers it until the window closes.
+    pub notes: Option<PathBuf>,
 }
 
 impl Services {
@@ -49,6 +52,7 @@ impl Services {
             pace: Pace::default(),
             asks: Arc::new(Internet::default()),
             asks_again: Duration::from_secs(2),
+            notes: keys::config_folder().map(|folder| folder.join("android")),
         }
     }
 }

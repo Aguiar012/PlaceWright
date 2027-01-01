@@ -6,7 +6,7 @@ use std::path::Path;
 use placewright_download::NamedKey;
 use placewright_pack::Hash;
 use placewright_packager::project::Paid;
-use placewright_payments::{planned, providers, Field, Provider, Settings, Use};
+use placewright_payments::{planned, providers, Field, FromFile, Provider, Settings, Use};
 use placewright_roles::Platform;
 
 use super::{Notice, Wizard};
@@ -129,20 +129,14 @@ impl Wizard {
             .unwrap_or_default()
     }
 
-    /// What a chosen provider is asked for: what the outputs need, what putting the list in its
-    /// store does, and what was given and will not do, with which the project cannot be saved.
+    /// What a chosen provider is asked for: what the outputs need, and what was given and will not do, with which the project cannot be saved.
     pub fn provider_fields(&self, name: &str) -> Vec<&'static Field> {
         let Some(paid) = self.paid(name) else {
             return Vec::new();
         };
         let uses = self.uses_of(name);
         let fields = paid.provider().fields().iter();
-        let sends = paid.provider().sends().is_some() && !uses.is_empty();
-        let asked = |field: &&Field| {
-            field.is_for(&uses)
-                || (sends && field.is_for(&[Use::Hosted]))
-                || is_wrong(field, &paid.settings)
-        };
+        let asked = |field: &&Field| field.is_for(&uses) || is_wrong(field, &paid.settings);
         fields.filter(asked).collect()
     }
 
@@ -191,6 +185,18 @@ impl Wizard {
         let (Some(field), Some(from_file)) = (field, provider.key_file(key)) else {
             return Ok(());
         };
+        let given = self.read_key_file(field.label, &from_file, path)?;
+        self.set_provider_field(name, key, &given);
+        Ok(())
+    }
+
+    /// What is given of a key's file, which is told as read.
+    fn read_key_file(
+        &mut self,
+        label: &str,
+        from_file: &FromFile,
+        path: &Path,
+    ) -> Result<String, String> {
         let file = path.file_name().unwrap_or_default().to_string_lossy();
         let text = match std::fs::metadata(path) {
             Ok(about) if about.len() > LARGEST_KEY_FILE => Err("it is too large".to_owned()),
@@ -202,11 +208,118 @@ impl Wizard {
         };
         match (from_file.read)(text.trim_start_matches('\u{feff}')) {
             Ok(given) => {
-                self.set_provider_field(name, key, &given);
-                self.done(format!("The {} was read from {file}.", field.label));
-                Ok(())
+                self.done(format!("The {label} was read from {file}."));
+                Ok(given)
             }
-            Err(why) => self.refuse(format!("{file} will not do. The {} {why}.", field.label)),
+            Err(why) => self.refuse(format!("{file} will not do. The {label} {why}.")),
+        }
+    }
+
+    /// The developer's own key to a provider's store. It is no setting of the project's: no
+    /// build is made with it, and nothing but sending and its check is given it.
+    pub(super) fn store_key(&self, name: &str) -> Option<&str> {
+        self.shop.store_keys.get(name).map(String::as_str)
+    }
+
+    pub fn has_store_key(&self, name: &str) -> bool {
+        self.store_key(name).is_some()
+    }
+
+    /// What the store knows that key's account by, which is no secret.
+    pub fn store_account(&self, name: &str) -> Option<String> {
+        let store = self.paid(name)?.provider().store()?;
+        (store.account)(self.store_key(name)?)
+    }
+
+    /// Takes that key from its file; `None` forgets it.
+    pub fn give_store_key(&mut self, name: &str, path: Option<&Path>) -> Result<(), String> {
+        let Some(provider) = self.paid(name).map(Paid::provider) else {
+            return Ok(());
+        };
+        let Some(store) = provider.store() else {
+            return Ok(());
+        };
+        let given = match path {
+            Some(path) => Some(self.read_key_file(store.key.label, &store.file, path)?),
+            None => None,
+        };
+        match &given {
+            Some(key) => self.shop.store_keys.insert(provider.name(), key.clone()),
+            None => self.shop.store_keys.remove(provider.name()),
+        };
+        self.shop.typed_store_keys = true;
+        if self.saved.is_some() {
+            self.remember_store_keys();
+        }
+        Ok(())
+    }
+
+    /// What is wrong with the game's server having the same account as the developer.
+    pub fn shares_store_key(&self, name: &str) -> Option<&'static str> {
+        let paid = self.paid(name)?;
+        let server = paid.provider().account(&paid.settings)?;
+        let uses_it = self.uses_of(name).contains(&Use::Hosted);
+        let is_same = self.store_account(name)? == server;
+        (uses_it && is_same).then(|| paid.provider().store().map(|store| store.shared))?
+    }
+
+    /// The name that key is remembered under: each game of a developer's has one of its own.
+    fn store_key_name(paid: &Paid) -> Option<String> {
+        let provider = paid.provider();
+        let store = provider.store()?;
+        let apps = paid.settings.get(provider.app_ids()?)?;
+        let hash = Hash::of(apps.as_bytes()).to_string();
+        Some(format!(
+            "{} {} {}",
+            provider.name(),
+            store.key.key,
+            &hash[..16]
+        ))
+    }
+
+    fn recall_store_keys(&mut self) {
+        if self.shop.typed_store_keys {
+            return;
+        }
+        for paid in self.project.purchases.through() {
+            let name = Wizard::store_key_name(paid);
+            let mut kept = self.assets.secrets.iter();
+            // One of an app that had another id is as good.
+            if let Some(kept) = kept.find(|kept| Some(&kept.name) == name.as_ref()) {
+                let key = kept.key.expose().to_owned();
+                self.shop.store_keys.insert(paid.provider().name(), key);
+            }
+        }
+    }
+
+    pub(super) fn remember_store_keys(&mut self) {
+        let through = self.project.purchases.through().iter();
+        let all: Vec<_> = through
+            .filter_map(|paid| {
+                let given = self.store_key(paid.provider().name()).map(str::to_owned);
+                Some((Wizard::store_key_name(paid)?, given))
+            })
+            .collect();
+        let is_typed = std::mem::take(&mut self.shop.typed_store_keys);
+        for (name, given) in all {
+            let store = self.assets.services.as_ref().map(|all| &all.secrets);
+            let kept = &mut self.assets.secrets;
+            let result = match given.map(|given| NamedKey::new(&name, &given)) {
+                Some(Ok(key)) if !kept.contains(&key) => {
+                    crate::keys::put(kept, &key);
+                    store.map_or(Ok(()), |store| store.save(&key))
+                }
+                None if is_typed => {
+                    kept.retain(|kept| kept.name != name);
+                    store.map_or(Ok(()), |store| store.remove(&name))
+                }
+                _ => Ok(()),
+            };
+            if let Err(why) = result {
+                self.notice = Some(Notice::Refused(format!(
+                    "The key that makes products is not remembered: {why}."
+                )));
+            }
         }
     }
 
@@ -245,6 +358,7 @@ impl Wizard {
     /// Takes the secrets remembered for what the providers are told now, but for one the
     /// developer gave.
     pub(super) fn recall_secrets(&mut self) {
+        self.recall_store_keys();
         for (provider, field, name) in self.secrets() {
             let typed = (provider.name().to_owned(), field.key.to_owned());
             if self.shop.typed_secrets.contains(&typed) {
@@ -270,6 +384,7 @@ impl Wizard {
 
     /// Remembers the secrets given, as the project is saved: its file has none.
     pub(super) fn remember_secrets(&mut self) {
+        self.remember_store_keys();
         for (provider, field, name) in self.secrets() {
             // One typed before the client id waits for it.
             let Some(name) = name else {

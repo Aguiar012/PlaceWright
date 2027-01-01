@@ -561,6 +561,7 @@ fn the_page_runs_servers_and_bans_players() {
     let sale = Sale::of(&id, &order, None, Outcome::Given, now());
     ask_and_wait(&mut store, sale.request(None)).unwrap();
     drop(store);
+    super::log::a_day(&save);
     let hosted = Hosted::again(&dir, &["--keep-empty-servers", "--max-players", "4"]);
     let answers: Vec<_> = (1..=6u8)
         .map(|seed| hosted.game.join(seed).unwrap())

@@ -15,7 +15,7 @@ use placewright_script::{
 };
 use placewright_starter::defaults::{self, Wanted};
 use placewright_ticket::TicketGate;
-use placewright_transport::{Connection, Listener};
+use placewright_transport::{Carried, Connection, Listener};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -47,6 +47,8 @@ pub(super) struct Remote {
     pub(super) measured: Option<f64>,
     /// When its player was let in, by the machine's clock.
     pub(super) came: f64,
+    /// The bytes its connection had carried at the last report.
+    pub(super) carried: Carried,
 }
 
 impl Remote {

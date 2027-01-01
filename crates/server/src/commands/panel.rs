@@ -9,9 +9,11 @@ use placewright_admin::{Ask, Game, Live, Order, Panel, Reply, Restart};
 use placewright_roles::build::{self, GAME_MARK};
 use placewright_roles::{Coordinator, GameId, InProcessCoordinator, PlaceId, TaskId, TaskOutcome};
 use placewright_server::hearing::Hearing;
+use placewright_ticket::unix_ms;
 
 use crate::commands::pack::Places;
 use crate::commands::panel_seen::Seen;
+use crate::commands::samples::{self, Sampler};
 
 /// With how many seconds left players are told again that the game restarts.
 const TOLD_AGAIN: [u64; 4] = [300, 60, 30, 10];
@@ -22,6 +24,7 @@ pub struct Answering {
     game: GameId,
     places: Vec<PlaceId>,
     since: Instant,
+    sampler: Sampler,
     seen: Seen,
     /// Where the outcome of each task is told.
     tasks: HashMap<TaskId, Reply<TaskOutcome>>,
@@ -52,6 +55,7 @@ impl Answering {
             seen,
             tasks: HashMap::new(),
             restart: None,
+            sampler: Sampler::new(places.game),
         }
     }
 
@@ -61,9 +65,9 @@ impl Answering {
         coming.is_some_and(|coming| coming.at <= Instant::now())
     }
 
-    /// Answers what has been asked since the last turn, tells what came of what was done, and
-    /// tells players of a restart that is near. `take_up` takes up what of a changed config file
-    /// needs no restart.
+    /// Answers what has been asked since the last turn, takes the samples, tells what came of
+    /// what was done, and tells players of a restart that is near. `take_up` takes up what of a
+    /// changed config file needs no restart.
     pub fn answer(
         &mut self,
         coordinator: &mut Hearing<InProcessCoordinator>,
@@ -74,6 +78,10 @@ impl Answering {
         let Some(panel) = &self.panel else {
             return;
         };
+        let sampler = &mut self.sampler;
+        if let Some(minute) = sampler.look(coordinator.inner(), Instant::now(), unix_ms() as i64) {
+            panel.sample(minute);
+        }
         let (seen, tasks) = (&self.seen, &mut self.tasks);
         let restart = &mut self.restart;
         // Nobody waits for what comes of it.
@@ -92,6 +100,9 @@ impl Answering {
                     servers: servers.len(),
                     restarts_in: restart.as_ref().map(Coming::seconds_left),
                 });
+            }
+            Ask::Performance(reply) => {
+                let _ = reply.send(samples::now(coordinator.inner(), game));
             }
             Ask::Picture(reply) => {
                 let picture = seen.picture(coordinator.inner(), game, self.places.clone());

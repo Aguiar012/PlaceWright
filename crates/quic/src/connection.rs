@@ -11,8 +11,8 @@ use placewright_transport::stream::{
     close_record, hop_record, message_header, Piece, StreamDecoder, MAX_MESSAGE, PREAMBLE,
 };
 use placewright_transport::{
-    lock, Channel, CloseInfo, ConnectError, Connection, ConnectionState, Connector, QuicAddress,
-    SendError, Side,
+    lock, Carried, Channel, CloseInfo, ConnectError, Connection, ConnectionState, Connector,
+    QuicAddress, SendError, Side,
 };
 use quinn::{ConnectionError, RecvStream, SendStream, TransportErrorCode, VarInt};
 use tokio::sync::{mpsc, oneshot, Notify};
@@ -91,6 +91,14 @@ impl Shared {
     pub fn round_trip(&self) -> Option<f64> {
         let here = self.open.as_ref()?.rtt().as_secs_f64();
         Some(here + self.beyond.unwrap_or(0.0))
+    }
+
+    fn carried(&self) -> Option<Carried> {
+        let stats = self.open.as_ref()?.stats();
+        Some(Carried {
+            received: stats.udp_rx.bytes,
+            sent: stats.udp_tx.bytes,
+        })
     }
 }
 
@@ -330,6 +338,10 @@ impl Connection for QuicConnection {
 
     fn round_trip(&self) -> Option<f64> {
         lock(&self.shared).round_trip()
+    }
+
+    fn carried(&self) -> Option<Carried> {
+        lock(&self.shared).carried()
     }
 
     fn relayed(&self) -> bool {

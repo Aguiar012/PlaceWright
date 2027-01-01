@@ -10,6 +10,8 @@ How a game is built for Android phones and tablets: the single-player game and t
 - Google Login on Android is Google's own account picker, not a page in the browser.
 - On Android a game sells through Google Play Billing alone, and elsewhere never through it: see [purchases](#purchases). The first release with Android has it.
 - On Android the price shown is Google Play's own for the product, in the player's currency.
+- The wizard leads a developer who knows nothing of Android through [everything Google needs](wizard.md#android), in a step of its own.
+- The wizard's key to Google Play and the server's are two accounts, so that a server cannot publish or change prices.
 - The wizard warns and explains where the payment providers chosen leave players of a chosen output unable to buy.
 
 ## Section map
@@ -229,7 +231,7 @@ Google Play asks for [its own billing](https://support.google.com/googleplay/and
 - **No page.** The app shows Google's own screen and gets a purchase token, which it sends to the server. The app's part is [a `DeviceStore`](design/google-play.md#the-apps-half) over Google's billing library.
 - **The server asks Google** whether the token is good before it gives anything, with the key of a Google service account: a secret, kept as PayPal's is. The purchase is then consumed, a pass's too, since what is owned is the game's own record.
 - **The single-player game** needs no relay. It checks [Google's signature on the purchase](design/google-play.md#a-game-played-alone) with the app's public key, and the app consumes it.
-- **Products** have to be in Google Play too. What [sends the project's list there](design/google-play.md#the-products-in-google-play), with starting prices worked out from Robux, is built, and [the wizard](wizard.md#setting-up) calls it.
+- **Products** have to be in Google Play too. What [sends the project's list there](design/google-play.md#the-products-in-google-play), with starting prices worked out from Robux, is built, and [the wizard](wizard.md#android) calls it, with [a key of its own](design/google-play.md#the-key-that-makes-products) that no server has.
 - **An APK installed directly** sells to nobody but the [licence testers](https://developer.android.com/google/play/billing/test) the developer names in Play Console.
 
 The wizard [warns](wizard.md#who-cannot-buy) where the providers and the outputs chosen leave players unable to buy, and has a provider's stages of setting up only when an output uses it.
@@ -251,4 +253,4 @@ The wizard [warns](wizard.md#who-cannot-buy) where the providers and the outputs
 | Slice 1 | A phone to test on. The Android SDK, its NDK and a JDK are installed on the development machine |
 | Slice 4 | A Play Console account in good standing; an app made there for testing, with the id `baseplate.placewright.test` |
 | Slice 5 | The clients of Google Login made in Google Cloud, [for each app id and key](design/login-screen.md#what-a-developer-sets-up); an account picked on the phone; and a change from Wi-Fi to mobile data in a hosted game |
-| Slice 7 | A payments profile, a licence tester, and a service account's key, kept outside the repo: [in order](design/google-play.md#trying-it) |
+| Slice 7 | A payments profile, a licence tester, and two service accounts' keys, kept outside the repo: [in order](design/google-play.md#trying-it) |

@@ -696,7 +696,7 @@ fn the_stages_lead_from_one_to_the_next() {
     harness.step();
     frames_until(&mut harness, |wizard| wizard.setting_up().is_none());
     assert!(!secret(&harness, "PayPal secret") && secret(&harness, "Cloudflare token"));
-    harness.get_by_label("Done");
+    harness.get_by_label("Checked");
     picture(&mut harness, "6-purchases-host");
     let token = hosts::stand_in::token("cloudflare");
     harness.state_mut().0.set_host_field("token", token);
@@ -722,7 +722,8 @@ fn the_stages_lead_from_one_to_the_next() {
     button(&harness, "Deploy").click();
     harness.step();
     frames_until(&mut harness, |wizard| wizard.setting_up().is_none());
-    assert_eq!(harness.query_all_by_label("Done").count(), 3);
+    assert_eq!(harness.query_all_by_label("Checked").count(), 2);
+    harness.get_by_label("Done");
     picture(&mut harness, "6-purchases-deployed");
 
     price(&mut harness.state_mut().0, 700);

@@ -7,6 +7,7 @@ use serde::Serialize;
 use tokio::sync::oneshot;
 
 use crate::config::Live;
+use crate::samples::Now;
 
 /// Where an answer goes. One that is dropped tells the page that the game is stopping.
 pub type Reply<T> = oneshot::Sender<T>;
@@ -16,6 +17,8 @@ pub type Reply<T> = oneshot::Sender<T>;
 pub enum Ask {
     /// How the game is doing, for the heading of every screen.
     Game(Reply<Game>),
+    /// How each machine, and each game server after the machine it is on, is doing.
+    Performance(Reply<Vec<Now>>),
     /// All there is to see of the game now.
     Picture(Reply<Picture>),
     /// Does something to the game. The answer comes once it is known what became of it.

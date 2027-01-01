@@ -283,6 +283,7 @@ impl Fake {
             pace: Pace::default(),
             asks: Arc::new(self.servers.clone()),
             asks_again: std::time::Duration::from_millis(1),
+            notes: Some(cache.join("android-notes")),
         }
     }
 }
@@ -387,7 +388,18 @@ pub fn both() -> [&'static dyn Provider; 2] {
     ["paypal", "google-play"].map(|name| placewright_payments::provider(name).unwrap())
 }
 
-/// The file of the service account's key, as Google gives it.
+/// The file of the key of the developer's own account, which may change the apps.
+pub fn admin_key_file(folder: &Path) -> PathBuf {
+    let path = folder.join("wizard-key.json");
+    std::fs::write(
+        &path,
+        stand_in::key_file_of(stand_in::ADMIN, &ACCOUNT.pem()),
+    )
+    .unwrap();
+    path
+}
+
+/// The file of the server's service account's key, as Google gives it.
 pub fn key_file(folder: &Path) -> PathBuf {
     let path = folder.join("account.json");
     std::fs::write(&path, stand_in::key_file(&ACCOUNT.pem())).unwrap();

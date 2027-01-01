@@ -1,18 +1,14 @@
 //! The outputs for Android in the wizard: the boxes, the apps' ids, and the key that signs
 //! the game, which is never lost, copied or changed without a word.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use eframe::egui::accesskit::Role;
-use eframe::egui::Theme;
-use egui_kittest::kittest::Queryable;
 use placewright_apk::PRIVATE_FILE;
 use placewright_pack::image::Effort;
-use placewright_packager::project::{self, check_android, FILE_NAME};
+use placewright_packager::project::{check_android, FILE_NAME};
 use placewright_wizard::{Notice, Step, Wizard};
 
 use crate::common;
-use crate::screens::{button, harness, labelled, picture, TestDialogs};
 
 const ONE: &str = "com.studio.mygame";
 
@@ -43,7 +39,7 @@ fn the_boxes_and_the_ids_are_the_files_and_the_packager_checks_them() {
     let outputs = wizard.project().outputs;
     assert!(outputs.standalone && outputs.standalone_android);
     assert!(!outputs.standalone_windows && !outputs.standalone_linux);
-    assert_eq!(wizard.problem(Step::Outputs), None);
+    assert_eq!(wizard.problem(Step::Android), None);
 
     // Each box stands by itself.
     wizard.set_standalone_platforms(true, false);
@@ -74,12 +70,17 @@ fn the_boxes_and_the_ids_are_the_files_and_the_packager_checks_them() {
         wizard.set_build_number(build);
         let project = wizard.project();
         let why = check_android(&project.android, &project.outputs).unwrap_err();
-        let problem = wizard.problem(Step::Outputs).unwrap();
+        let problem = wizard.problem(Step::Android).unwrap();
         assert_eq!(problem[1..], format!("{}.", why.message)[1..]);
-        assert!(!wizard.can_reach(Step::Game));
+        assert!(!wizard.can_reach(Step::Build));
+        // One still to be given is no reason not to save the rest.
+        assert_eq!(
+            wizard.check().is_ok(),
+            alone.is_empty() || client.is_empty()
+        );
     }
     wizard.set_build_number(7);
-    assert_eq!(wizard.problem(Step::Outputs), None);
+    assert_eq!(wizard.problem(Step::Android), None);
     let file = folder.join(FILE_NAME);
     wizard.save_as(&file).unwrap();
     let text = std::fs::read_to_string(&file).unwrap();
@@ -143,7 +144,7 @@ fn a_project_saved_elsewhere_signs_with_the_key_where_it_is() {
     );
     assert!(!second.join("android-key").exists());
     assert_eq!(wizard.signing_key_folder(), Some(folder.clone()));
-    assert_eq!(wizard.problem(Step::Outputs), None);
+    assert_eq!(wizard.problem(Step::Android), None);
     let text = std::fs::read_to_string(second.join(FILE_NAME)).unwrap();
     assert!(text.contains(&print), "{text}");
     // The first is as it was, and back beside the key its path is short again.
@@ -162,7 +163,7 @@ fn a_project_saved_elsewhere_signs_with_the_key_where_it_is() {
     )
     .unwrap();
     wizard.open(&alone.join(FILE_NAME)).unwrap();
-    let problem = wizard.problem(Step::Outputs).unwrap();
+    let problem = wizard.problem(Step::Android).unwrap();
     assert!(problem.contains("is not in its folder"), "{problem}");
     assert!(wizard.start_build().is_err());
     assert!(!alone.join("android-key").exists());
@@ -175,7 +176,7 @@ fn a_project_saved_elsewhere_signs_with_the_key_where_it_is() {
     assert!(wizard.set_signing_key_folder(&second).is_err());
     assert_eq!(wizard.project().android.key, Path::new("android-key"));
     wizard.set_signing_key_folder(&folder).unwrap();
-    assert_eq!(wizard.problem(Step::Outputs), None);
+    assert_eq!(wizard.problem(Step::Android), None);
 }
 
 #[test]
@@ -194,7 +195,7 @@ fn a_folder_that_has_a_key_already_is_told_of() {
     std::fs::write(&kept, "damaged").unwrap();
     wizard.open(&folder.join(FILE_NAME)).unwrap();
     assert!(wizard
-        .problem(Step::Outputs)
+        .problem(Step::Android)
         .unwrap()
         .contains(PRIVATE_FILE));
     assert!(wizard.set_signing_key_folder(&folder).is_err());
@@ -204,7 +205,7 @@ fn a_folder_that_has_a_key_already_is_told_of() {
     assert_eq!(std::fs::read(&kept).unwrap(), b"damaged");
     assert_eq!(wizard.project().android.key, Path::new("android-key-2"));
     assert_eq!(wizard.project().android.key_sha256, None);
-    assert_eq!(wizard.problem(Step::Outputs), None);
+    assert_eq!(wizard.problem(Step::Android), None);
 }
 
 /// The first build makes the key, and the project's file says which from then on.
@@ -237,7 +238,7 @@ fn a_build_makes_the_key_once_and_the_project_says_which() {
 
     // Its folder lost, no build makes another.
     std::fs::rename(folder.join("android-key"), folder.join("mislaid")).unwrap();
-    wizard.go(Step::Outputs);
+    wizard.go(Step::Android);
     assert!(wizard.start_build().is_err());
     assert!(!folder.join("android-key").exists());
     wizard
@@ -248,132 +249,4 @@ fn a_build_makes_the_key_once_and_the_project_says_which() {
     common::wait_for_build(&mut wizard);
     assert!(wizard.build_report().unwrap().is_ok());
     assert_eq!(wizard.signing_key().clone().unwrap().unwrap().sha256, print);
-}
-
-#[test]
-fn the_android_card_is_filled_in_and_drawn() {
-    let folder = common::folder("android-screens");
-    let mut wizard = Wizard::new();
-    wizard.start_new();
-    let place = common::small_place(&folder, "Game.rbxlx");
-    wizard.add_place(&place).unwrap();
-    wizard.go(Step::Outputs);
-    let mut harness = harness((wizard, TestDialogs::default()), Theme::Dark);
-    harness.run();
-    assert!(harness.query_by_label("Signing key").is_none());
-    let boxes = |harness: &egui_kittest::Harness<'_, _>, nth: usize| {
-        let mut all = harness.get_all_by_role_and_label(Role::CheckBox, "Android");
-        all.nth(nth).unwrap().click();
-    };
-    boxes(&harness, 0);
-    harness.run();
-    assert_eq!(harness.state().0.android(), (true, false));
-    let id = labelled(&harness, Role::TextInput, "Single-player app id");
-    id.focus();
-    id.type_text(ONE);
-    harness.run();
-    assert_eq!(harness.state().0.problem(Step::Outputs), None);
-    harness.get_by_label("Made by the first build, beside the project file.");
-    picture(&mut harness, "5-outputs-android");
-
-    boxes(&harness, 1);
-    harness.run();
-    let (wizard, _) = harness.state_mut();
-    wizard.set_coordinator("https://play.example.com:50000");
-    wizard.set_app_ids(ONE, "com.studio.mygame.online");
-    let print = common::signing_key(&folder.join("android-key"));
-    wizard.save_as(&folder.join(FILE_NAME)).unwrap();
-    wizard.notice = None;
-    harness.run();
-    assert!(harness
-        .query_by_label_contains("Back this folder up")
-        .is_some());
-    picture(&mut harness, "5-outputs-android-both");
-    harness.set_size([720.0, 480.0].into());
-    harness.run();
-    picture(&mut harness, "5-outputs-small");
-    harness
-        .get_by_label("Fingerprints, for Google")
-        .scroll_to_me();
-    harness.run();
-    picture(&mut harness, "5-outputs-android-small");
-    harness.set_size([900.0, 1000.0].into());
-    harness.run();
-    harness.get_by_label("Fingerprints, for Google").click();
-    harness.run();
-    harness.get_by_label(&print);
-    harness.get_by_label("Sign with another key").click();
-    harness.run();
-    picture(&mut harness, "5-outputs-android-key");
-
-    // A new key waits for the tick.
-    harness.set_size([900.0, 1300.0].into());
-    harness.run();
-    button(&harness, "Make a new key").click();
-    harness.run();
-    assert!(harness.state().0.project().android.key_sha256.is_some());
-    let know = "I know that players who have the game get no more updates";
-    labelled(&harness, Role::CheckBox, know).click();
-    harness.run();
-    button(&harness, "Make a new key").click();
-    harness.run();
-    assert_eq!(harness.state().0.project().android.key_sha256, None);
-    assert!(folder.join("android-key").join(PRIVATE_FILE).is_file());
-    harness.get_by_label_contains("Not made yet");
-
-    // The project says another key than the one that is there.
-    let (wizard, dialogs) = harness.state_mut();
-    wizard
-        .use_another_signing_key(&folder.join("android-key"))
-        .unwrap();
-    wizard.save().unwrap();
-    std::fs::rename(folder.join("android-key"), folder.join("moved")).unwrap();
-    wizard.go(Step::Places);
-    wizard.go(Step::Outputs);
-    dialogs.key_folder = Some(PathBuf::from(&folder).join("moved"));
-    harness.set_size([900.0, 640.0].into());
-    harness.run();
-    assert!(!harness.state().0.can_next());
-    harness.get_by_label("Sign with another key").scroll_to_me();
-    harness.run();
-    picture(&mut harness, "5-outputs-android-key-lost");
-    button(&harness, "Key is elsewhere...").click();
-    harness.run();
-    assert!(harness.state().0.can_next());
-    let text = harness.state().0.to_toml();
-    assert!(project::parse(Path::new(FILE_NAME), &text).is_ok());
-    assert!(text.contains("key = \"moved\""), "{text}");
-}
-
-/// Google Login with a game for Android asks for the web client, and says what Google Cloud
-/// is to be told.
-#[test]
-fn google_login_on_android_says_what_it_needs() {
-    let folder = common::folder("android-google-login");
-    let mut wizard = Wizard::new();
-    wizard.start_new();
-    let place = common::small_place(&folder, "Game.rbxlx");
-    wizard.add_place(&place).unwrap();
-    wizard.set_android(true, false);
-    wizard.set_app_ids(ONE, "");
-    let mut logins = wizard.project().logins.clone();
-    logins.google = true;
-    logins.google_client = Some("desktop.example".to_owned());
-    wizard.set_logins(logins.clone());
-    wizard.go(Step::Game);
-    let mut harness = harness((wizard, TestDialogs::default()), Theme::Light);
-    harness.set_size([900.0, 1300.0].into());
-    harness.run();
-    harness.get_by_label_contains("Google Login is not offered on Android yet");
-    labelled(&harness, Role::TextInput, "Google web client id").focus();
-    labelled(&harness, Role::TextInput, "Google web client id").type_text("web.example");
-    harness.run();
-    harness.get_by_label_contains(&format!("a client of the type Android for {ONE} with"));
-    picture(&mut harness, "6-game-google-on-android");
-
-    let (wizard, _) = harness.state_mut();
-    logins.guest = false;
-    wizard.set_logins(logins);
-    let why = wizard.problem(Step::Game).unwrap();
-    assert!(why.contains("on Android need a way to log in"), "{why}");
 }

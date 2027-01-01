@@ -104,7 +104,7 @@ Steam's site answers "Access Denied" to a login that would come back to the play
 3. For the browser client and for Android, make a second client of the type **Web application**. For the browser client give it the address of the game's page, without its query, as an authorised redirect URI, as `https://play.example.com:50000/`. Its id is `google-web-client`. It needs no secret.
 4. For Android, make a client of the type **Android** for each app id with each key that signs it: the developer's own, and each that Google Play shows under Play app signing. It takes the app id as the package name, and the key's SHA-1. Its id goes nowhere, but Google gives a token for the web client only to an app that has one in the same project.
 
-`check`, and the wizard's Game step under the login, say what is to be made for Android (`Project::google_login_on_android`): the web client first, and then the Android clients with the app ids and the key's SHA-1. Nothing can tell whether it was done. A project for Android with Google Login as its only way and no `google-web-client` is refused, as one for browsers is.
+`check`, and the wizard's [Android step](../wizard.md#android), which has the lines to copy and a tick for each client, say what is to be made for Android (`Project::google_login_on_android`): the web client first, and then the Android clients with the app ids and the key's SHA-1. Nothing can tell whether it was done. A project for Android with Google Login as its only way and no `google-web-client` is refused, as one for browsers is.
 
 ## Tests
 

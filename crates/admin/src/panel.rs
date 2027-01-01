@@ -14,13 +14,17 @@ use crate::ask::{Ask, Reply};
 use crate::config::Config;
 use crate::guard::Admin;
 use crate::kept::{Desk, Kept};
+use crate::log::{Level, Line, Log, Writer};
 use crate::own::Own;
 use crate::refusal::Refusal;
+use crate::samples::Minute;
 use crate::store::{Store, FILE_NAME};
 use crate::{serve, wall_clock};
 
 /// How often a panel with no password looks whether it has been given one.
 const LOOK_EVERY: Duration = Duration::from_millis(500);
+/// The most minutes of samples that wait to be written.
+const MOST_MINUTES: usize = 10;
 /// How long a port is waited for at a restart, and how often it is tried.
 const LET_GO: Duration = Duration::from_secs(3);
 const TRY_EVERY: Duration = Duration::from_millis(50);
@@ -40,6 +44,10 @@ pub struct Options {
     /// there must be one.
     pub tls: Option<Arc<rustls::ServerConfig>>,
     pub front: Front,
+    /// Whether who starts it says where it is, or that it has no password, and not it.
+    pub quiet: bool,
+    /// The log that it shows and writes what the admin did to.
+    pub log: Option<Log>,
     /// What the game was started with.
     pub config: Config,
     /// The game's own records.
@@ -62,6 +70,10 @@ pub struct Front {
 pub struct Panel {
     /// Gone before the thread is waited for, so that nothing waits for an answer.
     asks: Option<mpsc::Receiver<Ask>>,
+    /// Where it listens, and whether it does yet.
+    listen: SocketAddr,
+    is_open: bool,
+    samples: tokio::sync::mpsc::Sender<Minute>,
     stop: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
@@ -102,14 +114,22 @@ impl Panel {
                 if options.listen_given {
                     runtime.block_on(could_listen(listen)).map_err(taken)?;
                 }
-                eprintln!(
-                    "placewright-server: no admin panel, as it has no password. Set one with \
-                     `placewright-server admin set-password`"
-                );
+                if !options.quiet {
+                    eprintln!(
+                        "placewright-server: no admin panel, as it has no password. Set one with \
+                         `placewright-server admin set-password`"
+                    );
+                }
                 None
             }
         };
+        let is_open = ready.is_some();
+        let listen = match &ready {
+            Some((_, listener)) => listener.local_addr().unwrap_or(listen),
+            None => listen,
+        };
         let (ask, asks) = mpsc::channel();
+        let (samples, minutes) = tokio::sync::mpsc::channel(MOST_MINUTES);
         let (stop, mut stopped) = oneshot::channel();
         let thread = std::thread::Builder::new()
             .name("admin panel".to_owned())
@@ -130,17 +150,41 @@ impl Panel {
                             _ = &mut stopped => None,
                         },
                     };
+                    // One opened later is always told of.
+                    let options = Options {
+                        quiet: options.quiet && is_open,
+                        ..options
+                    };
                     if let Some((store, listener)) = ready {
-                        serve::serve(options, store, listener, ask, stopped).await;
+                        serve::serve(options, store, listener, ask, minutes, stopped).await;
                     }
                 });
             })
             .map_err(|error| format!("cannot start the admin panel's thread: {error}"))?;
         Ok(Some(Panel {
             asks: Some(asks),
+            listen,
+            is_open,
+            samples,
             stop: Some(stop),
             thread: Some(thread),
         }))
+    }
+
+    /// Where it listens, or is to once it has a password.
+    pub fn listen(&self) -> SocketAddr {
+        self.listen
+    }
+
+    /// Whether it had a password when it was started, and so listens.
+    pub fn is_open(&self) -> bool {
+        self.is_open
+    }
+
+    /// Has a minute of samples written. It waits for nothing: while there is no password there
+    /// is no file to write, and the first minutes wait for it.
+    pub fn sample(&self, minute: Minute) {
+        let _ = self.samples.try_send(minute);
     }
 
     /// Has `answer` answer each question there is now. It waits for none.
@@ -223,6 +267,7 @@ struct Inner {
     front: Front,
     desk: Desk,
     door: Mutex<()>,
+    log: Option<Log>,
     folder: PathBuf,
     config: Config,
     saving: Mutex<()>,
@@ -245,6 +290,7 @@ impl Shared {
             front: options.front.clone(),
             desk: Desk::new(options.kept.clone()),
             door: Mutex::new(()),
+            log: options.log.clone(),
             folder: options.folder.clone(),
             config: options.config.clone(),
             saving: Mutex::new(()),
@@ -263,6 +309,11 @@ impl Shared {
 
     pub(crate) fn front(&self) -> &Front {
         &self.0.front
+    }
+
+    /// The log, if one is kept.
+    pub(crate) fn log(&self) -> Option<&Log> {
+        self.0.log.as_ref()
     }
 
     /// The threads that ask the game's own records.
@@ -317,10 +368,11 @@ impl Shared {
         action: impl AsRef<str>,
     ) -> Result<(), Refusal> {
         let address = admin.address.to_string();
-        let store = self.store();
-        store
-            .add_action(&address, action.as_ref(), wall_clock())
-            .await?;
+        let (action, now) = (action.as_ref(), wall_clock());
+        self.store().add_action(&address, action, now).await?;
+        if let Some(log) = self.log() {
+            log.push(Line::new(now, Level::Info, Writer::Admin, None, action));
+        }
         Ok(())
     }
 }

@@ -84,8 +84,32 @@ pub struct FromFile {
     pub read: fn(&str) -> Result<String, String>,
 }
 
-/// Puts what a game sells in a store: [`crate::google_play::catalog::send`].
-pub type Sends = fn(&Settings, &Sales, &str, Prices, &Job<'_>) -> Result<Sent, Fault>;
+/// Puts what a game sells in a store, with the key for it:
+/// [`crate::google_play::catalog::send`].
+pub type Sends = fn(&str, &Settings, &Sales, &str, Prices, &Job<'_>) -> Result<Sent, Fault>;
+
+/// The store of a provider in which each thing sold has to be before it can be bought, and the
+/// key that puts it there. The key is the developer's own and no setting of the project's, so
+/// nothing that is built or run is ever given it.
+pub struct Store {
+    pub key: Field,
+    /// How the key is given by a file.
+    pub file: FromFile,
+    /// How a developer comes by it, and what they do with its account after that.
+    pub guide: &'static [Step],
+    pub invite: &'static [Step],
+    /// Why it is to be kept with care.
+    pub care: &'static str,
+    /// What the store knows the key's account by, which is no secret.
+    pub account: fn(&str) -> Option<String>,
+    /// Asks the store whether the key may send. Nothing is changed there.
+    pub check: fn(&str, &Settings, &dyn Asks) -> Result<String, Fault>,
+    pub send: Sends,
+    /// What the developer is not to do with the products there.
+    pub products: &'static str,
+    /// What is wrong with a game's server being given the same account.
+    pub shared: &'static str,
+}
 
 /// A service that takes players' money.
 pub trait Provider: Send + Sync {
@@ -122,9 +146,14 @@ pub trait Provider: Send + Sync {
         None
     }
 
-    /// For one in whose store each thing has to be before it can be sold: what puts the list
-    /// there, with the settings that are for [`Use::Hosted`].
-    fn sends(&self) -> Option<Sends> {
+    /// The name of the account that the settings have a key of, if they have one, which is no
+    /// secret and is given to others.
+    fn account(&self, _: &Settings) -> Option<String> {
+        None
+    }
+
+    /// Its store, for one in whose each thing has to be before it can be sold.
+    fn store(&self) -> Option<&'static Store> {
         None
     }
 

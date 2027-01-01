@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use placewright_roles::{Goods, Money};
 use serde_json::{json, Value};
 
-use super::service::{message, said, Google};
+use super::service::{message, said, Google, Of};
 use super::{apps, GooglePlay};
 use crate::asks::{Asks, Method, Reply};
 use crate::hosts::Job;
@@ -28,8 +28,6 @@ const MOST_DESCRIPTION: usize = 200;
 
 /// Products on a page of the list. An answer has to stay short enough to be read.
 const PAGE: usize = 100;
-
-const MAY: &str = "Manage store presence";
 
 /// What becomes of the price of what is in Google Play already.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +62,7 @@ fn stopped() -> Fault {
 /// Sends everything that has a price to each of the game's apps. What is there and is not on
 /// the list is left alone. Done again, it goes on where it was stopped.
 pub fn send(
+    key: &str,
     settings: &Settings,
     sales: &Sales,
     language: &str,
@@ -71,7 +70,7 @@ pub fn send(
     job: &Job<'_>,
 ) -> Result<Sent, Fault> {
     let mut sender = Sender {
-        google: Google::new(settings, job.asks)?,
+        google: Google::new(key, job.asks)?,
         app: String::new(),
         language,
         prices,
@@ -173,7 +172,11 @@ impl Sender<'_> {
                 "Google Play refused it",
                 format!("Google Play says: {}", message(&reply)),
             ))),
-            _ => Err(Wrong::All(self.google.fault(&reply, &self.app, MAY))),
+            _ => Err(Wrong::All(self.google.fault(
+                &reply,
+                &self.app,
+                Of::Products,
+            ))),
         }
     }
 

@@ -15,10 +15,10 @@ use placewright_payments::google_play::catalog::Prices;
 use placewright_payments::google_play::stand_in::Google;
 use placewright_payments::hosts;
 use placewright_roles::Goods;
-use placewright_wizard::{Notice, Stage, Stands, Step, Wizard};
+use placewright_wizard::{App, Notice, Stage, Stands, Step, Tick, Wizard};
 
 use crate::common::{self, APPS};
-use crate::screens::{button, harness, labelled, picture, State, TestDialogs};
+use crate::screens::{harness, labelled, picture, State, TestDialogs};
 
 const PAYPAL: &str = "paypal";
 const GOOGLE: &str = "google-play";
@@ -111,6 +111,8 @@ fn give_google(wizard: &mut Wizard, folder: &Path) {
         .give_key_file(GOOGLE, "service-account", &file)
         .unwrap();
     wizard.set_provider_field(GOOGLE, "licence-key", &common::LICENCE.public());
+    let admin = common::admin_key_file(folder);
+    wizard.give_store_key(GOOGLE, Some(&admin)).unwrap();
 }
 
 /// Gives both providers all they need, and deploys the relay.
@@ -134,7 +136,9 @@ fn give_all(wizard: &mut Wizard, folder: &Path) {
     }
     wizard.deploy().unwrap();
     wait(wizard);
-    assert_eq!(wizard.problem(Step::Purchases), None);
+    for step in [Step::Purchases, Step::Android] {
+        assert_eq!(wizard.problem(step), None);
+    }
 }
 
 /// Each kind of combination, with the whole of what is said of it.
@@ -328,12 +332,13 @@ fn every_output(
         assert_eq!(has("browsers alone"), is_unused, "{what}: {warnings}");
 
         // Google Play was asked about the apps made then: for others it is asked again.
-        let asks = wizard.problem(Step::Purchases);
+        let asks = wizard.problem(Step::Android);
+        let asks = asks.or_else(|| wizard.problem(Step::Purchases));
         if asks.is_some_and(|why| why.starts_with("Check the Google Play account first")) {
             wizard.check_stage(Stage::Provider(GOOGLE)).unwrap();
             wait(&mut wizard);
         }
-        for step in [Step::Outputs, Step::Purchases] {
+        for step in [Step::Outputs, Step::Purchases, Step::Android] {
             assert_eq!(wizard.problem(step), None, "{what}");
         }
         let kind = (on_computers, on_phones, made.server, made.browser);
@@ -385,7 +390,7 @@ fn what_is_asked_for_goes_by_the_outputs_each_provider_serves() {
     let (mut wizard, ..) = shop(&folder);
     choose(&mut wizard, true, true);
     let (paypal, google) = (Stage::Provider(PAYPAL), Stage::Provider(GOOGLE));
-    let products = Stage::Products(GOOGLE);
+    let (products, key) = (Stage::Products(GOOGLE), Stage::StoreKey(GOOGLE));
     let phone = [false, false, true];
     for (made, stages) in [
         (
@@ -393,14 +398,17 @@ fn what_is_asked_for_goes_by_the_outputs_each_provider_serves() {
                 alone: phone,
                 ..Made::default()
             },
-            vec![google, products],
+            (vec![], vec![key, google, products]),
         ),
         (
             Made {
                 alone: [true; 3],
                 ..Made::default()
             },
-            vec![paypal, google, Stage::Host, Stage::Relay, products],
+            (
+                vec![paypal, Stage::Host, Stage::Relay],
+                vec![key, google, products],
+            ),
         ),
         (
             Made {
@@ -408,7 +416,7 @@ fn what_is_asked_for_goes_by_the_outputs_each_provider_serves() {
                 server: true,
                 ..Made::default()
             },
-            vec![paypal],
+            (vec![paypal], vec![]),
         ),
         (
             Made {
@@ -416,14 +424,35 @@ fn what_is_asked_for_goes_by_the_outputs_each_provider_serves() {
                 server: true,
                 ..Made::default()
             },
-            vec![google, products],
+            (vec![], vec![key, google, products]),
+        ),
+        // The client is made elsewhere, so there is no Android step for it.
+        (
+            Made {
+                server: true,
+                ..Made::default()
+            },
+            (vec![paypal, key, google, products], vec![]),
+        ),
+        (
+            Made {
+                client: phone,
+                server: true,
+                ..Made::default()
+            },
+            (vec![], vec![key, google, products]),
         ),
     ] {
         made.take(&mut wizard);
-        assert_eq!(wizard.stages(), stages, "{made:?}");
+        let mut on_android = wizard.android_stages();
+        on_android.retain(|stage| [google, products, key].contains(stage));
+        assert_eq!((wizard.stages(), on_android), stages, "{made:?}");
     }
     // Hosted, Google is asked about the account as PayPal is.
-    let problem = |wizard: &Wizard| wizard.problem(Step::Purchases).unwrap_or_default();
+    let problem = |wizard: &Wizard| {
+        assert_eq!(wizard.problem(Step::Purchases), None);
+        wizard.problem(Step::Android).unwrap_or_default()
+    };
     assert!(problem(&wizard).starts_with("Give the Google service account key"));
     give_google(&mut wizard, &folder);
     assert!(problem(&wizard).starts_with("Check the Google Play account"));
@@ -442,7 +471,7 @@ fn what_is_asked_for_goes_by_the_outputs_each_provider_serves() {
     assert!(problem(&wizard).starts_with("Give the Google Play licence key"));
     wizard.set_sells_alone(false);
     assert_eq!(problem(&wizard), "");
-    assert!(wizard.stages().is_empty());
+    assert!(wizard.stages().is_empty() && !wizard.sells_through_play());
 
     // One let go and chosen again has what it was told, and the last one stays.
     wizard.set_sells_alone(true);
@@ -536,9 +565,11 @@ fn what_is_sold_is_sent_to_google_play_and_its_prices_stay_until_told() {
     wizard.set_standalone_platforms(false, false);
     wizard.set_android(true, false);
     let stage = Stage::Products(GOOGLE);
-    assert_eq!(wizard.stands(stage), Stands::ToDo);
+    assert!(matches!(wizard.stands(stage), Stands::Later(_)));
     assert!(wizard.send_products(GOOGLE, Prices::Keep).is_err());
     give_google(&mut wizard, &folder);
+    assert!(matches!(wizard.stands(stage), Stands::Later(_)));
+    wizard.set_ticked(&Tick::Released(App::Alone), true);
     assert_eq!(wizard.stands(stage), Stands::Given);
     wizard.send_products(GOOGLE, Prices::Keep).unwrap();
     assert!(
@@ -593,16 +624,6 @@ fn what_is_sold_is_sent_to_google_play_and_its_prices_stay_until_told() {
     assert_eq!(wizard.problem(Step::Purchases), None);
 }
 
-fn frames_until_idle(harness: &mut egui_kittest::Harness<'_, State>) {
-    let started = Instant::now();
-    while harness.state().0.setting_up().is_some() {
-        assert!(started.elapsed().as_secs() < 60, "it did not end");
-        std::thread::sleep(Duration::from_millis(2));
-        harness.step();
-    }
-    harness.run();
-}
-
 fn has(harness: &egui_kittest::Harness<'_, State>, words: &str) -> bool {
     harness.query_all_by_label_contains(words).next().is_some()
 }
@@ -611,13 +632,11 @@ fn has(harness: &egui_kittest::Harness<'_, State>, words: &str) -> bool {
 #[test]
 fn both_providers_are_set_up_on_the_step() {
     let folder = common::folder("combination-screens");
-    let (mut wizard, _, google) = shop(&folder);
+    let (mut wizard, ..) = shop(&folder);
     wizard.set_android(true, false);
     wizard.go(Step::Purchases);
     assert_eq!(wizard.step(), Step::Purchases);
-    let mut dialogs = TestDialogs::default();
-    dialogs.key_file = Some(common::key_file(&folder));
-    let mut harness = harness((wizard, dialogs), Theme::Dark);
+    let mut harness = harness((wizard, TestDialogs::default()), Theme::Dark);
     harness.run();
     assert!(has(&harness, "Tick Google Play too to sell to them."));
     picture(&mut harness, "6-purchases-paypal-alone");
@@ -635,54 +654,7 @@ fn both_providers_are_set_up_on_the_step() {
         "the last one stays"
     );
 
-    // Google Play's own stage, with its steps, its file and its key.
-    harness.set_size([900.0, 1300.0].into());
-    harness.run();
-    button(&harness, "Choose the file...").click();
-    harness.run();
-    harness.get_by_label("Given");
-    let licence = common::LICENCE.public();
-    harness
-        .state_mut()
-        .0
-        .set_provider_field(GOOGLE, "licence-key", &licence);
-    harness.run();
-    assert!(!has(&harness, "PRIVATE"));
-    picture(&mut harness, "6-purchases-google-play");
-    button(&harness, "Check with Google Play").click();
-    harness.step();
-    frames_until_idle(&mut harness);
-    assert!(has(&harness, "1. Google Play account"));
-    picture(&mut harness, "6-purchases-google-play-checked");
-
-    // The products, and their prices only after the tick.
-    button(&harness, "Send to Google Play").click();
-    harness.step();
-    frames_until_idle(&mut harness);
-    assert!(google.product(APPS[0], "product_71").is_some());
-    let title = harness
-        .get_all_by_label("2. Products in Google Play")
-        .next();
-    title.unwrap().click();
-    harness.run();
-    harness
-        .get_by_label("Change the prices in Google Play")
-        .click();
-    harness.run();
-    picture(&mut harness, "6-purchases-google-play-sent");
-    google.writes();
-    button(&harness, "Set every price anew").click();
-    harness.step();
-    frames_until_idle(&mut harness);
-    assert!(google.writes().is_empty());
-    labelled(&harness, Role::CheckBox, "Change what players pay now").click();
-    harness.run();
-    button(&harness, "Set every price anew").click();
-    harness.step();
-    frames_until_idle(&mut harness);
-    assert!(!google.writes().is_empty());
-
-    // All of it at the smallest the window goes.
+    // What Google Play needs is in a step of its own, which the line leads to.
     labelled(&harness, Role::CheckBox, "PayPal").click();
     harness.set_size([720.0, 480.0].into());
     harness.run();

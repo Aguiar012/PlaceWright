@@ -35,7 +35,7 @@ placewright-server run <place.rbxl> \
 - `--server-bind` is the address each game server's UDP socket is bound to, `127.0.0.1` by default; `0.0.0.0` takes every interface.
 - `--server-ports` is the range of UDP ports game servers listen on, one port each; a single port is written `N`. Without it each server takes a port the system chooses, a different one each time, which is fine on one machine or a trusted network and is the default for development; behind a firewall or a router's port forwarding, give a range.
 - `--server-host` is the host put in each game server's `quic://` address, which the coordinator hands to clients with their ticket. It must be the name or address players reach the machine by. Without it the address carries the bound address, which a client elsewhere cannot use.
-- `--save` holds the game's SQLite file, the user records and the game key. Keep it between runs: the same folder keeps every player the same user, with their passwords' hashes and their logins, and the game key the same.
+- `--save` holds the game's SQLite file, the user records, the game key and, for 14 days, [the log](design/admin-panel.md#the-log). Keep it between runs: the same folder keeps every player the same user, with their passwords' hashes and their logins, and the game key the same.
 
 The log, on standard error, has a line for each game server started and stopped, each ticket given (`user <id> given a ticket to game server <id>`), each user let in and [which way they came](#players-whose-udp-does-not-get-through), and each user who leaves. Ctrl+C or a line `stop` on standard input stops it cleanly.
 

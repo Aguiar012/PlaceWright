@@ -377,8 +377,8 @@ fn a_game_with_no_config_file_shows_its_flags_and_still_restarts() {
     hosted.game.join(1).unwrap();
 }
 
-/// Waits until the threads that read the game's records and watch the machine are as many as
-/// one start makes. Only Linux says a thread's name without a program to ask.
+/// Waits until the threads that read the game's records, watch the machine, serve the panel
+/// and keep the log are as many as one start makes. Only Linux says a thread's name without a program to ask.
 #[cfg(target_os = "linux")]
 fn has_one_of_each_thread(hosted: &Hosted) {
     let tasks = format!("/proc/{}/task", hosted.game.process.id());
@@ -388,9 +388,20 @@ fn has_one_of_each_thread(hosted: &Hosted) {
         // One may end while it is looked at.
         let names = all.filter_map(|task| std::fs::read_to_string(task.path().join("comm")).ok());
         let mut names: Vec<String> = names.map(|name| name.trim().to_owned()).collect();
-        names.retain(|name| name == "machine" || name.starts_with("panel "));
+        // The system keeps 15 characters of `coordinator output`.
+        let once = [
+            "admin panel",
+            "coordinator out",
+            "log",
+            "machine",
+            "panel data",
+            "panel people",
+            "panel sales",
+            "terminal",
+        ];
+        names.retain(|name| once.contains(&name.as_str()));
         names.sort();
-        if names == ["machine", "panel data", "panel people", "panel sales"] {
+        if names == once {
             return;
         }
         assert!(began.elapsed() < PATIENCE, "{names:?}");
@@ -524,6 +535,100 @@ fn a_restart_reads_the_file_in_the_same_process_and_undoes_one_it_cannot_start_w
 
     // And it is stopped as ever.
     assert!(hosted.game.process.ask_to_stop().success());
+}
+
+/// The log as its files have it, but for what the admin did: a text for each line written.
+fn logged(dir: &Path) -> Vec<String> {
+    let files = std::fs::read_dir(dir.join("save/log")).unwrap();
+    let texts = files.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap());
+    let mut all = Vec::new();
+    for line in texts.collect::<String>().lines() {
+        let parts: Vec<&str> = line.splitn(5, '\t').collect();
+        if parts[2] != "admin" {
+            let text = parts[4].replace("\\\\", "\0").replace("\\n", "\n");
+            all.extend(text.replace('\0', "\\").lines().map(str::to_owned));
+        }
+    }
+    all
+}
+
+/// The log and the samples over a restart, and over one that fails: each line that the
+/// server wrote is in the log once, and the charts go on.
+#[test]
+fn the_log_and_the_samples_go_on_over_a_restart_with_no_line_lost_or_doubled() {
+    let dir = configured("log", "");
+    let script = dir.join("script.luau");
+    let source =
+        "local n = 0 while true do n += 1 print(`tick {n} of {game.JobId}`) task.wait() end";
+    std::fs::write(&script, source).unwrap();
+    let flags = [
+        "--ready-server",
+        "--server-script",
+        script.to_str().unwrap(),
+    ];
+    let mut hosted = start(&dir, "run", &flags);
+    let cookie = hosted.sign_in(PASSWORD);
+    // Until so many starts of a game server are in the charts, each a server of its own.
+    let sampled = |hosted: &Hosted, least: usize| {
+        let began = Instant::now();
+        loop {
+            let asked = "/v1/admin/performance/charts?hours=1&of=servers";
+            let charts = hosted.get(asked, &cookie).json();
+            let servers = charts["servers"].as_array().unwrap().len();
+            if servers == least {
+                return;
+            }
+            assert!(servers < least && began.elapsed() < PATIENCE, "{charts}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    sampled(&hosted, 1);
+    assert_eq!(restart(&hosted, &cookie), json!({ "failed": null }));
+    sampled(&hosted, 2);
+
+    // Why it could not start is in the log too, which is when one is wanted most.
+    let held = TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = held.local_addr().unwrap().to_string();
+    let saved = save(&hosted, &cookie, json!({ "listen": taken }), "");
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    assert!(restart(&hosted, &cookie)["failed"].is_string());
+    sampled(&hosted, 3);
+    assert!(hosted.game.process.ask_to_stop().success());
+
+    let mut wrote = hosted.game.process.lines();
+    wrote.retain(|line| !line.is_empty());
+    for line in &mut wrote {
+        for before in ["placewright-server: ", "warning: ", "error: "] {
+            if let Some(text) = line.strip_prefix(before) {
+                *line = text.to_owned();
+            }
+        }
+    }
+    let mut kept = logged(&dir);
+    let ticks = kept.iter().filter(|line| line.starts_with("tick ")).count();
+    assert!(ticks > 100, "{ticks}");
+    for (words, times) in [
+        ("the admin panel is at", 3),
+        ("could not start again", 1),
+        ("cannot listen on", 1),
+    ] {
+        let found = kept.iter().filter(|line| line.contains(words)).count();
+        assert_eq!(found, times, "{words}");
+    }
+    wrote.sort();
+    kept.sort();
+    let only = |here: &[String], there: &[String]| -> Vec<String> {
+        let gone = here.iter().filter(|line| !there.contains(line));
+        gone.cloned().collect()
+    };
+    assert!(
+        wrote == kept,
+        "only shown: {:?}, only kept: {:?}, {} and {} lines",
+        only(&wrote, &kept),
+        only(&kept, &wrote),
+        wrote.len(),
+        kept.len()
+    );
 }
 
 #[test]
