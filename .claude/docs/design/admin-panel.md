@@ -2,7 +2,7 @@
 
 Part of the [headless core design](../core-design.md): a web page, served by the coordinator, from which the person who hosts a game watches it and runs it.
 
-It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. **Built:** the login and [its guards](#keeping-others-out), the page's heading and tabs, and Admin access. The other screens say that they are not built yet. [Asking a game server](#asking-a-game-server), and what the panel keeps and asks of the [bans](#bans), the [players](#players), [saved data](#saved-data) and [purchases](#purchases), are built too. These are decided, and everything else in this doc is **Proposed**:
+It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. **Built:** the login and [its guards](#keeping-others-out), the page's heading and tabs, and the screens Overview, Game servers, Players and Admin access. The other screens say that they are not built yet, and Overview has no chart of the players and no restart until theirs are. [Asking a game server](#asking-a-game-server), [bans](#bans) and [players](#players), and what the panel keeps and asks of [saved data](#saved-data) and [purchases](#purchases), are built too. These are decided, and everything else in this doc is **Proposed**:
 
 - One panel is for one game: its coordinator, all its places and game servers, and every machine that hosts them.
 - It asks for a user name and a password. There is one admin.
@@ -90,9 +90,20 @@ Each screen is a file of routes, `src/screens/<name>.rs`, and a file of the page
 - **Stopping** one server gives its players the host's words, and what the game [bound to its close](instance-tree.md#the-end-of-a-game) still runs.
 - **A crash** is a server that exited with an error, did not start, or was lost with its agent. The last 1,000 are kept in memory, with when, where, why and how many played.
 
+### What the panel asks of it
+
+Two questions go to the main thread: `Ask::Picture`, for all that is seen of the running game, and `Ask::Order`, for one thing done. The answer to an order is kept by its `TaskId` until `outcomes` has it, so the request waits and the thread does not. A route carries its order out on a task of its own, and the record of what was done has it, or why it failed, even if the page was closed meanwhile. `crates/server/src/commands/panel_seen.rs` keeps what the coordinator itself does not: who came and left, how the last players of each machine came, and the last 100 things that happened. These begin anew with the coordinator.
+
+- **What is wrong**, at the top of Overview: a crash in the last hour; a server silent for 10 seconds, or under 50 steps a second once it has run for 15; a machine with 90% of its memory or disk in use; and one whose players [come by WebSocket](websocket.md#telling-the-host).
+- **Names.** A pack does not name its places, so a game's only place goes by the game's name, and one of several is `Place` and its id.
+- **Players today** are those who came or left since midnight where the admin is, from the user records, with how many of them are new.
+- Starting, draining and stopping a server, a kick and a ban ask for no password again.
+
 ### Bans
 
-A ban is a user id, until when, what the player is told and a note for the admin. It is kept with the [user records](identity.md#bans), so coordinators that share `users-url` share bans at once. The coordinator refuses a banned user after the login and before a ticket, with the words and the time left. The panel kicks one who is playing: a ban is looked up at a join alone, so it does not end a game under way, a teleport within it, or a ticket given just before.
+A ban is a user id, until when, what the player is told and a note for the admin. It is kept with the [user records](identity.md#bans), so coordinators that share `users-url` share bans at once. The coordinator refuses a banned user after the login and before a ticket, with the words and the time left. The panel kicks one who is playing: a ban is looked up at a join alone, so it does not end a game under way, a teleport within it, or a ticket given just before. Someone on their way in is tried again until they have arrived, or their ticket is dead. On another coordinator that shares the records, whoever is playing plays on.
+
+The panel offers an hour, 1, 3, 7 and 30 days, a year, and for good. A new ban of a user takes the place of the one there is.
 
 A guest can make a new key and come back, so a ban may also hold for the address the player last came from, an IPv6 one being its /64. That shuts out everyone behind the same address, which the panel says, and it ends after 30 days at most. Behind a forwarder that hides where players come from, that is everyone.
 
@@ -102,7 +113,7 @@ This is also what [`Players:BanAsync`](../features/players.md) lacks. It can wor
 
 Everyone who has come is in the [user records](identity.md#who-has-come), with when they first and last came, their last address, their ways to log in and how long they have played, found by name or id.
 
-**Not wired:** the coordinator does not yet say who left, so the time played stays 0.
+The coordinator tells `Attendance` who joined and left, so the time played is added as a player leaves, and the panel adds the time of one who is in. They are asked for on a thread of the panel's own, `crates/admin/src/kept.rs`, so a slow database holds up the panel's answer alone.
 
 ### Saved data
 

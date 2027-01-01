@@ -53,6 +53,11 @@ impl Refusal {
         }
     }
 
+    /// What is asked for is too much for now, and may be tried again.
+    pub(crate) fn busy(words: impl Into<String>) -> Refusal {
+        Refusal::with(StatusCode::SERVICE_UNAVAILABLE, words)
+    }
+
     /// The game is stopping, so nothing answers.
     pub(crate) fn stopping() -> Refusal {
         Refusal::with(StatusCode::SERVICE_UNAVAILABLE, "The game is stopping.")

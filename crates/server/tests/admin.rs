@@ -6,6 +6,8 @@
 //! The last test drives the page in headless Chrome at a computer's and a phone's width,
 //! so it is ignored by default: `scripts/browser-check.sh` runs it.
 
+#[path = "admin/running.rs"]
+mod running;
 mod support;
 
 use std::io::{Read, Write};
@@ -745,14 +747,21 @@ fn the_page_signs_in_changes_the_password_and_signs_out() {
 }
 
 fn drive_the_page(hosted: &Hosted) {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/browser/admin.mjs");
+    let given = [NAME, PASSWORD, OTHER_PASSWORD];
+    drive(hosted, Path::new("admin.mjs"), &given);
+}
+
+/// Has a script of `tests/browser` drive the page in headless Chrome, with a folder for its
+/// pictures, and what is given.
+fn drive(hosted: &Hosted, script: &Path, given: &[&str]) {
+    let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/browser");
     let work: PathBuf = hosted.game.save.with_file_name("page");
     let output = Command::new("node")
-        .arg(script)
+        .arg(scripts.join(script))
         .arg(format!("http://{}", hosted.panel))
         .arg(chrome())
         .arg(&work)
-        .args([NAME, PASSWORD, OTHER_PASSWORD])
+        .args(given)
         .output()
         .expect("node runs");
     let said = String::from_utf8_lossy(&output.stdout).into_owned();

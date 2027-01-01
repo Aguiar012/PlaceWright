@@ -4141,6 +4141,7 @@ dependencies = [
  "getrandom 0.4.4",
  "placewright-http",
  "placewright-native",
+ "placewright-roles",
  "rustls",
  "serde",
  "serde_json",
@@ -4148,6 +4149,7 @@ dependencies = [
  "sqlx",
  "tokio",
  "tokio-rustls",
+ "url",
 ]
 
 [[package]]

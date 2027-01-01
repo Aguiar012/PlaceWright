@@ -12,7 +12,9 @@ import access from "./screens/access.js";
 
 // Each screen's name in the address, and the screen: its `title`, the line `under` it, and
 // `show(root, page)`, which fills `root`. `page` has `watch`, as lib.js has it, which ends
-// with the screen; `head`, where a screen's own buttons go; and `renamed(name)`.
+// with the screen; `head`, where a screen's own buttons go; `under(words)`, which changes the
+// line under its title; `at`, what of it the address names after a `/`, as 12 in `#servers/12`;
+// `goes(at)`, which changes that without showing the screen again; and `renamed(name)`.
 const SCREENS = { overview, servers, players, performance, log, purchases, data, settings, access };
 
 const root = document.getElementById("page");
@@ -123,7 +125,7 @@ async function showPanel() {
   let screenEnds = [];
   const turn = () => {
     for (const end of screenEnds.splice(0)) end();
-    const id = location.hash.slice(1);
+    const [id, ...rest] = location.hash.slice(1).split("/");
     const named = Object.hasOwn(SCREENS, id) ? id : "overview";
     const screen = SCREENS[named];
     document.title = `${screen.title} · ${front.name}`;
@@ -137,10 +139,16 @@ async function showPanel() {
       }
     }
     const head = el("div", { class: "actions" });
-    put(main, el("div", { class: "screen-head" },
-      el("div", {}, el("h1", {}, screen.title), screen.under && el("p", {}, screen.under)), head));
+    const under = el("p", { hidden: !screen.under }, screen.under);
+    put(main, el("div", { class: "screen-head" }, el("div", {}, el("h1", {}, screen.title), under), head));
     screen.show(main, {
       head,
+      at: rest.join("/"),
+      goes: (at) => history.replaceState(null, "", at ? `#${named}/${at}` : `#${named}`),
+      under: (words) => {
+        put(under, words);
+        under.hidden = !words;
+      },
       watch: (...given) => {
         const stop = watch(...given);
         screenEnds.push(stop);
