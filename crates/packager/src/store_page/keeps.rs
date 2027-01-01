@@ -93,6 +93,6 @@ fn host_of(text: &str) -> Option<String> {
         let good = |c: char| c.is_ascii_alphanumeric() || c == '-';
         !part.is_empty() && part.chars().all(good)
     };
-    let is_host = host.contains('.') && host.split('.').all(is_part);
-    is_host.then(|| host.to_ascii_lowercase())
+    let looks_like_address = host.contains('.') && host.split('.').all(is_part);
+    looks_like_address.then(|| host.to_ascii_lowercase())
 }

@@ -13,6 +13,7 @@ mod play;
 mod providers;
 mod purchases;
 mod setup;
+mod store_page;
 mod upload;
 
 use std::path::{Path, PathBuf};
@@ -41,6 +42,8 @@ use purchases::Shop;
 pub use purchases::{LookUp, Sold};
 use setup::Setup;
 pub use setup::{Stage, Stands};
+pub use store_page::Looked;
+use store_page::Shelf;
 use upload::Uploads;
 pub use upload::FIRST as FIRST_PART;
 
@@ -186,6 +189,8 @@ pub struct Wizard {
     phone: Phone,
     /// What came of sending the game to Google Play.
     uploads: Uploads,
+    /// What came of making and sending its page there.
+    shelf: Shelf,
     /// The places being read now, if any are.
     reading: Option<Reading>,
     /// Whether long work is done on threads of its own.
@@ -237,6 +242,7 @@ impl Wizard {
             providers: providers().to_vec(),
             phone: Phone::default(),
             uploads: Uploads::default(),
+            shelf: Shelf::default(),
             reading: None,
             off_thread: false,
             looking: None,
@@ -496,6 +502,7 @@ impl Wizard {
         self.trust_providers();
         self.phone = Phone::default();
         self.uploads = Uploads::default();
+        self.shelf = Shelf::default();
         self.follow_app_ids();
         self.recall_notes();
         self.look_at_key();

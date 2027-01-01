@@ -442,6 +442,9 @@ pub struct Index {
     pub saves: Option<Saves>,
     /// How the game's window is, as its developer chose. A server pack says nothing of it.
     pub options: GameOptions,
+    /// Where everybody can read the game's privacy policy, if its developer said. A server
+    /// pack says nothing of it.
+    pub privacy_policy: Option<String>,
     /// The ways a player may log in. A pack for one side alone holds no secret.
     pub logins: Logins,
     /// The relay of the game played alone. A pack for one side alone has none: that game's
@@ -636,6 +639,9 @@ impl Index {
         if !options.is_empty() {
             let _ = writeln!(out, "options {}", options.join(" "));
         }
+        if let Some(address) = &self.privacy_policy {
+            let _ = writeln!(out, "privacy-policy {address}");
+        }
         if self.logins != Logins::default() {
             let _ = writeln!(out, "login {}", self.logins.words().join(" "));
             for (word, given) in google_lines(&self.logins) {
@@ -717,6 +723,7 @@ impl Index {
         let mut places: Vec<Place> = Vec::new();
         let mut saves = None;
         let mut options = GameOptions::default();
+        let mut privacy_policy = None;
         let mut logins = Logins::default();
         let mut relay = None;
         let mut stores: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
@@ -767,6 +774,7 @@ impl Index {
                         )
                     })?;
                 }
+                "privacy-policy" if !rest.is_empty() => privacy_policy = Some(rest.to_owned()),
                 "login" => logins.set_ways(rest.split(' ')).map_err(|_| {
                     malformed(
                         number,
@@ -863,6 +871,7 @@ impl Index {
             places,
             saves,
             options,
+            privacy_policy,
             logins,
             relay,
             stores,
@@ -900,6 +909,10 @@ impl Index {
             options: match side {
                 Side::Client => self.options,
                 Side::Server => self.options.of_server(),
+            },
+            privacy_policy: match side {
+                Side::Client => self.privacy_policy.clone(),
+                Side::Server => None,
             },
             // A client is told by its coordinator, whose host may have changed them since.
             logins: match side {

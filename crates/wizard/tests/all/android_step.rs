@@ -9,7 +9,7 @@ use eframe::egui::Theme;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use placewright_pack::image::Effort;
-use placewright_packager::project::FILE_NAME;
+use placewright_packager::project::{StorePage, FILE_NAME};
 use placewright_payments::google_play::catalog::Prices;
 use placewright_payments::google_play::stand_in::{self, Google};
 use placewright_roles::Goods;
@@ -149,6 +149,8 @@ fn each_game_has_the_stages_it_needs_and_no_others() {
             (on_play, Stage::PlayTest),
             (kind.login, Stage::AndroidClients),
             (kind.sells, Stage::Products(GOOGLE)),
+            (on_play, Stage::Policy),
+            (on_play, Stage::StorePage),
             (on_play, Stage::GoPublic),
         ];
         let wanted = wanted.into_iter().filter(|(is, _)| *is);
@@ -476,6 +478,18 @@ fn no_build_has_the_key_that_makes_products() {
     assert_eq!(server, ["server/payments.toml"]);
 }
 
+/// A policy that was written, read, and put at an address.
+pub fn give_policy(wizard: &mut Wizard) {
+    wizard.set_store_page(StorePage {
+        developer: Some("A Studio".to_owned()),
+        contact: Some("help@example.com".to_owned()),
+        privacy_policy: Some("https://example.com/privacy".to_owned()),
+        ..StorePage::default()
+    });
+    wizard.write_policy().unwrap();
+    wizard.set_ticked(&Tick::PolicyRead, true);
+}
+
 pub fn frames_until_idle(harness: &mut Harness<'_, State>) {
     let started = Instant::now();
     while harness.state().0.setting_up().is_some() {
@@ -592,6 +606,7 @@ fn every_stage_is_drawn_before_and_after_it_is_done() {
     }
     wizard.send_products(GOOGLE, Prices::Keep).unwrap();
     wait(&mut wizard);
+    give_policy(&mut wizard);
     for app in [App::Alone, App::Client] {
         for tick in [
             Tick::Listing(app),

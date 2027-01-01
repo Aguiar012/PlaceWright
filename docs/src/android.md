@@ -93,9 +93,31 @@ The wizard's **Android** step leads you through all of this, and keeps what you 
 
 From a script, use [`placewright-cli upload`](command-line.md#upload-to-google-play). Without a key, upload each `.aab` by hand as above, and raise `build-number` for each: Play takes each number once.
 
+### Your game's page
+
+**Sending the page has not been tried with Google's real service yet.** Players see a page with your game's name, text and pictures before they install it, and Google wants a privacy policy for every game. The wizard makes both, in two stages of the **Android** step.
+
+**Privacy policy:**
+
+1. Give your name and an email address that players may write to.
+2. Choose **Write my privacy policy**. It is written from what your game really does: how players log in, what it saves, what it sells, whether it has a chat. If your scripts send something to other services, say what.
+3. Read it. **It is a template, not legal advice,** and you answer for what it says. If something is not so, change the file `store-page/privacy-policy/index.html` in any text editor: PlaceWright then leaves it as it is.
+4. Put it on the web. [Your own server](hosting.md#your-privacy-policy) shows it by itself. If you have none, drop the folder on a free web host such as [Netlify Drop](https://app.netlify.com/drop).
+5. Give its address, and choose **See whether it opens**. From the next build on, your game's menu has a row that opens it, as Google wants it in the game too.
+
+**Your page in Google Play:**
+
+1. Write one sentence about your game and a description. The wizard counts the characters that Google takes.
+2. Choose **Make the pictures for me**. It plays your game for a moment, where you do not see it, and takes screenshots, and makes the icon and a banner with the game's name. Replace any of them with your own picture: it is brought to the right size.
+3. Choose **Send the page to Google Play**. What you wrote there yourself, in the Play Console, stays until you say that it may be replaced.
+
+Without the key that uploads, the same stage shows you what to copy where. From a script, use [`placewright-cli store-page`](command-line.md#make-the-page-in-google-play).
+
+If a player asks you to delete their account, you have to do it by hand in your server's database: there is no button for it yet.
+
 ### Before everybody can have it
 
-Google asks for its store listing and the answers under **App content**, among them a privacy policy. A personal account made after 13 November 2023 must also run [a closed test](https://support.google.com/googleplay/android-developer/answer/14151465) with at least 12 testers for 14 days before Google lets the game be public.
+Google asks questions under **App content**: about data safety, the content rating, your players' ages and more. Only you can answer them, and the wizard's stage **Go public** shows you what to answer, from what your game does. A personal account made after 13 November 2023 must also run [a closed test](https://support.google.com/googleplay/android-developer/answer/14151465) with at least 12 testers for 14 days before Google lets the game be public.
 
 ### The two keys
 

@@ -58,7 +58,9 @@ pub enum Tick {
     /// The payments profile is there.
     Payments,
     LicenceTesters,
-    /// The app's page in the store is filled in.
+    /// The privacy policy, as it is now, was read and is true.
+    PolicyRead,
+    /// The app's page in the store was filled in by hand.
     Listing(App),
     /// So are Google's questions about it.
     Questions(App),
@@ -199,7 +201,7 @@ fn sha1_of(text: &str, ours: Option<&project::Fingerprints>) -> Result<String, S
     }
 }
 
-fn part(all: &[bool]) -> Stands {
+pub(super) fn part(all: &[bool]) -> Stands {
     match all.iter().filter(|done| **done).count() {
         done if done == all.len() => Stands::Done(String::new()),
         0 => Stands::ToDo,
@@ -291,7 +293,9 @@ impl Wizard {
         stages.extend(login.then_some(Stage::AndroidClients));
         let sends = sells.iter().filter(|one| one.store().is_some());
         stages.extend(sends.map(|one| Stage::Products(one.name())));
-        stages.extend(on_play.then_some(Stage::GoPublic));
+        if on_play {
+            stages.extend([Stage::Policy, Stage::StorePage, Stage::GoPublic]);
+        }
         stages.extend(self.updates_public().then_some(Stage::PublicUpdate));
         stages
     }
@@ -309,6 +313,8 @@ impl Wizard {
                     .collect::<Vec<_>>(),
             ),
             Stage::PublicUpdate => self.public_stands(),
+            Stage::Policy => self.policy_stands(),
+            Stage::StorePage => self.page_stands(),
             Stage::PlayTest => {
                 if let Some(fault) = self.upload_fault() {
                     return Stands::Wrong(fault.clone());
@@ -335,7 +341,6 @@ impl Wizard {
                 }
                 let of = |app: &App| {
                     [
-                        Tick::Listing(*app),
                         Tick::Questions(*app),
                         Tick::ClosedTest(*app),
                         Tick::Public(*app),
@@ -496,6 +501,7 @@ impl Wizard {
             Tick::Branding => Some("branding".to_owned()),
             Tick::Payments => Some("payments".to_owned()),
             Tick::LicenceTesters => Some("licence-testers".to_owned()),
+            Tick::PolicyRead => Some(format!("policy-read:{}", self.policy_sum()?)),
             Tick::Listing(app) => of("listing", *app),
             Tick::Questions(app) => of("questions", *app),
             Tick::ClosedTest(app) => of("closed-test", *app),

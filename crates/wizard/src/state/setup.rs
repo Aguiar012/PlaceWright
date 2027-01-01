@@ -14,6 +14,7 @@ use placewright_payments::{
 };
 
 use super::play::{Tick, AFTER_RELEASE};
+use super::store_page::OfPage;
 use super::upload::OfApp;
 use super::{plural, Notice, Wizard};
 
@@ -47,6 +48,10 @@ pub enum Stage {
     PlayTest,
     /// Google Login's client for each app and each key that signs it.
     AndroidClients,
+    /// The game's privacy policy, and where everybody can read it.
+    Policy,
+    /// The game's page in Google Play: its texts and its pictures.
+    StorePage,
     /// What Google asks for before everybody may have the game.
     GoPublic,
     /// Updates for every player of a game that is public.
@@ -90,10 +95,13 @@ pub(super) struct Checked {
 
 pub(super) enum Said {
     Doing(String, f32),
+    /// The same of what cannot tell how much of it is done.
+    At(String),
     Checked(Checked, Settings),
     Deployed(Result<Deployed, Fault>),
     Sent(Listed),
     OfApp(OfApp),
+    OfPage(OfPage),
 }
 
 /// What came of putting the list in a provider's store, and what it was done with.
@@ -251,6 +259,8 @@ impl Wizard {
             Stage::PlayTest => "Try it from Google Play".to_owned(),
             Stage::GoogleClients => "Google Login".to_owned(),
             Stage::AndroidClients => "Google Login in the app".to_owned(),
+            Stage::Policy => "Privacy policy".to_owned(),
+            Stage::StorePage => "Your page in Google Play".to_owned(),
             Stage::GoPublic => "Go public".to_owned(),
             Stage::PublicUpdate => "Update the public game".to_owned(),
             Stage::StoreKey(_) => "Key that uploads your game".to_owned(),
@@ -295,6 +305,8 @@ impl Wizard {
             | Stage::PlayTest
             | Stage::GoogleClients
             | Stage::AndroidClients
+            | Stage::Policy
+            | Stage::StorePage
             | Stage::GoPublic
             | Stage::PublicUpdate
             | Stage::Payout => self.android_stands(stage),
@@ -720,7 +732,11 @@ impl Wizard {
         work.stopping = true;
         let ends_itself = matches!(
             work.stage,
-            Stage::Relay | Stage::Products(_) | Stage::PlayTest | Stage::PublicUpdate
+            Stage::Relay
+                | Stage::Products(_)
+                | Stage::PlayTest
+                | Stage::PublicUpdate
+                | Stage::StorePage
         );
         if !ends_itself {
             self.setup.work = None;
@@ -741,6 +757,11 @@ impl Wizard {
                         work.doing = (what, Some(done));
                     }
                 }
+                Said::At(what) => {
+                    if let Some(work) = &mut self.setup.work {
+                        work.doing = (what, None);
+                    }
+                }
                 Said::Checked(checked, before) => self.take_checked(stage, checked, &before),
                 Said::Deployed(result) => self.take_deployed(result, &told),
                 Said::Sent(listed) => {
@@ -748,6 +769,7 @@ impl Wizard {
                     self.setup.listed = Some(listed);
                 }
                 Said::OfApp(said) => self.take_of_app(said),
+                Said::OfPage(said) => self.take_of_page(said),
             }
         }
         if over {

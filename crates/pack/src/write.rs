@@ -28,6 +28,7 @@ pub struct PackBuilder {
     places: Vec<Place>,
     saves: Option<Saves>,
     options: GameOptions,
+    privacy_policy: Option<String>,
     logins: Logins,
     plain: bool,
     effort: Effort,
@@ -154,6 +155,11 @@ impl PackBuilder {
         self.options = options;
     }
 
+    /// Says where everybody can read the game's privacy policy.
+    pub fn set_privacy_policy(&mut self, address: &str) {
+        self.privacy_policy = Some(address.to_owned());
+    }
+
     /// Says how players may log in. What Google knows the game by must each be one line.
     pub fn set_logins(&mut self, logins: Logins) {
         self.logins = logins;
@@ -187,6 +193,10 @@ impl PackBuilder {
         let mut assets = BTreeMap::new();
         if let Some(game) = self.game.as_ref().filter(|game| !writable(game)) {
             return Err(WriteError::Id(game.clone()));
+        }
+        let policy = self.privacy_policy.as_ref();
+        if let Some(address) = policy.filter(|address| !writable(address)) {
+            return Err(WriteError::Id(address.clone()));
         }
         if let Some(saves) = self
             .saves
@@ -249,6 +259,7 @@ impl PackBuilder {
                 places: self.places.clone(),
                 saves: self.saves.clone(),
                 options: self.options,
+                privacy_policy: self.privacy_policy.clone(),
                 logins: self.logins.clone(),
                 relay: None,
                 stores: BTreeMap::new(),

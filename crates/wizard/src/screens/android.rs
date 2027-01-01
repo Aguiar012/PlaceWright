@@ -28,12 +28,13 @@ const SIGN_UP: &str = "https://play.google.com/console/signup";
 const CONSOLE: &str = "https://play.google.com/console/developers";
 const TESTING: &str = "https://play.google.com/console/developers/app/tracks/internal-testing";
 const APP_SIGNING: &str = "https://play.google.com/console/developers/app/protect-with-play";
-const LISTING: &str = "https://play.google.com/console/developers/app/main-store-listing";
+pub(super) const LISTING: &str =
+    "https://play.google.com/console/developers/app/main-store-listing";
 const CONTENT: &str = "https://play.google.com/console/app/app-content/summary";
 const CLOSED_TEST: &str = "https://play.google.com/console/developers/app/closed-testing";
 const DASHBOARD: &str = "https://play.google.com/console/developers/app/app-dashboard";
 const PRODUCTION: &str = "https://play.google.com/console/developers/app/tracks/production";
-const PUBLISHING: &str = "https://play.google.com/console/developers/app/publishing";
+pub(super) const PUBLISHING: &str = "https://play.google.com/console/developers/app/publishing";
 const NEW_PROJECT: &str = "https://console.cloud.google.com/projectcreate";
 const BRANDING: &str = "https://console.cloud.google.com/auth/branding";
 const AUDIENCE: &str = "https://console.cloud.google.com/auth/audience";
@@ -117,6 +118,8 @@ pub(super) fn stage(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs,
         Stage::GoogleClients => google_clients(ui, wizard, dialogs),
         Stage::AndroidClients => android_clients(ui, wizard, dialogs),
         Stage::Payout => payout(ui, wizard, dialogs),
+        Stage::Policy => super::store_page::policy(ui, wizard, dialogs),
+        Stage::StorePage => super::store_page::listing(ui, wizard, dialogs),
         Stage::GoPublic => go_public(ui, wizard, dialogs),
         Stage::PublicUpdate => public_update(ui, wizard, dialogs),
         _ => {}
@@ -133,7 +136,11 @@ pub(super) fn tick(ui: &mut Ui, wizard: &mut Wizard, tick: &Tick, what: &str) {
 }
 
 /// Draws something for each app made, named where there are two.
-fn for_each_app(ui: &mut Ui, wizard: &mut Wizard, mut add: impl FnMut(&mut Ui, &mut Wizard, App)) {
+pub(super) fn for_each_app(
+    ui: &mut Ui,
+    wizard: &mut Wizard,
+    mut add: impl FnMut(&mut Ui, &mut Wizard, App),
+) {
     let apps = wizard.apps();
     for (at, (app, _)) in apps.iter().enumerate() {
         ui.push_id(app, |ui| {
@@ -459,7 +466,8 @@ fn came_of(
                         let _ = wizard.upload(true);
                     }
                 }
-                Kind::Other => {}
+                // A release has no page to differ.
+                Kind::Differs | Kind::Other => {}
             }
             return;
         }
@@ -682,33 +690,11 @@ fn go_public(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         };
         steps.say(
             ui,
-            "Fill in the page that players see: a short and a full description, an icon of 512 by \
-             512 pixels, a wide picture of 1024 by 500, and at least 2 screenshots from a phone.",
-        );
-        open(ui, wizard, "Open the store listing", LISTING);
-        tick(ui, wizard, &Tick::Listing(app), "The page is filled in");
-        steps.say(
-            ui,
-            "Answer every question on App content. Privacy policy wants the address of a page of \
-             yours that says what you keep of players. It is asked for even if you keep nothing, \
-             and is to be in the game too.",
+            "Answer what Google asks on App content. The answers that follow from what your game \
+             does are below: open a group here, and answer the same there.",
         );
         open(ui, wizard, "Open App content", CONTENT);
-        style::muted(
-            ui,
-            "For the question Ads: PlaceWright puts none in your game. For Data safety: Google's billing library is in every game made here, \
-             and may report to Google how it is working.",
-        );
-        style::muted(
-            ui,
-            match app {
-                App::Alone => "The single-player game keeps its saves on the phone.",
-                App::Client => {
-                    "A hosted game sends what players write in the chat, and what they log in \
-                     with, to your server, which keeps their accounts and saves."
-                }
-            },
-        );
+        answers(ui, wizard, app);
         tick(
             ui,
             wizard,
@@ -748,6 +734,37 @@ fn go_public(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
             "I sent the game to Google for everybody",
         );
     });
+}
+
+/// What to answer to Google's questions about an app, a group at a time.
+fn answers(ui: &mut Ui, wizard: &mut Wizard, app: App) {
+    match wizard.project().store_page.privacy_policy.clone() {
+        Some(address) => style::copy_line(ui, "Privacy policy", NAMES, address.trim()),
+        None => drop(style::warning_text(
+            ui,
+            "Google asks for the address of your privacy policy first. The stage above makes it.",
+        )),
+    }
+    for (group, answers) in wizard.google_answers(app) {
+        style::fold(ui, group, |ui| {
+            for one in answers {
+                ui.horizontal_wrapped(|ui| {
+                    let end = if one.question.ends_with('?') { "" } else { ":" };
+                    ui.label(format!("{}{end}", one.question));
+                    ui.strong(one.answer);
+                });
+                if !one.why.is_empty() {
+                    style::muted(ui, one.why);
+                }
+            }
+        });
+    }
+    style::muted(
+        ui,
+        "They are for what PlaceWright puts in a game. You know your game better: if it shows \
+         advertising, blood or gambling, or your scripts send something of players elsewhere, \
+         answer that as it is.",
+    );
 }
 
 /// What Google Login needs of every game: its name, who may log in, and two clients.

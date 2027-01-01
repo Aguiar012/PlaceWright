@@ -107,3 +107,19 @@ fn the_server_has_the_policy() {
         assert_eq!(server.join(outputs::POLICY_FILE).is_file(), has_policy);
     }
 }
+
+/// The game's menu opens the policy, once it has an address that a browser opens safely.
+#[test]
+fn the_game_knows_the_address_of_its_policy() {
+    for (address, wanted) in [
+        (
+            "https://example.com/policy",
+            Some("https://example.com/policy"),
+        ),
+        ("not yet", None),
+    ] {
+        let more = format!("{PAGE}privacy-policy = \"{address}\"\n");
+        let built = common::bake(&project_of("address", "", &more));
+        assert_eq!(built.game.index.privacy_policy.as_deref(), wanted);
+    }
+}

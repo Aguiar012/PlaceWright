@@ -209,12 +209,12 @@ impl Wizard {
         self.show_stage(Some(Stage::PlayTest));
     }
 
-    fn sends_with(&self) -> (String, String) {
+    pub(super) fn sends_with(&self) -> (String, String) {
         let key = self.store_key(PLAY).unwrap_or_default().to_owned();
         (key, self.uploads.notes.trim().to_owned())
     }
 
-    fn asks_again(&self) -> Duration {
+    pub(super) fn asks_again(&self) -> Duration {
         let services = self.assets.services.as_ref();
         services.map(|all| all.asks_again).unwrap_or_default()
     }
@@ -377,7 +377,7 @@ impl Wizard {
 }
 
 /// The first of these that is wrong, and not only stopped or said how to go on from.
-fn fault_of<T>(all: &BTreeMap<App, Result<T, Refused>>) -> Option<&Fault> {
+pub(super) fn fault_of<T>(all: &BTreeMap<App, Result<T, Refused>>) -> Option<&Fault> {
     let mut refused = all.values().filter_map(|one| one.as_ref().err());
     let refused = refused.find(|one| matches!(one.kind, Kind::Other | Kind::Number));
     refused.map(|one| &one.fault)

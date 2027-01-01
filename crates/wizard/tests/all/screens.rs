@@ -24,6 +24,7 @@ pub struct TestDialogs {
     project: Option<PathBuf>,
     save: Option<PathBuf>,
     icon: Option<PathBuf>,
+    pub picture: Option<PathBuf>,
     asset: Option<PathBuf>,
     runtimes: Option<PathBuf>,
     out: Option<PathBuf>,
@@ -45,6 +46,9 @@ impl Dialogs for TestDialogs {
     }
     fn pick_icon(&mut self) -> Option<PathBuf> {
         self.icon.clone()
+    }
+    fn pick_picture(&mut self, _what: &str) -> Option<PathBuf> {
+        self.picture.take()
     }
     fn pick_asset(&mut self, _asset: &str) -> Option<PathBuf> {
         self.asset.take()

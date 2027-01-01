@@ -619,6 +619,23 @@ pub fn select(
     picked.filter(|at| *at != chosen)
 }
 
+/// The place of a picture that is not there.
+pub fn no_picture(ui: &mut Ui, size: egui::Vec2, text: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let palette = Palette::of(ui.ctx());
+    let edge = egui::Stroke::new(1.0, palette.border_strong);
+    let painter = ui.painter();
+    painter.rect_stroke(rect, 4.0, edge, egui::StrokeKind::Inside);
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::proportional(12.0),
+        palette.text_muted,
+    );
+    response
+}
+
 /// A step's tab: the step shown is marked, one that cannot be reached yet is off.
 pub fn step_tab(ui: &mut Ui, text: &str, selected: bool, enabled: bool) -> Response {
     ui.add_enabled(enabled, egui::Button::selectable(selected, text))

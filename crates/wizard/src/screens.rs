@@ -8,6 +8,7 @@ mod build;
 mod places;
 mod purchases;
 mod setup;
+mod store_page;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -31,6 +32,9 @@ pub trait Dialogs {
     fn save_project(&mut self) -> Option<PathBuf>;
     /// The game's icon, a PNG.
     fn pick_icon(&mut self) -> Option<PathBuf>;
+    /// A picture of the developer's own for the game's page in a store, by what it is: an
+    /// `icon`, a `banner` or a `screenshot`.
+    fn pick_picture(&mut self, what: &str) -> Option<PathBuf>;
     /// The file for an asset.
     fn pick_asset(&mut self, asset: &str) -> Option<PathBuf>;
     /// The folder of prebuilt runtimes.

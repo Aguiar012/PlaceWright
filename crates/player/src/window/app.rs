@@ -72,6 +72,8 @@ pub struct Setup {
     pub fullscreen: bool,
     /// What the game's developer chose.
     pub options: GameOptions,
+    /// Where the game's privacy policy is, for its menu.
+    pub privacy_policy: Option<String>,
     /// Whether the game may sell by the store of the device. What a game played elsewhere sells
     /// by is its server's to say.
     pub sells_in_store: bool,

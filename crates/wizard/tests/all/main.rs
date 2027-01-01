@@ -10,4 +10,5 @@ mod place_ids;
 mod purchases;
 mod screens;
 mod state;
+mod store_page;
 mod uploads;

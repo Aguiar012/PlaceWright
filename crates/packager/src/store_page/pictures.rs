@@ -133,7 +133,7 @@ fn read(path: &Path) -> Result<Rgba, String> {
 
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     disk::make_folder(path.parent().unwrap_or(Path::new("")))?;
-    disk::write(path.to_owned(), bytes)
+    disk::write(path, bytes)
 }
 
 /// Makes the developer's own picture the icon or the banner: cut to its shape and brought to

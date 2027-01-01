@@ -32,6 +32,8 @@ pub enum Choice {
     Reset,
     /// Chooses how the player looks.
     Look,
+    /// Opens the game's privacy policy.
+    Policy,
     Leave,
     /// Logs the player off, back to the login screen.
     Logoff,
@@ -68,6 +70,8 @@ pub struct Allowed {
     pub reset: bool,
     /// Whether the player may choose how it looks.
     pub look: bool,
+    /// Whether the game has a privacy policy to read.
+    pub policy: bool,
     /// Whether the player logged in, and so may log off.
     pub logoff: bool,
 }
@@ -78,6 +82,7 @@ impl Default for Allowed {
             button: true,
             reset: false,
             look: false,
+            policy: false,
             logoff: false,
         }
     }
@@ -205,7 +210,7 @@ impl Menu {
             return choice;
         }
         // Drawn smaller where the window has no room for it.
-        let rows = [self.allowed.look, self.allowed.logoff];
+        let rows = [self.allowed.look, self.allowed.policy, self.allowed.logoff];
         let more = ROW * rows.into_iter().filter(|has| *has).count() as f32;
         let less = if self.in_hand { ROW } else { 0.0 };
         let size = SIZE + Vec2::new(0.0, more - less);
@@ -290,17 +295,35 @@ impl Menu {
         painter.text(value, Align2::CENTER_CENTER, state, font(18.0), TEXT);
 
         let mut top = 188.0 - less;
-        if self.allowed.look {
+        for (has, id, name, value, chosen) in [
+            (
+                self.allowed.look,
+                "core-menu-look",
+                "Your look",
+                "Change",
+                Choice::Look,
+            ),
+            (
+                self.allowed.policy,
+                "core-menu-policy",
+                "Privacy policy",
+                "Read",
+                Choice::Policy,
+            ),
+        ] {
+            if !has {
+                continue;
+            }
             let row = part(0.0, top, SIZE.x, 56.0);
             top += ROW;
-            let (pressed, lit) = pressable(ui, row, "core-menu-look");
-            painter.rect_filled(row, CornerRadius::same((8.0 * k) as u8), over(PANEL, lit));
+            let (pressed, lit) = pressable(ui, row, id);
+            painter.rect_filled(row, round, over(PANEL, lit));
             let left = Pos2::new(row.left() + 20.0 * k, row.center().y);
-            painter.text(left, Align2::LEFT_CENTER, "Your look", font(18.0), TEXT);
-            let value = Pos2::new(row.right() - 130.0 * k, row.center().y);
-            painter.text(value, Align2::CENTER_CENTER, "Change", font(18.0), TEXT);
+            painter.text(left, Align2::LEFT_CENTER, name, font(18.0), TEXT);
+            let at = Pos2::new(row.right() - 130.0 * k, row.center().y);
+            painter.text(at, Align2::CENTER_CENTER, value, font(18.0), TEXT);
             if pressed {
-                choice = Some(Choice::Look);
+                choice = Some(chosen);
             }
         }
 
@@ -684,6 +707,7 @@ mod tests {
                 button: false,
                 reset: true,
                 look: false,
+                policy: false,
                 logoff: false,
             });
             let reset = click(&mut menu, size, middle + low);
@@ -859,6 +883,21 @@ mod tests {
         assert_eq!(click(&mut menu, size, row), Some(Choice::Look));
         let low = Pos2::new(700.0, 360.0 + (SIZE.y + ROW) / 2.0 - 30.0);
         assert_eq!(click(&mut menu, size, low), Some(Choice::Resume));
+        // The privacy policy's has the same place, and the one under it where both are there.
+        menu.allow(Allowed {
+            policy: true,
+            ..Allowed::default()
+        });
+        assert_eq!(click(&mut menu, size, row), Some(Choice::Policy));
+        menu.allow(Allowed {
+            look: true,
+            policy: true,
+            ..Allowed::default()
+        });
+        let row = row - Vec2::new(0.0, ROW / 2.0);
+        assert_eq!(click(&mut menu, size, row), Some(Choice::Look));
+        let under = row + Vec2::new(0.0, ROW);
+        assert_eq!(click(&mut menu, size, under), Some(Choice::Policy));
     }
 
     #[test]

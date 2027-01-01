@@ -57,6 +57,7 @@ saves data|beside <folder>
 id <game id>
 place <place id> <most players> [start]
 options [hide-core-menu] [windowed] [no-landscape] [no-chat] [no-player-list]
+privacy-policy <address>
 login [guest] [steam] [google] [email]
 google-client <id>
 google-client-secret <secret>
@@ -72,6 +73,7 @@ end <hash>
 - `game`: the game's name, as its project file gives it. Only a pack the [packager](packager.md) made has one; a packaged game keeps its saves and titles its window by it. **Proposed.**
 - `saves`: where the game's player side, the single-player game and the client, keeps a player's saves, when its project chooses (`game.player-saves`): `data` and a folder in the player's application data, or `beside` and a folder beside the game's exe, its parts separated by `/`. A client pack carries it and a server pack does not. The browser client reads the index with the same parser and does not use it. **Proposed.**
 - `options`: what the game's project chose other than the defaults: `hide-core-menu` leaves the [core menu](design/core-menu.md) out, and `windowed` starts the game in a window and not fullscreen; `no-landscape` leaves a phone in fullscreen as its player holds it; `no-chat` and `no-player-list` leave the engine's [chat](design/chat.md#a-game-without-a-chat) and [list of players](design/client-scripts.md#the-list-of-players) out. A client pack carries all five and a server pack the last two. The native player and the browser client both follow it.
+- `privacy-policy`: the address that the [core menu](design/core-menu.md) opens the game's privacy policy at. A server pack has none. **Proposed.**
 - `login`: the [ways to log in](design/login-screen.md) the game has; left out for guests alone. The three `google-` lines are what Google knows the game by. The single-player game's pack carries them all, its `google-client-secret` too, since it asks Google itself; a server's carries them without the secret, for a server whose settings do not say; a client's carries none, as its [coordinator tells it](design/login-screen.md#the-ways). **Proposed.**
 - `relay`: where the single-player game sells and what its [receipts](design/purchase-relay.md) are signed with. No other pack has one. **Proposed.**
 - `store`: what a provider that sells by the store of the device goes by in the single-player game, a line for each of its settings, none of them a secret: [Google Play's](design/google-play.md#what-the-developer-gives) app id and licence key. No other pack has one. **Proposed.**

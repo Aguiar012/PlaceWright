@@ -266,6 +266,11 @@ pub fn build_for(
     }
     builder.set_options(project.options);
     builder.set_logins(project.logins.clone());
+    // One that is no address yet is the developer's to finish, and stops no build.
+    let policy = project.store_page.privacy_policy.as_deref();
+    if let Some(address) = policy.filter(|text| crate::store_page::is_address(text, true)) {
+        builder.set_privacy_policy(address.trim());
+    }
 
     tell("making the client's and the server's packs", (0, 1));
     let mut game = builder

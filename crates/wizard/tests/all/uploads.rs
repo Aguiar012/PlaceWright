@@ -16,16 +16,16 @@ use placewright_payments::google_play::upload::{Kind, Left, To};
 use placewright_payments::{Asks, Method, Piece, Reply, Request, Took};
 use placewright_wizard::{App, Stage, Stands, Step, Tick, Wizard};
 
-use crate::android_step::{frames_until_idle, game, has, save, wait};
+use crate::android_step::{frames_until_idle, game, give_policy, has, save, wait};
 use crate::common::{self, APPS};
 use crate::screens::{button, harness, labelled, picture, State, TestDialogs};
 
 const GOOGLE: &str = "google-play";
-const ALONE: &str = APPS[0];
-const CLIENT: &str = APPS[1];
+pub const ALONE: &str = APPS[0];
+pub const CLIENT: &str = APPS[1];
 
 /// A saved game that sells nothing, with the key and what builds it.
-fn ready(name: &str, client: bool) -> (Wizard, Google) {
+pub fn ready(name: &str, client: bool) -> (Wizard, Google) {
     let folder = common::folder(name);
     let (mut wizard, google) = game(&folder);
     let runtimes = common::runtimes(&folder, false);
@@ -47,7 +47,7 @@ fn ready(name: &str, client: bool) -> (Wizard, Google) {
     (wizard, google)
 }
 
-fn build(wizard: &mut Wizard) {
+pub fn build(wizard: &mut Wizard) {
     wizard.start_build().unwrap();
     common::wait_for_build(wizard);
     assert!(wizard.build_report().unwrap().is_ok());
@@ -264,7 +264,7 @@ fn hold(wizard: &mut Wizard, google: &Google, folder: &Path) -> Arc<AtomicBool> 
     is_held
 }
 
-fn open(harness: &mut Harness<'_, State>, title: &str, holds: &str) {
+pub fn open(harness: &mut Harness<'_, State>, title: &str, holds: &str) {
     if !has(harness, holds) {
         harness.get_all_by_label(title).next().unwrap().click();
         harness.run();
@@ -356,6 +356,7 @@ fn a_developer_uploads_by_one_button() {
     harness.set_size([900.0, 1300.0].into());
 
     // The players: seen first, and confirmed by the version and who gets it.
+    give_policy(&mut harness.state_mut().0);
     for tick in [
         Tick::Testers(App::Alone),
         Tick::Installed(App::Alone),
@@ -372,7 +373,7 @@ fn a_developer_uploads_by_one_button() {
         shelf.is_public = true;
     });
     harness.run();
-    let title = "6. Update the public game";
+    let title = "8. Update the public game";
     open(&mut harness, title, "See who has which version");
     button(&harness, "See who has which version").click();
     harness.step();

@@ -246,6 +246,7 @@ fn says(ui: &mut Ui, wizard: &mut Wizard, stage: Stage, stands: &Stands) {
                 Stage::Products(_) => {
                     "What you sell or a setting has changed since it was sent. Send it again."
                 }
+                Stage::Policy | Stage::StorePage => super::store_page::behind(stage),
                 _ => {
                     "What you sell or a setting has changed since the relay was deployed. Deploy \
                      it again."

@@ -158,6 +158,8 @@ pub fn run(options: &Options, program: &Program) -> Result<(), Failure> {
             .and_then(|index| index.game.clone())
             .or_else(|| found.as_ref().map(pack::Found::game_name)),
     };
+    let of_game = index.as_ref().filter(|_| options.place.is_none());
+    let privacy_policy = of_game.and_then(|index| index.privacy_policy.clone());
     let has_store = index
         .as_ref()
         .is_some_and(|index| !index.stores.is_empty() && options.place.is_none() && !options.host);
@@ -315,6 +317,7 @@ pub fn run(options: &Options, program: &Program) -> Result<(), Failure> {
             hidden: options.hidden,
             fullscreen,
             options: game_options,
+            privacy_policy,
             sells_in_store: options.join.is_some() || has_store,
             unpaced: options.unpaced,
             size: options.size,

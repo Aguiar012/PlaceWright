@@ -709,6 +709,21 @@ fn how_players_log_in_is_carried_to_the_server_alone_and_with_no_secret() {
 }
 
 #[test]
+fn where_the_privacy_policy_is_is_carried_to_the_client_alone() {
+    let address = "https://example.com/privacy policy";
+    let mut chosen = builder();
+    chosen.set_privacy_policy(address);
+    let text = chosen.build(BUILD, Sides::BOTH).unwrap().index.write();
+    let read = Index::parse(text.as_bytes()).unwrap();
+    assert_eq!(read.privacy_policy.as_deref(), Some(address));
+    let client = read.subset(Side::Client);
+    assert_eq!(client.privacy_policy.as_deref(), Some(address));
+    assert_eq!(read.subset(Side::Server).privacy_policy, None);
+    chosen.set_privacy_policy("two\nlines");
+    assert!(chosen.build(BUILD, Sides::BOTH).is_err());
+}
+
+#[test]
 fn where_a_game_saves_is_carried_to_the_client_and_not_the_server() {
     assert_eq!(whole().index.saves, None);
     for saves in [

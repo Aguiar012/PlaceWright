@@ -133,13 +133,7 @@ impl App {
             }
         }
         if let Some(page) = (game.client.take_shop_page()).filter(|_| PAYS_ON_PAGES) {
-            let opened = match self.setup.hidden {
-                true => NoPages.open(&page),
-                false => SystemPages::default().open(&page),
-            };
-            if let Err(error) = opened {
-                eprintln!("placewright-player: {error}");
-            }
+            self.open_page(&page);
         }
         if let Some(menu) = &mut self.menu {
             let runtime = &game.client.runtime;
@@ -147,6 +141,7 @@ impl App {
                 button: runtime.has_top_bar(),
                 reset: runtime.can_reset(),
                 look: game.client.offers_look(),
+                policy: self.setup.privacy_policy.is_some(),
                 logoff: self.login.logins.has_screen(),
             });
             if menu.is_open() && self.login.logins.has_screen() {
@@ -183,6 +178,10 @@ impl App {
                     menu.toggle();
                 }
                 game.client.choose_look();
+            }
+            Some(Choice::Policy) => {
+                let address = self.setup.privacy_policy.as_deref();
+                self.open_page(address.unwrap_or_default());
             }
             Some(Choice::Logoff) => return self.log_off(*game),
             // As closing the window does.
@@ -238,6 +237,17 @@ impl App {
             event_loop.exit();
         }
         Phase::Playing(game)
+    }
+
+    /// Opens a page in the player's browser. A hidden run opens none.
+    fn open_page(&self, address: &str) {
+        let opened = match self.setup.hidden {
+            true => NoPages.open(address),
+            false => SystemPages::default().open(address),
+        };
+        if let Err(error) = opened {
+            eprintln!("placewright-player: {error}");
+        }
     }
 
     /// Has the world drawn at this quality from the next frame on.

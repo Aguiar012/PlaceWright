@@ -48,6 +48,13 @@ impl Dialogs for NativeDialogs {
             .pick_file()
     }
 
+    fn pick_picture(&mut self, what: &str) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title(format!("Choose the {what}"))
+            .add_filter("Pictures", &["png", "jpg", "jpeg"])
+            .pick_file()
+    }
+
     fn pick_asset(&mut self, asset: &str) -> Option<PathBuf> {
         rfd::FileDialog::new()
             .set_title(format!("Choose the file for {asset}"))

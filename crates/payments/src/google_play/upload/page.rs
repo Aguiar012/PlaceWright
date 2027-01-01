@@ -184,6 +184,17 @@ impl Known {
         Known(fields.collect())
     }
 
+    /// Whether all of this page was sent, as it is now.
+    pub fn is_of(&self, page: &Page) -> bool {
+        let of_file =
+            |path: &Path| std::fs::read(path).map(|file| hex::encode(&Sha256::digest(file)));
+        let Ok(ours) = ours(page, of_file) else {
+            return false;
+        };
+        let mut ours = ours.iter();
+        ours.all(|(field, sum)| self.0.get(field).is_some_and(|(sent, _)| sent == sum))
+    }
+
     pub fn to_text(&self) -> String {
         let lines = self.0.iter();
         lines
@@ -225,7 +236,7 @@ pub fn put(
     page.check()?;
     let mut work = Work::new(key, app, job)?;
     work.say("Asking Google Play what the page has", 0.0)?;
-    let ours = ours(&work, page)?;
+    let ours = ours(page, |path| work.sum(path))?;
     Edit::with(&mut work, |edit| {
         let language = language_of(&edit.get("details")?);
         let fields: Vec<_> = ours.keys().copied().collect();
@@ -306,12 +317,15 @@ fn sum_of(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| hex::encode(&Sha256::digest(text)))
 }
 
-/// The sums of all that the developer gave.
-fn ours(work: &Work, page: &Page) -> Result<BTreeMap<Field, String>, Refused> {
+/// The sums of all that the developer gave, with the sum of a file as `of_file` takes it.
+fn ours<E>(
+    page: &Page,
+    of_file: impl Fn(&Path) -> Result<String, E>,
+) -> Result<BTreeMap<Field, String>, E> {
     let mut sums = BTreeMap::new();
     for field in Field::ALL {
         let pictures = page.pictures(field).iter();
-        let pictures: Result<Vec<_>, _> = pictures.map(|path| work.sum(path)).collect();
+        let pictures: Result<Vec<_>, _> = pictures.map(|path| of_file(path)).collect();
         let pictures = pictures?.join(",");
         let sum = sum_of(page.text(field)).or((!pictures.is_empty()).then_some(pictures));
         sums.extend(sum.map(|sum| (field, sum)));
