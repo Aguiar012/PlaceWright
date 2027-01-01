@@ -361,8 +361,8 @@ const RULES: &[Rule] = &[
             },
             Allow {
                 path: "crates/wizard/src/keys.rs",
-                item: Some("fn of_user"),
-                why: "finds the user's configuration folder, for the wizard's API keys, which no \
+                item: Some("fn config_folder"),
+                why: "finds the user's configuration folder, for the wizard's API keys and notes, which no \
                       running game reads",
             },
             Allow {
