@@ -287,7 +287,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         other => match run::Command::named(other).map(|command| run::parse(command, rest)) {
-            Some(Ok(options)) => run::start(&options),
+            Some(Ok(options)) => run::start(options),
             Some(Err(error)) => return misused(error),
             None => return misused(format!("unknown command `{other}`")),
         },

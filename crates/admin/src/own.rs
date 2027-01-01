@@ -64,6 +64,14 @@ impl Own {
         }
     }
 
+    /// The same listener, with another public origin.
+    pub(crate) fn opened_at(&self, public: Option<String>) -> Own {
+        Own {
+            public,
+            ..self.clone()
+        }
+    }
+
     /// Whether a `Host` that is an address, or `localhost`, is the panel's listener. Any
     /// port will do, as an SSH tunnel may end at another than the panel's: it is names
     /// that can be pointed here.

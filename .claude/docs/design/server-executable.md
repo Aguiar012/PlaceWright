@@ -104,6 +104,14 @@ It writes one line on standard output, `coordinator <url>`, once it listens, and
 
 **Stopping.** Ctrl+C or a line `stop` on standard input stops it: the API stops taking requests and lets those under way finish, then each server is asked to stop and waited for, then the [relays](websocket.md#the-relay) close, and each server finishes its queued store writes as it stops. Its children are started in a process group of their own, so a Ctrl+C at the console reaches the coordinator alone, which stops them in order.
 
+#### Starting again
+
+The [admin panel](admin-panel.md#a-restart) can have `run` and `coordinator` start again in the same process: `until_stopped` in `crates/server/src/commands/run/restart.rs` runs the command once for each start. The config file is read anew under the same flags, and the command stays what it was, whatever `command` says now.
+
+- Everything of a start is made and dropped with it, but for two things a process has once: what listens for a stop, and the game's build id.
+- The ports are waited for a few seconds, and a port the system chose is taken again. `coordinator <url>` is written on standard output once more.
+- A start that fails does so before anyone is served, so the options of the start before are then used again.
+
 **Proposed:** the flags; `--listen` defaulting to `127.0.0.1:0` with the address written out; 50 players to a server; the 60-second start limit and the 40-second stop limit, which is the 30 seconds a game has for its close and 10 more; `--server-ports` written `<first>-<last>` or `N`, the lowest free port first, a port held elsewhere set aside for 60 seconds, and the words of a full game.
 
 ### The launcher's control lines

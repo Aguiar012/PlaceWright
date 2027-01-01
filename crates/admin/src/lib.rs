@@ -36,6 +36,7 @@
 mod address;
 mod ask;
 mod attempts;
+mod config;
 mod guard;
 mod own;
 mod page;
@@ -48,7 +49,8 @@ mod set;
 mod sign_in;
 mod store;
 
-pub use ask::{Ask, Game, Reply};
+pub use ask::{Ask, Game, Reply, Restart};
+pub use config::{put_back, Check, Config, ConfigFile, Live, OnMachine, PutBack, Restarted};
 pub use own::own_origin;
 pub use panel::{Front, Options, Panel};
 pub use set::{allow_any_address, name_now, set_password};

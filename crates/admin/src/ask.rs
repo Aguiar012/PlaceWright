@@ -3,6 +3,8 @@
 use serde::Serialize;
 use tokio::sync::oneshot;
 
+use crate::config::Live;
+
 /// Where an answer goes. One that is dropped tells the page that the game is stopping.
 pub type Reply<T> = oneshot::Sender<T>;
 
@@ -11,6 +13,15 @@ pub type Reply<T> = oneshot::Sender<T>;
 pub enum Ask {
     /// How the game is doing, for the heading of every screen.
     Game(Reply<Game>),
+    /// Takes up what of a changed config file needs no restart.
+    TakeUp { live: Live, reply: Reply<()> },
+    /// Starts the game again in so many seconds, in place of any restart that was coming.
+    Restart {
+        in_seconds: u64,
+        reply: Reply<Restart>,
+    },
+    /// Calls off the restart that is coming. Answers whether one was.
+    CallOffRestart(Reply<bool>),
 }
 
 /// How the game is doing.
@@ -24,4 +35,14 @@ pub struct Game {
     pub up_seconds: u64,
     pub players: usize,
     pub servers: usize,
+    /// In how many seconds the game restarts, if it is to.
+    pub restarts_in: Option<u64>,
+}
+
+/// A restart that is coming.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Restart {
+    pub restarts_in: u64,
+    /// Whether players were told of it.
+    pub warned: bool,
 }

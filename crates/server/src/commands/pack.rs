@@ -47,6 +47,16 @@ pub fn game_of(folder: &Path) -> Option<String> {
     read_index(folder).ok()?.game
 }
 
+/// The build of the server pack in `folder`, if there is one.
+pub fn build_in(folder: &Path) -> Option<String> {
+    Some(read_index(folder).ok()?.build)
+}
+
+/// Whether the game at `path` was built with the engine's chat, as one of no pack is.
+pub fn has_chat(path: &Path) -> bool {
+    !is_pack(path) || read_index(path).is_ok_and(|index| index.options.chat)
+}
+
 /// The icon of the game the server pack in `folder` was made for, a PNG, if it has one.
 pub fn icon_of(folder: &Path) -> Option<Vec<u8>> {
     read_index(folder).ok()?.resolve(ids::GAME_ICON)?;
