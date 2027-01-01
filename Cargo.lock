@@ -4925,6 +4925,7 @@ dependencies = [
  "egui_kittest",
  "keyring",
  "modern-egui",
+ "placewright-apk",
  "placewright-download",
  "placewright-native",
  "placewright-pack",

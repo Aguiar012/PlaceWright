@@ -6,23 +6,29 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use placewright_download::{Fetching, NamedKey};
-use placewright_packager::project::{Deployed, Standing};
+use placewright_packager::project::{Deployed, Paid, Standing};
+use placewright_payments::google_play::catalog::{Prices, Sent, LANGUAGE};
 use placewright_payments::hosts::Job;
-use placewright_payments::{Asks, Fault, Field, Host, Item, Settings, Use};
+use placewright_payments::{Asks, Fault, Field, Host, Item, Sales, Settings, Use};
 
-use super::{Notice, Wizard};
+use super::{plural, Notice, Wizard};
+
+/// Said where nothing on the list is for sale.
+const NO_PRICES: &str = "Give what you sell its prices first.";
 
 /// A service to set up, in the order they are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Stage {
-    /// Who takes the players' money.
-    Provider,
+    /// One who takes the players' money, by its name.
+    Provider(&'static str),
     /// Where names and prices are looked up.
     Catalog,
     /// Where the relay of the game played alone runs.
     Host,
     /// Putting the relay there.
     Relay,
+    /// Putting what is sold in the store of a provider, by its name.
+    Products(&'static str),
 }
 
 /// How a stage stands.
@@ -49,6 +55,16 @@ enum Said {
     Doing(String, f32),
     Checked(Checked, Settings),
     Deployed(Result<Deployed, Fault>),
+    Sent(Listed),
+}
+
+/// What came of putting the list in a provider's store, and what it was done with.
+struct Listed {
+    of: &'static str,
+    told: Settings,
+    sales: Sales,
+    prices: Prices,
+    said: Result<Sent, Fault>,
 }
 
 /// What is being asked now.
@@ -58,7 +74,7 @@ struct Work {
     /// What is being done, and how much of it is, if that can be told.
     doing: (String, Option<f32>),
     stopping: bool,
-    /// What the provider was told when it began.
+    /// What the provider of the relay was told when it began.
     told: Settings,
 }
 
@@ -69,9 +85,11 @@ pub(super) struct Setup {
     checked: BTreeMap<Stage, Checked>,
     /// Why the last deployment failed.
     failed: Option<Fault>,
-    /// What the provider was told as the project was opened: it was asked about when it
+    /// The last list put in a store since the project was opened.
+    listed: Option<Listed>,
+    /// What each provider was told as the project was opened: it was asked about when it
     /// was given, so nobody is held up for it again.
-    trusted: Option<Settings>,
+    trusted: BTreeMap<&'static str, Settings>,
     /// The stage to open and bring into view.
     show: Option<Stage>,
     /// Whether the host's token was typed since the project was opened or saved.
@@ -105,33 +123,88 @@ fn given(fields: impl Iterator<Item = &'static Field>, told: &Settings) -> Resul
     Ok(all)
 }
 
+/// How many products a fault names.
+const NAMED: usize = 3;
+
+/// How a list that was sent stands: how much came of it, or what the store refused.
+fn sent_words(sent: &Sent, prices: Prices) -> Stands {
+    let taken = sent.made.len() + sent.changed.len() + sent.same.len();
+    if let Some((_, first)) = sent.refused.first() {
+        let count = sent.refused.len();
+        let ids = sent.refused.iter().take(NAMED);
+        let ids: Vec<_> = ids.map(|(id, _)| format!("`{id}`")).collect();
+        let more = match count.saturating_sub(NAMED) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        return Stands::Wrong(Fault::new(
+            format!("{count} of {} refused", count + taken),
+            format!(
+                "Not taken: {}{more}. {} The others are there.",
+                ids.join(", "),
+                first.why
+            ),
+        ));
+    }
+    let mut said = vec![format!(
+        "{} new, {} changed, {} as before.",
+        sent.made.len(),
+        sent.changed.len(),
+        sent.same.len()
+    )];
+    if prices == Prices::Keep && sent.changed.len() + sent.same.len() > 0 {
+        said.push("Prices that were there stay.".to_owned());
+    }
+    let off = sent.off.len();
+    if off > 0 {
+        let is = plural(off, "is", "are");
+        said.push(format!("{off} {is} turned off there, and not for sale."));
+    }
+    Stands::Done(said.join(" "))
+}
+
 impl Wizard {
     /// The stages the outputs chosen need.
     pub fn stages(&self) -> Vec<Stage> {
-        let uses = self.sells_in();
-        let alone = uses.contains(&Use::Alone)
-            && self.project.purchases.provider().serves(Use::Alone).is_ok();
-        let mut stages = Vec::new();
-        if !uses.is_empty() {
-            stages.push(Stage::Provider);
-        }
+        let through = self.project.purchases.through().iter();
+        let names: Vec<_> = through.map(|paid| paid.provider().name()).collect();
+        let asked = names
+            .iter()
+            .filter(|name| !self.provider_fields(name).is_empty());
+        let mut stages: Vec<_> = asked.map(|name| Stage::Provider(name)).collect();
         if self.looking_up().is_some() || !self.sold_to_look_up(true).is_empty() {
             stages.push(Stage::Catalog);
         }
-        if alone {
+        if self.relayed().is_some() {
             stages.extend([Stage::Host, Stage::Relay]);
         }
+        let sends = names.iter().filter(|name| {
+            let sends = self.paid(name).and_then(|paid| paid.provider().sends());
+            sends.is_some() && !self.uses_of(name).is_empty()
+        });
+        stages.extend(sends.map(|name| Stage::Products(name)));
         stages
+    }
+
+    /// The provider whose payments a relay takes for the single-player game, where one does.
+    pub(super) fn relayed(&self) -> Option<&Paid> {
+        let relayed = self.project.purchases.relayed()?;
+        let uses = self.uses_of(relayed.provider().name());
+        uses.contains(&Use::Alone).then_some(relayed)
     }
 
     pub fn stands(&self, stage: Stage) -> Stands {
         let purchases = &self.project.purchases;
         let relay = &purchases.relay;
         match stage {
-            Stage::Provider => {
-                let given = given(purchases.fields(&self.sells_in()), purchases.settings());
-                self.checked(stage, purchases.provider().name(), given)
+            Stage::Provider(name) => {
+                let told = self.told(stage);
+                let needed = self.paid(name).map(|paid| paid.fields(&self.uses_of(name)));
+                let asked = given(self.provider_fields(name).into_iter(), &told);
+                let given = asked.and_then(|_| given(needed.into_iter().flatten(), &told));
+                self.checked(stage, name, given)
             }
+            Stage::Products(name) => self.products_stand(name),
             Stage::Host => {
                 let given = given(relay.host().fields().iter(), &relay.told);
                 self.checked(stage, relay.host().name(), given)
@@ -168,7 +241,7 @@ impl Wizard {
         }
         let told = self.told(stage);
         let checked = self.setup.checked.get(&stage);
-        match checked.filter(|checked| checked.of == of && checked.told == *told) {
+        match checked.filter(|checked| checked.of == of && checked.told == told) {
             Some(checked) => match &checked.said {
                 Ok(said) => Stands::Done(said.clone()),
                 Err(fault) => Stands::Wrong(fault.clone()),
@@ -177,14 +250,36 @@ impl Wizard {
         }
     }
 
-    /// Takes what the provider is told now as right.
-    pub(super) fn trust_provider(&mut self) {
-        self.setup.trusted = Some(self.project.purchases.settings().0.clone());
+    /// How what is sold stands in a provider's store, as far as is known: what was put there
+    /// before the project was opened is not.
+    fn products_stand(&self, name: &str) -> Stands {
+        let listed = self.setup.listed.as_ref().filter(|last| last.of == name);
+        let Some(last) = listed else {
+            return match self.cannot_send(name) {
+                Some(_) => Stands::ToDo,
+                None => Stands::Given,
+            };
+        };
+        let told = self.paid(name).map(|paid| &paid.settings.0);
+        if told != Some(&last.told) || self.project.purchases.sales != last.sales {
+            return Stands::Behind;
+        }
+        match &last.said {
+            Ok(sent) => sent_words(sent, last.prices),
+            Err(fault) => Stands::Wrong(fault.clone()),
+        }
     }
 
-    /// Whether the provider is told what it was as the project was opened.
-    pub(super) fn is_trusted(&self) -> bool {
-        self.setup.trusted.as_ref() == Some(&self.project.purchases.settings().0)
+    /// Takes what the providers are told now as right.
+    pub(super) fn trust_providers(&mut self) {
+        let through = self.project.purchases.through().iter();
+        let told = through.map(|paid| (paid.provider().name(), paid.settings.0.clone()));
+        self.setup.trusted = told.collect();
+    }
+
+    /// Whether a provider is told what it was as the project was opened.
+    pub(super) fn is_trusted(&self, paid: &Paid) -> bool {
+        self.setup.trusted.get(paid.provider().name()) == Some(&paid.settings.0)
     }
 
     pub(super) fn show_stage(&mut self, stage: Option<Stage>) {
@@ -197,10 +292,13 @@ impl Wizard {
     }
 
     /// What was given for the stages that have fields of a service's own.
-    fn told(&self, stage: Stage) -> &Settings {
+    fn told(&self, stage: Stage) -> Settings {
         match stage {
-            Stage::Provider => self.project.purchases.settings(),
-            _ => &self.project.purchases.relay.told,
+            Stage::Provider(name) | Stage::Products(name) => self
+                .paid(name)
+                .map(|paid| paid.settings.0.clone())
+                .unwrap_or_default(),
+            _ => self.project.purchases.relay.told.0.clone(),
         }
     }
 
@@ -307,26 +405,32 @@ impl Wizard {
             running,
             doing: (doing, None),
             stopping: false,
-            told: self.project.purchases.settings().0.clone(),
+            told: self
+                .relayed()
+                .map(|paid| paid.settings.0.clone())
+                .unwrap_or_default(),
         });
     }
 
     /// Asks the service of a stage whether it knows the developer by what was given.
     pub fn check_stage(&mut self, stage: Stage) -> Result<(), String> {
         let asks = self.asks()?;
-        let told = self.told(stage).clone();
+        let told = self.told(stage);
         let before = told.clone();
-        let purchases = &self.project.purchases;
-        let (provider, host) = (purchases.provider(), purchases.relay.host());
-        let (of, title) = match stage {
-            Stage::Provider => (provider.name(), provider.title()),
-            _ => (host.name(), host.title()),
+        let host = self.project.purchases.relay.host();
+        let provider = match stage {
+            Stage::Provider(name) => self.paid(name).map(Paid::provider),
+            _ => None,
+        };
+        let (of, title) = match provider {
+            Some(provider) => (provider.name(), provider.title()),
+            None => (host.name(), host.title()),
         };
         let running = Fetching::on_a_thread("check", move |_, say| {
             let mut told = told;
-            let said = match stage {
-                Stage::Provider => provider.check(&told, &*asks),
-                _ => host.check(&mut told, &*asks),
+            let said = match provider {
+                Some(provider) => provider.check(&told, &*asks),
+                None => host.check(&mut told, &*asks),
             };
             let checked = Checked {
                 of,
@@ -355,12 +459,62 @@ impl Wizard {
         let sales = &purchases.sales;
         let mut all = sales.products.iter().chain(&sales.passes);
         let priced = |item: &Item| item.price(sales).is_some();
-        ready(Stage::Provider, purchases.provider().title())
+        let provider = self.relayed().map(Paid::provider);
+        provider
+            .and_then(|one| ready(Stage::Provider(one.name()), one.title()))
             .or_else(|| ready(Stage::Host, host.title()))
             .or_else(|| {
                 let none = !all.any(priced);
-                none.then(|| "Give what you sell its prices first.".to_owned())
+                none.then(|| NO_PRICES.to_owned())
             })
+    }
+
+    /// What must be done before what is sold can be put in a provider's store, as a sentence.
+    pub fn cannot_send(&self, name: &str) -> Option<String> {
+        let missing = self.paid(name)?.missing_fields(&[Use::Hosted]);
+        if let Some(field) = missing.first() {
+            return Some(format!("Give the {} first.", field.label));
+        }
+        let sales = &self.project.purchases.sales;
+        let mut all = sales.products.iter().chain(&sales.passes);
+        let none = !all.any(|item| item.price(sales).is_some());
+        none.then(|| NO_PRICES.to_owned())
+    }
+
+    /// Puts what is sold in a provider's store. What is there keeps its price, unless
+    /// `prices` says otherwise, which only the developer may.
+    pub fn send_products(&mut self, name: &str, prices: Prices) -> Result<(), String> {
+        let asks = self.asks()?;
+        if let Some(why) = self.cannot_send(name) {
+            return self.refuse(why);
+        }
+        let provider = self.paid(name).map(Paid::provider);
+        let Some((provider, send)) = provider.and_then(|one| Some((one, one.sends()?))) else {
+            return Ok(());
+        };
+        let stage = Stage::Products(provider.name());
+        let (told, sales) = (self.told(stage), self.project.purchases.sales.clone());
+        let wait = self.assets.services.as_ref().map(|all| all.asks_again);
+        let running = Fetching::on_a_thread("send", move |stop, say| {
+            let doing = |what: &str, done: f32| say(Said::Doing(what.to_owned(), done));
+            let job = Job {
+                asks: &*asks,
+                stop,
+                say: &doing,
+                wait: wait.unwrap_or_default(),
+            };
+            let said = send(&told, &sales, LANGUAGE, prices, &job);
+            say(Said::Sent(Listed {
+                of: provider.name(),
+                told: told.clone(),
+                sales: sales.clone(),
+                prices,
+                said,
+            }));
+        });
+        let doing = format!("Sending what you sell to {}", provider.title());
+        self.begin(stage, doing, running);
+        Ok(())
     }
 
     /// Puts the relay on its host, or a newer one in its place. The project is saved first
@@ -405,15 +559,15 @@ impl Wizard {
         });
     }
 
-    /// Stops what is being asked. A check is let go at once; a deployment ends after the
-    /// request it is at.
+    /// Stops what is being asked. A check is let go at once; a deployment and a sending end
+    /// after the request they are at.
     pub fn stop_setting_up(&mut self) {
         let Some(work) = &mut self.setup.work else {
             return;
         };
         work.running.stop();
         work.stopping = true;
-        if work.stage != Stage::Relay {
+        if !matches!(work.stage, Stage::Relay | Stage::Products(_)) {
             self.setup.work = None;
         }
     }
@@ -434,6 +588,7 @@ impl Wizard {
                 }
                 Said::Checked(checked, before) => self.take_checked(stage, checked, &before),
                 Said::Deployed(result) => self.take_deployed(result, &told),
+                Said::Sent(listed) => self.setup.listed = Some(listed),
             }
         }
         if over {
@@ -445,7 +600,7 @@ impl Wizard {
     fn take_checked(&mut self, stage: Stage, checked: Checked, before: &Settings) {
         // What the host's check found out is the developer's answer, if they gave no
         // other meanwhile.
-        if stage == Stage::Host && self.told(stage) == before {
+        if stage == Stage::Host && self.told(stage) == *before {
             let told = checked.told.clone();
             self.set_purchases(|purchases| purchases.relay.told.0 = told);
         }
@@ -461,9 +616,10 @@ impl Wizard {
             }
         };
         // A secret changed meanwhile is not the one the relay has.
-        let purchases = &self.project.purchases;
-        let mut secrets = purchases.provider().fields().iter().filter(|f| f.secret);
-        let same = secrets.all(|field| told.get(field.key) == purchases.settings().get(field.key));
+        let same = self.project.purchases.relayed().is_some_and(|paid| {
+            let mut secrets = paid.provider().fields().iter().filter(|f| f.secret);
+            secrets.all(|field| told.get(field.key) == paid.settings.get(field.key))
+        });
         let was_saved = !self.changed;
         self.set_purchases(|purchases| {
             purchases.relay.is_at(deployed);

@@ -16,6 +16,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 pub use android::{check_android, fingerprints_in, Android, DEFAULT_ANDROID_KEY_FOLDER};
+pub use placewright_apk::Fingerprints;
 pub use placewright_pack::{GameOptions, Logins, Saves};
 use placewright_payments::{Provider, Use};
 use placewright_roles::Platform;
@@ -1456,6 +1457,7 @@ impl Project {
             ("attach", o.attach, d.attach),
         ];
         let hosted = self.hosting != Hosting::Run
+            || self.coordinator.is_some()
             || self.coordinator_for_hosts.is_some()
             || self.locked_down;
         let compressed = self.compression != Compress::default();

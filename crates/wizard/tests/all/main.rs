@@ -1,7 +1,9 @@
 //! The wizard's tests, in one program: each file is a module.
 
+mod android;
 mod assets;
 mod build;
+mod combinations;
 mod common;
 mod place_ids;
 mod purchases;

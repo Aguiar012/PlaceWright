@@ -56,6 +56,13 @@ pub fn muted(ui: &mut Ui, text: &str) -> Response {
     ui.label(text)
 }
 
+/// The same on one line, whole in its hover text where it has no room.
+pub fn muted_line(ui: &mut Ui, text: &str) -> Response {
+    let colour = Palette::of(ui.ctx()).text_muted;
+    let line = egui::Label::new(with_code(ui, text, colour)).truncate();
+    ui.add(line).on_hover_text(text)
+}
+
 /// Plain text.
 pub fn text(ui: &mut Ui, text: &str) -> Response {
     let text = with_code(ui, text, Palette::of(ui.ctx()).text);
