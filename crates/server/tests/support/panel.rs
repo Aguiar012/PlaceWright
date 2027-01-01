@@ -219,11 +219,12 @@ impl Hosted {
     }
 }
 
-/// Where a process says its panel is.
+/// Where a process says its panel is, in a line of its own or in the banner.
 pub fn panel_of(process: &Process) -> SocketAddr {
-    let line = process.wait_for("the admin panel is at ");
-    let (_, url) = line.split_once("://").unwrap();
-    url.split(',').next().unwrap().parse().unwrap()
+    let line = process.wait_for("dmin panel ");
+    let (_, url) = line.split_once("://").expect(&line);
+    let address = url.split(',').next().unwrap();
+    address.replace("localhost", "127.0.0.1").parse().unwrap()
 }
 
 /// A port of this machine that is free now.

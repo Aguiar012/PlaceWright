@@ -50,6 +50,7 @@ use crate::commands::panel::Answering;
 use crate::commands::panel_data::{self, Sources};
 use crate::commands::panel_seen::Seen;
 use crate::commands::place::{from_env, read_till, DATA_URL_VAR, PAYMENTS_VAR, REDIS_URL_VAR};
+use crate::commands::start::{self, AdminPanel, Serving};
 use crate::commands::stop::Stop;
 use crate::commands::{flags, pack};
 use crate::launcher::child::{self, ChildSetup};
@@ -684,6 +685,8 @@ fn take_place(place: &str) -> Result<String, String> {
 /// The coordinator's side of the options: where its API listens and how, and its
 /// players' identity, as `run` and `coordinator` share them.
 struct CoordinatorSide {
+    /// The ways players log in.
+    ways: String,
     listener: std::net::TcpListener,
     url: String,
     tls: Option<std::sync::Arc<rustls::ServerConfig>>,
@@ -803,10 +806,8 @@ fn coordinator_side(
              player logs in from the game's own window"
         );
     }
-    eprintln!(
-        "placewright-server: players log in by: {}",
-        logins.words().join(", ")
-    );
+    let ways = logins.words().join(", ");
+    say(format_args!("players log in by: {ways}"));
     if let Some(why) = steam_refuses(options, &logins, &url) {
         eprintln!("warning: {why}");
     }
@@ -824,6 +825,7 @@ fn coordinator_side(
         }
     };
     let side = CoordinatorSide {
+        ways,
         listener,
         url,
         tls,
@@ -914,6 +916,7 @@ fn admin_panel(
             icon: pack.and_then(pack::icon_of),
         },
         log: None,
+        quiet: start::has_banner(),
         config,
         kept: panel_data::kept(Sources {
             game: places.game,
@@ -1006,6 +1009,13 @@ fn payments(options: &Options) -> Result<Option<String>, String> {
     Ok(Some(file.clone()))
 }
 
+/// Writes a line of the start, unless the banner says it.
+fn say(line: std::fmt::Arguments) {
+    if !start::has_banner() {
+        eprintln!("placewright-server: {line}");
+    }
+}
+
 /// Serves the API, says where, and answers each request until asked to stop or to restart, doing
 /// `each_turn` once before the first and after each; then does `stopping` and stops
 /// taking requests, letting those under way finish. The API is given back, to be dropped
@@ -1020,6 +1030,7 @@ fn answer_until_stopped(
     stopping: impl FnOnce(),
 ) -> Result<(Face, End), String> {
     let CoordinatorSide {
+        ways,
         listener,
         url,
         tls,
@@ -1032,6 +1043,15 @@ fn answer_until_stopped(
         no_quic_warning,
     } = side;
     let admin = admin.map(Panel::start).transpose()?.flatten();
+    let panel = match &admin {
+        _ if options.no_admin_panel => AdminPanel::Off,
+        None => AdminPanel::Taken,
+        Some(panel) => AdminPanel::At {
+            listen: panel.listen(),
+            origin: options.admin_origin.clone(),
+            is_open: panel.is_open(),
+        },
+    };
     let mut admin = Answering::new(admin, &places, seen.clone());
     let (ask, asks) = mpsc::channel();
     let mut face = Face::serve(
@@ -1049,17 +1069,23 @@ fn answer_until_stopped(
         .place
         .as_ref()
         .map_or_else(String::new, |place| format!(", for `{place}`"));
-    eprintln!("placewright-server: coordinator at {url}{what}");
+    say(format_args!("coordinator at {url}{what}"));
     if let Some(root) = &web_root {
-        eprintln!(
-            "placewright-server: the browser client's files are served from `{}`",
+        say(format_args!(
+            "the browser client's files are served from `{}`",
             root.display()
-        );
+        ));
     }
     for origin in &options.allowed_origins {
         eprintln!("placewright-server: pages from {origin} may use the API");
     }
-    crate::commands::start::serving(&url);
+    start::serving(&Serving {
+        url: &url,
+        pages: &options.page_origins,
+        logins: &ways,
+        ports: options.server_ports.map(|range| range.to_string()),
+        admin: panel,
+    });
     let mut desk = Desk::telling(HostSettings { chat: options.chat });
     each_turn(coordinator);
     while !stop.asked() && !admin.restarts_now() {
@@ -1208,7 +1234,7 @@ fn child_launcher(
     // With a range each server is given a port of it, and the port is taken back
     // when the server exits; without one the system chooses.
     let pool = options.server_ports.map(|range| {
-        eprintln!("placewright-server: game servers listen on UDP ports {range}");
+        say(format_args!("game servers listen on UDP ports {range}"));
         Rc::new(RefCell::new(PortPool::new(range)))
     });
     // Each game server is a process of its own, so without Redis none shares its
