@@ -412,7 +412,8 @@ impl Client {
         self.chat(passed);
         self.look();
         self.show_shop();
-        self.send_remotes()?;
+        let sent = self.send_remotes();
+        self.unless_closed(sent)?;
         self.play_videos(passed);
         self.play_sounds();
         self.dead_for = match (self.is_dead(), self.dead_for) {
