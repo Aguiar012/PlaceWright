@@ -4,7 +4,8 @@ What a game sells for Robux on Roblox it sells for real money here, through `Mar
 
 **Proposed:** everything in this doc but these, which are decided:
 
-- Prices are shown as real money and never as Robux or a currency of the game's: a price in Robux times what the developer says one Robux is worth, 0.01 in USD unless they say otherwise. 300 Robux is `$3.00`.
+- Prices are shown as real money and never as Robux or a currency of the game's: a price in Robux times what the developer says one Robux is worth, 0.01 in USD unless they say otherwise. 300 Robux is `$3.00`. On [Android](../android.md#purchases), which is not built, the price is Google Play's own.
+- A game sells through Google Play Billing on Android and nowhere else, and through no other provider there.
 - A provider is a module of its own behind an interface, so that others are easily added.
 - The products and passes a game sells are found in its places as [the ids of places](../packager.md#which-id-each-place-has) are, looked up on Roblox, and kept in a list the developer can change; that list is what the game reads.
 - In a hosted game a purchase is never given on the client's word.

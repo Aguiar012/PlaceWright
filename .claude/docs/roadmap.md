@@ -11,11 +11,12 @@ There are no dates. Team size and hours are not known, so each milestone carries
 1. [At a glance](#at-a-glance)
 2. [Before any code](#before-any-code)
 3. [Version 1 milestones](#version-1-milestones)
-4. [Tracks that run alongside](#tracks-that-run-alongside)
-5. [Gates](#gates)
-6. [Owner decisions and when they are needed](#owner-decisions-and-when-they-are-needed)
-7. [Risks](#risks)
-8. [After version 1](#after-version-1)
+4. [Beside version 1](#beside-version-1)
+5. [Tracks that run alongside](#tracks-that-run-alongside)
+6. [Gates](#gates)
+7. [Owner decisions and when they are needed](#owner-decisions-and-when-they-are-needed)
+8. [Risks](#risks)
+9. [After version 1](#after-version-1)
 
 ## At a glance
 
@@ -31,6 +32,7 @@ There are no dates. Team size and hours are not known, so each milestone carries
 | M8 Packager | One command produces every output mode | M | M7 |
 | M9 Developer wizard | A window that asks for the places and the outputs wanted, then builds | M | M8 |
 | M10 Many machines | A second machine hosts a second server | M | M6, M8 |
+| M11 Android | The single-player game and the client on phones, selling through Google Play | XL | M6, M8, M9 |
 
 M1 and M2 can run in parallel. M7 and M10 can overlap once M6 is done, and M9 and M10 can overlap once M8 is done. Everything else is in sequence.
 
@@ -190,6 +192,27 @@ Slices. Slices 4 and 5 are independent of 1 to 3.
 
 All seven criteria pass from packager output, not from development builds, on a clean machine. The Baseplate goes into the regression suite as rung 1.
 
+## Beside version 1
+
+### M11: Android (XL)
+
+The single-player game and the client for Android, sold through Google Play or installed directly. It is not part of version 1. What it is, and what of it is decided, is in [Android](android.md).
+
+Slices. Slice 6 needs nothing of Android and can run beside 2 to 5.
+
+1. **Spike.** The player built for Android with the Baseplate packed in. **Check:** the character walks around on a real phone; frames a second and memory are written down.
+2. **App lifecycle.** Saves, pausing, the screen lock, and the drawing made again. **Check:** leaving the app and coming back 20 times loses nothing.
+3. **Phone behaviour.** Touch, fullscreen, landscape, notches, the Back button and the on-screen keyboard. **Check:** a fixture place is played from start to finish by touch.
+4. **Packager.** A signed APK and AAB with the app id, build number and icon, and asset packs for a large game. **Check:** the APK is built with no Android tools and installs; Play's internal testing takes the AAB.
+5. **Online client.** Joining, a change of network, coming back from the background, and Google Login by the account picker. **Check:** a phone and a computer play together, and one Google account is the same player on both.
+6. **A payment provider for each platform.** The project file takes several, the server chooses for each player, and a provider may pay without a page. **Check:** with stand-in providers, each row of [the table](android.md#purchases) does as it says.
+7. **Google Play Billing.** Buying, the server's check with Google, and purchases that are pending or cut short. **Check:** a test account buys a product and a pass, hosted and in single player, and each is given once.
+8. **Wizard.** The Android outputs, the signing key, both providers and the warnings. **Check:** every combination of outputs and providers shows its warning and builds.
+9. **Release.** The runtime in the release, CI, the command's reports, the notices and the documentation site. **Check:** a clean machine makes both Android outputs from a release.
+10. **The rest.** Gamepads, the clipboard, Steam Login, and images in blocks that phones read. **Check:** each is tried on a real phone.
+- **Progress:** nothing is built.
+- **Exit test:** the wizard builds one game for every platform with both providers; it sells through PayPal on a computer and through Google Play on a phone.
+
 ## Tracks that run alongside
 
 | Track | What | Needed by |
@@ -204,7 +227,7 @@ The asset track is the one most likely to be forgotten and to block M4. The rig 
 
 ## Gates
 
-No gate blocks any work. The [legal review](project-overview.md#legal-review) has not happened yet, and the public repo, outside contributions, M1 to M10 and the ladder do not wait for it.
+No gate blocks any work. The [legal review](project-overview.md#legal-review) has not happened yet, and the public repo, outside contributions, M1 to M11 and the ladder do not wait for it.
 
 ## Owner decisions and when they are needed
 
