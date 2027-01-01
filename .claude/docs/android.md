@@ -254,3 +254,4 @@ The wizard [warns](wizard.md#who-cannot-buy) where the providers and the outputs
 | Slice 4 | A Play Console account in good standing; an app made there for testing, with the id `baseplate.placewright.test` |
 | Slice 5 | The clients of Google Login made in Google Cloud, [for each app id and key](design/login-screen.md#what-a-developer-sets-up); an account picked on the phone; and a change from Wi-Fi to mobile data in a hosted game |
 | Slice 7 | A payments profile, a licence tester, and two service accounts' keys, kept outside the repo: [in order](design/google-play.md#trying-it) |
+| Slice 10 | A gamepad by Bluetooth or a cable, its buttons and motors tried in a game, and a login with Steam on the phone in a game that has it |
