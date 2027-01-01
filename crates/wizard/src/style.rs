@@ -416,6 +416,45 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     .inner
 }
 
+/// A box of its own inside a card, for one of several things that are alike: its title and
+/// what tells it from the others stand on a band across its top.
+pub fn part<R>(ui: &mut Ui, title: &str, about: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    const ROUND: u8 = 8;
+    let palette = Palette::of(ui.ctx());
+    let line = egui::Stroke::new(1.0, palette.border_strong);
+    let frame = egui::Frame::new().stroke(line).corner_radius(ROUND);
+    ui.add_space(6.0);
+    let inner = frame.show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let top = egui::CornerRadius {
+            nw: ROUND,
+            ne: ROUND,
+            sw: 0,
+            se: 0,
+        };
+        let band = egui::Frame::new()
+            .fill(palette.accent.gamma_multiply(0.16))
+            .corner_radius(top)
+            .inner_margin(egui::Margin::symmetric(14, 9));
+        band.show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                card_title(ui, title);
+                muted(ui, about);
+            });
+        });
+        let held = egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 12));
+        held.show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = ui.ctx().global_style().spacing.item_spacing.y;
+            add(ui)
+        })
+        .inner
+    });
+    ui.add_space(6.0);
+    inner.inner
+}
+
 /// The narrowest page that has room for two cards side by side.
 const PAIR_WIDTH: f32 = 960.0;
 

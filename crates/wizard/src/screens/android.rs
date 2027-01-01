@@ -138,7 +138,7 @@ pub(super) fn tick(ui: &mut Ui, wizard: &mut Wizard, tick: &Tick, what: &str) {
     }
 }
 
-/// Draws something for each app made, named where there are two.
+/// Draws something for each app made, in a box of its own with its name where there are two.
 pub(super) fn for_each_app(
     ui: &mut Ui,
     wizard: &mut Wizard,
@@ -147,13 +147,12 @@ pub(super) fn for_each_app(
     let apps = wizard.apps();
     for (at, (app, _)) in apps.iter().enumerate() {
         ui.push_id(app, |ui| {
-            if at > 0 {
-                ui.separator();
+            if apps.len() == 1 {
+                return add(ui, wizard, *app);
             }
-            if apps.len() > 1 {
-                ui.strong(app.title());
-            }
-            add(ui, wizard, *app);
+            let title = format!("App {} of {}: {}", at + 1, apps.len(), app.title());
+            let name = wizard.app_name(*app);
+            style::part(ui, &title, name.trim(), |ui| add(ui, wizard, *app));
         });
     }
 }
@@ -216,8 +215,20 @@ fn play_app(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
          identity card. Until it has checked that, some of what follows may be locked.",
     );
     page(ui, dialogs, "Open the sign-up", SIGN_UP);
+    let is_both = wizard.apps().len() > 1;
+    if is_both {
+        steps.say(
+            ui,
+            "Create two apps, one for each version of your game. Do all of the first box, and then \
+             all of the second:",
+        );
+    }
     for_each_app(ui, wizard, |ui, wizard, app| {
-        let mut steps = steps.clone();
+        // Each box has steps of its own.
+        let mut steps = match is_both {
+            true => Steps::default(),
+            false => steps.clone(),
+        };
         steps.say(
             ui,
             "Click `Create app`, above the list of your apps. This site is called Play Console.",
@@ -574,6 +585,14 @@ fn public_update(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     if button.clicked() {
         // A refusal is shown by the notice it sets.
         let _ = wizard.ask_who_has();
+    }
+    if !asked
+        && wizard
+            .apps()
+            .iter()
+            .all(|(app, _)| wizard.updated(*app).is_none())
+    {
+        return;
     }
     for_each_app(ui, wizard, |ui, wizard, app| {
         if let Some(Ok(standing)) = wizard.who_has(app).cloned() {

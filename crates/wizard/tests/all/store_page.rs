@@ -285,6 +285,15 @@ fn each_of_two_apps_has_its_own_name() {
     let mut harness = harness((wizard, TestDialogs::default()), Theme::Dark);
     harness.set_size([1000.0, 1700.0].into());
     harness.run();
+    // Each app is in a box of its own, which says which it is and has steps of its own.
+    let apps = "2. The app at Google Play";
+    open(&mut harness, apps, "Open the sign-up");
+    for title in ["App 1 of 2: Single-player game", "App 2 of 2: Client"] {
+        assert!(has(&harness, title), "{title}");
+    }
+    picture(&mut harness, "7-two-apps");
+    harness.get_all_by_label(apps).next().unwrap().click();
+    harness.run();
     let page = "6. Your page in Google Play";
     open(&mut harness, page, "Send the page to Google Play");
     // The client's is as long as Google takes, and the other has room.

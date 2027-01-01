@@ -80,6 +80,7 @@ Links and names are as Google's public pages and its consoles had them. They mov
 
 `state/upload.rs` calls [`google_play::upload`](design/google-play.md#uploading-the-game) with the wizard's key.
 
+- **Two apps are two boxes.** With both the single-player game and the client, a stage has a box for each, titled `App 1 of 2: Single-player game` and `App 2 of 2: Client` with the name of the app beside it, and each box has its own steps from 1. With one app there is no box.
 - **To the testers** is one button, in the stage and on the Build step's page after a build. It sends the bundle of each app that is built to that app, one after another, with a bar and Stop. It says that testers can have it within minutes, and after the very first release within some hours.
 - **To the public** is a stage of its own, and never the default. It asks Google who has which version and offers to give the players what the testers have: to every player, or to 1 in 10 at first and to everyone by the same button later. The button waits for a tick that names the game, the version and who gets it, which is let go when the choice changes.
 - **What Google refuses** stands under the stage's line with what to do next. An app's first bundle leads to the steps by hand, an earlier change in review to "Send it now", and a used number to the Build step.
