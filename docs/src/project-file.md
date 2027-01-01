@@ -57,7 +57,7 @@ One for each place.
 
 ## `[android]`
 
-For a game made for Android, which [does not run there yet](outputs.md#android).
+For a game made for Android, which is [not ready for players yet](outputs.md#android).
 
 | Field | Default | What it is |
 |---|---|---|

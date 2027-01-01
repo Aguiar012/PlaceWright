@@ -53,7 +53,7 @@ PlaceWright's pitch is ownership: the developer's own binary, own servers, own p
 | Engine | Our own, written in Rust |
 | Clients | Windows and Linux programs, packaged side by side, and a web browser client |
 | Web client | Connects to a hosted server only; single player is for Windows and Linux |
-| Android | The single-player game and the client, after version 1's other clients and not among what version 1 needs: see [Android](android.md). Under way |
+| Android | The single-player game and the client, after version 1's other clients and not among what version 1 needs: see [Android](android.md). The player and the packager's outputs are built; the rest is not |
 | Servers | Linux and Windows |
 | Hosting tiers | Tiers 1 to 3: single player, one self-hosted machine, many machines under one coordinator |
 | Platform tier | Designed for, not built |

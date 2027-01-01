@@ -20,6 +20,9 @@ pub struct View {
     pub window: Arc<Window>,
     /// How large the display is set to show things.
     pub display: Display,
+    /// How many of the picture's pixels one of the window's is, across and down: fewer than
+    /// one on a device held in the hand, where the system stretches the picture.
+    pub share: f32,
     /// The pointers a script may ask for.
     pub cursors: Vec<Cursor>,
     /// Lays out the screens drawn over the picture.
@@ -29,10 +32,19 @@ pub struct View {
     pub hidden: bool,
 }
 
+/// The size of the picture of a window, at this share of its pixels across and down.
+pub fn picture_size(window: &Window, share: f32) -> [u32; 2] {
+    let size = window.inner_size();
+    [size.width, size.height].map(|side| match share {
+        1.0 => side,
+        _ => (side as f32 * share).round() as u32,
+    })
+}
+
 impl View {
+    /// The picture's size, in its own pixels.
     pub fn size(&self) -> [u32; 2] {
-        let size = self.window.inner_size();
-        [size.width, size.height]
+        picture_size(&self.window, self.share)
     }
 
     /// Its middle, in the game's pixels from its top left.

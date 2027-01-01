@@ -44,5 +44,5 @@ pub fn attach_console() {
 }
 
 /// Elsewhere a program always has the output it was started with.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 pub fn attach_console() {}

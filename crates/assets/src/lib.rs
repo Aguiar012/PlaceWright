@@ -23,7 +23,7 @@ use std::path::Path;
 
 use placewright_pack::{Fetch, Loader, Location, MemoryFetch, Pack, Side};
 
-pub use file::FileFetch;
+pub use file::{FileFetch, Piece};
 pub use http::{get, HttpFetch, CONNECT_TIMEOUT, READ_TIMEOUT};
 
 /// What a pack laid out as one file is named with.

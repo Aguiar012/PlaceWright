@@ -46,7 +46,7 @@ The APK it is made from must have:
 - **The icon**: a resource of any name for `android:icon`, and a PNG named `icon_foreground`. See [the icon](#the-icon).
 - No app id written into a resource or the code: nothing there is changed but the table's own package name.
 
-`crates/apk/tests/template` is a small app that is all of this.
+[The player's app](../android.md#the-app) is all of this, and so is the small one in `crates/apk/tests/template`.
 
 ## What changes in it
 
@@ -67,6 +67,8 @@ By these rules in every case, through the app's `AssetManager`, which shows the 
 2. Otherwise the pack is the asset `game.pwpack`.
 
 Each is stored uncompressed, so `AAsset_openFileDescriptor64` gives a descriptor of the APK that holds it, where the asset starts and how long it is; the player reads from there at any place, and does not copy the pack out. In our APK the start is on a page. In one that Play makes it is not, so a player that maps the pack must map from the page before.
+
+In the player, `pack::find_within` in `crates/player/src/session/pack.rs` goes by these rules, and `FileFetch::within` reads the pieces. A piece that is missing, or not as long as its line says, is an error.
 
 | The output | Where the pack is |
 |---|---|

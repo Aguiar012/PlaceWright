@@ -39,7 +39,7 @@ With `hosting = "agents"` it is two folders instead, `server/coordinator` and `s
 
 ## Android
 
-**This does not give you a game that runs yet.** The Android player is still being made. This version comes without it, so a build skips the Android outputs and says so. Google Login on a phone and selling through Google Play are not built either. A phone's [browser](hosting.md) plays a hosted game today.
+**This is not ready for players yet.** A release comes without the Android player, so a build skips the Android outputs and says so. Only a PlaceWright [built from source](building.md) can have it. A game runs on a phone then, but leaving the app ends it, and Google Login and selling through Google Play do not work. Google Play has not been tried. A phone's browser plays a [hosted game](hosting.md) today.
 
 With `standalone-android` or `client-android` in the [project file](project-file.md#android), and the Android player among the runtimes, `android/` gets two files for each:
 

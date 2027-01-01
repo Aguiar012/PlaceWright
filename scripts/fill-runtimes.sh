@@ -44,11 +44,6 @@ for arg in "$@"; do
     esac
 done
 
-if [[ "$android" == 1 && ! -f scripts/android-build.sh ]]; then
-    echo "fill-runtimes: --android needs scripts/android-build.sh, which is not in this checkout" >&2
-    exit 1
-fi
-
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) here=windows ;;
     *) here=linux ;;

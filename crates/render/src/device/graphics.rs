@@ -268,12 +268,20 @@ pub(super) async fn device_for(
                     } else {
                         frame_timer::FEATURES
                     }),
+            memory_hints: MEMORY,
             ..Default::default()
         })
         .await
         .map_err(|error| RenderError::Device(error.to_string()))?;
     Ok((adapter, device, queue))
 }
+
+/// How graphics memory is taken from the system: in large blocks, which is faster, and in
+/// small ones on a phone, where the processor and the graphics share what there is.
+const MEMORY: wgpu::MemoryHints = match cfg!(target_os = "android") {
+    true => wgpu::MemoryHints::MemoryUsage,
+    false => wgpu::MemoryHints::Performance,
+};
 
 /// Whether the adapter is Mesa's llvmpipe (lavapipe) software renderer on Vulkan,
 /// where anisotropic sampling can turn solid surfaces black.
