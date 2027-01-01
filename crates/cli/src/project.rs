@@ -286,6 +286,12 @@ fn describe(project: &Project) -> String {
     if project.locked_down {
         let _ = writeln!(text, "locked down: yes");
     }
+    if project.outputs.server {
+        let _ = match project.admin_panel {
+            true => writeln!(text, "admin panel: on port {}", project.admin_port()),
+            false => writeln!(text, "admin panel: off"),
+        };
+    }
     for limit in project.locked_down_limits() {
         let _ = writeln!(text, "warning: {limit}");
     }

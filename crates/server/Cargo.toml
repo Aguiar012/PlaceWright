@@ -41,6 +41,9 @@ tokio-rustls.workspace = true
 rustls.workspace = true
 serde_json.workspace = true
 ctrlc.workspace = true
+# The admin panel, and its password typed at the terminal.
+placewright-admin.workspace = true
+rpassword.workspace = true
 # The server output's config file.
 toml_edit.workspace = true
 # Players' WebSockets, which the coordinator carries to the game servers. `axum` serves on

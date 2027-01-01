@@ -5,7 +5,7 @@ use placewright_core::input::{InputEvent, MouseBehavior};
 use placewright_core::InstanceId;
 
 use crate::interface::input;
-use crate::runtime::Runtime;
+use crate::runtime::{OutputLevel, Runtime};
 use crate::world::camera::{self, CameraView};
 
 impl Runtime {
@@ -178,6 +178,22 @@ impl Runtime {
     /// pixels: `GuiService.TopbarInset` and what is kept to it begin after that.
     pub fn take_of_bar(&self, pixels: f32) {
         self.shared.gui.gui.borrow_mut().taken_of_bar = pixels;
+    }
+
+    /// Tells every player something from whoever hosts the game, from a server: a line of
+    /// the system's in the chat, or a notification for a player who sees no chat.
+    pub fn announce(&self, text: &str) {
+        placewright_chat::announce(&self.shared.model.borrow(), text);
+    }
+
+    /// Shows the player a notification of the engine's own, whole however long its text
+    /// is, for so many seconds.
+    pub fn notify(&self, title: &str, text: &str, seconds: f64) {
+        let shown =
+            crate::interface::core_gui::notify(&self.lua, &self.shared, title, text, seconds);
+        if let Err(error) = shown {
+            self.output(OutputLevel::Warn, &format!("no notification: {error}"));
+        }
     }
 
     /// Leaves the chat out of the game, as its developer chose: nothing of it is ever

@@ -1100,6 +1100,17 @@ fn joining_settings(text: &mut String, project: &Project, plain: bool, browser: 
     }
     let _ = writeln!(
         text,
+        "\n# The admin panel: a web page to watch and run the game, behind a password. It opens\n\
+         # once `placewright-server admin set-password` has set one on this machine.\n\
+         admin-panel = {}             # false for none\n\
+         admin-listen = \"127.0.0.1:{}\"   # its address and port, TCP: for this machine alone\n\
+         # admin-origin = \"https://admin.example.com\"   # the public address its page is opened \
+         at, behind a proxy",
+        project.admin_panel,
+        project.admin_port()
+    );
+    let _ = writeln!(
+        text,
         "\n# Whether the game has a chat. Change it here and start the server again: the game\n\
          # needs no new build, and players no new client.\n\
          chat = {}",
@@ -1184,6 +1195,11 @@ fn joined(project: &Project) -> Joined {
         plain,
         here,
     }
+}
+
+/// The port players join at, which the server listens on.
+pub(crate) fn join_port(project: &Project) -> u16 {
+    joined(project).port
 }
 
 /// The settings of `placewright-server coordinator` on the coordinator's machine of
@@ -1320,6 +1336,32 @@ fn start_lines(programs: &Programs, command: &str) -> String {
     text
 }
 
+/// What a readme says of the admin panel: how its password is set and where it opens, or
+/// how to turn it on.
+fn admin_words(project: &Project, programs: &Programs) -> String {
+    let mut commands = String::new();
+    for (platform, _) in programs.iter().filter(|(_, program)| program.is_some()) {
+        let (system, file) = if *platform == WINDOWS {
+            ("Windows", format!(".\\{SERVER}.exe"))
+        } else {
+            ("Linux", format!("./{}", packaged_name(platform, SERVER)))
+        };
+        let _ = writeln!(commands, "    {file} admin set-password   (on {system})");
+    }
+    let first = if project.admin_panel {
+        "The admin panel is a web page to watch and run the game, behind a password. It\n\
+         opens once you have set one, in a terminal in this folder:\n"
+    } else {
+        "The admin panel, a web page to watch and run the game, is off. To turn it on, set\n\
+         admin-panel = true in server.toml, start the server again, and set its password\n\
+         in a terminal in this folder:\n"
+    };
+    format!(
+        "\n{first}\n{commands}\nThen open http://localhost:{} on this machine.\n",
+        project.admin_port()
+    )
+}
+
 /// How to start the server's folder for one machine.
 fn server_readme(project: &Project, build: &str, programs: &Programs) -> String {
     let Joined { port, here, .. } = joined(project);
@@ -1348,9 +1390,10 @@ fn server_readme(project: &Project, build: &str, programs: &Programs) -> String 
          game-key/ holds the game key. game-key.pem, its private half, proves to players\n\
          that this server is the game's: keep it private, and never share it or this\n\
          folder's zip. The client is given game-key.pub alone.\n\
-         {pays}",
+         {admin}{pays}",
         name = project.name,
         start = start_lines(programs, "run"),
+        admin = admin_words(project, programs),
         pays = payments_words(project),
     )
 }
@@ -1370,9 +1413,11 @@ fn coordinator_readme(project: &Project, build: &str, programs: &Programs) -> St
          server.toml. It is never sent over the network. game-key/game-key.pem stays on\n\
          this machine: keep it private.\n\
          \n\
-         This machine lets in TCP to port {port}.\n",
+         This machine lets in TCP to port {port}.\n\
+         {admin}",
         name = project.name,
         start = start_lines(programs, "coordinator"),
+        admin = admin_words(project, programs),
     )
 }
 

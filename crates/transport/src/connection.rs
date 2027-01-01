@@ -141,6 +141,12 @@ pub trait Connection {
         None
     }
 
+    /// Whether a relay is known to carry the connection, as the coordinator does for a
+    /// player who comes by WebSocket.
+    fn relayed(&self) -> bool {
+        false
+    }
+
     /// Whether the connection has closed, from either end.
     fn is_closed(&self) -> bool {
         matches!(self.state(), ConnectionState::Closed(_))

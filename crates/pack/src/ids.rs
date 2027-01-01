@@ -12,8 +12,8 @@ pub const START_PLACE: &str = "placewright://places/start";
 /// [`place_view`].
 pub const START_VIEW: &str = "placewright://places/start/view";
 
-/// The game's icon, a PNG, where its project gives one. A client's pack carries it,
-/// as every image; a server's does not.
+/// The game's icon, a PNG, where its project gives one. Both sides' packs carry it: the
+/// client's for its window, the server's for its admin panel.
 pub const GAME_ICON: &str = "placewright://game/icon";
 
 /// The list of how long each sound of the game is, which a server's pack has in place of

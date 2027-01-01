@@ -1,0 +1,280 @@
+//! The panel: started, held by the coordinator's thread and stopped; and what its routes
+//! share.
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Arc};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use tokio::net::{TcpListener, TcpSocket};
+use tokio::sync::{oneshot, Mutex};
+
+use crate::ask::{Ask, Reply};
+use crate::guard::Admin;
+use crate::kept::{Desk, Kept};
+use crate::own::Own;
+use crate::refusal::Refusal;
+use crate::store::{Store, FILE_NAME};
+use crate::{serve, wall_clock};
+
+/// How often a panel with no password looks whether it has been given one.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
+
+/// How the panel is started.
+pub struct Options {
+    /// The save folder, which holds its file.
+    pub folder: PathBuf,
+    pub listen: SocketAddr,
+    /// Whether the host chose `listen`, so that one that cannot be had is an error and not
+    /// a warning.
+    pub listen_given: bool,
+    /// The origin its page is opened at, as [`own_origin`](crate::own_origin) gives it, if
+    /// that is not its listener's.
+    pub origin: Option<String>,
+    /// What it serves HTTPS with. It is used on any address but this machine's own, where
+    /// there must be one.
+    pub tls: Option<Arc<rustls::ServerConfig>>,
+    pub front: Front,
+    /// The game's own records.
+    pub kept: Kept,
+}
+
+/// What the page shows before anyone signs in, which players know too.
+#[derive(Clone, Debug, Default)]
+pub struct Front {
+    /// The game's name.
+    pub name: String,
+    /// Where players find it.
+    pub address: String,
+    /// The game's icon, a PNG.
+    pub icon: Option<Vec<u8>>,
+}
+
+/// The panel, served on a thread of its own until this is dropped. It is held by the thread
+/// that holds the coordinator, which answers what it asks.
+pub struct Panel {
+    /// Gone before the thread is waited for, so that nothing waits for an answer.
+    asks: Option<mpsc::Receiver<Ask>>,
+    stop: Option<oneshot::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Panel {
+    /// Starts it. With no password nothing listens, and it goes on looking for one.
+    /// `None` if the address that it has by default is taken, which is warned of: another
+    /// game on this machine has its panel there.
+    pub fn start(options: Options) -> Result<Option<Panel>, String> {
+        let listen = options.listen;
+        if serve::needs_https(listen.ip()) && options.tls.is_none() {
+            return Err(format!(
+                "the admin panel is served over HTTPS alone on `{listen}`, and there is no \
+                 certificate"
+            ));
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| format!("cannot start the admin panel's runtime: {error}"))?;
+        let taken = move |error: std::io::Error| {
+            format!("the admin panel cannot listen on {listen} (`admin-listen`): {error}")
+        };
+        let ready = match runtime.block_on(with_password(&options.folder)) {
+            Some(store) => match runtime.block_on(TcpListener::bind(listen)) {
+                Ok(listener) => Some((store, listener)),
+                Err(error) if options.listen_given => return Err(taken(error)),
+                Err(error) => {
+                    eprintln!(
+                        "warning: no admin panel: {}. Give this game an `admin-listen` of its own",
+                        taken(error)
+                    );
+                    return Ok(None);
+                }
+            },
+            None => {
+                if options.listen_given {
+                    runtime.block_on(could_listen(listen)).map_err(taken)?;
+                }
+                eprintln!(
+                    "placewright-server: no admin panel, as it has no password. Set one with \
+                     `placewright-server admin set-password`"
+                );
+                None
+            }
+        };
+        let (ask, asks) = mpsc::channel();
+        let (stop, mut stopped) = oneshot::channel();
+        let thread = std::thread::Builder::new()
+            .name("admin panel".to_owned())
+            .spawn(move || {
+                runtime.block_on(async move {
+                    let ready = match ready {
+                        Some(ready) => Some(ready),
+                        None => tokio::select! {
+                            store = password_set(&options.folder) => {
+                                match TcpListener::bind(listen).await {
+                                    Ok(listener) => Some((store, listener)),
+                                    Err(error) => {
+                                        eprintln!("warning: {}", taken(error));
+                                        None
+                                    }
+                                }
+                            }
+                            _ = &mut stopped => None,
+                        },
+                    };
+                    if let Some((store, listener)) = ready {
+                        serve::serve(options, store, listener, ask, stopped).await;
+                    }
+                });
+            })
+            .map_err(|error| format!("cannot start the admin panel's thread: {error}"))?;
+        Ok(Some(Panel {
+            asks: Some(asks),
+            stop: Some(stop),
+            thread: Some(thread),
+        }))
+    }
+
+    /// Has `answer` answer each question there is now. It waits for none.
+    pub fn answer(&self, mut answer: impl FnMut(Ask)) {
+        while let Some(Ok(ask)) = self.asks.as_ref().map(mpsc::Receiver::try_recv) {
+            answer(ask);
+        }
+    }
+}
+
+impl Drop for Panel {
+    fn drop(&mut self) {
+        self.asks = None;
+        self.stop = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Whether `listen` can be had, found by taking it for a moment without listening.
+async fn could_listen(listen: SocketAddr) -> std::io::Result<()> {
+    let socket = match listen {
+        SocketAddr::V4(_) => TcpSocket::new_v4()?,
+        SocketAddr::V6(_) => TcpSocket::new_v6()?,
+    };
+    // As the listener does: a port whose connections have just closed can be had.
+    #[cfg(unix)]
+    socket.set_reuseaddr(true)?;
+    socket.bind(listen)
+}
+
+/// The panel's file, if it holds a password. One that is not there is not made.
+async fn with_password(folder: &Path) -> Option<Store> {
+    if !folder.join(FILE_NAME).is_file() {
+        return None;
+    }
+    let found = async {
+        let store = Store::open(folder).await?;
+        let login = store.login().await.map_err(|error| error.to_string())?;
+        Ok::<_, String>(login.is_some().then_some(store))
+    };
+    // A file that is being made now is there at the next look.
+    found.await.unwrap_or_else(|why| {
+        eprintln!("warning: the admin panel: {why}");
+        None
+    })
+}
+
+async fn password_set(folder: &Path) -> Store {
+    loop {
+        tokio::time::sleep(LOOK_EVERY).await;
+        if let Some(store) = with_password(folder).await {
+            return store;
+        }
+    }
+}
+
+/// What every route is given.
+#[derive(Clone)]
+pub(crate) struct Shared(Arc<Inner>);
+
+struct Inner {
+    store: Store,
+    asks: mpsc::Sender<Ask>,
+    own: Own,
+    listen: SocketAddr,
+    front: Front,
+    desk: Desk,
+    door: Mutex<()>,
+}
+
+impl Shared {
+    pub(crate) fn new(
+        options: &Options,
+        listen: SocketAddr,
+        store: Store,
+        asks: mpsc::Sender<Ask>,
+    ) -> Shared {
+        let https = serve::needs_https(listen.ip());
+        Shared(Arc::new(Inner {
+            store,
+            asks,
+            own: Own::new(listen.ip(), https, options.origin.clone()),
+            listen,
+            front: options.front.clone(),
+            desk: Desk::new(options.kept.clone()),
+            door: Mutex::new(()),
+        }))
+    }
+
+    /// The panel's own file.
+    pub(crate) fn store(&self) -> &Store {
+        &self.0.store
+    }
+
+    pub(crate) fn own(&self) -> &Own {
+        &self.0.own
+    }
+
+    pub(crate) fn front(&self) -> &Front {
+        &self.0.front
+    }
+
+    /// The threads that ask the game's own records.
+    pub(crate) fn desk(&self) -> &Desk {
+        &self.0.desk
+    }
+
+    /// Where the panel listens.
+    pub(crate) fn listen(&self) -> SocketAddr {
+        self.0.listen
+    }
+
+    /// Held while a password is looked at, so that attempts made at once are counted one
+    /// after the other, and while who the admin is changes.
+    pub(crate) fn door(&self) -> &Mutex<()> {
+        &self.0.door
+    }
+
+    /// Asks the coordinator's thread, and waits for its answer: `ask(Ask::Game)`, or
+    /// `ask(|reply| Ask::Other { with, reply })`.
+    pub(crate) async fn ask<T>(&self, ask: impl FnOnce(Reply<T>) -> Ask) -> Result<T, Refusal> {
+        let (reply, answered) = oneshot::channel();
+        let sent = self.0.asks.send(ask(reply));
+        sent.map_err(|_| Refusal::stopping())?;
+        answered.await.map_err(|_| Refusal::stopping())
+    }
+
+    /// Writes down what the admin did, in words that Admin access shows, such as
+    /// `Kicked brakelate: "Blocking the track"`.
+    pub(crate) async fn record(
+        &self,
+        admin: &Admin,
+        action: impl AsRef<str>,
+    ) -> Result<(), Refusal> {
+        let address = admin.address.to_string();
+        let store = self.store();
+        store
+            .add_action(&address, action.as_ref(), wall_clock())
+            .await?;
+        Ok(())
+    }
+}

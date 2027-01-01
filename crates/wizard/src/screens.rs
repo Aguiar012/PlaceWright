@@ -925,6 +925,42 @@ fn hosting(ui: &mut Ui, wizard: &mut Wizard) {
     if outputs.client || (outputs.server && hosting == Hosting::Agents) {
         locked_down(ui, wizard);
     }
+    if outputs.server {
+        admin_panel(ui, wizard);
+    }
+}
+
+/// Whether the server has its admin panel, and the port it is opened at.
+fn admin_panel(ui: &mut Ui, wizard: &mut Wizard) {
+    let help = "The panel opens on the server's own machine, at http://localhost with this port. \
+                Nothing listens there until a password is set, with placewright-server admin \
+                set-password. Both can be changed later, in the server's server.toml.";
+    ui.horizontal(|ui| {
+        let mut on = wizard.project().admin_panel;
+        ui.checkbox(&mut on, "Admin panel").on_hover_text(help);
+        wizard.set_admin_panel(on);
+        if on {
+            ui.add_space(8.0);
+            let label = ui.label("Port").on_hover_text(help);
+            let mut port = match wizard.project().admin_port {
+                Some(port) => port.to_string(),
+                None => String::new(),
+            };
+            let field = egui::TextEdit::singleline(&mut port)
+                .hint_text(wizard.project().admin_port().to_string())
+                .char_limit(5)
+                .desired_width(PORT_WIDTH);
+            let field = ui.add(field).labelled_by(label.id);
+            if field.on_hover_text(help).changed() {
+                wizard.set_admin_port(&port);
+            }
+        }
+        style::help_mark(ui, help);
+        style::muted(
+            ui,
+            "A web page to watch and run the game. It opens once you set a password on the server.",
+        );
+    });
 }
 
 /// Warns where Steam Login would not work at the address players join at. It stands both by
@@ -985,6 +1021,7 @@ fn hosts_join(ui: &mut Ui, wizard: &mut Wizard) {
 /// how wide an address's field is.
 const HOSTING_NAMES: f32 = 140.0;
 const ADDRESS_WIDTH: f32 = 360.0;
+const PORT_WIDTH: f32 = 60.0;
 
 /// The whole step fits the window as it opens, with no scrolling: each setting is one
 /// line, and what it means is in its hover text.

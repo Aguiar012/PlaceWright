@@ -29,6 +29,8 @@ trait Coordinator {
     fn join(&mut self, request: &JoinRequest) -> Result<JoinAnswer, JoinError>;
     fn leave(&mut self, game: GameId, server: ServerId, user: UserId);
     fn asked(&mut self, game: GameId, server: ServerId, number: u64, ask: &ServerAsk);
+    fn done(&mut self, game: GameId, server: ServerId, number: u64, done: &Result<(), String>);
+    fn load(&mut self, game: GameId, server: ServerId, load: &ServerLoad);
     fn servers(&self, game: GameId) -> Vec<ServerRecord>;
     fn report(&mut self, report: &ServerReport);
     fn poll(&mut self);
@@ -39,7 +41,8 @@ trait Coordinator {
 - `join` answers, in order: the server of that place the user already has a seat in; the first server of that place with room, where the user gets a seat; a new server, started by a launcher. It fails with `UnknownPlace`, `NoLauncher` (`no machine can host a server of the game yet: try again later`) or `Launch`.
 - `leave` is a game server's word that a user has left it. A server that empties is asked to stop and is marked `closing`, and takes no more players, as Roblox closes a server once it is empty. A developer can have a place keep its empty servers instead: `WhenEmpty::Keep`, set per place with `set_when_empty`, leaves the server running for the next players.
 - `asked` is something a game server asks: a [teleport](teleports.md) of its players, a reserved server, or where a user is. It is answered through `tell` of the launcher that runs the server.
-- `servers` lists one game's `ServerRecord`s: game, place, server, address, the users seated, the most it takes, and `closing`.
+- `done` is a game server's answer to what it was ordered to do for whoever hosts the game, and `load` how it is doing. What gives the orders is in [the admin panel](admin-panel.md#asking-a-game-server).
+- `servers` lists one game's `ServerRecord`s: game, place, server, address, the users seated, the most it takes, `closing`, and `draining`, which takes nobody more.
 - `report` is a launcher's word that a server has exited, and the server is forgotten. Word of a server it does not know changes nothing, so the same exit may be told twice.
 - `poll` asks every launcher what has exited, in case one could not say so itself, and forgets a launcher that does not answer, with its servers. It also takes each server's address anew from its launcher's `servers`, since a server can move, as a QUIC server does with each [new certificate](quic-and-webtransport.md#certificates-and-addresses). `join` polls first, so a server that has exited is never given out, and one that has moved is given out where it is now.
 
@@ -74,6 +77,10 @@ trait CoordinatorLink {
 ```rust
 trait Launcher {
     fn start(&mut self, spec: &ServerSpec) -> Result<ServerAddress, LaunchError>;
+    fn begin(&mut self, spec: &ServerSpec) -> Result<(), LaunchError>;
+    fn begun(&mut self) -> Vec<Started>;
+    fn order(&mut self, game: GameId, server: ServerId, number: u64, order: &ServerOrder) -> Result<(), String>;
+    fn machine(&self) -> Option<HostedMachine>;
     fn stop(&mut self, game: GameId, server: ServerId) -> Result<(), LaunchError>;
     fn tell(&mut self, game: GameId, server: ServerId, number: u64, reply: &ServerReply);
     fn servers(&self) -> Vec<ServerStatus>;
@@ -87,13 +94,14 @@ trait Launcher {
 - `tell` carries the coordinator's answer to what a server asked, with the number it asked under. A server that is gone hears nothing.
 - `servers` lists every server the launcher runs, as a `ServerStatus`: game, place, server, the address it is at now and a state, `Running` or `Stopping`.
 - `start` fails with `Full` when the launcher has no room, `Unreachable` when its machine does not answer, or `Failed` with words.
+- `begin` starts a server and waits for nothing; `begun` gives what came of each, once `watch` or `poll` has seen it, and until then the server is `Starting`. `order` hands a server a `ServerOrder`, answered as the coordinator's `done`. `machine` is the machine a launcher is, unless it is the coordinator's own.
 - `stop` asks a server to stop. It stays listed as `Stopping` until it is seen to have exited.
 - An exit reaches the coordinator two ways. The launcher calls back: `watch`, its own look at its servers, forgets the ones that have exited and tells each to the sink given by `report_to`, as a `ServerReport`: game, server, and `Stopped` (it was asked to), `Finished` (it ended by itself) or `Failed` with the error. And the coordinator polls, in case the launcher has died: `poll` looks as `watch` does and returns every report not yet returned, or `Unreachable`.
 - A launcher in the coordinator's process cannot call it in the middle of the coordinator's own call, so `InProcessCoordinator` gives each launcher a sink that holds the word until that call is over.
 
 A server that still runs but has stopped answering is not told apart from a healthy one yet.
 
-`InProcessLauncher::new(start)` starts a server by calling `start` with the spec; an error is a `LaunchError`, `Failed` with words or `Full` when the launcher has no room for another server, such as no free port. What comes back is a `RunningServer`, which is what a server is to this launcher: its `address`, which may change while it runs, `stop`, and `exited`, which is `None` while it runs. So the caller's wiring says what a server is: a game in the same thread, a thread, a child process.
+`InProcessLauncher::new(start)` starts a server by calling `start` with the spec; an error is a `LaunchError`, `Failed` with words or `Full` when the launcher has no room for another server, such as no free port. What comes back is a `RunningServer`, which is what a server is to this launcher: its `address`, which may change while it runs, `stop`, and `exited`, which is `None` while it runs. `with_begin` gives it a second way to start one, which returns before the server is `ready`; without it `begin` starts one as `start` does. So the caller's wiring says what a server is: a game in the same thread, a thread, a child process.
 
 ## What is outside the game
 

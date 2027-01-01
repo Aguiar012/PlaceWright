@@ -212,6 +212,10 @@ impl TicketIssuer for TicketSigner {
         TicketKey(self.key.verifying_key().to_bytes())
     }
 
+    fn now_ms(&self) -> u64 {
+        (self.clock)()
+    }
+
     /// The start of a signature over a counter: nobody without the private key can make
     /// it, and no two are alike.
     fn random(&mut self) -> [u8; 16] {
