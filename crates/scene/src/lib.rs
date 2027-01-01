@@ -52,8 +52,8 @@ use parts::{clothing, made, models, worn};
 /// terrain. Each is drawn as its [shape](PartShape): a block, a ball, a cylinder, a
 /// wedge or a corner wedge, a ball or a cylinder as wide as its shortest side allows.
 /// A ball and a cylinder show no surface types. One that holds a `SpecialMesh` whose
-/// `MeshType` is `Head` or `Torso` is drawn as a head, or as a block with bevelled
-/// edges, as large as the part times the mesh's `Scale` and moved by its `Offset`. A
+/// `MeshType` is `Head` or `Torso` is drawn as a head round within its narrower side, or as
+/// a block with bevelled edges, times the mesh's `Scale` and moved by its `Offset`. A
 /// `MeshPart` that names a mesh, and a part whose `SpecialMesh` names one, are drawn as
 /// that mesh. A garment with cages is drawn as it is [fitted](parts::worn) to its wearer.
 /// Its `Decal` and `Texture` children that name an image become the block's
@@ -294,6 +294,11 @@ fn block(
         };
         custom = made::of_ramp(kind).map(models::of_made);
         size = whole;
+        if shape == Shape::Head {
+            // Round, and as wide as its narrower side: the usual head is 2 studs by 1 by 1.
+            let wide = whole[0].min(whole[2]);
+            size = [wide, whole[1], wide];
+        }
         if upright {
             // As wide as its narrower side, and stood on its end.
             let wide = whole[0].min(whole[2]);

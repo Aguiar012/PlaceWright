@@ -388,11 +388,12 @@ fn a_part_holding_a_mesh_is_drawn_as_its_shape() {
     let bevels: Vec<f32> = blocks.iter().map(|block| block.bevel).collect();
     assert_eq!(bevels[..5], [0.0, 0.0, 0.0, 0.0, 0.08]);
     assert!((bevels[5] - 0.04).abs() < 1e-6);
-    assert_eq!(blocks[1].size, [2.0, 1.0, 1.0]);
+    // A head is round, whatever the part's longer side.
+    assert_eq!(blocks[1].size, [1.0, 1.0, 1.0]);
     assert_eq!(blocks[1].transform.position, [1.0, 2.0, 3.0]);
     // The mesh's `Scale` sizes the head and its `Offset` moves it, in the part's own
     // space: this part's +Z is the world's +X.
-    assert_eq!(blocks[3].size, [1.0, 1.25, 1.25]);
+    assert_eq!(blocks[3].size, [0.5, 1.25, 1.25]);
     let at = blocks[3].transform.position;
     let wanted = [2.0, 2.5, 3.0];
     assert!(at.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-5));
