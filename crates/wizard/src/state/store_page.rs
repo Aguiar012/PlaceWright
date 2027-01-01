@@ -137,10 +137,11 @@ impl Wizard {
         }
         // A folder that is nowhere has nothing in it.
         let folder = folder.unwrap_or_else(|| PathBuf::from("\0"));
-        let page = made::page(&self.project);
         let sent = of.apps.iter().filter_map(|(app, id)| {
-            let known = made::sent(&folder, id.as_deref()?);
-            (known != page::Known::default()).then(|| (*app, known.is_of(&page)))
+            let id = id.as_deref()?;
+            let known = made::sent(&folder, id);
+            let is_known = known != page::Known::default();
+            is_known.then(|| (*app, known.is_of(&made::page(&self.project, id))))
         });
         let text = std::fs::read(policy::path(&folder)).ok();
         let looked = Arc::new(Looked {
@@ -163,6 +164,7 @@ impl Wizard {
     pub fn set_store_page(&mut self, mut page: StorePage) {
         for text in [
             &mut page.title,
+            &mut page.client_title,
             &mut page.short,
             &mut page.description,
             &mut page.developer,
@@ -180,10 +182,33 @@ impl Wizard {
         if page.title.as_deref().is_some_and(|title| title == own) {
             page.title = None;
         }
-        if page != self.project.store_page {
-            self.project.store_page = page;
-            self.changed = true;
+        // Nor does the client's, if it is the one it has anyway.
+        let was = std::mem::replace(&mut self.project.store_page, page);
+        if let Some(given) = self.project.store_page.client_title.take() {
+            if given != self.project.client_title() {
+                self.project.store_page.client_title = Some(given);
+            }
         }
+        self.changed |= was != self.project.store_page;
+    }
+
+    /// What an app is called in Google Play and under its icon.
+    pub fn app_name(&self, app: App) -> String {
+        match app {
+            App::Alone => self.project.store_title().to_owned(),
+            App::Client => self.project.client_title(),
+        }
+    }
+
+    /// Names an app. The only one of a game has the game's name there.
+    pub fn set_app_name(&mut self, app: App, name: String) {
+        let mut page = self.project.store_page.clone();
+        let is_own = self.android() == (true, true) || page.client_title.is_some();
+        match app {
+            App::Client if is_own => page.client_title = Some(name),
+            _ => page.title = Some(name),
+        }
+        self.set_store_page(page);
     }
 
     fn needs_store_folder(&mut self) -> Result<PathBuf, String> {
@@ -389,16 +414,16 @@ impl Wizard {
                 let id = id?;
                 let known = made::sent(&folder, &id);
                 let how = self.shelf.how.get(&app).copied().unwrap_or_default();
-                Some((app, id, known, how))
+                let page = made::page(&self.project, &id);
+                Some((app, id, page, known, how))
             });
         let apps: Vec<_> = apps.collect();
-        let page = made::page(&self.project);
         self.shelf.sent.retain(|app, _| !to.contains(app));
         let (key, _) = self.sends_with();
         let wait = self.asks_again();
         let running = Fetching::on_a_thread("page", move |stop, say| {
             let count = apps.len();
-            for (at, (app, id, known, how)) in apps.iter().enumerate() {
+            for (at, (app, id, page, known, how)) in apps.iter().enumerate() {
                 let doing = |what: &str, done: f32| {
                     let what = match count {
                         1 => what.to_owned(),
@@ -412,7 +437,7 @@ impl Wizard {
                     say: &doing,
                     wait,
                 };
-                let sent = page::put(&key, id, &page, known, *how, &job);
+                let sent = page::put(&key, id, page, known, *how, &job);
                 let is_stopped = matches!(&sent, Err(refused) if refused.kind == Kind::Stopped);
                 say(Said::OfPage(OfPage::Sent(*app, sent)));
                 if is_stopped {

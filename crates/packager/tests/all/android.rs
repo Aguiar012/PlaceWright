@@ -151,7 +151,11 @@ fn a_game_for_every_platform_has_an_apk_and_a_bundle_of_each_and_no_secret() {
             assert!(asset("game.pwpack").unwrap() == pack.bundle().as_slice());
             assert_eq!(asset("join.toml"), join.as_ref());
             assert_eq!(asset(outputs::NOTICES).unwrap(), b"Licences");
-            for text in [id, "Test", "1.0"] {
+            let label = match name {
+                "Test-client" => "Test Online",
+                _ => "Test",
+            };
+            for text in [id, label, "1.0"] {
                 assert!(holds(&held[manifest], text), "{text} in {name}.{ending}");
             }
             assert!(!holds(&held[manifest], other));

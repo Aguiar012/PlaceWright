@@ -252,6 +252,53 @@ fn the_page_goes_to_each_app_and_takes_the_place_of_nothing_unasked() {
     assert_eq!(&project.store_page, &wizard.project().store_page);
 }
 
+/// Two apps of one game have two names, each where it is copied from, in what is sent and in
+/// the file, which has neither that is made up.
+#[test]
+fn each_of_two_apps_has_its_own_name() {
+    let (mut wizard, google) = ready("page-names", true);
+    ready_page(&mut wizard);
+    let names = |wizard: &Wizard| [App::Alone, App::Client].map(|app| wizard.app_name(app));
+    let [alone, client] = names(&wizard);
+    assert_eq!(client, format!("{alone} Online"));
+    assert_eq!(wizard.project().store_page, texts(), "nothing was typed");
+    let long = "Baseplate - PlaceWright Demo";
+    wizard.set_app_name(App::Alone, long.to_owned());
+    assert_eq!(names(&wizard), [long, "Baseplate - PlaceWright Online"]);
+    wizard.set_app_name(App::Client, format!("{} ", long.to_uppercase()));
+    assert!(wizard.cannot_send_page().is_some(), "they are the same");
+    wizard.set_app_name(App::Client, "Plates Together".to_owned());
+    wizard.send_page().unwrap();
+    wait(&mut wizard);
+    for (app, id, name) in [
+        (App::Alone, ALONE, long),
+        (App::Client, CLIENT, "Plates Together"),
+    ] {
+        assert!(wizard.page_sent(app).unwrap().is_ok());
+        let listing = format!("{:?}", google.shelf(id));
+        assert!(listing.contains(name), "{listing}");
+    }
+    wizard.set_app_name(App::Client, String::new());
+    assert_eq!(names(&wizard)[1], "Baseplate - PlaceWright Online");
+
+    wizard.go(Step::Android);
+    let mut harness = harness((wizard, TestDialogs::default()), Theme::Dark);
+    harness.set_size([900.0, 1700.0].into());
+    harness.run();
+    let page = "6. Your page in Google Play";
+    open(&mut harness, page, "Send the page to Google Play");
+    // The client's is as long as Google takes, and the other has room.
+    type_in(&mut harness, "Client name", Role::TextInput, "!");
+    type_in(&mut harness, "Single-player name", Role::TextInput, "!");
+    picture(&mut harness, "7-page-two-apps");
+    let [alone, client] = names(&harness.state().0);
+    assert!(
+        alone.contains('!') && alone.len() == long.len() + 1,
+        "{alone}"
+    );
+    assert_eq!(client, "Baseplate - PlaceWright Online");
+}
+
 fn pictures_of(folder: &Path) -> [PathBuf; 3] {
     [
         view(folder, "banner from me.png", [1600, 900], 180),

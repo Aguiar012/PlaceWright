@@ -9,6 +9,7 @@ use super::{put_text, Checker, Note, Project, ProjectError};
 const WITHIN: &str = "store-page";
 
 const TITLE: &str = "title";
+const CLIENT_TITLE: &str = "client-title";
 const SHORT: &str = "short";
 const DESCRIPTION: &str = "description";
 const DEVELOPER: &str = "developer";
@@ -17,8 +18,12 @@ const WEBSITE: &str = "website";
 const PRIVACY_POLICY: &str = "privacy-policy";
 const SENDS: &str = "sends";
 
-const FIELDS: [(&str, bool); 8] = [
+/// What the client is called beside a single-player app, as its id is `.online`.
+const ONLINE: &str = " Online";
+
+const FIELDS: [(&str, bool); 9] = [
     (TITLE, true),
+    (CLIENT_TITLE, true),
     (SHORT, true),
     (DESCRIPTION, true),
     (DEVELOPER, true),
@@ -35,6 +40,8 @@ const FIELDS: [(&str, bool); 8] = [
 pub struct StorePage {
     /// The game's name there, if it is not [`Project::name`].
     pub title: Option<String>,
+    /// The client's name there, where that is an app beside the single-player one.
+    pub client_title: Option<String>,
     pub short: Option<String>,
     pub description: Option<String>,
     /// Who makes the game, as its players are told.
@@ -49,9 +56,10 @@ pub struct StorePage {
 }
 
 impl StorePage {
-    fn fields(&mut self) -> [(&'static str, &mut Option<String>); 8] {
+    fn fields(&mut self) -> [(&'static str, &mut Option<String>); 9] {
         [
             (TITLE, &mut self.title),
+            (CLIENT_TITLE, &mut self.client_title),
             (SHORT, &mut self.short),
             (DESCRIPTION, &mut self.description),
             (DEVELOPER, &mut self.developer),
@@ -68,11 +76,36 @@ impl Project {
     pub fn store_title(&self) -> &str {
         shortened(self.store_page.title.as_deref().unwrap_or(&self.name))
     }
+
+    /// The client's name in a store. Two apps of one game cannot share one, so beside a
+    /// single-player app the client's says that it is played online.
+    pub fn client_title(&self) -> String {
+        match &self.store_page.client_title {
+            Some(title) => shortened(title).to_owned(),
+            None if self.outputs.for_android() == (true, true) => {
+                let most = MOST_TITLE - ONLINE.len();
+                format!("{}{ONLINE}", cut_to(self.store_title().trim(), most))
+            }
+            None => self.store_title().to_owned(),
+        }
+    }
+
+    /// The name of the app with this id, in a store and under its icon.
+    pub fn title_of_app(&self, id: &str) -> String {
+        match self.android.client_id.as_deref() == Some(id) {
+            true => self.client_title(),
+            false => self.store_title().to_owned(),
+        }
+    }
 }
 
 /// As much of a name as a store takes: whole words, unless the first alone is too long.
 pub fn shortened(name: &str) -> &str {
-    let Some((end, next)) = name.trim_end().char_indices().nth(MOST_TITLE) else {
+    cut_to(name, MOST_TITLE)
+}
+
+fn cut_to(name: &str, most: usize) -> &str {
+    let Some((end, next)) = name.trim_end().char_indices().nth(most) else {
         return name;
     };
     let cut = &name[..end];

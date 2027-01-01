@@ -227,7 +227,7 @@ fn play_app(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
             ui,
             "Copy these two into the boxes of the same names, and choose `Game` and `Free`:",
         );
-        super::store_page::title(ui, wizard, "App name", true);
+        super::store_page::title(ui, wizard, app, "App name", true);
         match wizard.app_id(app) {
             Some(id) => style::copy_line(ui, "Package name", NAMES, &id),
             None => drop(style::warning_text(

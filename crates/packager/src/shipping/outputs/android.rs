@@ -150,11 +150,12 @@ pub(super) fn write(
             .collect();
         let path = folder.join(format!("{name}.pwpack.part"));
         let pack = PackFile::write(pack, &path)?;
+        // The project's check has seen that there is one.
+        let id = id.as_deref().unwrap_or_default();
         let game = Game {
             app: App {
-                // The project's check has seen that there is one.
-                id: id.as_deref().unwrap_or_default(),
-                label: &project.name,
+                id,
+                label: &project.title_of_app(id),
                 version_code: android.build,
                 version_name: project.version(),
                 icon: built.whole_icon.as_deref(),

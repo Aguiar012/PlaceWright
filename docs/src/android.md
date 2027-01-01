@@ -107,7 +107,7 @@ From a script, use [`placewright-cli upload`](command-line.md#upload-to-google-p
 
 **Your page in Google Play:**
 
-1. Write one sentence about your game and a description. The wizard counts the characters that Google takes.
+1. Check the name, and write one sentence about your game and a description. The wizard counts the characters that Google takes. If you make both the single-player game and the client, each app needs its own name: the client's has `Online` after it until you type another. The name is also what stands under the app's icon.
 2. Choose **Make the pictures for me**. It plays your game for a moment, where you do not see it, and takes screenshots, and makes the icon and a banner with the game's name. Replace any of them with your own picture: it is brought to the right size.
 3. Choose **Send the page to Google Play**. What you wrote there yourself, in the Play Console, stays until you say that it may be replaced.
 

@@ -77,7 +77,8 @@ key = "android-key"    # the folder the signing key is kept in; default android-
 key-sha256 = "AB:CD:..." # which key that is, its SHA-256; no default, and the wizard fills it in
 
 [store-page]           # the game's page in Google Play; no defaults but the title
-title = "My Game"      # 30 characters; default the game's name
+title = "My Game"      # 30 characters; default the game's name; also under the app's icon
+client-title = "My Game Online" # the client's beside a single-player app; default the title and "Online"
 short = "..."          # 80 characters
 description = "..."    # 4000 characters
 developer = "My Studio"          # who makes the game, for its privacy policy
