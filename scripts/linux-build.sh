@@ -95,7 +95,7 @@ programs | trained)
                 bash -c "set -euo pipefail; PATH=/work/cargo/bin:\$PATH; $2"
         }
         again "$image-play" 'xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" \
-            bash scripts/dist.sh --play-only --gpu software'
+            bash scripts/dist.sh --play-only --gpu software --at-once $(($(nproc) / 16 + 1))'
         again "$image" 'bash scripts/dist.sh --profile target/train/placewright.profdata --locked >&2
             tar -c -C target/dist-programs placewright-server placewright-player' | tar -x -C "$out"
     fi

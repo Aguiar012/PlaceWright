@@ -2,7 +2,7 @@
 # Builds the programs a game ships with, as fast as the compiler makes them:
 #   bash scripts/dist.sh [--no-profile | --profile <file>] [--gpu low|software]
 #       [--need-profile] [--offline] [--locked] [--old-systems]
-#       [--counting-only | --play-only]
+#       [--counting-only | --play-only] [--at-once <n>]
 #
 # Writes placewright-player and placewright-server to <target>/dist-programs, where
 # <target> is CARGO_TARGET_DIR or target. They are built with the `dist` profile of
@@ -23,7 +23,7 @@
 # <target>/train/placewright.profdata, which only fit the source they were made from.
 # --counting-only stops after the first build, and --play-only plays with the one that is
 # there and leaves its counts for --profile: for linux-build.sh, whose image can build but
-# not draw.
+# not draw. --at-once plays that many places at the same time (train.py).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 target="${CARGO_TARGET_DIR:-target}"
@@ -35,6 +35,7 @@ need=0
 only=""
 profile=""
 gpu=()
+at_once=()
 cargo_args=()
 cargo=(cargo)
 while [[ $# -gt 0 ]]; do
@@ -45,6 +46,7 @@ while [[ $# -gt 0 ]]; do
         --play-only) only=play need=1 ;;
         --profile) shift; train=0; profile="${1:?--profile needs a file}" ;;
         --gpu) shift; gpu=(--gpu "${1:?--gpu needs an adapter}") ;;
+        --at-once) shift; at_once=(--at-once "${1:?--at-once needs a number}") ;;
         --old-systems) cargo=(bash scripts/linux-build.sh cargo) ;;
         --offline | --locked) cargo_args+=("$1") ;;
         *) echo "dist: unknown option $1" >&2; exit 2 ;;
@@ -97,7 +99,7 @@ if [[ "$train" == 1 ]]; then
         fi
         counting="$target/dist-counting/$host/dist"
         if "$python" scripts/train.py "$counting/placewright-player$exe" \
-            "$counting/placewright-server$exe" "$target/train" "${gpu[@]}" &&
+            "$counting/placewright-server$exe" "$target/train" "${at_once[@]}" "${gpu[@]}" &&
             "$profdata" merge -o "$target/train/placewright.profdata" "$target"/train/*.profraw; then
             profile="$target/train/placewright.profdata"
             rm -f "$target"/train/*.profraw
