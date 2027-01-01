@@ -40,7 +40,7 @@ It asks for the user name and the password at the terminal, never as flags, and 
 
 | Field of `server.toml` | Is | Without it |
 |---|---|---|
-| `admin-panel` | Whether there is a panel. `false`, or the flag `--no-admin-panel`, and nothing listens whatever password is set, which `set-password` says | `true` |
+| `admin-panel` | Whether there is a panel; a build writes it and `admin-listen` from the [project file](../packager.md#the-project-file). `false`, or the flag `--no-admin-panel`, and nothing listens whatever password is set, which `set-password` says | `true` |
 | `admin-listen` | Where the panel listens | `127.0.0.1:50443` |
 | `admin-origin` | The origin its page is opened at, as `https://play.example.com`, when a proxy or a name of its own stands before it. HTTPS, unless it is this machine's own | The address it listens on |
 
