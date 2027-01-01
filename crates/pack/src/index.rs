@@ -603,7 +603,7 @@ impl Index {
         let pack = self.sides.names().join(" and ");
         self.assets
             .iter()
-            .filter(|(_, asset)| !asset.kind.sides().meet(self.sides))
+            .filter(|(id, asset)| !carriers(id, asset.kind).meet(self.sides))
             .map(|(id, asset)| {
                 format!(
                     "{id} is a {} asset, which a {pack} pack does not carry",
@@ -883,7 +883,7 @@ impl Index {
         let assets: BTreeMap<String, Asset> = self
             .assets
             .iter()
-            .filter(|(_, asset)| asset.kind.sides().has(side) && wanted(asset.kind))
+            .filter(|(id, asset)| carriers(id, asset.kind).has(side) && wanted(asset.kind))
             .map(|(id, asset)| (id.clone(), asset.clone()))
             .collect();
         let named: BTreeSet<Hash> = assets.values().map(|asset| asset.piece).collect();
@@ -922,6 +922,16 @@ impl Index {
                 .collect(),
             assets,
         }
+    }
+}
+
+/// The sides whose pack carries an asset: those of its kind, and both for the game's icon,
+/// which a server's admin panel shows.
+fn carriers(id: &str, kind: Kind) -> Sides {
+    if id == crate::ids::GAME_ICON {
+        Sides::BOTH
+    } else {
+        kind.sides()
     }
 }
 

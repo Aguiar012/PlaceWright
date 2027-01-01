@@ -18,6 +18,7 @@ use std::rc::Rc;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+use placewright_admin::Panel;
 use placewright_http::agent::{self as agent_wire, AgentClient, AgentSecret};
 use placewright_http::{trust, CoordinatorUrl, GameKey, GamePublicKey, HttpsClient, KeyPin};
 use placewright_identity::{AccountIdentity, Https};
@@ -40,6 +41,7 @@ use placewright_web::Settings;
 
 use crate::commands::agent::Capacity;
 use crate::commands::pack::Places;
+use crate::commands::panel::Answering;
 use crate::commands::place::{from_env, read_till, DATA_URL_VAR, PAYMENTS_VAR, REDIS_URL_VAR};
 use crate::commands::stop::Stop;
 use crate::commands::{flags, pack};
@@ -106,6 +108,9 @@ impl Command {
             | "--google-client"
             | "--google-client-secret"
             | "--google-web-client"
+            | "--no-admin-panel"
+            | "--admin-listen"
+            | "--admin-origin"
             | "--web-root" => self != Command::Agent,
             // The game servers' side.
             "--server-bind"
@@ -144,6 +149,13 @@ const USERS_URL_VAR: &str = "PLACEWRIGHT_USERS_URL";
 /// The environment variable Google's client secret may be given in instead of
 /// `--google-client-secret`.
 const GOOGLE_SECRET_VAR: &str = "PLACEWRIGHT_GOOGLE_CLIENT_SECRET";
+
+/// The flag that `admin-panel = false` stands for.
+const NO_ADMIN_PANEL: &str = "--no-admin-panel";
+
+/// Where the admin panel listens unless `--admin-listen` says otherwise: where this
+/// machine alone reaches it.
+const ADMIN_LISTEN: &str = "127.0.0.1:50443";
 
 /// The server output's config file, beside the executable, which `run` reads when
 /// it is given no place.
@@ -188,6 +200,12 @@ pub struct Options {
     users_url: Option<String>,
     server_scripts: Vec<String>,
     web_root: Option<String>,
+    /// Whether the admin panel is never served, whatever password it has.
+    no_admin_panel: bool,
+    /// Where the admin panel listens, if not at [`ADMIN_LISTEN`].
+    admin_listen: Option<SocketAddr>,
+    /// The origin the admin panel is opened at, when a proxy serves it.
+    admin_origin: Option<String>,
     agent_secret: Option<String>,
     /// How long the coordinator waits to hear from an agent.
     agent_timeout: Duration,
@@ -261,7 +279,10 @@ fn config_args(command: Command, path: &Path) -> Result<Vec<String>, String> {
                 .ok_or_else(|| wrong("text in quotes"))
         };
         let file = || text().map(|text| folder.join(text).display().to_string());
-        let flag = format!("--{field}");
+        let flag = match field {
+            "admin-panel" => NO_ADMIN_PANEL.to_owned(),
+            _ => format!("--{field}"),
+        };
         let known = field == "pack" || Command::any_takes(&flag);
         if known && field != "pack" && !command.takes(&flag) {
             continue;
@@ -282,7 +303,9 @@ fn config_args(command: Command, path: &Path) -> Result<Vec<String>, String> {
             | "redis-url"
             | "google-client"
             | "google-client-secret"
-            | "google-web-client" => {
+            | "google-web-client"
+            | "admin-listen"
+            | "admin-origin" => {
                 args.extend([flag, text()?]);
             }
             // A service's address, a file of words, or none.
@@ -294,6 +317,12 @@ fn config_args(command: Command, path: &Path) -> Result<Vec<String>, String> {
             "max-players" | "game-id" | "place-id" | "max-servers" | "agent-timeout" => {
                 let n = item.as_integer().ok_or_else(|| wrong("a whole number"))?;
                 args.extend([flag, n.to_string()]);
+            }
+            // On unless it says otherwise, so its flag is the one that turns it off.
+            "admin-panel" => {
+                if !item.as_bool().ok_or_else(|| wrong("true or false"))? {
+                    args.push(NO_ADMIN_PANEL.to_owned());
+                }
             }
             "chat" => {
                 let chat = item.as_bool().ok_or_else(|| wrong("true or false"))?;
@@ -382,6 +411,9 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
     let mut users_url = None;
     let mut server_scripts = Vec::new();
     let mut web_root = None;
+    let mut no_admin_panel = false;
+    let mut admin_listen = None;
+    let mut admin_origin = None;
     let mut agent_secret = None;
     let mut agent_timeout = AGENT_TIMEOUT;
     let mut coordinator = None;
@@ -448,6 +480,16 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
             "--users-url" => users_url = Some(value("a URL")?),
             "--server-script" => server_scripts.push(value("a file")?),
             "--web-root" => web_root = Some(value("a folder")?),
+            NO_ADMIN_PANEL => no_admin_panel = true,
+            "--admin-listen" => {
+                let given = value("an address")?;
+                admin_listen = Some(given.parse().map_err(|_| {
+                    format!("`--admin-listen` needs an IP address and a port, not `{given}`")
+                })?);
+            }
+            "--admin-origin" => {
+                admin_origin = Some(placewright_admin::own_origin(&value("an origin")?)?);
+            }
             "--agent-secret" => agent_secret = Some(value("a file")?),
             "--agent-timeout" => {
                 let most = AGENT_TIMEOUT.as_secs();
@@ -515,6 +557,9 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
         users_url: users_url.or_else(|| from_env(USERS_URL_VAR)),
         server_scripts,
         web_root,
+        no_admin_panel,
+        admin_listen,
+        admin_origin,
         agent_secret,
         agent_timeout,
         coordinator,
@@ -540,6 +585,56 @@ fn save_of(options: &Options) -> Result<PathBuf, String> {
     Ok(std::path::absolute(&save).unwrap_or(save))
 }
 
+/// Where the `admin` command finds the admin panel's file.
+pub struct AdminFile {
+    pub save: PathBuf,
+    /// The config file that turns the panel off, if one does.
+    pub off_in: Option<PathBuf>,
+}
+
+/// Finds it as `run` and `coordinator` find the save folder: `--save`, or the config file,
+/// which is `--config` or [`CONFIG_FILE`] beside this executable.
+pub fn admin_file(config: Option<&str>, save: Option<&str>) -> Result<AdminFile, String> {
+    let config = match config {
+        Some(file) => PathBuf::from(file),
+        None => std::env::current_exe()
+            .map_err(|error| format!("cannot find this program's own file: {error}"))?
+            .with_file_name(CONFIG_FILE),
+    };
+    if !config.is_file() {
+        let Some(save) = save else {
+            return Err(format!(
+                "there is no `{}`, so give the game's save folder with `--save <folder>`, or \
+                 its config file with `--config <file>`",
+                config.display()
+            ));
+        };
+        return Ok(AdminFile {
+            save: PathBuf::from(save),
+            off_in: None,
+        });
+    }
+    let named = read_config(&config)?;
+    let named = named.get("command").and_then(|item| item.as_str());
+    let command = named.and_then(Command::named).unwrap_or(Command::Run);
+    if command == Command::Agent {
+        return Err(format!(
+            "`{}` is an agent's, which has no admin panel: its coordinator's machine has it",
+            config.display()
+        ));
+    }
+    let mut args = vec!["--config".to_owned(), config.display().to_string()];
+    args.extend(
+        save.into_iter()
+            .flat_map(|save| ["--save".to_owned(), save.to_owned()]),
+    );
+    let options = parse(command, &args)?;
+    Ok(AdminFile {
+        save: save_of(&options)?,
+        off_in: options.no_admin_panel.then_some(config),
+    })
+}
+
 /// Checks the place or pack can be read, and makes a pack's build this process's:
 /// it says and compares it from now on, as its game servers do. Returns the place as
 /// a whole path.
@@ -560,6 +655,8 @@ struct CoordinatorSide {
     places: Places,
     /// What carries the players whom QUIC does not reach.
     relays: Arc<Relays>,
+    /// The admin panel, unless it is turned off.
+    admin: Option<placewright_admin::Options>,
 }
 
 /// The API's side, and a coordinator that knows the game's places and signs tickets
@@ -588,10 +685,7 @@ fn coordinator_side(
         let (chain, key) = trust::read_certificate_files(certificate, key)?;
         Some(trust::server_config(chain, key)?)
     } else {
-        let folder = options
-            .game_key
-            .as_ref()
-            .map_or(save.to_path_buf(), PathBuf::from);
+        let folder = game_key_folder(options, save);
         let (key, made) = GameKey::load_or_make(&folder)?;
         let public = folder.join(placewright_http::PUBLIC_FILE);
         let how = if made { "made" } else { "kept" };
@@ -657,6 +751,10 @@ fn coordinator_side(
     let outside = Arc::new(Https::default());
     let relays = Relays::new(pages.clone());
     let identity = AccountIdentity::new(logins, pages, records, wall_clock(), outside);
+    let admin = match options.no_admin_panel {
+        true => None,
+        false => Some(admin_panel(options, save, &places, bound, &tls)?),
+    };
     let side = CoordinatorSide {
         listener,
         url,
@@ -665,8 +763,69 @@ fn coordinator_side(
         identity,
         places,
         relays,
+        admin,
     };
     Ok((side, coordinator))
+}
+
+/// The folder the game key is kept in.
+fn game_key_folder(options: &Options, save: &Path) -> PathBuf {
+    options
+        .game_key
+        .as_ref()
+        .map_or(save.to_path_buf(), PathBuf::from)
+}
+
+/// How the admin panel is started, for a coordinator at `bound` that serves with `tls`. On
+/// an address that other machines reach it serves the coordinator's certificate, or the
+/// game key's own where the coordinator leaves HTTPS to a proxy.
+fn admin_panel(
+    options: &Options,
+    save: &Path,
+    places: &Places,
+    bound: SocketAddr,
+    tls: &Option<Arc<rustls::ServerConfig>>,
+) -> Result<placewright_admin::Options, String> {
+    let listen = match options.admin_listen {
+        Some(given) => given,
+        None => ADMIN_LISTEN
+            .parse()
+            .map_err(|_| format!("`{ADMIN_LISTEN}` is no address"))?,
+    };
+    let tls = match tls {
+        Some(tls) => Some(Arc::clone(tls)),
+        None if listen.ip().is_loopback() => None,
+        None => {
+            let (key, _) = GameKey::load_or_make(&game_key_folder(options, save))?;
+            let (certificate, private) = key.certificate()?;
+            Some(trust::server_config(vec![certificate], private)?)
+        }
+    };
+    let pack = options.place.as_deref().map(Path::new);
+    let name = pack.and_then(pack::game_of).or_else(|| {
+        let file = pack?.file_stem()?;
+        Some(file.to_string_lossy().into_owned())
+    });
+    // Where players find the game, as its host names it.
+    let page = options.page_origins.first();
+    let page = page.and_then(|page| page.split_once("://"));
+    let address = match (page, &options.server_host) {
+        (Some((_, host)), _) => host.to_owned(),
+        (None, Some(host)) => format!("{host}:{}", bound.port()),
+        (None, None) => bound.to_string(),
+    };
+    Ok(placewright_admin::Options {
+        folder: save.to_path_buf(),
+        listen,
+        listen_given: options.admin_listen.is_some(),
+        origin: options.admin_origin.clone(),
+        tls,
+        front: placewright_admin::Front {
+            name: name.unwrap_or_else(|| format!("Game {}", places.game)),
+            address,
+            icon: pack.and_then(pack::icon_of),
+        },
+    })
 }
 
 /// Why players could not log in with Steam from the page, with what to change. The page is
@@ -776,7 +935,10 @@ fn answer_until_stopped<C: Coordinator>(
         mut identity,
         places,
         relays,
+        admin,
     } = side;
+    let admin = admin.map(Panel::start).transpose()?.flatten();
+    let admin = Answering::new(admin, places.game);
     let (ask, asks) = mpsc::channel();
     let mut face = Face::serve(
         listener,
@@ -827,8 +989,10 @@ fn answer_until_stopped<C: Coordinator>(
         }
         each_turn(coordinator);
         coordinator.poll();
+        admin.answer(coordinator);
     }
     eprintln!("placewright-server: stopping");
+    drop(admin);
     stopping();
     // No more requests.
     face.stop();
@@ -1174,6 +1338,50 @@ mod tests {
         assert!(host_named(&named).is_ok());
         let here = parse(Command::Agent, &args("pack")).unwrap();
         assert!(host_named(&here).is_ok());
+    }
+
+    #[test]
+    fn the_admin_panel_is_on_unless_turned_off_and_an_agent_has_none() {
+        let dir =
+            std::env::temp_dir().join(format!("placewright-run-admin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join(CONFIG_FILE);
+        let read = |command: Command, text: &str, more: &[&str]| {
+            std::fs::write(&config, format!("pack = \"pack\"\n{text}")).unwrap();
+            let mut args = vec!["--config".to_owned(), config.display().to_string()];
+            args.extend(more.iter().map(|arg| (*arg).to_owned()));
+            parse(command, &args)
+        };
+        let on = "admin-panel = true\nadmin-listen = \"127.0.0.1:7\"\n\
+                  admin-origin = \"https://play.example.com\"\n";
+        for command in [Command::Run, Command::Coordinator] {
+            assert!(!read(command, "", &[]).unwrap().no_admin_panel);
+            let options = read(command, on, &[]).unwrap();
+            assert!(!options.no_admin_panel);
+            assert_eq!(options.admin_listen, Some("127.0.0.1:7".parse().unwrap()));
+            assert_eq!(
+                options.admin_origin.as_deref(),
+                Some("https://play.example.com")
+            );
+            assert!(
+                read(command, on, &["--no-admin-panel"])
+                    .unwrap()
+                    .no_admin_panel
+            );
+            assert!(
+                read(command, "admin-panel = false\n", &[])
+                    .unwrap()
+                    .no_admin_panel
+            );
+            assert!(read(command, "admin-panel = \"no\"\n", &[]).is_err());
+            assert!(read(command, "admin-listen = \"7\"\n", &[]).is_err());
+        }
+        assert!(
+            read(Command::Agent, on, &[]).is_ok(),
+            "a file all may share"
+        );
+        assert!(read(Command::Agent, "", &["--no-admin-panel"]).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

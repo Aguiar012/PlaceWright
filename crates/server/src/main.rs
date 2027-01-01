@@ -5,14 +5,15 @@
 //! checks is reached. `run` is a coordinator and a launcher in one process, which
 //! starts each game server as a child process running `place`. `coordinator` is the
 //! coordinator alone, and `agent` a launcher alone on a host machine that joins one
-//! and starts the game servers it is told to.
+//! and starts the game servers it is told to. `admin` sets the password of the admin
+//! panel that `run` and `coordinator` serve.
 //!
 //! Arguments are parsed by hand, as the other executables' are.
 
 mod commands;
 mod launcher;
 
-use commands::{place, run, start};
+use commands::{admin, place, run, start};
 
 use std::process::ExitCode;
 
@@ -45,6 +46,7 @@ commands:
         [--web-root <folder>] [--page-origin <origin>]...
         [--login <ways>] [--google-client <id>] [--google-client-secret <secret>]
         [--google-web-client <id>]
+        [--no-admin-panel] [--admin-listen <ip:port>] [--admin-origin <origin>]
                        a coordinator that clients join, starting a game server
                        process for them, until stopped (Ctrl+C, or a line `stop`
                        on its input)
@@ -57,6 +59,7 @@ commands:
         [--save <folder>] [--users-url <url>] [--web-root <folder>]
         [--page-origin <origin>]... [--login <ways>] [--google-client <id>]
         [--google-client-secret <secret>] [--google-web-client <id>]
+        [--no-admin-panel] [--admin-listen <ip:port>] [--admin-origin <origin>]
                        the coordinator alone: clients join it, and their game
                        servers run on the agents that join it, until stopped
                        (Ctrl+C, or a line `stop` on its input)
@@ -69,6 +72,11 @@ commands:
         [--server-script <file.luau>]...
                        join a coordinator from a host machine and start the
                        game servers it asks for as processes, until stopped
+  admin set-password [--config <file>] [--save <folder>]
+                       set the user name and the password of the game's admin
+                       panel, asked for here; the game may be running
+  admin allow-any-address [--config <file>] [--save <folder>]
+                       let the admin panel be used from any address again
   help                 print this text
 
   With no command, as a double-click starts it: the command server.toml beside it
@@ -203,6 +211,21 @@ run:
                        the environment
   --server-script <file>
                        run this script on every game server
+  --no-admin-panel     serve no admin panel, whatever password it has; in the
+                       config file, admin-panel = false
+  --admin-listen <ip:port>
+                       where the admin panel listens once it has a password
+                       (default 127.0.0.1:50443, which this machine alone
+                       reaches). On any other address it speaks HTTPS alone
+  --admin-origin <origin>
+                       the origin the admin panel is opened at, such as
+                       https://play.example.com, when a proxy on this machine
+                       sends it /admin/ and /v1/admin/
+
+admin:
+  --config <file>, --save <folder>
+                       where the game's save folder is, as for run (default:
+                       what server.toml beside this program says)
 
 coordinator:
   <place>              a place file or a server pack's folder, for the game's
@@ -245,6 +268,10 @@ fn main() -> ExitCode {
     let result = match command.as_str() {
         "place" => match place::parse(rest) {
             Ok(options) => place::run(&options),
+            Err(error) => return misused(error),
+        },
+        "admin" => match admin::parse(rest) {
+            Ok(asked) => admin::run(&asked),
             Err(error) => return misused(error),
         },
         "help" | "--help" | "-h" => {

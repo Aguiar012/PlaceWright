@@ -586,13 +586,9 @@ fn the_games_exe_carries_its_name_and_icon() {
             placewright_pack::image::decode_png(&made).unwrap().width,
             icon::LARGEST
         );
-        // In the packs a client reads, not in the server's.
-        for (pack, has) in [
-            (&built.game, true),
-            (&built.client, true),
-            (&built.server, false),
-        ] {
-            assert_eq!(pack.index.assets.contains_key(icon::ICON_ID), has);
+        // In every pack: the client's for its window, the server's for its admin panel.
+        for pack in [&built.game, &built.client, &built.server] {
+            assert!(pack.index.assets.contains_key(icon::ICON_ID));
         }
         assert_eq!(built.game.index.game.as_deref(), Some("Game"));
 

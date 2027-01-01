@@ -1,0 +1,28 @@
+[package]
+name = "placewright-admin"
+description = "The server admin panel: its page, its login, and the routes over them."
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Never linked by anything a player runs: it holds the page and the routes a host works
+# their game from.
+[dependencies]
+placewright-native.workspace = true
+# What an origin is.
+placewright-http.workspace = true
+axum.workspace = true
+tokio = { workspace = true, features = ["rt", "net", "sync", "time"] }
+tokio-rustls.workspace = true
+rustls.workspace = true
+sqlx.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+argon2.workspace = true
+getrandom.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

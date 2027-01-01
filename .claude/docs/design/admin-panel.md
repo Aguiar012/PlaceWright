@@ -2,7 +2,7 @@
 
 Part of the [headless core design](../core-design.md): a web page, served by the coordinator, from which the person who hosts a game watches it and runs it.
 
-**No page of it is built**; what it keeps and asks of the [bans](#bans), the [players](#players), [saved data](#saved-data) and [purchases](#purchases) is. It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. These are decided, and everything else in this doc is **Proposed**:
+It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. **Built:** the login and [its guards](#keeping-others-out), the page's heading and tabs, and Admin access. The other screens say that they are not built yet. What the panel keeps and asks of the [bans](#bans), the [players](#players), [saved data](#saved-data) and [purchases](#purchases) is built too. These are decided, and everything else in this doc is **Proposed**:
 
 - One panel is for one game: its coordinator, all its places and game servers, and every machine that hosts them.
 - It asks for a user name and a password. There is one admin.
@@ -36,16 +36,19 @@ There is no password to begin with, and no panel until there is one. On the serv
 placewright-server admin set-password
 ```
 
-It asks for the user name and the password at the terminal, never as flags, and keeps them in the save folder. The same command sets a forgotten password, and ends every session. `placewright-server admin allow-any-address` takes back a list of addresses that shut its owner out. Both work while the game runs, which takes the change up at once.
+It asks for the user name and the password at the terminal, never as flags, and keeps them in the save folder. The same command sets a forgotten password, and ends every session. `placewright-server admin allow-any-address` takes back a list of addresses that shut its owner out. Both work while the game runs, which takes the change up within a second. They find the save folder as `run` does, by the `server.toml` beside the program or `--config`, or take it as `--save`. With input that is not a terminal, `set-password` reads the name and then the password, a line each.
 
 | Field of `server.toml` | Is | Without it |
 |---|---|---|
+| `admin-panel` | Whether there is a panel. `false`, or the flag `--no-admin-panel`, and nothing listens whatever password is set, which `set-password` says | `true` |
 | `admin-listen` | Where the panel listens | `127.0.0.1:50443` |
-| `admin-origin` | The address its page is opened at, when a proxy or a name of its own stands before it | The address it listens on |
+| `admin-origin` | The origin its page is opened at, as `https://play.example.com`, when a proxy or a name of its own stands before it. HTTPS, unless it is this machine's own | The address it listens on |
+
+With the default port taken by another program, the game runs without the panel and warns. An `admin-listen` the host chose that cannot be had stops the start.
 
 - **From elsewhere, with nothing opened:** `ssh -L 50443:127.0.0.1:50443 <server>`, then `http://localhost:50443`. The documentation site gives this first.
-- **Opened:** with `admin-listen` on any address but this machine's own it speaks HTTPS alone, with the coordinator's `certificate`, or the [game key's](http-api.md#the-game-key) own, of which a browser warns. It refuses to start on plain HTTP there.
-- **Behind a proxy** on the same machine it stays on `127.0.0.1`, and `admin-origin` is the public address. The address attempts are counted by is then the last in `X-Forwarded-For`, which is believed from this machine alone.
+- **Opened:** with `admin-listen` on any address but this machine's own it speaks HTTPS alone, with the coordinator's `certificate`, or the [game key's](http-api.md#the-game-key) own, of which a browser warns. It never speaks plain HTTP there, even with `plain-http`.
+- **Behind a proxy** on the same machine it stays on `127.0.0.1`, and `admin-origin` is the public origin. It may be the game's own: the proxy sends the panel `/admin/` and `/v1/admin/`, and the game the rest. An SSH tunnel still works beside it. The address attempts are counted by is then the last in `X-Forwarded-For`, which is believed from this machine alone.
 
 Only `run` and `coordinator` serve it. An `agent` has none: its machine is seen from the coordinator's.
 
@@ -59,8 +62,8 @@ The panel can edit what players saved and read what they bought, so it is guarde
 | A weak password | 14 characters at least, and none of a list of common ones |
 | A stolen file | The password is an Argon2id hash, as [a player's](identity.md#accounts) is; a session is kept as a hash |
 | Telling whether a name exists | One message for a wrong name and a wrong password, after the same time |
-| A stolen session | The token is 32 random bytes in a cookie that is `HttpOnly`, `SameSite=Strict`, and `Secure` over HTTPS. It ends after 30 minutes of nothing done and 12 hours in any case, and with a change of password |
-| Another site's page | A request that changes something must be JSON and carry the panel's own `Origin`. The `Host` must be the panel's own, which also stops a name pointed at `127.0.0.1` |
+| A stolen session | The token is 32 random bytes in a cookie that is `HttpOnly`, `SameSite=Strict`, and `Secure` where the page was opened over HTTPS; its path is `/v1/admin/`. It ends after 30 minutes of nothing done and 12 hours in any case, and with a change of password |
+| Another site's page | A request that changes something must be JSON and carry the panel's own `Origin`. The `Host` must be the panel's own, which also stops a name pointed at `127.0.0.1`: `admin-origin`'s, or an address of this machine or `localhost` at any port, as a tunnel's end may be; opened to the network, any IP address |
 | Script put in by a player | Names, logs and saved data are written as text, never as markup. The page's `Content-Security-Policy` allows its own files alone, and no frame |
 | An unlocked computer | The password is asked again before a restart, a change of saved data, and any change to Admin access |
 | Not knowing | Every attempt and every change is written down, with its address, and kept 90 days. The panel cannot remove a line |
@@ -73,7 +76,7 @@ The panel can edit what players saved and read what they bought, so it is guarde
 
 `placewright-admin` is a crate that is not client-safe: the page's files, compiled into it, and the routes over them. The page is plain HTML, CSS and JavaScript with no build step, in the documentation site's fonts. `crates/server/src/commands/run.rs` starts it beside the coordinator's [face](server-executable.md#the-run-command), on a thread of its own with its own listener, so nothing of it can be asked for at the players' port.
 
-Every path is under `/v1/admin/`, in JSON. What is seen now is asked for every 2 seconds while the page shows. The routes hold no state of the game: each question goes to the main thread on a channel and is answered there, as a join is. What waits on a database has a thread of its own, so a slow question never holds up a join.
+Each screen is a file of routes, `src/screens/<name>.rs`, and a file of the page, `web/screens/<name>.js`; the crate's own documentation says how to add to one. The page is at `/` and at `/admin/`, so that it can share a name with the game, and its routes at `/v1/admin/` alone, in JSON. What is seen now is asked for every 2 seconds while the page shows, which does not count as something done. The routes hold no state of the game: each question is an `Ask`, which goes to the main thread on a channel and is answered there, as a join is, by `crates/server/src/commands/panel.rs`. The heading shows the build of a packaged game, since a pack does not hold the project's `version`. What waits on a database has a thread of its own, so a slow question never holds up a join.
 
 ### Asking a game server
 

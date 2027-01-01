@@ -1,0 +1,27 @@
+//! What the panel asks of the thread that holds the coordinator.
+
+use serde::Serialize;
+use tokio::sync::oneshot;
+
+/// Where an answer goes. One that is dropped tells the page that the game is stopping.
+pub type Reply<T> = oneshot::Sender<T>;
+
+/// A question for the coordinator's thread, with where its answer goes.
+#[non_exhaustive]
+pub enum Ask {
+    /// How the game is doing, for the heading of every screen.
+    Game(Reply<Game>),
+}
+
+/// How the game is doing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Game {
+    /// In a word or two, such as `Running`.
+    pub state: &'static str,
+    /// The version of what is served, as the page shows it.
+    pub version: String,
+    /// How long the coordinator has run, in seconds.
+    pub up_seconds: u64,
+    pub players: usize,
+    pub servers: usize,
+}

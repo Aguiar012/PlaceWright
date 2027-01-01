@@ -1,0 +1,213 @@
+/* The look of every screen. A screen uses these classes, and adds none of its own unless
+   nothing here will do. */
+@font-face {
+  font-family: "Wix Madefor Text";
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("fonts/text.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Roboto Mono";
+  font-weight: 100 700;
+  font-display: swap;
+  src: url("fonts/mono.woff2") format("woff2");
+}
+
+:root {
+  --ink: #18181b;
+  --text: #36363c;
+  --soft: #62626b;
+  --line: #e6e6e9;
+  --back: #f7f7f8;
+  --tint: #ececee;
+  --edge: #a9a9b2;
+  --good: #0b6b45;
+  --good-tint: #e6f6ee;
+  --warn: #8a4b00;
+  --warn-tint: #fff6e5;
+  --warn-line: #f0dbb0;
+  --bad: #b3261e;
+  --bad-tint: #fdeeed;
+  --bad-line: #e8bcb9;
+  /* The two lines of a chart. */
+  --first: #00806a;
+  --second: #e0670b;
+  --side: clamp(16px, 2.6vw, 36px);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--back);
+  color: var(--text);
+  font: 15px/1.5 "Wix Madefor Text", system-ui, sans-serif;
+}
+h1, h2, p { margin: 0; }
+h1, h2 { color: var(--ink); font-weight: 700; }
+h1 { font-size: 24px; line-height: 1.25; letter-spacing: -0.01em; }
+h2 { font-size: 17px; }
+a { color: var(--ink); text-underline-offset: 3px; }
+a:hover { color: var(--first); }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: 0.55; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+code, .mono { font-family: "Roboto Mono", ui-monospace, monospace; font-size: 13px; }
+.soft { color: var(--soft); }
+.note { font-size: 14px; color: var(--soft); }
+
+/* Buttons, fields and marks. */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid #cfcfd4;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.button.primary { border-color: var(--ink); background: var(--ink); color: #fff; }
+.button.danger { border-color: var(--bad); background: var(--bad); color: #fff; }
+.button.quiet-danger { border-color: var(--bad-line); color: var(--bad); }
+.link-button { min-height: 44px; border: 0; padding: 0; background: none; color: var(--ink); font-weight: 600; }
+.link-button.danger { color: var(--bad); }
+input, select, textarea {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 16px;
+}
+input:read-only { background: var(--back); }
+textarea { padding: 10px 12px; }
+input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; margin: 0; accent-color: var(--ink); }
+.check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field > label { font-weight: 600; color: var(--ink); }
+.chip {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: var(--tint);
+  color: var(--soft);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.chip.good { background: var(--good-tint); color: var(--good); }
+.chip.warn { background: var(--warn-tint); color: var(--warn); }
+.chip.bad { background: var(--bad-tint); color: var(--bad); }
+.fault { color: var(--bad); font-weight: 600; overflow-wrap: anywhere; }
+.toast { padding: 12px 16px; border-radius: 10px; background: var(--good-tint); color: var(--good); font-weight: 600; }
+.toast.bad { background: var(--bad-tint); color: var(--bad); }
+
+/* Cards, in rows that wrap. */
+.row { display: flex; flex-wrap: wrap; gap: 20px; }
+.row > .card { flex: 1 1 400px; }
+.card {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+.card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+.stack { display: flex; flex-direction: column; gap: 8px; }
+/* One setting of a card that lists them. */
+.setting { padding: 12px 0; border-top: 1px solid var(--line); }
+.setting.beside { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.setting.beside > label { flex: 1 1 220px; }
+
+/* Tables, which scroll sideways on a phone. */
+.scroll { overflow-x: auto; }
+table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+thead th { padding: 8px 10px; border-bottom: 1px solid var(--line); color: var(--soft); font-size: 13px; font-weight: 600; text-align: left; }
+tbody th, tbody td {
+  padding: 11px 10px;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  text-align: left;
+  vertical-align: middle;
+}
+tbody th { color: var(--ink); font-weight: 600; }
+tbody tr:last-child > * { border-bottom: 0; }
+.right { text-align: right !important; }
+
+/* PlaceWright's bar, and the heading. */
+.brand { display: flex; align-items: center; gap: 8px; }
+.brand b { font-size: 17px; letter-spacing: -0.01em; color: var(--ink); }
+.brand span { font-size: 14px; color: var(--soft); white-space: nowrap; }
+.brand svg { flex: none; }
+.heading { border-bottom: 1px solid var(--line); background: #fff; line-height: 1.45; }
+.within { max-width: 1320px; margin: 0 auto; padding: 0 var(--side); }
+.bar { border-bottom: 1px solid var(--line); }
+.bar > .within { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 2px; padding-bottom: 2px; }
+.bar .who { display: flex; align-items: center; gap: 14px; min-width: 0; font-size: 14px; }
+.bar .who span { overflow: hidden; color: var(--soft); text-overflow: ellipsis; white-space: nowrap; }
+.bar .who button { min-height: 44px; border: 0; padding: 0; background: none; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.game { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; padding-top: clamp(14px, 1.5vw, 20px); }
+.game .name { display: flex; flex: 1 1 320px; align-items: center; gap: clamp(14px, 1.8vw, 24px); min-width: 0; }
+.game .name > :last-child { min-width: 0; }
+.game .title { color: var(--ink); font-size: clamp(28px, 3.1vw, 42px); font-weight: 700; line-height: 1.12; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.game .state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 6px; }
+.game .state span { overflow-wrap: anywhere; }
+.game .counts { display: flex; flex-direction: column; gap: 4px; }
+.game .counts > div { display: flex; flex-wrap: wrap; gap: 0 24px; }
+.game .count { display: flex; align-items: baseline; gap: 7px; }
+.game .count b { color: var(--ink); font-size: clamp(22px, 2.3vw, 30px); line-height: 1.15; }
+.icon { --size: clamp(68px, 7vw, 96px); flex: none; width: var(--size); height: var(--size); border-radius: 22%; object-fit: cover; }
+.icon.initials { display: flex; align-items: center; justify-content: center; background: var(--ink); color: #fff; font-size: calc(var(--size) * 0.4); font-weight: 700; line-height: 1; letter-spacing: -0.02em; }
+nav { margin-top: clamp(4px, 1vw, 14px); overflow-x: auto; scrollbar-width: none; }
+nav > div { display: flex; gap: 26px; width: max-content; }
+nav a { display: flex; flex: none; align-items: center; min-height: 48px; border-bottom: 3px solid transparent; color: var(--soft); font-weight: 600; text-decoration: none; white-space: nowrap; }
+nav a:focus-visible { outline-offset: -2px; }
+nav a[aria-current] { border-color: var(--ink); color: var(--ink); }
+main { display: flex; flex-direction: column; gap: 20px; max-width: 1320px; margin: 0 auto; padding: 28px var(--side) 44px; }
+.screen-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+.screen-head p { margin-top: 4px; color: var(--soft); }
+.screen-head .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* The sign-in. */
+.sign-in { display: flex; align-items: safe center; justify-content: center; min-height: 100vh; padding: 24px 16px; font-size: 16px; }
+.sign-in > div { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 900px; }
+.sign-in .sheet { display: flex; flex-wrap: wrap; gap: 24px 56px; padding: clamp(24px, 4vw, 48px); border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+.sign-in .name { display: flex; flex: 1 1 320px; align-items: center; align-self: center; gap: 18px; min-width: 0; }
+.sign-in .name > :last-child { min-width: 0; }
+.sign-in .name h1 { font-size: clamp(28px, 3vw, 40px); line-height: 1.12; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.sign-in .name h1 + div { margin-top: 4px; overflow-wrap: anywhere; }
+.sign-in .icon { --size: clamp(68px, 7vw, 92px); }
+.sign-in form { display: flex; flex: 1 1 320px; flex-direction: column; gap: 10px; min-width: 0; }
+.sign-in form .field { gap: 10px; }
+.sign-in form .field + .field { margin-top: 14px; }
+.sign-in form .button { min-height: 48px; }
+.sign-in .foot { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--soft); font-size: 14px; }
+.sign-in .foot code { padding: 8px 12px; border-radius: 8px; background: var(--back); color: var(--ink); }
+
+/* A dialog over the page. */
+dialog { width: calc(100% - 32px); max-width: 500px; margin: 120px auto 16px; padding: 24px; border: 0; border-radius: 14px; color: var(--text); }
+dialog::backdrop { background: rgba(24, 24, 27, 0.5); }
+dialog form { display: flex; flex-direction: column; gap: 16px; }
+dialog .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+@media (max-width: 480px) {
+  .game .counts .note { font-size: 14px; }
+  dialog { margin-top: 24px; }
+}
