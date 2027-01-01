@@ -42,9 +42,22 @@ The native player draws it with `egui`, as the [loading screen](loading-screen.m
 
 **In a browser** the page itself goes to the provider's and comes back, the trip waiting in the tab's `sessionStorage`. Google is asked for the ID token itself (`response_type=id_token`), since a page can keep no secret, under a client id of its own; without `google-web-client` the page has no Google button. The [phone's picker](#the-phones-picker) makes no such trip. A page shown inside another site's frame offers a link to itself in a tab of its own instead, since neither provider shows its page in a frame.
 
+### The browser on a phone
+
+On Android the page opens in the browser the player has chosen, as a tab over the app where the browser can do that, and the app comes back by itself when the answer is there. Nothing has to be set up by the developer.
+
+- **The answer comes to `127.0.0.1`**, as on a computer, and to no address of the app's own. Another app may claim such an address (`mygame://`) for itself and take the answer, and proving an `https://` one needs a site of the developer's. A port that is being listened on is nobody else's.
+- **A made-up answer is worth nothing.** Any app on the phone can ask that port. Without the trip's challenge it is not taken, and with it Steam is asked whether it is true.
+- **Who is given the page** is asked for with an address that is nobody's, so an app that claims the provider's addresses does not get it.
+- **Coming back** closes the tab and has the app in front. Where the system does not allow that, the last page has a link, **Back to the game**, which names this app by its id and carries nothing.
+- **The app may be away for long**, as when the player goes to Steam's own app for a code. Android then freezes it: the browser's request waits in the system, and is answered as soon as the player is back in the browser. If Android has ended the app, the player logs in again. There is no service that keeps the app awake, as Android asks for a notification for one and for a reason on Google Play.
+- **PayPal's page is never opened** (`PAYS_ON_PAGES`), whatever a server says, as Google Play allows an app [its own billing alone](../android.md#purchases).
+
+`Pages.java` is the system's side. **Proposed:** the way back, and no service.
+
 ### The phone's picker
 
-On Android there is no page: [the system's picker](../android.md#google-logins-picker) opens over the login screen, which says "Choose a Google account." and has **Cancel**. `Picker` in `machine/google.rs` is the way to it, `None` on a computer, and a stand-in takes its place in the tests. What it gives goes to the identity role as `SignIn::GoogleToken`, as a page's does.
+For Google there is no page on Android: [the system's picker](../android.md#google-logins-picker) opens over the login screen, which says "Choose a Google account." and has **Cancel**. `Picker` in `machine/google.rs` is the way to it, `None` on a computer, and a stand-in takes its place in the tests. What it gives goes to the identity role as `SignIn::GoogleToken`, as a page's does.
 
 As on a page, there is no Google button without `google-web-client`. If that leaves no way to log in, the screen says so. When nobody is picked, the screen is back with every way on it and these words:
 

@@ -2,7 +2,7 @@
 
 **Games on Android are not ready for players yet.** A game runs on a phone, but:
 
-- Google Login has not been tried with a real account, and Steam Login does not work;
+- Google Login has not been tried with a real account, nor has Steam Login on a phone;
 - [selling through Google Play](purchases.md#google-play) has not been tried with real purchases.
 
 Of Google Play, one game has gone through internal testing, and was installed from Play. What this page says beyond that is from Google's own pages.

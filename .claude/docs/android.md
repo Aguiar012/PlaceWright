@@ -161,7 +161,7 @@ Blocks of one byte a pixel would take the 84 MB of Car Driving's images and terr
 |---|---|
 | Guest Key, Email/Password | As elsewhere |
 | Google Login | [The system's account picker](#google-logins-picker) |
-| Steam Login | Needs a way back into the app from the browser |
+| Steam Login | [Steam's page in the player's browser](design/login-screen.md#the-browser-on-a-phone), and back to the app by itself |
 
 ### Google Login's picker
 

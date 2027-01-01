@@ -36,6 +36,7 @@ struct Browser {
     opened: Vec<String>,
     answers: VecDeque<Fields>,
     listening: bool,
+    came_back: usize,
 }
 
 struct StandIn(Rc<RefCell<Browser>>);
@@ -57,6 +58,10 @@ impl Pages for StandIn {
 
     fn stop(&mut self) {
         self.0.borrow_mut().listening = false;
+    }
+
+    fn come_back(&mut self) {
+        self.0.borrow_mut().came_back += 1;
     }
 }
 
@@ -296,6 +301,8 @@ fn a_player_goes_to_steams_page_and_comes_back_with_a_session() {
     let entry = entry.or_else(|| s.turns(1.0));
     assert!(matches!(entry, Some(EnterAs::Session(_))), "{entry:?}");
     assert!(!s.browser.borrow().listening);
+    // The stray answer brought nobody back, and the page's own did.
+    assert_eq!(s.browser.borrow().came_back, 1);
 }
 
 #[test]

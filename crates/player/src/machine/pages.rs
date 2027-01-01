@@ -1,14 +1,19 @@
 //! A provider's sign-in page: it is opened in the player's own browser, which sends the
-//! player back to an address of this machine that is listened on meanwhile.
+//! player back to an address of this machine that is listened on meanwhile. Only this program
+//! can listen there, on a phone too, where an address of the app's own could be another app's
+//! as well.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use placewright_login::pages::read_query;
+
+/// Whether a player may be sent to a page to pay on. An app for Android may sell through Google
+/// Play alone, whatever the server says.
+pub const PAYS_ON_PAGES: bool = !cfg!(target_os = "android");
 
 /// What a page sent back, field by field.
 pub type Fields = Vec<(String, String)>;
@@ -24,6 +29,8 @@ pub trait Pages {
     fn poll(&mut self) -> Option<Fields>;
     /// Listens no longer.
     fn stop(&mut self);
+    /// Has the game in front of the player again, over the browser.
+    fn come_back(&mut self);
 }
 
 /// The path a page sends the player back to.
@@ -64,6 +71,7 @@ impl Pages for SystemPages {
         let stop = Arc::new(AtomicBool::new(false));
         let (answer, answers) = mpsc::channel();
         let wanted = Arc::clone(&stop);
+        let page: Arc<str> = BACK.replace("{}", &system::link_back()).into();
         std::thread::Builder::new()
             .name("sign-in page".to_owned())
             .spawn(move || {
@@ -74,10 +82,10 @@ impl Pages for SystemPages {
                     };
                     // A browser opens connections it sends nothing on: each has a thread
                     // of its own, so that none holds up the one that matters.
-                    let answer = answer.clone();
+                    let (answer, page) = (answer.clone(), Arc::clone(&page));
                     let _ = std::thread::Builder::new()
                         .name("sign-in answer".to_owned())
-                        .spawn(move || serve(stream, &answer));
+                        .spawn(move || serve(stream, &answer, &page));
                 }
             })
             .map_err(wrong)?;
@@ -86,9 +94,27 @@ impl Pages for SystemPages {
     }
 
     fn open(&mut self, address: &str) -> Result<(), String> {
-        if cfg!(target_os = "android") {
-            return Err("This app cannot open a page in your browser yet.".to_owned());
-        }
+        system::open(address)
+    }
+
+    fn poll(&mut self) -> Option<Fields> {
+        self.waiting.as_ref()?.answers.try_recv().ok()
+    }
+
+    fn stop(&mut self) {
+        self.waiting = None;
+    }
+
+    fn come_back(&mut self) {
+        system::come_back();
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+mod system {
+    use std::process::{Command, Stdio};
+
+    pub fn open(address: &str) -> Result<(), String> {
         let mut command = if cfg!(windows) {
             let mut command = Command::new("rundll32");
             command.arg("url.dll,FileProtocolHandler");
@@ -111,17 +137,68 @@ impl Pages for SystemPages {
         Ok(())
     }
 
-    fn poll(&mut self) -> Option<Fields> {
-        self.waiting.as_ref()?.answers.try_recv().ok()
+    /// The window comes before the browser by itself once the player is logged in.
+    pub fn come_back() {}
+
+    pub fn link_back() -> String {
+        String::new()
+    }
+}
+
+/// The browser is over the app, or beside it, and the app is away meanwhile. `Pages.java` says
+/// how.
+#[cfg(target_os = "android")]
+mod system {
+    use jni::objects::JString;
+    use jni::{jni_sig, jni_str};
+
+    use crate::machine::{hand, log};
+
+    pub fn open(address: &str) -> Result<(), String> {
+        let opened = hand::with_activity(|env, activity| {
+            let address = env.new_string(address)?;
+            let of = jni_sig!((java.lang.String) -> boolean);
+            let opened = env.call_method(activity, jni_str!("openPage"), of, &[(&address).into()]);
+            opened?.z()
+        });
+        match opened {
+            Some(Ok(true)) => Ok(()),
+            _ => Err("This device has no browser to open the page in.".to_owned()),
+        }
     }
 
-    fn stop(&mut self) {
-        self.waiting = None;
+    pub fn come_back() {
+        let asked = hand::with_activity(|env, activity| {
+            env.call_method(activity, jni_str!("comeBack"), jni_sig!(() -> void), &[])
+                .map(drop)
+        });
+        if !matches!(asked, Some(Ok(()))) {
+            log::say("the app cannot come before the browser");
+        }
+    }
+
+    /// A link to this app and no other, by its id, which carries nothing. A system that does
+    /// not let the app come back by itself does for this.
+    pub fn link_back() -> String {
+        let id = hand::with_activity(|env, activity| {
+            let of = jni_sig!(() -> java.lang.String);
+            let id = env
+                .call_method(activity, jni_str!("getPackageName"), of, &[])?
+                .l()?;
+            env.cast_local::<JString>(id)?.try_to_string(env)
+        });
+        match id {
+            Some(Ok(id)) => format!(
+                "<p><a href=\"intent://back#Intent;scheme=placewright-back;package={id};end\">\
+                 Back to the game</a></p>"
+            ),
+            _ => String::new(),
+        }
     }
 }
 
 /// Answers one request of a browser, and tells what it brought.
-fn serve(mut stream: TcpStream, answer: &mpsc::Sender<Fields>) {
+fn serve(mut stream: TcpStream, answer: &mpsc::Sender<Fields>, back: &str) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(PATIENCE));
     let _ = stream.set_write_timeout(Some(PATIENCE));
@@ -137,7 +214,7 @@ fn serve(mut stream: TcpStream, answer: &mpsc::Sender<Fields>) {
     }
     let fields = brought(&String::from_utf8_lossy(&head));
     let (status, page) = match &fields {
-        Some(_) => ("200 OK", BACK),
+        Some(_) => ("200 OK", back),
         None => ("404 Not Found", ""),
     };
     let _ = write!(
@@ -159,12 +236,13 @@ fn brought(head: &str) -> Option<Fields> {
     Some(read_query(query))
 }
 
-/// What the browser shows once the player is back.
+/// What the browser shows once the player is back, with the system's own way to the game.
 const BACK: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">\
 <title>Back to the game</title><style>body{background:#14171c;color:#e8eaee;\
 font:18px system-ui,sans-serif;display:grid;place-content:center;height:100vh;margin:0;\
-text-align:center}p{color:#aab2bf;font-size:16px}</style></head><body><div>\
-<h1>Go back to the game</h1><p>You can close this page.</p></div></body></html>";
+text-align:center}p{color:#aab2bf;font-size:16px}a{display:inline-block;padding:14px 28px;\
+border-radius:8px;background:#2f6fed;color:#fff;text-decoration:none}</style></head><body><div>\
+<h1>Go back to the game</h1>{}<p>You can close this page.</p></div></body></html>";
 
 /// For a run no one sees: it opens no browser.
 pub struct NoPages;
@@ -183,6 +261,8 @@ impl Pages for NoPages {
     }
 
     fn stop(&mut self) {}
+
+    fn come_back(&mut self) {}
 }
 
 #[cfg(test)]

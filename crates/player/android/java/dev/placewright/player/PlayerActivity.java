@@ -162,6 +162,19 @@ public final class PlayerActivity extends GameActivity {
         return editMenu.pasted();
     }
 
+    /**
+     * Opens a page in the player's browser, and says whether there is one. The game's thread
+     * calls it, as it does the next.
+     */
+    public boolean openPage(String address) {
+        return Pages.open(this, address);
+    }
+
+    /** Has the game in front of the browser again. */
+    public void comeBack() {
+        runOnUiThread(() -> Pages.comeBack(this));
+    }
+
     /** Has the screen held this way, one of `ActivityInfo`'s. The game's thread calls it. */
     public void turn(int way) {
         runOnUiThread(() -> setRequestedOrientation(way));

@@ -5,7 +5,7 @@ Choose one or more ways, in the wizard's Game step or under [`[login]`](project-
 | Way | The player | You need |
 |---|---|---|
 | Guest Key, the default | Gives nothing. A key kept on their computer says who they are | Nothing |
-| Steam Login | Logs in on Steam's page, in their browser | Nothing |
+| Steam Login | Logs in on Steam's page, in their browser. On Android the game comes back by itself after | Nothing |
 | Google Login | Logs in on Google's page, in their browser. On Android they pick one of the phone's Google accounts over the game | Google clients, below |
 | Email/Password | Registers an email, a name and a password with your game | Nothing |
 
