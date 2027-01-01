@@ -248,6 +248,7 @@ fn a_host_runs_game_servers_of_the_coordinators_own_machine() {
         redis_url: None,
         payments: None,
         outside: placewright_web::Settings::default(),
+        tap: None,
     };
     let bind = [127, 0, 0, 1].into();
     let starts = |start| child::starter(setup.clone(), bind, None, tell.clone(), start);

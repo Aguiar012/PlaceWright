@@ -6,13 +6,18 @@ use std::time::Instant;
 
 use placewright_admin::{Ask, Game, Panel};
 use placewright_roles::build::{self, GAME_MARK};
-use placewright_roles::{Coordinator, GameId};
+use placewright_roles::{Coordinator, GameId, InProcessCoordinator};
+use placewright_server::hearing::Hearing;
+use placewright_ticket::unix_ms;
+
+use crate::commands::samples::{self, Sampler};
 
 /// The panel, if there is one, and what is known of the game since it started.
 pub struct Answering {
     panel: Option<Panel>,
     game: GameId,
     since: Instant,
+    sampler: Sampler,
 }
 
 impl Answering {
@@ -21,14 +26,19 @@ impl Answering {
             panel,
             game,
             since: Instant::now(),
+            sampler: Sampler::new(game),
         }
     }
 
-    /// Answers what has been asked since the last turn.
-    pub fn answer(&self, coordinator: &mut impl Coordinator) {
+    /// Answers what has been asked since the last turn, and takes the samples.
+    pub fn answer(&mut self, coordinator: &mut Hearing<InProcessCoordinator>) {
         let Some(panel) = &self.panel else {
             return;
         };
+        let sampler = &mut self.sampler;
+        if let Some(minute) = sampler.look(coordinator.inner(), Instant::now(), unix_ms() as i64) {
+            panel.sample(minute);
+        }
         panel.answer(|ask| match ask {
             Ask::Game(reply) => {
                 let servers = coordinator.servers(self.game);
@@ -40,6 +50,9 @@ impl Answering {
                     players: servers.iter().map(|server| server.players.len()).sum(),
                     servers: servers.len(),
                 });
+            }
+            Ask::Performance(reply) => {
+                let _ = reply.send(samples::now(coordinator.inner(), self.game));
             }
             _ => eprintln!("warning: the admin panel asked what this server does not know"),
         });

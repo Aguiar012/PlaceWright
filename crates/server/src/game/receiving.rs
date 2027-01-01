@@ -6,7 +6,7 @@ use placewright_roles::{build, Platform, ServerNotice, UserRecord};
 use placewright_script::{ExitReason, Request, SoundPlayed, TrackMirror, User};
 use placewright_starter::starter;
 use placewright_ticket::Refusal;
-use placewright_transport::{Channel, MessageConnection};
+use placewright_transport::{Carried, Channel, MessageConnection};
 
 use super::server::{warn, GameServer, Remote, JOINED_ELSEWHERE_REASON};
 use crate::game::remotes::Calls;
@@ -48,6 +48,7 @@ impl GameServer {
                 calls: Calls::default(),
                 measured: None,
                 came: 0.0,
+                carried: Carried::default(),
             });
         }
         let mut index = 0;

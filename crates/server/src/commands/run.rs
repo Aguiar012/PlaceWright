@@ -41,6 +41,7 @@ use placewright_transport::QuicAddress;
 use placewright_web::Settings;
 
 use crate::commands::agent::Capacity;
+use crate::commands::log::{self, Capture};
 use crate::commands::pack::Places;
 use crate::commands::panel::Answering;
 use crate::commands::place::{from_env, read_till, DATA_URL_VAR, PAYMENTS_VAR, REDIS_URL_VAR};
@@ -665,6 +666,7 @@ struct CoordinatorSide {
 fn coordinator_side(
     options: &Options,
     save: &Path,
+    log: Option<&Capture>,
 ) -> Result<(CoordinatorSide, InProcessCoordinator), String> {
     let listen: SocketAddr = options.listen.parse().map_err(|_| {
         format!(
@@ -756,7 +758,10 @@ fn coordinator_side(
     let identity = AccountIdentity::new(logins, pages, records, wall_clock(), outside);
     let admin = match options.no_admin_panel {
         true => None,
-        false => Some(admin_panel(options, save, &places, bound, &tls)?),
+        false => Some(placewright_admin::Options {
+            log: log.and_then(Capture::log),
+            ..admin_panel(options, save, &places, bound, &tls)?
+        }),
     };
     let side = CoordinatorSide {
         listener,
@@ -828,6 +833,7 @@ fn admin_panel(
             address,
             icon: pack.and_then(pack::icon_of),
         },
+        log: None,
     })
 }
 
@@ -921,13 +927,13 @@ fn payments(options: &Options) -> Result<Option<String>, String> {
 /// `each_turn` once before the first and after each; then does `stopping` and stops
 /// taking requests, letting those under way finish. The API is given back, to be dropped
 /// once the game servers have stopped: until then it carries their players.
-fn answer_until_stopped<C: Coordinator>(
+fn answer_until_stopped(
     options: &Options,
     side: CoordinatorSide,
     agents: Option<std::sync::Arc<Agents>>,
-    coordinator: &mut Hearing<C>,
+    coordinator: &mut Hearing<InProcessCoordinator>,
     stop: &Stop,
-    mut each_turn: impl FnMut(&mut Hearing<C>),
+    mut each_turn: impl FnMut(&mut Hearing<InProcessCoordinator>),
     stopping: impl FnOnce(),
 ) -> Result<Face, String> {
     let CoordinatorSide {
@@ -941,7 +947,7 @@ fn answer_until_stopped<C: Coordinator>(
         admin,
     } = side;
     let admin = admin.map(Panel::start).transpose()?.flatten();
-    let admin = Answering::new(admin, places.game);
+    let mut admin = Answering::new(admin, places.game);
     let (ask, asks) = mpsc::channel();
     let mut face = Face::serve(
         listener,
@@ -1069,7 +1075,12 @@ fn watch_routes(
 }
 
 /// What a launcher starts each game server with.
-fn child_setup(options: &Options, place: String, save: PathBuf) -> Result<ChildSetup, String> {
+fn child_setup(
+    options: &Options,
+    place: String,
+    save: PathBuf,
+    log: Option<&Capture>,
+) -> Result<ChildSetup, String> {
     // Read now, so that a file that is wrong is told of before a player waits.
     options.outside.open(|file| read_text(file))?;
     let program = std::env::current_exe()
@@ -1085,6 +1096,7 @@ fn child_setup(options: &Options, place: String, save: PathBuf) -> Result<ChildS
         redis_url: options.redis_url.clone(),
         payments: payments(options)?,
         outside: options.outside.clone(),
+        tap: log.map(Capture::tap),
     })
 }
 
@@ -1114,6 +1126,15 @@ fn child_launcher(
     InProcessLauncher::new(starts(child::start)).with_begin(starts(child::begin))
 }
 
+/// Keeps what this process and its game servers write, unless the panel that shows it is
+/// turned off. It is held until all else of the command is gone.
+fn keep_log(options: &Options, save: &Path) -> Option<Capture> {
+    match options.no_admin_panel {
+        true => None,
+        false => Capture::keeping(save),
+    }
+}
+
 /// Makes a game server ready for the start place, so that the first player waits for
 /// none. Returns `false`, having warned why, if none could be.
 fn make_ready(places: &Places, coordinator: &mut InProcessCoordinator) -> bool {
@@ -1141,11 +1162,12 @@ pub fn start(options: &Options) -> Result<(), String> {
 fn run(options: &Options) -> Result<(), String> {
     let place = take_place(options.place.as_deref().unwrap_or_default())?;
     let save = save_of(options)?;
-    let (side, mut coordinator) = coordinator_side(options, &save)?;
+    let log = keep_log(options, &save);
+    let (side, mut coordinator) = coordinator_side(options, &save, log.as_ref())?;
     let places = side.places.clone();
     let stop = Stop::listen(false)?;
     let (tell, notices) = mpsc::channel();
-    let setup = child_setup(options, place, save)?;
+    let setup = child_setup(options, place, save, log.as_ref())?;
     coordinator.add_launcher(Box::new(child_launcher(options, setup, tell)));
     let relays = Arc::clone(&side.relays);
     let here = local_host(options.server_bind);
@@ -1178,6 +1200,7 @@ fn coordinator(options: &Options) -> Result<(), String> {
         take_place(place)?;
     }
     let save = save_of(options)?;
+    let log = keep_log(options, &save);
     let secret = options
         .agent_secret
         .as_ref()
@@ -1188,11 +1211,14 @@ fn coordinator(options: &Options) -> Result<(), String> {
         "placewright-server: the agents' secret is {how} in `{}`; each agent is given a copy",
         secret.display()
     );
-    let (side, mut coordinator) = coordinator_side(options, &save)?;
+    let (side, mut coordinator) = coordinator_side(options, &save, log.as_ref())?;
     let places = side.places.clone();
     let stop = Stop::listen(false)?;
     let (tell, notices) = mpsc::channel();
     let agents = Agents::new(secret_key, tell, options.agent_timeout);
+    if let Some(log) = log.as_ref().and_then(Capture::log) {
+        agents.on_written(log::from_agents(log));
+    }
     let relays = Arc::clone(&side.relays);
     let on = Arc::clone(&agents);
     offer_relays(&mut coordinator, &relays, move |server, address| {
@@ -1245,6 +1271,7 @@ fn agent(options: &Options) -> Result<(), String> {
     host_named(options)?;
     let place = take_place(options.place.as_deref().unwrap_or_default())?;
     let save = save_of(options)?;
+    let log = Capture::for_news();
     let address = options.coordinator.as_ref().ok_or_else(|| {
         "`agent` needs the coordinator's address: `--coordinator https://<host>:<port>`".to_owned()
     })?;
@@ -1272,7 +1299,7 @@ fn agent(options: &Options) -> Result<(), String> {
     let secret = AgentSecret::read(Path::new(secret))?;
     let stop = Stop::listen(false)?;
     let (tell, notices) = mpsc::channel();
-    let setup = child_setup(options, place, save.clone())?;
+    let setup = child_setup(options, place, save.clone(), log.as_ref())?;
     let launcher = child_launcher(options, setup, tell);
     let ports = options
         .server_ports
@@ -1283,7 +1310,16 @@ fn agent(options: &Options) -> Result<(), String> {
         host: options.server_host.clone(),
         save,
     };
-    crate::commands::agent::serve(Box::new(launcher), notices, client, secret, capacity, &stop)?;
+    let written = log.as_ref().and_then(Capture::news);
+    crate::commands::agent::serve(
+        Box::new(launcher),
+        notices,
+        client,
+        secret,
+        capacity,
+        written,
+        &stop,
+    )?;
     eprintln!("placewright-server: stopped");
     Ok(())
 }

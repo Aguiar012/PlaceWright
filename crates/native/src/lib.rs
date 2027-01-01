@@ -9,6 +9,7 @@
 //! - [`files`] makes folders and keeps a secret in a new file.
 //! - [`loose`] takes the assets folder beside a place played with no pack.
 //! - [`machine`] says how busy this machine is.
+//! - [`stderr`] takes what this process writes to standard error.
 //! - [`work`] runs work on threads of its own for the crates that start none.
 //! - [`worker`] is a store's or the user records' thread, and the caller's side of it.
 //!
@@ -20,5 +21,6 @@ pub mod files;
 pub mod loose;
 pub mod machine;
 pub mod sounds;
+pub mod stderr;
 pub mod work;
 pub mod worker;

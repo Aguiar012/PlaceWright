@@ -27,7 +27,9 @@ pub mod web;
 pub mod web_socket;
 
 pub use address::{CertificateHash, QuicAddress};
-pub use connection::{Channel, CloseInfo, ConnectError, Connection, ConnectionState, Connector};
+pub use connection::{
+    Carried, Channel, CloseInfo, ConnectError, Connection, ConnectionState, Connector,
+};
 pub use connection::{ListenError, Listener, MessageConnection, SendError, Side};
 pub use control::Control;
 pub use frame::{decode, encode, frame_len, FrameError, Message, Reader, Writer};

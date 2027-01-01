@@ -9,12 +9,13 @@
 //! coordinator, and stops when asked or when its input ends.
 
 use std::cell::Cell;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use placewright_native::{files, loose, machine};
+use placewright_native::{files, loose, machine, stderr};
 use placewright_netstore::{PostgresDataStore, RedisMemoryStore, RedisMessaging, DEFAULT_PREFIX};
 use placewright_pack::Loader;
 use placewright_payments::Till;
@@ -39,7 +40,7 @@ use placewright_web::Settings;
 
 use crate::commands::stop::Stop;
 use crate::commands::{flags, pack};
-use crate::launcher::control;
+use crate::launcher::{control, marked};
 
 /// The environment variable a data store's URL may be given in instead of
 /// `--data-url`, which keeps its password out of the list of processes.
@@ -69,6 +70,8 @@ pub struct Options {
     listen: Option<String>,
     host: Option<String>,
     launched: bool,
+    /// Whether what scripts write is marked for the launcher: see [`marked`].
+    marked: bool,
     ticket_key: Option<TicketKey>,
     max_players: Option<usize>,
     game: Option<GameId>,
@@ -92,6 +95,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
     let mut listen = None;
     let mut host = None;
     let mut launched = false;
+    let mut marks = false;
     let mut ticket_key = None;
     let mut max_players = None;
     let mut game = None;
@@ -114,6 +118,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
             "--listen" => listen = Some(value("an address")?),
             "--host" => host = Some(value("a host")?),
             "--launched" => launched = true,
+            marked::FLAG => marks = true,
             "--ticket-key" => {
                 let text = value("a key")?;
                 let key = hex::decode_array(&text)
@@ -156,6 +161,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
         listen,
         host,
         launched,
+        marked: marks,
         ticket_key,
         max_players,
         game: game.map(GameId),
@@ -370,12 +376,17 @@ pub fn run(options: &Options) -> Result<(), String> {
     })?;
 
     let failed = Rc::new(Cell::new(false));
+    let marks = options.marked;
     let sink = {
         let failed = Rc::clone(&failed);
         let output = terminal_output(move || failed.set(true));
         // A launched server's standard output is its launcher's to read, so what
         // scripts print goes to standard error.
         move |level: OutputLevel, text: &str| match level {
+            level if marks => {
+                // A launcher that is gone reads it no more.
+                let _ = std::io::stderr().write_all(&marked::line(level, text));
+            }
             OutputLevel::Print if launched => eprintln!("{text}"),
             level => output(level, text),
         }
@@ -399,9 +410,11 @@ pub fn run(options: &Options) -> Result<(), String> {
     }
 
     if launched {
+        let mut processor = machine::OwnProcessor::watch();
         served.server.set_hosted(Hosted {
             orders,
             memory: Box::new(machine::own_memory),
+            processor: Box::new(move || processor.look()),
         });
     }
     served.most_steps = options.steps;
@@ -413,6 +426,11 @@ pub fn run(options: &Options) -> Result<(), String> {
             if launched {
                 println!("{} {moved}", control::ADDRESS);
             }
+        }
+        // A launcher that is gone asks by its going, and nothing reads what is written to it
+        // from then on: that must not keep the server from closing as it should.
+        if stop.asked() && marks && std::io::stderr().write_all(marked::NOTHING).is_err() {
+            stderr::to_nowhere();
         }
         let steps = served.server.runtime().step_count();
         stop.asked()

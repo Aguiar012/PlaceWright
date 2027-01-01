@@ -15,8 +15,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use placewright_admin::log::{Line, Queue, Writer};
 use placewright_http::agent::{
-    self, AgentClient, AgentError, AgentMachine, AgentSecret, AgentServer, Do, Event, News, Order,
+    self, AgentClient, AgentError, AgentMachine, AgentSecret, AgentServer, Do, Event, LogLine,
+    News, Order,
 };
 use placewright_login::servers;
 use placewright_native::machine;
@@ -25,6 +27,7 @@ use placewright_roles::{
     ServerSpec, ServerState, Started, TicketKey,
 };
 use placewright_server::lock;
+use placewright_ticket::unix_ms;
 
 use crate::commands::stop::Stop;
 
@@ -57,6 +60,10 @@ enum Heard {
 /// there is nothing else to tell.
 const REPORT_EVERY: Duration = Duration::from_secs(1);
 
+/// The most bytes of lines in one piece of news, which with the rest of it, and its quotes
+/// doubled, is well within what the coordinator takes.
+const LINES_AT_ONCE: usize = 20 * 1024;
+
 /// What the main thread has the coordinator told: every server it runs, what has happened,
 /// and how busy the machine is.
 type Told = (Vec<AgentServer>, Vec<Event>, Option<AgentMachine>);
@@ -64,13 +71,15 @@ type Told = (Vec<AgentServer>, Vec<Event>, Option<AgentMachine>);
 /// The token of the agent's stay with the coordinator, while it has one.
 type Session = Arc<Mutex<Option<String>>>;
 
-/// Joins the coordinator and serves it until asked to stop, or refused.
+/// Joins the coordinator and serves it until asked to stop, or refused. What is in
+/// `written` is sent with the news.
 pub fn serve(
     mut launcher: Box<dyn Launcher>,
     notices: mpsc::Receiver<ServerNotice>,
     client: AgentClient,
     secret: AgentSecret,
     capacity: Capacity,
+    written: Option<Arc<Queue>>,
     stop: &Stop,
 ) -> Result<(), String> {
     eprintln!(
@@ -95,7 +104,7 @@ pub fn serve(
         let (client, session) = (client.clone(), Arc::clone(&session));
         std::thread::Builder::new()
             .name("agent news".to_owned())
-            .spawn(move || tell_news(&client, &session, &told))
+            .spawn(move || tell_news(&client, &session, &told, &written.unwrap_or_default()))
             .map_err(|error| format!("cannot start the agent's thread: {error}"))?
     };
 
@@ -438,15 +447,27 @@ fn add(events: &mut Vec<Event>, more: Vec<Event>) {
 }
 
 /// Tells the coordinator each piece of news from the main thread, keeping what could
-/// not be told for the next try, until the main thread lets go.
-fn tell_news(client: &AgentClient, session: &Session, told: &mpsc::Receiver<Told>) {
+/// not be told for the next try, until the main thread lets go. With each goes what of
+/// `written` there is room for, and the rest at once after it.
+fn tell_news(
+    client: &AgentClient,
+    session: &Session,
+    told: &mpsc::Receiver<Told>,
+    written: &Queue,
+) {
+    let mut lines = Vec::new();
     let mut servers = Vec::new();
     let mut events = Vec::new();
     let mut machine = None;
     let mut untold = false;
+    let mut failed = false;
     let mut open = true;
     while open || untold {
-        let wait = if untold { RETRY_AFTER / 2 } else { RETRY_AFTER };
+        let wait = match untold {
+            true if failed => RETRY_AFTER / 2,
+            true => Duration::ZERO,
+            false => RETRY_AFTER,
+        };
         match told.recv_timeout(wait) {
             Ok((now, more, busy)) => {
                 (servers, machine, untold) = (now, busy, true);
@@ -467,22 +488,48 @@ fn tell_news(client: &AgentClient, session: &Session, told: &mpsc::Receiver<Told
             if !open {
                 return;
             }
+            failed = true;
             continue;
         };
+        if lines.is_empty() {
+            lines = written.take(LINES_AT_ONCE, Instant::now());
+        }
         let news = News {
             token,
             servers: servers.clone(),
             events: events.clone(),
             machine,
+            log: lines.iter().map(log_line).collect(),
         };
-        match client.tell(&news) {
-            Ok(()) | Err(AgentError::Forgotten | AgentError::Refused(_)) => {
+        let told = client.tell(&news);
+        failed = told.is_err();
+        match told {
+            // What was written is told once the agent has joined again.
+            Err(AgentError::Forgotten) => {
                 events.clear();
                 untold = false;
+            }
+            Ok(()) | Err(AgentError::Refused(_)) => {
+                events.clear();
+                lines.clear();
+                untold = !written.is_empty();
             }
             // Tried again in a moment; once the main thread has let go, only once.
             Err(_) if !open => return,
             Err(_) => {}
         }
+    }
+}
+
+fn log_line(line: &Line) -> LogLine {
+    LogLine {
+        server: match line.writer {
+            Writer::Server(number) => Some(number),
+            _ => None,
+        },
+        age_ms: (unix_ms() as i64).saturating_sub(line.ms).max(0) as u64,
+        level: line.level.word().to_owned(),
+        script: line.script.clone(),
+        text: line.text.clone(),
     }
 }

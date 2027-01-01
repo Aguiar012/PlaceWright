@@ -22,6 +22,9 @@
 //! - `Shared::ask` puts a question to the thread that holds the coordinator.
 //! - `Shared::password_again` before what an unlocked computer must not be enough for.
 //! - `Shared::record` writes down what was done. Every change does.
+//! - `Query` is what was asked for after the path's `?`.
+//! - `samples::players_over` is a chart of the players, and `store/samples.rs` what the other
+//!   charts are made of. `web/chart.js` draws them.
 //! - `Shared::store` is the panel's own file. A table more is a step more in
 //!   `store/mod.rs`, and what reads and writes it a file more beside it.
 //! - `Refusal` is every answer but a good one: a status, and words the page shows.
@@ -37,11 +40,14 @@ mod address;
 mod ask;
 mod attempts;
 mod guard;
+pub mod log;
 mod own;
 mod page;
 mod panel;
 mod password;
+mod query;
 mod refusal;
+pub mod samples;
 mod screens;
 mod serve;
 mod set;

@@ -105,6 +105,36 @@ pub fn own_memory() -> u64 {
     system::own_memory().unwrap_or(0)
 }
 
+/// The share of the machine's processors that this process has used, between one look and
+/// the next.
+pub struct OwnProcessor {
+    used: Duration,
+    at: Instant,
+    processors: f64,
+}
+
+impl OwnProcessor {
+    pub fn watch() -> OwnProcessor {
+        OwnProcessor {
+            used: system::own_time().unwrap_or_default(),
+            at: Instant::now(),
+            processors: std::thread::available_parallelism().map_or(1.0, |n| n.get() as f64),
+        }
+    }
+
+    /// The share used since the last look, from 0 to 1: 0 where that cannot be told.
+    pub fn look(&mut self) -> f32 {
+        let (used, at) = (system::own_time().unwrap_or_default(), Instant::now());
+        let worked = used.saturating_sub(self.used).as_secs_f64();
+        let passed = (at - self.at).as_secs_f64() * self.processors;
+        (self.used, self.at) = (used, at);
+        if passed <= 0.0 {
+            return 0.0;
+        }
+        (worked / passed).clamp(0.0, 1.0) as f32
+    }
+}
+
 /// What Linux says in the files under `/proc`, read as text.
 #[cfg(any(target_os = "linux", test))]
 mod proc {
@@ -163,6 +193,7 @@ mod proc {
 mod system {
     use std::fs::read_to_string;
     use std::path::Path;
+    use std::time::Duration;
 
     use super::{proc, Counters, Used};
 
@@ -177,6 +208,11 @@ mod system {
 
     pub fn own_memory() -> Option<u64> {
         proc::field(&read_to_string("/proc/self/status").ok()?, "VmRSS")
+    }
+
+    pub fn own_time() -> Option<Duration> {
+        let used = rustix::time::clock_gettime(rustix::time::ClockId::ProcessCPUTime);
+        used.try_into().ok()
     }
 
     pub fn disk(folder: &Path) -> Option<Used> {
@@ -195,6 +231,7 @@ mod system {
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
     use std::ptr;
+    use std::time::Duration;
 
     use windows_sys::Win32::Foundation::{FILETIME, NO_ERROR};
     use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -205,7 +242,9 @@ mod system {
         K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
     };
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetSystemTimes};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetProcessTimes, GetSystemTimes,
+    };
 
     use super::{Counters, Used};
 
@@ -287,6 +326,27 @@ mod system {
         (told != 0).then_some(counters.WorkingSetSize as u64)
     }
 
+    pub fn own_time() -> Option<Duration> {
+        let none = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let (mut made, mut ended, mut kernel, mut user) = (none, none, none, none);
+        // SAFETY: the handle is this process's own, which needs no closing, and each
+        // pointer is to a `FILETIME` of this function's own.
+        let told = unsafe {
+            GetProcessTimes(
+                GetCurrentProcess(),
+                &mut made,
+                &mut ended,
+                &mut kernel,
+                &mut user,
+            )
+        };
+        // In units of 100 nanoseconds.
+        (told != 0).then(|| Duration::from_nanos((count(kernel) + count(user)) * 100))
+    }
+
     pub fn disk(folder: &Path) -> Option<Used> {
         let name: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
         let (mut all, mut free) = (0, 0);
@@ -301,9 +361,13 @@ mod system {
 #[cfg(not(any(windows, target_os = "linux")))]
 mod system {
     use std::path::Path;
+    use std::time::Duration;
 
     use super::{Counters, Used};
 
+    pub fn own_time() -> Option<Duration> {
+        None
+    }
     pub fn counters() -> Option<Counters> {
         None
     }
@@ -339,6 +403,13 @@ mod tests {
         assert!((0.0..=1.0).contains(&load.processor), "{load:?}");
         assert!(load.memory_used > 0 && load.memory_used < load.memory_total);
         assert!(load.disk_used > 0 && load.disk_used <= load.disk_total);
+        let mut processor = OwnProcessor::watch();
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_millis(100) {
+            std::hint::spin_loop();
+        }
+        let share = processor.look();
+        assert!(share > 0.0 && share <= 1.0, "{share}");
         let own = own_memory();
         assert!(own > 100_000 && own < load.memory_total, "{own}");
     }
