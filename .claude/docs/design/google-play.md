@@ -149,7 +149,23 @@ The app id has to be the project's `app-id`. A build with it leaves no template,
 
 ### Seen on a phone
 
-Not tried yet.
+A Galaxy A54 with Android 16, the single-player game of [the fixture place](../purchases-place.md), in an app installed directly whose id Google does not know.
+
+**With Google's library:** it connects 1.8 s after the start. For a product that is not there it answers `OK` with nothing found, and the prompt says `This item is not for sale.` Its screen for paying has not been seen.
+
+**With the stand-in,** each given once:
+
+| Way | What was seen |
+|---|---|
+| Paid | 100 coins, and a pass owned |
+| Closed | The prompt closes, and nothing is given |
+| Paid, and said to be closed | 100 coins |
+| Paid, and the app ends before it hears | 100 coins at the next start |
+| Paid 20 seconds later | The prompt says that the payment is on its way; then 100 coins |
+| The same, with the app stopped meanwhile | 100 coins at the next start |
+| Failed | The prompt says that the store could not sell it |
+
+Leaving the app and coming back afterwards gave nothing twice. Not tried on a phone: a hosted game, a device with no Google Play, one with no network, and a sale asked for while the player is away.
 
 ## Trying it
 
@@ -162,6 +178,13 @@ Not tried yet.
 7. Run the check, send the list, then buy.
 
 For a licence tester a purchase nobody acknowledges is refunded after 3 minutes and not 3 days.
+
+**The app's log** of a build for players cannot be read by `adb`. For a trial whose log is wanted, put the game's pack, and a client's `join.toml`, which are in the APK under `assets/`, in a development app with the same id. Its signature is another, so any copy from Play is uninstalled first, and a licence tester can buy in it:
+
+```sh
+bash scripts/android-build.sh --id <app id> --pack game.pwpack [--join join.toml] --start
+adb exec-out run-as <app id> cat files/log.txt
+```
 
 **To find out with Google**, as its documentation does not say:
 

@@ -366,7 +366,10 @@ fn a_game_may_have_a_provider_for_each_platform() {
         assert!(why.starts_with("placewright.toml:"), "{why}");
     }
     // One that a game cannot choose yet is told from one that there is not.
-    for named in ["provider = \"google-play\"", "providers = [\"paypal\", \"google-play\"]"] {
+    for named in [
+        "provider = \"google-play\"",
+        "providers = [\"paypal\", \"google-play\"]",
+    ] {
         assert!(parse(&format!("\n[purchases]\n{named}\n")).is_ok());
         let why = parse_known(&format!("\n[purchases]\n{named}\n")).unwrap_err();
         assert!(why.contains("Google Play, which is not built yet"), "{why}");
