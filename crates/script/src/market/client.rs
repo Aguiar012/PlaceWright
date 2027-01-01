@@ -76,6 +76,7 @@ pub(super) struct ClientState {
 
 /// What a player is told where the device has no store to buy through.
 const NO_STORE: &str = "Nothing can be bought on this device.";
+const NOT_REACHED: &str = "The store cannot be reached now. Try again later.";
 const NOT_SOLD: &str = "This item is not for sale.";
 const STORE_FAILED: &str =
     "The store could not sell this. If it did charge you, what you paid for is yours.";
@@ -225,16 +226,11 @@ pub(super) fn step(shared: &Shared) {
         let mut shown = state.shown.borrow_mut();
         match said {
             StoreSaid::Price { product, price } => {
-                let waits = |shown: &&mut Shown| {
-                    shown.prompt.state == ShopState::Pricing && shown.product == product
-                };
-                if let Some(shown) = shown.as_mut().filter(waits) {
-                    shown.prompt.state = match &price {
-                        Some(_) => ShopState::Offered,
-                        None => ShopState::Told(NOT_SOLD.to_owned()),
-                    };
-                    shown.prompt.price = price.unwrap_or_default();
-                }
+                priced(shown.as_mut(), &product, price.ok_or(NOT_SOLD));
+            }
+            StoreSaid::NoStore { product } => priced(shown.as_mut(), &product, Err(NO_STORE)),
+            StoreSaid::NotReached { product } => {
+                priced(shown.as_mut(), &product, Err(NOT_REACHED));
             }
             // Made outside the game, as with a promo code. The server could give it to nobody, so
             // it is left as it is: the store gives the money back.
@@ -271,6 +267,22 @@ pub(super) fn step(shared: &Shared) {
                 }
             }
         }
+    }
+}
+
+/// The store of the device has said what a product costs, or why it does not.
+fn priced(shown: Option<&mut Shown>, product: &str, price: Result<String, &str>) {
+    let waits =
+        |shown: &&mut Shown| shown.prompt.state == ShopState::Pricing && shown.product == product;
+    let Some(shown) = shown.filter(waits) else {
+        return;
+    };
+    match price {
+        Ok(price) => {
+            shown.prompt.state = ShopState::Offered;
+            shown.prompt.price = price;
+        }
+        Err(why) => shown.prompt.state = ShopState::Told(why.to_owned()),
     }
 }
 

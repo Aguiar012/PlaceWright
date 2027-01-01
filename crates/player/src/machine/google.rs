@@ -155,6 +155,7 @@ mod phone {
             let class = loader.load_class(env, name)?;
             does(env, &class, activity)
         })
+        .unwrap_or(Err(jni::errors::Error::NullPtr("the app")))
     }
 
     impl Picker for SystemPicker {

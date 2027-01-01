@@ -1,6 +1,5 @@
 //! Every combination of outputs and payment providers: what the wizard warns of, and that
-//! each that may be built is built. And the setting up of Google Play, which no game can
-//! choose yet: the wizard here is told that it may be.
+//! each that may be built is built. And the setting up of Google Play.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -75,12 +74,11 @@ fn choose(wizard: &mut Wizard, paypal: bool, google: bool) {
     wizard.set_providers(&chosen);
 }
 
-/// A saved game for a computer and a phone that sells, and may choose Google Play.
+/// A saved game for a computer and a phone that sells.
 fn shop(folder: &Path) -> (Wizard, Arc<common::Fake>, Google) {
     let fake = common::Fake::new(&[]);
     let (services, google) = common::with_google(&fake, &folder.join("cache"));
     let mut wizard = Wizard::new();
-    wizard.offer(&common::both());
     wizard.set_effort(Effort::Quick);
     wizard.set_services(services);
     wizard.start_new();
@@ -223,10 +221,10 @@ fn the_warnings_say_who_cannot_buy_and_what_to_do() {
     made(both, none, false, false).take(&mut wizard);
     assert!(wizard.purchase_warnings().is_empty());
 
-    // As long as Google Play cannot be chosen, the developer is not told to.
-    wizard.offer(placewright_payments::providers());
+    // One that cannot be chosen yet the developer is not told to choose.
+    wizard.offer(&common::both()[..1]);
     wizard.set_sells_alone(true);
-    wizard.set_providers(placewright_payments::providers());
+    choose(&mut wizard, true, false);
     let warnings = wizard.purchase_warnings();
     let ends = "PayPal does not sell there. Google Play, which does, is not available yet.";
     assert!(warnings[0].ends_with(ends), "{warnings:?}");
@@ -690,15 +688,15 @@ fn both_providers_are_set_up_on_the_step() {
     harness.run();
     picture(&mut harness, "6-purchases-both-small");
 
-    // A release offers one of them, and says that the other is to come.
+    // One that is still to come is shown, and cannot be chosen.
     let (wizard, _) = harness.state_mut();
-    wizard.offer(placewright_payments::providers());
-    wizard.set_providers(placewright_payments::providers());
+    wizard.offer(&common::both()[..1]);
+    choose(wizard, true, false);
     harness.set_size([900.0, 640.0].into());
     harness.run();
     labelled(&harness, Role::CheckBox, "Google Play (not available yet)").click();
     harness.run();
     assert!(harness.state().0.paid(GOOGLE).is_none());
     assert!(has(&harness, "is not available yet."));
-    picture(&mut harness, "6-purchases-google-play-to-come");
+    picture(&mut harness, "6-purchases-one-to-come");
 }

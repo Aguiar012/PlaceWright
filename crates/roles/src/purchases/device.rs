@@ -17,11 +17,15 @@ pub struct StoreSale {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StoreSaid {
     /// What a product costs, as the player is to read it; `None` for one the store does not
-    /// sell, or while there is no store.
+    /// sell.
     Price {
         product: String,
         price: Option<String>,
     },
+    /// The price of a product cannot be had, as nothing can be bought on this device.
+    NoStore { product: String },
+    /// The price of a product cannot be had now, as with no network. It may be later.
+    NotReached { product: String },
     /// The player has bought something, or has agreed to and pays later. It is said of a
     /// purchase of now and of one of before that the game's server has not finished.
     Purchase {
@@ -45,7 +49,8 @@ pub enum StoreSaid {
 /// The store of the device a client runs on. Nothing it says is believed by the server,
 /// which asks the store itself. No call waits: the answers come from [`poll`](Self::poll).
 pub trait DeviceStore {
-    /// Asks what a product costs. Answered with [`StoreSaid::Price`].
+    /// Asks what a product costs. Answered with [`StoreSaid::Price`], [`StoreSaid::NoStore`]
+    /// or [`StoreSaid::NotReached`].
     fn price(&mut self, product: &str);
 
     /// Opens the store's own screen. Answered with [`StoreSaid::Purchase`],

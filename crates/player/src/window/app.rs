@@ -71,6 +71,9 @@ pub struct Setup {
     pub fullscreen: bool,
     /// What the game's developer chose.
     pub options: GameOptions,
+    /// Whether the game may sell by the store of the device. What a game played elsewhere sells
+    /// by is its server's to say.
+    pub sells_in_store: bool,
     /// The window's size in pixels, if not the usual one.
     pub size: Option<(u32, u32)>,
     /// Which graphics device draws, and how it shows its pictures.

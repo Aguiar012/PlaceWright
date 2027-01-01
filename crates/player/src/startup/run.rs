@@ -158,6 +158,9 @@ pub fn run(options: &Options, program: &Program) -> Result<(), Failure> {
             .and_then(|index| index.game.clone())
             .or_else(|| found.as_ref().map(pack::Found::game_name)),
     };
+    let has_store = index
+        .as_ref()
+        .is_some_and(|index| !index.stores.is_empty() && options.place.is_none() && !options.host);
     let mut title = game_name
         .clone()
         .unwrap_or_else(|| "PlaceWright".to_owned());
@@ -312,6 +315,7 @@ pub fn run(options: &Options, program: &Program) -> Result<(), Failure> {
             hidden: options.hidden,
             fullscreen,
             options: game_options,
+            sells_in_store: options.join.is_some() || has_store,
             unpaced: options.unpaced,
             size: options.size,
             device,

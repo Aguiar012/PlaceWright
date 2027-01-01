@@ -166,6 +166,23 @@ mod phone {
         let _ = APP.set(app);
     }
 
+    /// Runs `ask` with the app's activity, from any thread. None before there is one.
+    pub fn with_activity<T>(
+        ask: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<T>,
+    ) -> Option<jni::errors::Result<T>> {
+        let app = APP.get()?;
+        // SAFETY: both are the app's own, which live as long as the process.
+        let (vm, activity) = unsafe {
+            let vm = JavaVM::from_raw(app.vm_as_ptr().cast());
+            (vm, app.activity_as_ptr() as jni::sys::jobject)
+        };
+        Some(vm.attach_current_thread(|env| {
+            // SAFETY: the app keeps the reference, and a cast lets go of nothing.
+            let activity = unsafe { env.as_cast_raw::<JObject>(&activity)? };
+            ask(env, &activity)
+        }))
+    }
+
     /// How much of the window is no place for the interface, left, above, right and below,
     /// in its pixels: beside a camera in the screen, and under a bar of the system's while
     /// one is there to stay.
@@ -187,24 +204,6 @@ mod phone {
     pub fn covered() -> f32 {
         let insets = APP.get().and_then(|app| app.window_insets(InsetType::Ime));
         insets.map_or(0.0, |rect| rect.bottom.max(0) as f32)
-    }
-
-    /// Does something of Java's with the app's activity, from any thread. What is thrown
-    /// there is an error here.
-    pub fn with_activity(
-        does: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<()>,
-    ) -> jni::errors::Result<()> {
-        let app = APP.get().ok_or(jni::errors::Error::NullPtr("the app"))?;
-        // SAFETY: both are the app's own, which live as long as the process.
-        let (vm, activity) = unsafe {
-            let vm = JavaVM::from_raw(app.vm_as_ptr().cast());
-            (vm, app.activity_as_ptr() as jni::sys::jobject)
-        };
-        vm.attach_current_thread(|env| {
-            // SAFETY: the app keeps the reference, and a cast lets go of nothing.
-            let activity = unsafe { env.as_cast_raw::<JObject>(&activity)? };
-            does(env, &activity)
-        })
     }
 
     fn presses() -> std::sync::MutexGuard<'static, Vec<Press>> {
@@ -229,11 +228,11 @@ mod phone {
             return;
         }
         let asked = with_activity(|env, activity| {
-            let sig = jni_sig!((jint) -> void);
-            env.call_method(activity, jni_str!("turn"), sig, &[way.into()])
-                .map(drop)
+            let of = jni_sig!((jint) -> void);
+            env.call_method(activity, jni_str!("turn"), of, &[way.into()])?;
+            Ok(())
         });
-        if let Err(error) = asked {
+        if let Some(Err(error)) = asked {
             log::say(&format!("the screen cannot be turned: {error}"));
         }
     }

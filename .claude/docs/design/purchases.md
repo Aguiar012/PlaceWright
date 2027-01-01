@@ -1,6 +1,6 @@
 # Purchases
 
-What a game sells for Robux on Roblox it sells for real money here, through `MarketplaceService` and the payment providers of the developer's choice, each for the platforms it serves. PayPal is the one a game can choose, for Windows, Linux and browsers; [Google Play](google-play.md), for Android, waits for its half in the app.
+What a game sells for Robux on Roblox it sells for real money here, through `MarketplaceService` and the payment providers of the developer's choice, each for the platforms it serves. They are PayPal, for Windows, Linux and browsers, and [Google Play](google-play.md), for Android.
 
 **Proposed:** everything in this doc but these, which are decided:
 
@@ -99,11 +99,11 @@ Google Play sells through its own screen in the app, and an app's server learns 
 - **In a game played alone** no server may finish a purchase. The provider answers `Looked::ToFinish`, the game asks the device to `finish` it, and once the device says it has, the provider is asked again and the order is paid.
 - **A store closed with nothing bought** closes the prompt and drops the order.
 
-The client's half is `placewright_roles::DeviceStore`, which a host gives its client with `Client::set_device_store`; there is none yet but the tests'. A client with none says `Nothing can be bought on this device.`
+The client's half is `placewright_roles::DeviceStore`, which a host gives its client with `Client::set_device_store`; the one there is is [Google Play's](google-play.md#the-apps-half). A client with none says `Nothing can be bought on this device.`
 
 | Function | Does |
 |---|---|
-| `price(product)` | Asks what a product costs: `StoreSaid::Price`, with the text to show, or `None` for one not sold |
+| `price(product)` | Asks what a product costs: `StoreSaid::Price`, with the text to show, or `None` for one not sold; `NoStore` if nothing can be bought on the device, or `NotReached` if it may go later |
 | `buy(sale)` | Opens the store's screen for a `StoreSale`: the product, and the account and the order to keep with the purchase. Answered with `Purchase`, `Closed` or `Failed` |
 | `unfinished()` | Asks for every purchase not finished: a `Purchase` for each. Once for each client |
 | `finish(order, token)` | Finishes a purchase with the store, in a game played alone. Answered with `Finished`, for one finished before too; one that could not be is not answered, and asked for again |
