@@ -7,16 +7,19 @@ use std::process::Command;
 use placewright_testkit::places;
 use placewright_testkit::process::{self, apart};
 
-/// Tells of every time between two steps that was long by one clock, and whether each of the
-/// game's own clocks stood still for most of it. They go on for as long as a busy computer takes
-/// over a step, so what they may show grows with the whole.
+/// Tells of every time between two steps in which `os.clock()` stood still for long, by the
+/// clock on the wall, and whether the game's other clocks went on for no longer than it did. A
+/// busy computer may take many seconds over a step, but `os.clock()` goes on meanwhile, so no
+/// such step is taken for a player who is away.
 const WATCH: &str = r#"
+    local RunService = game:GetService("RunService")
+    local side = if RunService:IsServer() then "server" else "client"
     local was, ran, now = time(), os.clock(), tick()
-    game:GetService("RunService").Heartbeat:Connect(function(dt)
+    RunService.Heartbeat:Connect(function(dt)
         local gone, run, real = time() - was, os.clock() - ran, tick() - now
         was, ran, now = time(), os.clock(), tick()
-        if real > 0.9 or gone > 0.9 or run > 0.9 or dt > 0.9 then
-            print("gap", math.round(real), gone < real / 2, run < real / 2, dt < real / 2)
+        if real - run > 2 then
+            print("stood", side, gone < run + 0.5, dt < run + 0.5, real, run, gone, dt)
         end
     end)
 "#;
@@ -54,15 +57,16 @@ fn a_game_stands_still_while_its_player_is_away() {
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{said}\n{errors}");
     // The long one is seen by the clock on the wall alone, on the server and the client.
-    let gaps: Vec<_> = (said.lines())
-        .filter_map(|line| line.strip_prefix("gap "))
-        .filter(|gap| gap.starts_with(|first: char| ('3'..='9').contains(&first)))
-        .collect();
-    assert!(gaps.len() >= 2, "{said}\n{errors}");
-    assert!(
-        gaps.iter().all(|gap| gap.ends_with(" true true true")),
-        "{gaps:?}"
-    );
+    for side in ["stood server ", "stood client "] {
+        let stood: Vec<_> = (said.lines())
+            .filter_map(|line| line.strip_prefix(side))
+            .collect();
+        assert!(!stood.is_empty(), "no {side}\n{said}\n{errors}");
+        assert!(
+            stood.iter().all(|clocks| clocks.starts_with("true true ")),
+            "{side}{stood:?}"
+        );
+    }
 
     let log = std::fs::read_to_string(dir.join("save/log.txt")).unwrap();
     let count = |words: &str| log.matches(words).count();
