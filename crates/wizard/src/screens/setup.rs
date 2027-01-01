@@ -32,7 +32,7 @@ const CATALOG: &[Step] = &[
     ),
     Step::plain("Copy the key into the box below. It is shown once."),
     Step::on(
-        "Find the experience, open its menu, choose `Copy Universe ID` and paste it below.",
+        "Find the experience, open its menu, click `Copy Universe ID` and paste it below.",
         "Open your experiences",
         "https://create.roblox.com/dashboard/creations",
     ),

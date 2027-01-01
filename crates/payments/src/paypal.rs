@@ -109,7 +109,7 @@ impl Provider for PayPal {
             )
             .when(MODE, "live"),
             Step::plain(
-                "Choose `Create App` and name it after your game, or open the `Default \
+                "Click `Create App` and name it after your game, or open the `Default \
                  Application` that is there.",
             ),
             Step::plain("Copy its client ID and its client secret into the boxes below."),

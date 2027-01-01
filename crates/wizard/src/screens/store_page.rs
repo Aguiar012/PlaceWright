@@ -712,7 +712,7 @@ fn by_hand(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, app: App
     let mut steps = Steps::default();
     steps.say(
         ui,
-        "Open your app's store listing. If Google shows a list, choose `Main store listing` in it.",
+        "Open your app's store listing. If Google shows a list, click `Main store listing` in it.",
     );
     let address = wizard.own_page(LISTING, Some(app));
     page(ui, dialogs, "Open the store listing", &address);

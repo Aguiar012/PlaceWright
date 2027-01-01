@@ -81,7 +81,7 @@ The wizard's **Android** step leads you through all of this, and keeps what you 
 2. Open **Test and release > Testing > Internal testing**. On **Testers**, make a list of email addresses, save it, and tick it: until then nobody gets the game.
 3. Make a release there and upload the `.aab`, not the `.apk`. Google takes an app's first file only this way.
 4. Choose **Next**, and then the last button, which Google calls **Start rollout** or **Save and publish**.
-5. Send your testers the link that **Testers** shows, as Google sends no email. Each opens it with the Google account you listed. For some hours after the first release the link may say that nothing is there.
+5. Choose **Copy link** at the bottom of **Testers**. Visit the link on your phone, choose **Accept invite** and then **Download test app**. That last link may say Not found for several hours after the first release: wait, and keep trying. Send the same link to your testers, as Google sends no email.
 
 ### Upload every later version with one button
 

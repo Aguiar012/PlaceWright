@@ -242,7 +242,7 @@ impl Host for Cloudflare {
             // Cloudflare's own way to fill the page in: the permission is chosen already.
             Step::on(
                 "Make an API token with the permission `Workers Scripts: Edit`, which this page \
-                 has filled in: go on to the summary and choose `Create token`.",
+                 has filled in: go on to the summary and click `Create token`.",
                 "Make the token",
                 "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key\
                  %22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=*&zoneId=\

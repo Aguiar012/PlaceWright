@@ -220,7 +220,7 @@ fn play_app(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         let mut steps = steps.clone();
         steps.say(
             ui,
-            "Choose `Create app`, above the list of your apps. This site is called Play Console.",
+            "Click `Create app`, above the list of your apps. This site is called Play Console.",
         );
         page(ui, dialogs, "Open Play Console", CONSOLE);
         steps.say(
@@ -242,7 +242,7 @@ fn play_app(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         );
         steps.say(
             ui,
-            "Under `Declarations` tick every box, and choose `Create app`.",
+            "Under `Declarations` tick every box, and click `Create app`.",
         );
         steps.say(
             ui,
@@ -356,7 +356,7 @@ fn play_test(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         }
         steps.say(
             ui,
-            "Open the tab `Testers` and choose `Create email list`. Add the address of the Google \
+            "Open the tab `Testers` and click `Create email list`. Add the address of the Google \
              account on your phone, and those of your testers, and save.",
         );
         let address = wizard.own_page(TESTING, Some(app));
@@ -369,19 +369,22 @@ fn play_test(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         tick(ui, wizard, &Tick::Testers(app), testers);
         steps.say(
             ui,
-            "Under the lists choose `Copy link`. Open the link on your phone, accept, and install \
-             the game. Send it to your testers too: Google sends no email.",
+            "Click `Copy link` at the bottom of that page. Visit the link on your phone, click \
+             `Accept invite`, and then `Download test app`.",
         );
-        tick(
+        page(ui, dialogs, "Open the testers", &address);
+        let installed = Tick::Installed(app);
+        if !wizard.is_ticked(&installed) {
+            style::error_text(
+                ui,
+                "The `Download test app` link may say Not found for several hours after your first \
+                 release. This is normal: wait, and keep trying.",
+            );
+        }
+        tick(ui, wizard, &installed, "I installed it from Google Play");
+        steps.say(
             ui,
-            wizard,
-            &Tick::Installed(app),
-            "I installed it from Google Play",
-        );
-        style::muted(
-            ui,
-            "For some hours after the first release the link may say that nothing is there: try \
-             again later. The name ends in (unreviewed) until Google has looked at the game.",
+            "Send the same link to your testers. Google does not email them.",
         );
     });
 }
@@ -411,7 +414,7 @@ fn upload_by_hand(
     });
     steps.say(
         ui,
-        "Choose `Create new release`. A page with a place for files opens.",
+        "Click `Create new release`. A page with a place for files opens.",
     );
     let address = wizard.own_page(TESTING, Some(app));
     page(ui, dialogs, "Open Internal testing", &address);
@@ -430,7 +433,7 @@ fn upload_by_hand(
 }
 
 /// What lets a release out, which Google's pages do not call the same everywhere.
-const LAST_BUTTON: &str = "Choose `Next`, and on the page after it the last button, at the bottom \
+const LAST_BUTTON: &str = "Click `Next`, and on the page after it the last button, at the bottom \
                            right. Google calls it `Start rollout`, or `Save and publish`. Confirm \
                            it if Google asks.";
 
@@ -727,7 +730,7 @@ fn go_public(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         );
         steps.say(
             ui,
-            "After a closed test choose `Apply for production` on the `Dashboard`, and wait for \
+            "After a closed test click `Apply for production` on the `Dashboard`, and wait for \
              Google's answer.",
         );
         open(ui, wizard, "Open the Dashboard", DASHBOARD);
@@ -792,20 +795,20 @@ fn google_clients(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     };
     steps.say(
         ui,
-        "Choose `Get started` if it is there. Give the game's name and your email, and choose \
+        "Click `Get started` if it is there. Give the game's name and your email, and choose \
          `External`, which means everybody. Players see this name as they log in.",
     );
     open(ui, wizard, "Open Branding", BRANDING);
     steps.say(
         ui,
-        "Choose `Publish app`. The page then says `In production`. While it says `Testing`, only \
+        "Click `Publish app`. The page then says `In production`. While it says `Testing`, only \
          people you name there can log in.",
     );
     open(ui, wizard, "Open Audience", AUDIENCE);
     tick(ui, wizard, &Tick::Branding, "It says In production");
     steps.say(
         ui,
-        "Choose `Create client`, the type `Desktop app`, and `Create`. Copy the client id and the \
+        "Click `Create client`, the type `Desktop app`, and `Create`. Copy the client id and the \
          client secret it shows into these boxes now: the secret is not shown again.",
     );
     open(ui, wizard, "Open Clients", CLIENTS);
@@ -816,11 +819,11 @@ fn google_clients(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         ui,
         match browser {
             true => {
-                "Choose `Create client` again, with the type `Web application`. Copy this into the \
+                "Click `Create client` again, with the type `Web application`. Copy this into the \
                  box under `Authorised redirect URIs`:"
             }
             false => {
-                "Choose `Create client` again, with the type `Web application`, and leave its \
+                "Click `Create client` again, with the type `Web application`, and leave its \
                  boxes for addresses empty. Google wants this one for Android."
             }
         },
@@ -832,7 +835,7 @@ fn google_clients(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     }
     steps.say(
         ui,
-        "Choose `Create`, and copy its client id into this box. Its secret is not needed.",
+        "Click `Create`, and copy its client id into this box. Its secret is not needed.",
     );
     google_field(ui, wizard, NAMES, GoogleField::Web);
     if let Some(why) = wizard.google_ids_mixed_up() {
@@ -915,8 +918,8 @@ fn android_clients(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
     let mut steps = Steps::default();
     steps.say(
         ui,
-        "Choose `Create client` and the type `Android`, once for each client below. Copy its two \
-         lines into the boxes of the same names, and choose `Create`. There is nothing to copy \
+        "Click `Create client` and the type `Android`, once for each client below. Copy its two \
+         lines into the boxes of the same names, and click `Create`. There is nothing to copy \
          back.",
     );
     page(ui, dialogs, "Open Clients", &wizard.own_page(CLIENTS, None));
@@ -943,7 +946,7 @@ fn android_clients(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
         page(ui, dialogs, "Open Play app signing", &address);
         steps.say(
             ui,
-            "Copy its SHA-1, the shorter of the two lines, into this box and choose `Add`. Another \
+            "Copy its SHA-1, the shorter of the two lines, into this box and click `Add`. Another \
              client to make is then in the list above.",
         );
         play_print(ui, wizard, app);
@@ -1002,7 +1005,7 @@ fn payout(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     let mut steps = Steps::default();
     steps.say(
         ui,
-        "At the left choose `Manage account`, and not `Settings`. Then open `Play apps settings`, \
+        "At the left click `Manage account`, and not `Settings`. Then open `Play apps settings`, \
          and `Monetization settings`. If the menu is only a row of pictures, make it wider first.",
     );
     let console = wizard.own_page(CONSOLE, None);
