@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use placewright_assets::{disk, FileFetch, BUNDLE_EXTENSION};
+use placewright_assets::{disk, FileFetch, Piece, BUNDLE_EXTENSION};
 use placewright_native::loose;
 use placewright_pack::ids::{self, GAME_ICON, START_PLACE};
 use placewright_pack::{Fetch, Index, Loaded, Loader, Location, MemoryFetch, Saves, Side};
@@ -37,10 +37,10 @@ pub enum Found {
     /// Beside this executable, under its name: `MyGame.pwpack` for `MyGame.exe`.
     #[cfg_attr(target_os = "android", allow(dead_code))]
     Beside(PathBuf),
-    /// Stored as it is in part of another file, as in an Android app's: where it starts
-    /// there and how long it is, in bytes.
+    /// Stored as it is in parts of other files, as in an Android app's: one piece at least,
+    /// in order.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    Within { file: PathBuf, start: u64, len: u64 },
+    Within(Vec<Piece>),
 }
 
 impl Found {
@@ -51,7 +51,7 @@ impl Found {
             Found::Given(address) => Path::new(address.trim_end_matches(['/', '\\'])),
             Found::Attached(program) => program.as_path(),
             Found::Beside(pack) => pack.as_path(),
-            Found::Within { file, .. } => file.as_path(),
+            Found::Within(pieces) => pieces.first().map_or(Path::new(""), |one| &one.file),
         };
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         if name.is_empty() {
@@ -73,9 +73,9 @@ impl Found {
                 Box::new(FileFetch::new()),
                 Location::Bundle(pack.display().to_string()),
             )),
-            Found::Within { file, start, len } => Ok((
-                Box::new(FileFetch::within(*start, *len)),
-                Location::Bundle(file.display().to_string()),
+            Found::Within(pieces) => Ok((
+                Box::new(FileFetch::within(pieces.clone())),
+                Location::Bundle("the app's pack".to_owned()),
             )),
         }
     }
@@ -98,6 +98,35 @@ pub fn find(program: &Path) -> Option<Found> {
     }
     let beside = program.with_extension(BUNDLE_EXTENSION);
     beside.is_file().then_some(Found::Beside(beside))
+}
+
+/// The asset of an Android app that is the game's pack, where it is one piece. In several,
+/// each has its number after this, from 1, and [`PIECES`] has the length of each, one to a
+/// line. `placewright-apk` writes them.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub const PACK: &str = "game.pwpack";
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub const PIECES: &str = "game.pwpack.pieces";
+
+/// Finds the pack among an app's assets: `lengths` is the text of [`PIECES`], if that is
+/// there, and `open` says where the asset of a name lies. `None` if there is none.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn find_within(
+    lengths: Option<&str>,
+    mut open: impl FnMut(&str) -> Result<Option<Piece>, String>,
+) -> Result<Option<Found>, String> {
+    let Some(lengths) = lengths else {
+        return Ok(open(PACK)?.map(|piece| Found::Within(vec![piece])));
+    };
+    let mut pieces = Vec::new();
+    for (n, len) in (1..).zip(lengths.lines()) {
+        let name = format!("{PACK}.{n}");
+        let piece = open(&name)?.filter(|piece| len.parse() == Ok(piece.len));
+        pieces.push(piece.ok_or_else(|| {
+            format!("a part of the game's files, `{name}`, is missing or damaged. Install it again")
+        })?);
+    }
+    Ok((!pieces.is_empty()).then_some(Found::Within(pieces)))
 }
 
 /// The client's file of where to join, beside its executable: a client made for a

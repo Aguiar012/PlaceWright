@@ -293,6 +293,8 @@ impl DeviceStore for Cheat {
 
     fn unfinished(&mut self) {}
 
+    fn finish(&mut self, _: &str, _: &str) {}
+
     fn poll(&mut self) -> Vec<StoreSaid> {
         self.says.take()
     }

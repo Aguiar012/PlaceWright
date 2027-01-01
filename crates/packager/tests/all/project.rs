@@ -69,9 +69,11 @@ fn a_project_file_is_read_with_every_field() {
             standalone: true,
             standalone_windows: true,
             standalone_linux: true,
+            standalone_android: false,
             client: false,
             client_windows: true,
             client_linux: true,
+            client_android: false,
             server: true,
             server_windows: true,
             server_linux: true,
@@ -549,9 +551,11 @@ fn the_outputs_and_the_address_are_checked_by_the_same_rules_the_file_is() {
         standalone: false,
         standalone_windows: true,
         standalone_linux: true,
+        standalone_android: false,
         client: false,
         client_windows: true,
         client_linux: true,
+        client_android: false,
         server: true,
         server_windows: true,
         server_linux: true,
@@ -777,4 +781,59 @@ fn how_the_server_is_hosted_is_read_written_and_checked() {
         .contains(":7: outputs.hosting must be \"run\", for `placewright-server run`"));
     assert!(error(&file("coordinator-for-hosts = \"10.0.0.2\""))
         .contains(":7: outputs.coordinator-for-hosts must be the address host machines join"));
+}
+
+#[test]
+fn the_admin_panel_and_its_port_are_read_written_and_checked() {
+    let file = |outputs: &str| {
+        format!(
+            "[game]\nname = \"G\"\n\n[[places]]\nid = 1\nfile = \"G.rbxl\"\n\n[outputs]\n\
+             server = true\n{outputs}"
+        )
+    };
+    // A file with neither field has the panel, and is written back as it was.
+    let old = file("");
+    let mut project = parse(&old).unwrap();
+    assert!(project.admin_panel);
+    assert_eq!((project.admin_port, project.admin_port()), (None, 50443));
+    assert_eq!(project.to_toml(), old);
+    project.admin_panel = false;
+    project.admin_port = Some(8443);
+    let changed = project.to_toml();
+    assert!(changed.ends_with("admin-panel = false\nadmin-port = 8443\n"));
+    let back = parse(&changed).unwrap();
+    assert_eq!((back.admin_panel, back.admin_port), (false, Some(8443)));
+
+    let given = file("admin-panel = true   # for us\nadmin-port = 9000   # let in\n");
+    let mut project = parse(&given).unwrap();
+    assert!(project.notes.is_empty(), "{:?}", project.notes);
+    assert_eq!(project.to_toml(), given);
+    project.admin_port = Some(9001);
+    assert_eq!(project.to_toml(), given.replace("9000", "9001"));
+    project.admin_port = None;
+    assert!(!project.to_toml().contains("admin-port"));
+
+    for wrong in ["0", "65536", "-1", "\"50443\"", "1.5"] {
+        let why = error(&file(&format!("admin-port = {wrong}\n")));
+        assert!(why.contains(":10: outputs.admin-port must be"), "{why}");
+        assert!(why.contains("from 1 to 65535"), "{why}");
+    }
+    assert!(error(&file("admin-panel = 1\n")).contains("admin-panel"));
+
+    // Not the port players join at, which an address may leave unsaid, or the file.
+    for (address, port) in [
+        ("coordinator = \"https://a.example.com:7000\"\n", 7000),
+        ("coordinator = \"https://a.example.com\"\n", 443),
+        ("", 50000),
+    ] {
+        let outputs = format!("{address}admin-port = {port}\n");
+        let why = error(&file(&outputs));
+        assert!(why.contains("is the port players join at"), "{why}");
+        // With no panel, or no server, nothing else wants the port.
+        parse(&file(&format!("{outputs}admin-panel = false\n"))).unwrap();
+        parse(&file(&outputs).replace("server = true", "server = false")).unwrap();
+    }
+    // A file from before the panel whose players join at its port still reads.
+    let taken = parse(&file("coordinator = \"https://a.example.com:50443\"\n")).unwrap();
+    assert_eq!(taken.admin_port(), 50444);
 }

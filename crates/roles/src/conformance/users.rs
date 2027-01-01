@@ -1,6 +1,9 @@
 //! What every store of user records must do.
 
-use crate::{Credential, GuestPublicKey, UserAsk, UserRecord, UserRecords, UserReply};
+use crate::{
+    Ban, Credential, FindPeople, GuestPublicKey, ListBans, Network, NewBan, Person, UserAsk,
+    UserId, UserRecord, UserRecords, UserReply, ADDRESS_BAN_MS,
+};
 
 fn user(records: &mut dyn UserRecords, ask: UserAsk) -> Option<UserRecord> {
     match records.ask(ask).unwrap() {
@@ -74,5 +77,182 @@ pub fn user_records(records: &mut dyn UserRecords) {
         assert!(records.ask(UserAsk::End { session: [1; 32] }) == Ok(UserReply::Done));
         assert_eq!(user(records, renew(1, 200, 300)), None);
     }
-    assert_eq!(user(records, renew(3, 200, 300)), Some(ada));
+    assert_eq!(user(records, renew(3, 200, 300)), Some(ada.clone()));
+    people(records, &guest, &named, &ada);
+    bans(records, &guest, &named, &ada);
+}
+
+const NOW: u64 = 1_000_000;
+
+/// What is kept of each user's visits, and finding them by it.
+fn people(records: &mut dyn UserRecords, guest: &UserRecord, steam: &UserRecord, ada: &UserRecord) {
+    let seen = |records: &mut dyn UserRecords, user: &UserRecord| {
+        records.person(user.user).unwrap().unwrap()
+    };
+    let never = seen(records, guest);
+    assert_eq!(
+        never,
+        Person {
+            user: guest.clone(),
+            first_ms: None,
+            last_ms: None,
+            address: None,
+            ways: vec!["guest-key".to_owned()],
+            played_ms: 0,
+        }
+    );
+    assert_eq!(records.person(UserId(1 << 40)).unwrap(), None);
+    let came = |user: &UserRecord, from: Option<&str>, now_ms| UserAsk::Came {
+        user: user.user,
+        from: from.and_then(Network::parse),
+        now_ms,
+    };
+    let played = |user: &UserRecord, now_ms, played_ms| UserAsk::Played {
+        user: user.user,
+        now_ms,
+        played_ms,
+    };
+    for ask in [
+        came(guest, Some("192.0.2.1"), NOW),
+        played(guest, NOW + 40, 40),
+        // From where is not always known.
+        came(guest, None, NOW + 50),
+        played(guest, NOW + 55, 5),
+        // By a clock that is behind.
+        played(guest, NOW - 9, 1),
+        came(steam, Some("2001:db8::5"), NOW + 60),
+        came(ada, Some("192.0.2.1"), NOW + 60),
+        // Nobody.
+        came(
+            &UserRecord {
+                user: UserId(1 << 40),
+                ..ada.clone()
+            },
+            None,
+            NOW,
+        ),
+    ] {
+        // Whoever asks after this waits for it, though it is not waited for itself.
+        records.note(ask);
+    }
+    let of = seen(records, guest);
+    assert_eq!((of.first_ms, of.last_ms), (Some(NOW), Some(NOW + 55)));
+    assert_eq!(
+        (of.address, of.played_ms),
+        (Network::parse("192.0.2.1"), 46)
+    );
+    assert_eq!(
+        seen(records, steam).address,
+        Network::parse("2001:db8::/64")
+    );
+    // How they log in, and never with what.
+    let of = seen(records, ada);
+    assert_eq!(of.ways, ["email"]);
+    assert!(!format!("{of:?}").contains('@'));
+
+    let mut find = |text: &str, after: Option<&Person>, limit| {
+        let text = text.to_owned();
+        let after = after.map(Person::place);
+        records.people(FindPeople { text, after, limit }).unwrap()
+    };
+    let ids = |found: &[Person]| found.iter().map(|one| one.user.user).collect::<Vec<_>>();
+    // The last seen first, and those never seen last.
+    let all = find("", None, 9);
+    assert_eq!(all.len(), 4);
+    assert_eq!(ids(&all[..3]), [ada.user, steam.user, guest.user]);
+    assert_eq!(all[3].last_ms, None);
+    let first = find("", None, 2);
+    assert_eq!(first, all[..2]);
+    assert_eq!(find("", first.last(), 9), all[2..]);
+    assert_eq!(find("", all.last(), 9), []);
+    // By a part of the name, in capitals or not, as plain text.
+    assert_eq!(ids(&find("aDa", None, 9))[..2], [ada.user, steam.user]);
+    assert_eq!(ids(&find("ada", first.last(), 9)), [all[3].user.user]);
+    assert_eq!(find("%", None, 9), []);
+    assert_eq!(find("a\0", None, 9), []);
+    // By id, whoever's name that is not in.
+    let id = ada.user.to_string();
+    assert!(ids(&find(&id, None, 9)).contains(&ada.user));
+}
+
+/// Who is kept out, and until when.
+fn bans(records: &mut dyn UserRecords, guest: &UserRecord, steam: &UserRecord, ada: &UserRecord) {
+    let new = |user: &UserRecord, until_ms, address, now_ms| NewBan {
+        user: user.user,
+        until_ms,
+        told: format!("Goodbye ✦ {}", user.name),
+        note: "it's\nthe third time".to_owned(),
+        address,
+        now_ms,
+    };
+    let list = |after: Option<&Ban>, limit, now_ms| ListBans {
+        after: after.map(|ban| (ban.made_ms, ban.user)),
+        limit,
+        now_ms,
+    };
+    assert_eq!(records.barred(guest.user, None, NOW).unwrap(), None);
+    assert_eq!(records.bans(list(None, 9, NOW)).unwrap(), []);
+    assert_eq!(records.lift(guest.user, NOW).unwrap(), None);
+    let nobody = UserRecord {
+        user: UserId(1 << 40),
+        ..ada.clone()
+    };
+    assert_eq!(records.ban(new(&nobody, None, false, NOW)).unwrap(), None);
+    assert!(records.ban(new(guest, Some(NOW), false, NOW)).is_err());
+
+    // Until its time, to the millisecond.
+    let asked = new(guest, Some(NOW + 10), false, NOW);
+    let ban = records.ban(asked.clone()).unwrap().unwrap();
+    assert_eq!(ban, asked.made(None));
+    let mut holds = |user: &UserRecord, now| records.barred(user.user, None, now).unwrap();
+    assert_eq!(holds(guest, NOW + 9), Some(ban));
+    assert_eq!(holds(guest, NOW + 10), None);
+    assert_eq!(holds(ada, NOW), None);
+    // Another takes its place, and has no end until it is lifted.
+    let ban = records.ban(new(guest, None, false, NOW + 1)).unwrap();
+    assert_eq!(
+        records.barred(guest.user, None, u64::MAX >> 1).unwrap(),
+        ban
+    );
+    assert_eq!(records.lift(guest.user, NOW + 2).unwrap(), ban);
+    assert_eq!(records.barred(guest.user, None, NOW + 2).unwrap(), None);
+    assert_eq!(records.lift(guest.user, NOW + 2).unwrap(), None);
+
+    // One for an address is for everyone there, for 30 days at most.
+    let home = Network::parse("192.0.2.1");
+    let ban = records.ban(new(guest, None, true, NOW)).unwrap().unwrap();
+    assert_eq!(ban.address, home);
+    let until = NOW + ADDRESS_BAN_MS;
+    assert_eq!(ban.address_until_ms(), Some(until));
+    let mut barred = |user: &UserRecord, from, now| records.barred(user.user, from, now).unwrap();
+    assert_eq!(barred(ada, home, until - 1), Some(ban.clone()));
+    assert_eq!(barred(ada, home, until), None);
+    assert_eq!(barred(ada, None, NOW), None);
+    assert_eq!(barred(ada, Network::parse("192.0.2.2"), NOW), None);
+    assert_eq!(barred(guest, None, until), Some(ban.clone()));
+    // A user's own is what they are told of.
+    let own = records.ban(new(ada, Some(NOW + 9), false, NOW)).unwrap();
+    assert_eq!(records.barred(ada.user, home, NOW).unwrap(), own);
+    let others = records.barred(ada.user, home, NOW + 9).unwrap().unwrap();
+    assert_eq!(others, ban);
+    assert_eq!(
+        others.barred(ada.user, NOW + 9).left_ms,
+        Some(ADDRESS_BAN_MS - 9)
+    );
+    assert_eq!(others.barred(guest.user, NOW).left_ms, None);
+
+    // Those that hold are listed with their users, the newest first.
+    records.ban(new(steam, None, true, NOW + 1)).unwrap();
+    let mut listed = |after: Option<&Ban>, limit, now_ms| {
+        let found = records.bans(list(after, limit, now_ms)).unwrap();
+        assert!(found.iter().all(|(user, ban)| user.user == ban.user));
+        found
+    };
+    let all = listed(None, 9, NOW + 2);
+    let users: Vec<_> = all.iter().map(|(user, _)| user.clone()).collect();
+    assert_eq!(users, [steam.clone(), ada.clone(), guest.clone()]);
+    assert_eq!(all[2].1, ban);
+    assert_eq!(listed(None, 1, NOW + 2), all[..1]);
+    assert_eq!(listed(Some(&all[0].1), 9, NOW + 2), all[1..]);
+    assert_eq!(listed(None, 9, NOW + 9).len(), 2);
 }

@@ -164,27 +164,36 @@ fn describe(project: &Project) -> String {
     }
     let o = project.outputs;
     let mut outputs = Vec::new();
-    // An output made for one platform alone says which.
-    let made = |name: &str, windows: bool, linux: bool| match (windows, linux) {
-        (true, false) => format!("{name} for Windows"),
-        (false, true) => format!("{name} for Linux"),
-        _ => name.to_owned(),
+    // An output made for all the computers' platforms and no other does not say which.
+    let made = |name: &str, windows: bool, linux: bool, android: bool| {
+        if (windows, linux, android) == (true, true, false) {
+            return name.to_owned();
+        }
+        let all = [(windows, "Windows"), (linux, "Linux"), (android, "Android")];
+        let named = all.into_iter().filter_map(|(on, name)| on.then_some(name));
+        format!("{name} for {}", named.collect::<Vec<_>>().join(" and "))
     };
+    let (alone_on_android, client_on_android) = o.for_android();
     if o.standalone {
-        let name = made("single player", o.standalone_windows, o.standalone_linux);
+        let (windows, linux) = (o.standalone_windows, o.standalone_linux);
+        let name = made("single player", windows, linux, alone_on_android);
         let attached = if o.attach { " (pack attached)" } else { "" };
         outputs.push(format!("{name}{attached}"));
     }
     if o.client {
-        outputs.push(made("client", o.client_windows, o.client_linux));
+        let (windows, linux) = (o.client_windows, o.client_linux);
+        outputs.push(made("client", windows, linux, client_on_android));
     }
     if o.server {
-        outputs.push(made("server", o.server_windows, o.server_linux));
+        outputs.push(made("server", o.server_windows, o.server_linux, false));
     }
     if o.browser {
         outputs.push("browser".to_owned());
     }
     let _ = writeln!(text, "outputs: {}", outputs.join(", "));
+    if alone_on_android || client_on_android {
+        describe_android(project, &mut text);
+    }
     if o.standalone && !project.purchases.sells_alone {
         let _ = writeln!(text, "purchases: none in the single-player game");
     }
@@ -277,6 +286,12 @@ fn describe(project: &Project) -> String {
     if project.locked_down {
         let _ = writeln!(text, "locked down: yes");
     }
+    if project.outputs.server {
+        let _ = match project.admin_panel {
+            true => writeln!(text, "admin panel: on port {}", project.admin_port()),
+            false => writeln!(text, "admin panel: off"),
+        };
+    }
     for limit in project.locked_down_limits() {
         let _ = writeln!(text, "warning: {limit}");
     }
@@ -292,6 +307,31 @@ fn describe(project: &Project) -> String {
         let _ = writeln!(text, "note: line {}: `{}` is {why}", note.line, note.field);
     }
     text
+}
+
+/// What the outputs for Android are made with.
+fn describe_android(project: &Project, text: &mut String) {
+    let android = &project.android;
+    let (alone, client) = project.outputs.for_android();
+    for (asked, what, id) in [
+        (alone, "single player", &android.standalone_id),
+        (client, "client", &android.client_id),
+    ] {
+        if let (true, Some(id)) = (asked, id) {
+            let _ = writeln!(text, "Android app id, {what}: {id}");
+        }
+    }
+    let _ = writeln!(text, "Android build number: {}", android.build);
+    let folder = project.android_key_folder();
+    let stands = match project.check_android_key() {
+        Ok(Some(prints)) => format!(
+            "made; back it up and keep it private)\n  SHA-1 {}\n  SHA-256 {}",
+            prints.sha1, prints.sha256
+        ),
+        Ok(None) => "not made yet: the first build for Android makes it)".to_owned(),
+        Err(why) => format!("it cannot be used: {why})"),
+    };
+    let _ = writeln!(text, "Android signing key: {} ({stands}", folder.display());
 }
 
 /// Runs `build`.

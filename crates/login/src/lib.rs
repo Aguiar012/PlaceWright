@@ -11,8 +11,8 @@
 //! - [`DeskLink`] is a client's link to a coordinator in its own process by those frames.
 //! - [`LoginStore`] is where a client keeps its login between runs.
 //! - [`pages`] makes the addresses of the providers' sign-in pages.
-//! - [`servers`] writes what a game server asks of its coordinator, and the answer, as
-//!   text for whatever carries it between their processes.
+//! - [`servers`] writes what a game server and its coordinator say to each other as text,
+//!   for whatever carries it between their processes.
 //!
 //! This crate is client-safe: it must build for WebAssembly and must not use files,
 //! threads, sockets, randomness of its own or the wall clock. `clippy.toml` in this

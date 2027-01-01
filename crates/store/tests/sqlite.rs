@@ -333,3 +333,13 @@ fn the_store_can_be_handed_to_another_thread() {
         .unwrap();
     assert!(matches!(reply, Ok(DataReply::Stored(..))));
 }
+
+#[test]
+fn a_thread_that_may_wait_gets_the_answer_to_what_it_asks() {
+    let mut store = fresh_store();
+    store.request(set(2, 1));
+    let answer = placewright_native::worker::ask_and_wait(&mut store, set(1, 1));
+    assert!(matches!(answer, Ok(DataReply::Stored(..))));
+    let answer = placewright_native::worker::ask_and_wait(&mut store, DataRequest::Get(key(2)));
+    assert!(matches!(answer, Ok(DataReply::Got(Some(_)))));
+}

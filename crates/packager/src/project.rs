@@ -6,6 +6,7 @@
 //! fields this version does not know among them. The wizard changes a project that
 //! way.
 
+mod android;
 mod purchases;
 mod relay;
 
@@ -14,6 +15,8 @@ use std::fmt;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+pub use android::{check_android, fingerprints_in, Android, DEFAULT_ANDROID_KEY_FOLDER};
+pub use placewright_apk::Fingerprints;
 pub use placewright_pack::{GameOptions, Logins, Saves};
 use placewright_payments::{Provider, Use};
 use placewright_roles::Platform;
@@ -24,6 +27,7 @@ pub use relay::{Deployed, Deployment, Relay, Standing};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike};
 
 use crate::asset_refs::ids::{self, Sure};
+use crate::shipping::outputs;
 
 /// The project file's name.
 pub const FILE_NAME: &str = "placewright.toml";
@@ -51,6 +55,9 @@ pub const DEFAULT_KEY_FOLDER: &str = "game-key";
 /// Where the server output keeps the game's saved data when the project does not
 /// say, from the server's folder.
 pub const DEFAULT_SAVES: &str = "save";
+
+/// The port of the server's admin panel when the project does not say.
+pub const DEFAULT_ADMIN_PORT: u16 = 50443;
 
 /// Where the files for the project's assets are kept when it does not say, from the
 /// project file's folder.
@@ -108,6 +115,8 @@ pub struct Project {
     pub places: Vec<PlaceEntry>,
     /// Which outputs to build.
     pub outputs: Outputs,
+    /// What the outputs for Android are made with.
+    pub android: Android,
     /// The address players' clients join the hosted game at, `https://host:port`:
     /// written into the client output's join file. The client output needs it.
     pub coordinator: Option<String>,
@@ -122,6 +131,12 @@ pub struct Project {
     /// Whether the client and the host machines join only a coordinator that holds the
     /// game key, and never one with a public certificate for its name instead.
     pub locked_down: bool,
+    /// Whether the hosted game's server has its admin panel, which opens once the host sets
+    /// a password.
+    pub admin_panel: bool,
+    /// The port the admin panel listens on; [`Project::admin_port`] when not given. One
+    /// that cannot be is refused by [`Project::check_admin_port`].
+    pub admin_port: Option<u32>,
     /// The developer's signing command, run on the exe with the pack attached: each
     /// word, `{file}` standing for the exe, which is added at the end if no word
     /// holds it.
@@ -226,15 +241,18 @@ impl Default for Avatar {
 pub struct Outputs {
     /// The single-player game: one program holding every role.
     pub standalone: bool,
-    /// The platforms the single-player game is made for: `standalone-windows` and
-    /// `standalone-linux`.
+    /// The platforms the single-player game is made for: `standalone-windows`,
+    /// `standalone-linux` and `standalone-android`.
     pub standalone_windows: bool,
     pub standalone_linux: bool,
+    pub standalone_android: bool,
     /// The client for players of a hosted game.
     pub client: bool,
-    /// The platforms the client is made for: `client-windows` and `client-linux`.
+    /// The platforms the client is made for: `client-windows`, `client-linux` and
+    /// `client-android`.
     pub client_windows: bool,
     pub client_linux: bool,
+    pub client_android: bool,
     /// The server executables and the server pack.
     pub server: bool,
     /// The platforms the server is made for: `server-windows` and `server-linux`.
@@ -258,13 +276,56 @@ impl Outputs {
             .collect()
     }
 
+    /// The ways of playing these have for players on one of `platforms`. Where a server is
+    /// made alone, its client is made elsewhere and may be for any of them.
+    pub fn uses_on(&self, platforms: &[Platform]) -> Vec<Use> {
+        let any = |outputs: Outputs| {
+            let on = outputs.platforms();
+            on.iter().any(|platform| platforms.contains(platform))
+        };
+        let alone = Outputs {
+            client: false,
+            browser: false,
+            ..*self
+        };
+        let hosted = Outputs {
+            standalone: false,
+            ..*self
+        };
+        let is_server_alone = self.server && !self.client && !self.browser;
+        let ways = [
+            (is_server_alone || any(hosted), Use::Hosted),
+            (any(alone), Use::Alone),
+        ];
+        ways.into_iter()
+            .filter_map(|(on, way)| on.then_some(way))
+            .collect()
+    }
+
+    /// Whether the single-player game is made for a computer, and the client is.
+    pub fn for_computers(&self) -> (bool, bool) {
+        (
+            self.standalone && (self.standalone_windows || self.standalone_linux),
+            self.client && (self.client_windows || self.client_linux),
+        )
+    }
+
+    /// Whether the single-player game is made for Android, and the client is.
+    pub fn for_android(&self) -> (bool, bool) {
+        (
+            self.standalone && self.standalone_android,
+            self.client && self.client_android,
+        )
+    }
+
     /// What the players of these play on. Those of a server alone are not known: their
     /// client is made elsewhere.
     pub fn platforms(&self) -> Vec<Platform> {
-        let desktop = self.standalone || self.client;
+        let either = |(alone, client)| alone || client;
         let all = [
-            (desktop, Platform::Desktop),
+            (either(self.for_computers()), Platform::Desktop),
             (self.browser, Platform::Browser),
+            (either(self.for_android()), Platform::Android),
         ];
         all.into_iter()
             .filter_map(|(on, platform)| on.then_some(platform))
@@ -278,9 +339,11 @@ impl Default for Outputs {
             standalone: true,
             standalone_windows: true,
             standalone_linux: true,
+            standalone_android: false,
             client: false,
             client_windows: true,
             client_linux: true,
+            client_android: false,
             server: false,
             server_windows: true,
             server_linux: true,
@@ -456,13 +519,15 @@ const PLACE_FIELDS: [(&str, bool); 4] = [
     ("start", true),
     ("max-players", true),
 ];
-const OUTPUT_FIELDS: [(&str, bool); 20] = [
+const OUTPUT_FIELDS: [(&str, bool); 24] = [
     ("standalone", true),
     ("standalone-windows", true),
     ("standalone-linux", true),
+    ("standalone-android", true),
     ("client", true),
     ("client-windows", true),
     ("client-linux", true),
+    ("client-android", true),
     ("server", true),
     ("server-windows", true),
     ("server-linux", true),
@@ -473,6 +538,8 @@ const OUTPUT_FIELDS: [(&str, bool); 20] = [
     ("hosting", true),
     ("coordinator-for-hosts", true),
     ("locked-down", true),
+    ("admin-panel", true),
+    ("admin-port", true),
     ("compression", true),
     ("image-compression", true),
     ("sound-compression", true),
@@ -512,10 +579,11 @@ const AVATAR_FIELDS: [(&str, bool); 10] = [
     ("pants", true),
     ("accessories", true),
 ];
-const TABLES: [(&str, bool); 8] = [
+const TABLES: [(&str, bool); 9] = [
     ("game", true),
     ("places", true),
     ("outputs", true),
+    ("android", true),
     ("assets", true),
     ("options", true),
     ("login", true),
@@ -526,16 +594,28 @@ const TABLES: [(&str, bool); 8] = [
 /// Reads and checks a project file. A place file it names must be there; whether it
 /// is a place is found when it is loaded.
 pub fn read(path: &Path) -> Result<Project, ProjectError> {
-    read_with(path, true)
+    read_with(path, true, placewright_payments::providers())
 }
 
 /// Reads a project file as [`read`] does, but lets places have no id yet: each such one of
 /// several has [`NO_ID`]. It is for what tells the developer the ids.
 pub fn read_unfinished(path: &Path) -> Result<Project, ProjectError> {
-    read_with(path, false)
+    read_unfinished_among(path, placewright_payments::providers())
 }
 
-fn read_with(path: &Path, needs_ids: bool) -> Result<Project, ProjectError> {
+/// As [`read_unfinished`], of a game that may choose among these payment providers.
+pub fn read_unfinished_among(
+    path: &Path,
+    providers: &[&'static dyn Provider],
+) -> Result<Project, ProjectError> {
+    read_with(path, false, providers)
+}
+
+fn read_with(
+    path: &Path,
+    needs_ids: bool,
+    providers: &[&'static dyn Provider],
+) -> Result<Project, ProjectError> {
     let text = std::fs::read_to_string(path).map_err(|error| ProjectError {
         file: path.to_owned(),
         line: None,
@@ -543,7 +623,6 @@ fn read_with(path: &Path, needs_ids: bool) -> Result<Project, ProjectError> {
             "cannot read the project file: {error}. Give the path of a {FILE_NAME} file"
         ),
     })?;
-    let providers = placewright_payments::providers();
     let project = parse_with(path, &text, needs_ids, providers)?;
     let there = |what: &str, given: &Path, file: &Path, line: Option<usize>| {
         if file.is_file() {
@@ -734,6 +813,8 @@ fn parse_with(
     let mut compression = Compress::default();
     let mut coordinator_for_hosts = None;
     let mut locked_down = false;
+    let mut admin_panel = true;
+    let mut admin_port = None;
     let mut sign = None;
     if let Some(table) = checker.table(root, "outputs", false)? {
         checker.note_fields(table, "outputs.", &OUTPUT_FIELDS, &mut notes);
@@ -746,9 +827,11 @@ fn parse_with(
             standalone: flag("standalone", outputs.standalone)?,
             standalone_windows: flag("standalone-windows", outputs.standalone_windows)?,
             standalone_linux: flag("standalone-linux", outputs.standalone_linux)?,
+            standalone_android: flag("standalone-android", outputs.standalone_android)?,
             client: flag("client", outputs.client)?,
             client_windows: flag("client-windows", outputs.client_windows)?,
             client_linux: flag("client-linux", outputs.client_linux)?,
+            client_android: flag("client-android", outputs.client_android)?,
             server: flag("server", outputs.server)?,
             server_windows: flag("server-windows", outputs.server_windows)?,
             server_linux: flag("server-linux", outputs.server_linux)?,
@@ -801,6 +884,15 @@ fn parse_with(
             meshes: level(meshes)?.unwrap_or(all),
         };
         locked_down = flag("locked-down", false)?;
+        admin_panel = flag("admin-panel", true)?;
+        if let Some(item) = table.get("admin-port") {
+            let port = item.as_integer().and_then(|port| u16::try_from(port).ok());
+            let Some(port) = port.filter(|port| *port != 0) else {
+                let line = checker.value_line(table, "admin-port");
+                return Err(checker.error(line, ADMIN_PORT_RANGE));
+            };
+            admin_port = Some(u32::from(port));
+        }
         coordinator_for_hosts = checker.string(
             table,
             "outputs",
@@ -823,6 +915,8 @@ fn parse_with(
         };
         return Err(checker.error(line, message));
     }
+
+    let android = checker.android(root, &outputs, &mut notes)?;
 
     let mut assets = None;
     let mut ffmpeg = None;
@@ -915,7 +1009,7 @@ fn parse_with(
 
     let purchases = checker.purchases(root, &mut notes)?;
 
-    Ok(Project {
+    let project = Project {
         path: path.to_owned(),
         name,
         game_id,
@@ -927,11 +1021,14 @@ fn parse_with(
         version,
         places,
         outputs,
+        android,
         coordinator,
         hosting,
         compression,
         coordinator_for_hosts,
         locked_down,
+        admin_panel,
+        admin_port,
         sign,
         assets: PathBuf::from(assets.as_deref().unwrap_or(DEFAULT_ASSETS)),
         ffmpeg: ffmpeg.map(PathBuf::from),
@@ -943,7 +1040,15 @@ fn parse_with(
         purchases,
         notes,
         document,
-    })
+    };
+    if let Err(message) = project.check_admin_port() {
+        let line = match checker.table(root, "outputs", false)? {
+            Some(table) => checker.value_line(table, "admin-port"),
+            None => None,
+        };
+        return Err(checker.error(line, message));
+    }
+    Ok(project)
 }
 
 /// Whether the outputs asked for can be built together: why not, if they cannot,
@@ -956,18 +1061,22 @@ pub fn check_outputs(outputs: &Outputs) -> Result<(), (Option<&'static str>, &'s
              is false. Set standalone = true, or remove attach",
         ));
     }
-    if outputs.standalone && !(outputs.standalone_windows || outputs.standalone_linux) {
+    if outputs.standalone
+        && !(outputs.standalone_windows || outputs.standalone_linux || outputs.standalone_android)
+    {
         return Err((
             Some("standalone"),
-            "standalone = true makes the single-player game, but standalone-windows and \
-             standalone-linux are both false. Set one of them to true, or standalone = false",
+            "standalone = true makes the single-player game, but standalone-windows, \
+             standalone-linux and standalone-android are all false. Set one of them to true, or \
+             standalone = false",
         ));
     }
-    if outputs.client && !(outputs.client_windows || outputs.client_linux) {
+    if outputs.client && !(outputs.client_windows || outputs.client_linux || outputs.client_android)
+    {
         return Err((
             Some("client"),
-            "client = true makes the client, but client-windows and client-linux are both \
-             false. Set one of them to true, or client = false",
+            "client = true makes the client, but client-windows, client-linux and \
+             client-android are all false. Set one of them to true, or client = false",
         ));
     }
     if outputs.server && !(outputs.server_windows || outputs.server_linux) {
@@ -1072,6 +1181,14 @@ pub const LOCKED_DOWN_NEEDS_HTTPS: &str = "locked-down has no effect at an http:
 /// Of a project locked down that is played in browsers too.
 pub const LOCKED_DOWN_NOT_BROWSERS: &str = "locked-down does not cover players in a browser: a \
      browser cannot check the game key, and trusts the certificate of the address it opens";
+
+/// Of an admin panel's port that is not one.
+pub const ADMIN_PORT_RANGE: &str = "outputs.admin-port must be a number from 1 to 65535, \
+     without quotes, as admin-port = 50443";
+
+/// Of an admin panel at the port players join at.
+pub const ADMIN_PORT_TAKEN: &str = "outputs.admin-port is the port players join at: the \
+     admin panel needs one of its own";
 
 /// Why a server for many machines cannot be built without a coordinator address.
 pub const AGENTS_NEED_COORDINATOR: &str = "a server for many machines needs the address \
@@ -1188,11 +1305,14 @@ impl Project {
             version: None,
             places: Vec::new(),
             outputs: Outputs::default(),
+            android: Android::default(),
             coordinator: None,
             hosting: Hosting::Run,
             compression: Compress::default(),
             coordinator_for_hosts: None,
             locked_down: false,
+            admin_panel: true,
+            admin_port: None,
             sign: None,
             assets: PathBuf::from(DEFAULT_ASSETS),
             ffmpeg: None,
@@ -1260,6 +1380,30 @@ impl Project {
         self.coordinator_for_hosts
             .as_deref()
             .or(self.coordinator.as_deref())
+    }
+
+    /// The port the server's admin panel listens on: the one given, or the default, or the
+    /// one after it where players join at that.
+    pub fn admin_port(&self) -> u32 {
+        let default = u32::from(DEFAULT_ADMIN_PORT);
+        let taken = default == u32::from(outputs::join_port(self));
+        self.admin_port.unwrap_or(default + u32::from(taken))
+    }
+
+    /// Whether the admin panel can listen on the port given: why not, if it cannot. Only a
+    /// server with the panel on is held to a port other than the one players join at.
+    pub fn check_admin_port(&self) -> Result<(), &'static str> {
+        let Some(port) = self.admin_port else {
+            return Ok(());
+        };
+        if !(1..=u32::from(u16::MAX)).contains(&port) {
+            return Err(ADMIN_PORT_RANGE);
+        }
+        let serves = self.outputs.server && self.admin_panel;
+        if serves && port == u32::from(outputs::join_port(self)) {
+            return Err(ADMIN_PORT_TAKEN);
+        }
+        Ok(())
     }
 
     /// What being locked down does not do for this project, in words for its developer.
@@ -1364,9 +1508,15 @@ impl Project {
                 d.standalone_windows,
             ),
             ("standalone-linux", o.standalone_linux, d.standalone_linux),
+            (
+                "standalone-android",
+                o.standalone_android,
+                d.standalone_android,
+            ),
             ("client", o.client, d.client),
             ("client-windows", o.client_windows, d.client_windows),
             ("client-linux", o.client_linux, d.client_linux),
+            ("client-android", o.client_android, d.client_android),
             ("server", o.server, d.server),
             ("server-windows", o.server_windows, d.server_windows),
             ("server-linux", o.server_linux, d.server_linux),
@@ -1374,8 +1524,11 @@ impl Project {
             ("attach", o.attach, d.attach),
         ];
         let hosted = self.hosting != Hosting::Run
+            || self.coordinator.is_some()
             || self.coordinator_for_hosts.is_some()
-            || self.locked_down;
+            || self.locked_down
+            || !self.admin_panel
+            || self.admin_port.is_some();
         let compressed = self.compression != Compress::default();
         if root.contains_key("outputs") || o != d || hosted || compressed {
             let outputs = root.entry("outputs").or_insert_with(toml_edit::table);
@@ -1391,6 +1544,12 @@ impl Project {
                 put_text(outputs, "coordinator-for-hosts", for_hosts);
                 let locked = self.locked_down;
                 put(outputs, "locked-down", !locked, locked.into());
+                let panel = self.admin_panel;
+                put(outputs, "admin-panel", panel, panel.into());
+                match self.admin_port {
+                    Some(port) => put(outputs, "admin-port", false, i64::from(port).into()),
+                    None => drop(outputs.remove("admin-port")),
+                }
                 // One line where the kinds agree, and else a line for each.
                 let each = self.compression.each();
                 match self.compression.same() {
@@ -1409,6 +1568,7 @@ impl Project {
                 }
             }
         }
+        android::write(root, &self.android);
         let assets = path_text(&self.assets);
         let listed =
             !self.extra_ids.is_empty() || !self.skipped_ids.is_empty() || self.ffmpeg.is_some();

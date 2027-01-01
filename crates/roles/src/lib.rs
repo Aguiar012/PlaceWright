@@ -22,6 +22,8 @@
 //!   [`Order`] in the data store says whether it was paid.
 //! - [`Identity`] turns a login into a stable user id, keeping its [`UserRecords`]. A
 //!   [`SignIn`] at the login screen is answered with a [`SessionToken`].
+//! - [`Ban`] keeps a user out, and a [`Person`] is a user as the game's admin sees them;
+//!   the user records keep both.
 //! - [`admit`] takes a client's own [`ClientJoin`]: its build, then its login, then
 //!   the coordinator's join.
 //! - [`BUILD_ID`] is this build's id, which a client, its coordinator and its game
@@ -45,6 +47,7 @@ pub mod hex;
 mod identity;
 mod ids;
 mod outside;
+mod people;
 mod purchases;
 mod sign_in;
 mod stores;
@@ -52,11 +55,18 @@ mod ways;
 
 pub use build::BUILD_ID;
 pub use coordinator::client_join::{admit, AdmitError, ClientJoin};
+pub use coordinator::hosting::{
+    Crash, HostedMachine, HostedPlayer, HostedServer, MachineWatch, TaskId, TaskOutcome,
+    ORDER_LIMIT_MS,
+};
 pub use coordinator::launcher::{
-    Exit, InProcessLauncher, LaunchError, Launcher, ReportSink, RunningServer, ServerReport,
-    ServerSpec, ServerState, ServerStatus, Unreachable,
+    Exit, InProcessLauncher, LaunchError, Launcher, Ready, ReportSink, RunningServer, ServerReport,
+    ServerSpec, ServerState, ServerStatus, Started, Unreachable,
 };
 pub use coordinator::link::{has_left, CoordinatorLink, InProcessLink, Joined};
+pub use coordinator::orders::{
+    MachineLoad, PlayerLoad, ServerLoad, ServerOrder, LONGEST_WORDS, MOST_SEATED,
+};
 pub use coordinator::teleport::{
     uuid, Arrival, Destination, Refused, Reservation, ServerAsk, ServerReply, Teleport,
     TeleportError, Teleported, MOST_TELEPORTED,
@@ -76,18 +86,25 @@ pub use outside::filter::{FilterRequest, TextContext, TextFilter, WordFilter};
 pub use outside::web::{
     may_reach, Web, WebAnswer, WebError, WebHeader, WebMethod, WebRequest, WebSecret,
 };
+pub use people::{
+    Attendance, Ban, Barred, FindPeople, ListBans, Network, NewBan, Person, ADDRESS_BAN_MS,
+    LONGEST_NOTE, LONGEST_TOLD,
+};
 pub use purchases::checkout::{Begun, Bill, Checkout, Heard, Looked, Offer};
 pub use purchases::device::{DeviceStore, StoreSaid, StoreSale};
 pub use purchases::ledger::{orders_of, pass_key, Goods, Order, OrderId, LEDGER, UNPAID_MS};
 pub use purchases::money::{Money, DEFAULT_CURRENCY, DEFAULT_ROBUX};
 pub use purchases::platform::Platform;
+pub use purchases::sales::{
+    ListOrders, ListSales, Outcome, Sale, SalesTotals, Stage, SALES, SALES_KEPT_MS, SALES_SCOPE,
+};
 pub use sign_in::{
     EnterAs, HostSettings, LoginAsk, LoginReply, Secret, SessionToken, SignIn, SignedIn, TOKEN_LEN,
 };
 pub use stores::data::{
-    kept_until, Change, DataError, DataKey, DataReply, DataRequest, DataResult, DataStore, Entry,
-    Info, ListKeys, ListStores, ListVersions, RequestId, Sorted, StoreInfo, Update, Version,
-    VersionInfo, Write, KEPT_MS,
+    is_engines, kept_until, Change, DataError, DataKey, DataReply, DataRequest, DataResult,
+    DataStore, Entry, FoundKey, Info, ListKeys, ListKeysOf, ListStores, ListVersions, RequestId,
+    Sorted, StoreInfo, Update, Version, VersionInfo, Write, KEPT_MS, LONGEST_NAME,
 };
 pub use stores::data_memory::MemoryDataStore;
 pub use stores::memory::{

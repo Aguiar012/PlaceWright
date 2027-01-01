@@ -1,6 +1,6 @@
 # The purchase relay
 
-How a game played on the player's own machine takes payments with no server of the developer's. A relay is a small program on a serverless host, on the developer's own account. It holds the payment provider's secret, which no player may have, makes and takes payments for the game's list of products and passes, and signs a receipt the game believes. [Purchases](purchases.md) says what becomes of an order in the game.
+How a game played on the player's own machine takes payments with no server of the developer's. A relay is a small program on a serverless host, on the developer's own account. It holds the payment provider's secret, which no player may have, makes and takes payments for the game's list of products and passes, and signs a receipt the game believes. [Purchases](purchases.md) says what becomes of an order in the game. On Android there is none: [Google Play](google-play.md#a-game-played-alone) signs what it sells.
 
 The payments are made on a page, so a game played alone on [Android](../android.md#purchases) sells nothing through it.
 

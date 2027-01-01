@@ -1,7 +1,7 @@
 //! A packaged game: the runtime finds its pack attached to it or beside it, and
 //! reads the place it starts in from it.
 
-use placewright_assets::content;
+use placewright_assets::{content, Piece};
 use placewright_pack::image::Effort;
 use placewright_pack::{Kind, Sides};
 use placewright_roles::{PlaceId, BUILD_ID};
@@ -66,12 +66,44 @@ fn the_runtime_finds_its_pack_attached_then_beside() {
 
     // And one that is part of a file, as it is in an Android app's.
     let bundle = std::fs::read(&beside).unwrap();
-    let app = folder.join("base.apk");
-    std::fs::write(&app, [b"before".as_slice(), &bundle, b"after"].concat()).unwrap();
-    let found = Found::Within {
-        file: app,
-        start: 6,
-        len: bundle.len() as u64,
+    let lay = |name: &str, bytes: &[u8]| {
+        let file = folder.join(name);
+        std::fs::write(&file, [b"before".as_slice(), bytes, b"after"].concat()).unwrap();
+        Piece {
+            file,
+            start: 6,
+            len: bytes.len() as u64,
+        }
     };
+    let whole = lay("base.apk", &bundle);
+    let open = |name: &str| Ok((name == pack::PACK).then(|| whole.clone()));
+    let found = pack::find_within(None, open).unwrap().unwrap();
+    assert_eq!(found, Found::Within(vec![whole.clone()]));
     assert_eq!(pack::place(&found, None).unwrap(), baked(PLACE));
+    assert_eq!(pack::find_within(None, |_| Ok(None)).unwrap(), None);
+
+    // Or in several, each in a file of its own. They are short, so that the index and the
+    // place go over their ends.
+    let most = bundle.len().div_ceil(40);
+    let pieces: Vec<_> = (1..)
+        .zip(bundle.chunks(most))
+        .map(|(n, part)| (format!("game.pwpack.{n}"), lay(&format!("{n}.apk"), part)))
+        .collect();
+    let lengths: String = pieces
+        .iter()
+        .map(|(_, one)| format!("{}\n", one.len))
+        .collect();
+    let open = |name: &str| {
+        let mut all = pieces.iter();
+        Ok(all.find(|one| one.0 == name).map(|one| one.1.clone()))
+    };
+    let found = pack::find_within(Some(&lengths), open).unwrap().unwrap();
+    assert_eq!(pack::place(&found, None).unwrap(), baked(PLACE));
+    let content = pack::Content::read(Some(&found), None).unwrap();
+    assert!(content.open(Some(&found)).is_ok());
+    // One that is not there, or not as long as it should be, is said.
+    for wrong in [format!("{lengths}9\n"), lengths.replacen('\n', "0\n", 1)] {
+        let why = pack::find_within(Some(&wrong), open).unwrap_err();
+        assert!(why.contains("missing or damaged"), "{why}");
+    }
 }

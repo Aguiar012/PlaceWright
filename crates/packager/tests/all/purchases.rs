@@ -14,10 +14,12 @@ use placewright_packager::project::{self, Project, Standing};
 use placewright_packager::purchases::{self, Evidence};
 use placewright_packager::{inspect, outputs};
 use placewright_payments::fake_store::FakeStore;
+use placewright_payments::google_play::{stand_in, GooglePlay};
 use placewright_payments::hosts::stand_in::Servers;
 use placewright_payments::hosts::{self, Job};
 use placewright_payments::{Provider, Till, Use};
 use placewright_roles::Platform;
+use placewright_testkit::keys::RsaKey;
 
 fn found(test: &str, source: &str) -> Evidence {
     let source = format!("local Market = game:GetService(\"MarketplaceService\")\n{source}");
@@ -145,7 +147,7 @@ fn parse(more: &str) -> Result<Project, String> {
     project::parse(path, &format!("{PLACE}{more}")).map_err(|error| error.to_string())
 }
 
-const FULL: &str = r#"
+pub(crate) const FULL: &str = r#"
 [purchases]
 provider = "paypal"
 currency = "EUR"   # where we are
@@ -173,7 +175,7 @@ description = "It shines."
 
 /// The fields a game played so still needs.
 fn keys(purchases: &project::Purchases, uses: &[Use]) -> Vec<&'static str> {
-    let missing = purchases.missing_fields(uses);
+    let missing = purchases.through()[0].missing_fields(uses);
     missing.iter().map(|field| field.key).collect()
 }
 
@@ -183,7 +185,7 @@ fn how_players_pay_is_read_and_written_back() {
     assert_eq!(usual.purchases, project::Purchases::default());
     assert_eq!(usual.purchases.sales.currency, "USD");
     assert_eq!(usual.purchases.sales.robux, 0.01);
-    assert_eq!(usual.purchases.provider().name(), "paypal");
+    assert_eq!(usual.purchases.through()[0].provider().name(), "paypal");
     assert_eq!(
         keys(&usual.purchases, &[Use::Hosted]),
         ["client-id", "secret"]
@@ -313,9 +315,10 @@ fn a_game_may_have_a_provider_for_each_platform() {
     assert_eq!(by(purchases, Platform::Android), Some("fake-store"));
     assert_eq!(by(purchases, Platform::Desktop), Some("paypal"));
     assert_eq!(by(purchases, Platform::Browser), Some("paypal"));
-    // The relay is of the one that has one, and so is what the wizard sets up.
-    assert_eq!(purchases.provider().name(), "paypal");
-    assert_eq!(purchases.settings()["client-id"], "our-app");
+    // The relay is of the one that has one.
+    let relayed = purchases.relayed().unwrap();
+    assert_eq!(relayed.provider().name(), "paypal");
+    assert_eq!(relayed.settings["client-id"], "our-app");
     assert!(purchases.relay_package(1, "a", None).is_some());
     // Each secret is asked for by its provider's name.
     purchases.take_secrets(|name| Some(name.to_ascii_lowercase()));
@@ -343,7 +346,10 @@ fn a_game_may_have_a_provider_for_each_platform() {
     assert_eq!(again.purchases, project.purchases);
     again.purchases.choose(&known()[..1]);
     assert!(again.to_toml().contains("providers = [\"paypal\"]"));
-    assert_eq!(again.purchases.settings()["client-id"], "our-app");
+    assert_eq!(
+        again.purchases.through()[0].settings["client-id"],
+        "our-app"
+    );
 
     for (wrong, says) in [
         ("providers = []", "must be a list of these: paypal"),
@@ -389,16 +395,29 @@ fn a_server_is_given_the_settings_of_every_provider() {
     let mut project = selling(&folder, outputs_of, FULL);
     project.purchases.choose(&known());
     assert_eq!(says(&project, "does not sell"), 0);
-    assert_eq!(says(&project, "PLACEWRIGHT_FAKE_STORE_KEY"), 1);
+    // No output is for the store's players, so nothing waits for its key.
+    assert_eq!(says(&project, "PLACEWRIGHT_FAKE_STORE_KEY"), 0);
     let built = common::bake(&project);
-    let config = outputs::server_config(&project, &built.server, false);
-    assert!(config.contains("\n# payments = "), "{config}");
+    let is_on = |project: &Project| {
+        let config = outputs::server_config(project, &built.server, false);
+        config.contains("\npayments = ")
+    };
+    assert!(!is_on(&project));
+    project.purchases.take_secrets(secret);
+    assert!(is_on(&project));
+    let without = project.outputs;
+    project.outputs.client = true;
+    project.outputs.client_android = true;
+    assert_eq!(says(&project, "PLACEWRIGHT_FAKE_STORE_KEY"), 1);
+    assert!(!is_on(&project));
 
     project.purchases.take_secrets(|name| match name {
         "PLACEWRIGHT_FAKE_STORE_KEY" => Some("a-store-key".to_owned()),
         _ => secret(name),
     });
     assert_eq!(says(&project, "is given, in the wizard"), 0);
+    // What is told all it needs goes along, for a client made before.
+    project.outputs = without;
     let runtimes = crate::outputs::runtimes(&folder, &crate::outputs::ALL, false);
     let out = folder.join("build");
     outputs::write(&project, &built, &runtimes, &out).unwrap();
@@ -410,14 +429,102 @@ fn a_server_is_given_the_settings_of_every_provider() {
     assert!(text.contains(SECRET) && text.contains("a-store-key"));
 }
 
-const SECRET: &str = "a-secret-no-player-may-have";
+/// Google Play, which no game can choose yet: what goes where once one can.
+#[test]
+fn google_plays_settings_go_to_the_server_or_into_the_game_played_alone() {
+    let (account, licence) = (RsaKey::make(), RsaKey::make());
+    let key_file = stand_in::key_file(&account.pem());
+    let table = |more: &str| {
+        let providers = "providers = [\"paypal\", \"google-play\"]";
+        let text = FULL.replace("provider = \"paypal\"", providers);
+        format!("{text}\n[purchases.google-play]\napp-id = \"com.studio.game\"\n{more}")
+    };
+    let known: [&'static dyn Provider; 2] = [known()[0], &GooglePlay];
+    let path = Path::new("placewright.toml");
+    let read = |more: &str| {
+        let project = project::parse_among(path, &format!("{PLACE}{}", table(more)), &known);
+        project.map_err(|error| error.to_string())
+    };
+    let why = read("service-account = \"{}\"\n").unwrap_err();
+    assert!(
+        why.contains("PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT"),
+        "{why}"
+    );
+    let why = read("licence-key = \"MIIB\"\n").unwrap_err();
+    assert!(why.contains("licence-key must be the key"), "{why}");
 
-fn secret(name: &str) -> Option<String> {
+    // With no licence key the game played alone does not sell by it.
+    let without = read("").unwrap();
+    assert!(without.purchases.stores_used().is_empty());
+    let key = licence.public();
+    let licence_key = format!("licence-key = \"{key}\"\n");
+    let mut chosen = read(&licence_key).unwrap();
+    chosen.purchases.take_secrets(|name| match name {
+        "PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT" => Some(key_file.clone()),
+        _ => secret(name),
+    });
+    let paid = &chosen.purchases.through()[1];
+    assert!(paid.missing_fields(&[Use::Hosted, Use::Alone]).is_empty());
+
+    let folder = common::folder("purchases", "google-play");
+    let mut project = selling(&folder, "standalone = true\nserver = true", "");
+    project.purchases = chosen.purchases;
+    assert!(!project.to_toml().contains("service_account"));
+    let built = common::bake(&project);
+    let stores = &built.game.index.stores;
+    let told = [
+        ("app-id".to_owned(), "com.studio.game".to_owned()),
+        ("licence-key".to_owned(), key),
+    ];
+    assert_eq!(stores["google-play"], told.into());
+    assert_eq!(stores.len(), 1);
+    for pack in [&built.game, &built.client, &built.server] {
+        let text = pack.index.write();
+        assert!(!text.contains("service") && !text.contains("PRIVATE"));
+    }
+    assert!(built.client.index.stores.is_empty() && built.server.index.stores.is_empty());
+
+    // The server's file holds the key whole, and no licence key.
+    let runtimes = crate::outputs::runtimes(&folder, &crate::outputs::ALL, false);
+    let out = folder.join("build");
+    outputs::write(&project, &built, &runtimes, &out).unwrap();
+    let text = std::fs::read_to_string(out.join("server/payments.toml")).unwrap();
+    assert!(!text.contains("licence-key"));
+    let till = Till::read_among(&text, |_| None, &known).unwrap();
+    assert_eq!(till.titles(), "PayPal and Google Play");
+    assert!(text.ends_with(&till.write()));
+    let document: toml_edit::DocumentMut = text.parse().unwrap();
+    let kept = document["google-play"]["service-account"].as_str();
+    assert!(kept == Some(key_file.as_str()), "the key is not whole");
+
+    // What the single-player game needs is asked for where it is made for Android alone.
+    let report = inspect(&project.place_path(&project.places[0])).unwrap().1;
+    let found = purchases::of_project(&[report]);
+    let key = "licence-key".to_owned();
+    project.purchases.through_mut()[1].settings.remove(&key);
+    let asks = |project: &Project| {
+        let missing = purchases::missing(project, &found);
+        missing.iter().any(|one| one.contains(&key))
+    };
+    assert!(!asks(&project));
+    project.outputs.client = true;
+    project.outputs.client_android = true;
+    assert!(!asks(&project));
+    project.outputs.standalone_android = true;
+    assert!(asks(&project));
+    project.purchases.sells_alone = false;
+    assert!(!asks(&project));
+    assert!(project.purchases.stores_used().is_empty());
+}
+
+pub(crate) const SECRET: &str = "a-secret-no-player-may-have";
+
+pub(crate) fn secret(name: &str) -> Option<String> {
     (name == "PLACEWRIGHT_PAYPAL_SECRET").then(|| SECRET.to_owned())
 }
 
 /// A project whose one script sells product 71.
-fn selling(folder: &Path, outputs: &str, more: &str) -> Project {
+pub(crate) fn selling(folder: &Path, outputs: &str, more: &str) -> Project {
     let source = "game:GetService(\"MarketplaceService\"):PromptProductPurchase(who, 71)";
     let main = script("Script", "Main", source);
     let services = [item(
@@ -588,7 +695,7 @@ fn the_relay_is_written_back_without_its_token() {
 }
 
 /// Every file under a folder.
-fn files(folder: &Path) -> Vec<PathBuf> {
+pub(crate) fn files(folder: &Path) -> Vec<PathBuf> {
     let mut all = Vec::new();
     for entry in std::fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();

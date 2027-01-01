@@ -30,7 +30,7 @@ use placewright_ticket::TicketSigner;
 use placewright_transport::{encode, Control, Message};
 
 /// The revision and the sum of the samples at that revision.
-const RECORDED: (&str, u32) = ("20", 2_886_919_142);
+const RECORDED: (&str, u32) = ("21", 2_886_919_142);
 
 /// The gist of a chunk of flat ground, as a server sends it.
 fn far_chunks() -> Vec<u8> {

@@ -4,15 +4,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use placewright_download::{look_up, Answer, Details, Failure, Fetching, Lookup, NamedKey};
-use placewright_pack::Hash;
+use placewright_download::{look_up, Answer, Details, Failure, Fetching, Lookup};
 use placewright_packager::assets::Status;
 use placewright_packager::place_ids::check_id;
 use placewright_packager::project::{
-    check_currency, check_worth, Purchases, Standing, MOST_SALE_NAME,
+    check_currency, check_worth, Paid, Purchases, Standing, MOST_SALE_NAME,
 };
 use placewright_packager::purchases::{self, Evidence};
-use placewright_payments::{Fault, Field, Item, Provider, Settings, Use};
+use placewright_payments::{Fault, Field, Item, Settings, Use};
 use placewright_roles::Goods;
 
 use super::looked;
@@ -44,8 +43,10 @@ pub(super) struct Shop {
     icons: Icons,
     /// The id being typed, and what it is of.
     typed: Option<(Goods, String)>,
-    /// The keys of the secrets typed since the project was opened or saved.
-    typed_secrets: BTreeSet<String>,
+    /// The provider and the key of each secret given since the project was opened or saved.
+    pub(super) typed_secrets: BTreeSet<(String, String)>,
+    /// What the providers that were let go were told, by their names.
+    pub(super) let_go: BTreeMap<&'static str, Settings>,
 }
 
 /// How the icons of what was looked up stand.
@@ -100,120 +101,6 @@ impl Wizard {
             self.project.purchases = purchases;
             self.changed = true;
         }
-    }
-
-    /// Who takes the players' money.
-    pub fn set_provider(&mut self, provider: &'static dyn Provider) {
-        self.set_purchases(|purchases| purchases.set_provider(provider));
-        self.recall_secrets();
-    }
-
-    /// What the provider is told, by its field's key; empty for nothing. What will not do
-    /// is kept, and stops the step with the provider's words. Another client id or the like
-    /// brings back the secret remembered for it.
-    pub fn set_provider_field(&mut self, key: &str, given: &str) {
-        let given = given.trim();
-        self.set_purchases(|purchases| {
-            if given.is_empty() {
-                purchases.settings_mut().remove(key);
-            } else {
-                purchases
-                    .settings_mut()
-                    .insert(key.to_owned(), given.to_owned());
-            }
-        });
-        let fields = self.project.purchases.provider().fields();
-        if fields.iter().any(|field| field.key == key && field.secret) {
-            self.shop.typed_secrets.insert(key.to_owned());
-            // The relay has the one from before.
-            self.set_purchases(|purchases| purchases.relay.version = None);
-        } else {
-            self.recall_secrets();
-        }
-    }
-
-    /// The name a secret is remembered under: what else the provider is told is part of
-    /// it, as each app of a developer's has a secret of its own. `None` while some of that
-    /// is still to be given.
-    fn secret_name(&self, secret: &Field) -> Option<String> {
-        let purchases = &self.project.purchases;
-        let provider = purchases.provider();
-        let mut told = String::new();
-        for field in provider.fields().iter().filter(|field| !field.secret) {
-            told.push_str(field.given(purchases.settings())?);
-            told.push('\n');
-        }
-        let hash = Hash::of(told.as_bytes()).to_string();
-        Some(format!(
-            "{} {} {}",
-            provider.name(),
-            secret.key,
-            &hash[..16]
-        ))
-    }
-
-    /// The provider's secrets, each with its name if it can have one.
-    fn secrets(&self) -> Vec<(&'static Field, Option<String>)> {
-        let fields = self.project.purchases.provider().fields().iter();
-        let secrets = fields.filter(|field| field.secret);
-        secrets
-            .map(|field| (field, self.secret_name(field)))
-            .collect()
-    }
-
-    /// Takes the secrets remembered for what the provider is told now, but for one the
-    /// developer typed.
-    pub(super) fn recall_secrets(&mut self) {
-        for (field, name) in self.secrets() {
-            if self.shop.typed_secrets.contains(field.key) {
-                continue;
-            }
-            let kept = self.assets.secrets.iter();
-            let mut kept = kept.filter(|kept| Some(&kept.name) == name.as_ref());
-            let settings = self.project.purchases.settings_mut();
-            match kept.next() {
-                Some(kept) => settings.insert(field.key.to_owned(), kept.key.expose().to_owned()),
-                None => settings.remove(field.key),
-            };
-        }
-    }
-
-    /// Remembers the secrets typed, as the project is saved: its file has none.
-    pub(super) fn remember_secrets(&mut self) {
-        for (field, name) in self.secrets() {
-            // One typed before the client id waits for it.
-            let Some(name) = name else {
-                continue;
-            };
-            let is_typed = self.shop.typed_secrets.remove(field.key);
-            let store = self.assets.services.as_ref().map(|all| &all.secrets);
-            let kept = &mut self.assets.secrets;
-            let given = self.project.purchases.settings().get(field.key);
-            let result = match given.map(|given| NamedKey::new(&name, given)) {
-                Some(Ok(key)) if !kept.contains(&key) => {
-                    crate::keys::put(kept, &key);
-                    store.map_or(Ok(()), |store| store.save(&key))
-                }
-                None if is_typed => {
-                    kept.retain(|kept| kept.name != name);
-                    store.map_or(Ok(()), |store| store.remove(&name))
-                }
-                _ => Ok(()),
-            };
-            if let Err(why) = result {
-                self.notice = Some(Notice::Refused(format!(
-                    "The project is saved, but the {} is not remembered: {why}.",
-                    field.label
-                )));
-            }
-        }
-    }
-
-    /// Where the provider's secrets are remembered, in words.
-    pub fn secret_place(&self) -> String {
-        let services = self.assets.services.as_ref();
-        let place = services.map(|services| services.secrets.place());
-        place.unwrap_or_else(|| "until this window closes".to_owned())
     }
 
     /// The currency players pay in, by its code, and what one Robux is worth in it.
@@ -532,62 +419,72 @@ impl Wizard {
     }
 
     /// What stops the step, and the stage it is of: what was given that will not do, what a
-    /// hosted game needs of the provider and has not or the provider refuses, and a relay
-    /// that the single-player game sells through and that is not there as the project has
-    /// it. A price not given stops nothing: that item is not for sale.
+    /// provider needs for an output that sells and has not, one that refuses what it was told
+    /// by a hosted game, and a relay that the single-player game sells through and that is not
+    /// there as the project has it. A price not given stops nothing: that item is not for
+    /// sale.
     pub(super) fn purchases_fault(&self) -> Option<(Option<Stage>, String)> {
         let purchases = &self.project.purchases;
-        let provider = purchases.provider();
-        let uses = self.sells_in();
-        let alone = uses.contains(&Use::Alone) && provider.serves(Use::Alone).is_ok();
-        let hosted = uses.contains(&Use::Hosted);
-        let wrong = |fields: Vec<&'static Field>, told: &Settings| {
-            fields.into_iter().find_map(|field| {
+        let wrong = |fields: &[&'static Field], told: &Settings| {
+            fields.iter().find_map(|field| {
                 let why = (field.check)(field.given(told)?).err()?;
                 Some(format!("The {} {why}.", field.label))
             })
         };
         let of = |stage, why: String| (Some(stage), why);
-        if let Some(why) = wrong(purchases.fields(&uses).collect(), purchases.settings()) {
-            return Some(of(Stage::Provider, why));
+        let stage = |paid: &Paid| Stage::Provider(paid.provider().name());
+        for paid in purchases.through() {
+            let fields = self.provider_fields(paid.provider().name());
+            if let Some(why) = wrong(&fields, &paid.settings) {
+                return Some(of(stage(paid), why));
+            }
         }
-        let relay = &purchases.relay;
-        let fields = relay.host().fields().iter().filter(|_| alone);
-        if let Some(why) = wrong(fields.collect(), &relay.told) {
-            return Some(of(Stage::Host, why));
+        let relayed = self.relayed();
+        if relayed.is_some() {
+            let relay = &purchases.relay;
+            let fields: Vec<_> = relay.host().fields().iter().collect();
+            if let Some(why) = wrong(&fields, &relay.told) {
+                return Some(of(Stage::Host, why));
+            }
         }
-        let missing = match hosted {
-            true => purchases.missing_fields(&[Use::Hosted]),
-            false => Vec::new(),
-        };
-        if let Some(field) = missing.first() {
-            let why = format!("Give the {}: no one can pay without it.", field.label);
-            return Some(of(Stage::Provider, why));
+        for paid in purchases.through() {
+            // What the game played alone needs of one with a relay, the relay stands for.
+            let mut uses = self.uses_of(paid.provider().name());
+            uses.retain(|how| *how == Use::Hosted || paid.sells_by_device());
+            if let Some(field) = paid.missing_fields(&uses).first() {
+                let why = format!("Give the {}: no one can pay without it.", field.label);
+                return Some(of(stage(paid), why));
+            }
         }
-        if let Err(why) = check_currency(provider, &purchases.sales.currency) {
-            return Some((None, capitalise(&why)));
+        for paid in purchases.through() {
+            if let Err(why) = check_currency(paid.provider(), &purchases.sales.currency) {
+                return Some((None, capitalise(&why)));
+            }
         }
         if let Err(why) = check_worth(purchases.sales.robux) {
             return Some((None, capitalise(why)));
         }
-        if alone {
+        for paid in purchases.through() {
+            let name = paid.provider().name();
             // A relay as it should be was tried, and the provider knew the developer by it.
-            return self.relay_fault().map(|why| of(Stage::Relay, why));
+            let is_tried = relayed.is_some_and(|one| one.provider().name() == name);
+            if is_tried || !self.uses_of(name).contains(&Use::Hosted) {
+                continue;
+            }
+            let title = paid.provider().title();
+            let why = match self.stands(stage(paid)) {
+                // One that is the service's own does not hold the developer up.
+                Stands::Wrong(fault) if !fault.passes => fault.why,
+                Stands::Given if !self.is_trusted(paid) => format!(
+                    "Check the {title} account first: choose \"Check with {title}\", as no one can \
+                     pay if {title} does not know it."
+                ),
+                _ => continue,
+            };
+            return Some(of(stage(paid), why));
         }
-        if !hosted {
-            return None;
-        }
-        let title = provider.title();
-        let why = match self.stands(Stage::Provider) {
-            // One that is the service's own does not hold the developer up.
-            Stands::Wrong(fault) if !fault.passes => fault.why,
-            Stands::Given if !self.is_trusted() => format!(
-                "Check the {title} account first: choose \"Check with {title}\", as no one can pay \
-                 if {title} does not know it."
-            ),
-            _ => return None,
-        };
-        Some(of(Stage::Provider, why))
+        relayed?;
+        self.relay_fault().map(|why| of(Stage::Relay, why))
     }
 
     /// What is to be done about the relay before the single-player game can sell.

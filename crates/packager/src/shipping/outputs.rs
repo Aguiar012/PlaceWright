@@ -14,6 +14,8 @@
 //! <out>/client/<Game>-linux      the Linux player, the client pack attached
 //! <out>/client/join.toml         where to join, and the game key's public half
 //! <out>/<Game>-client.zip        that folder, zipped, as <Game>/
+//! <out>/android/<Game>-single-player.apk, .aab   the Android player with both sides' pack
+//! <out>/android/<Game>-client.apk, .aab          with the client pack and join.toml
 //! <out>/server/placewright-server.exe, placewright-server-linux   (server, per platform)
 //! <out>/server/server.toml       the `run` command's settings, and the command
 //! <out>/server/payments.toml     how players pay, for a game that takes payments
@@ -42,6 +44,8 @@
 //! <out>/<Game>-host.zip          the second, zipped, as <Game>-host/
 //! ```
 
+mod android;
+
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -63,6 +67,10 @@ use crate::shipping::zip;
 pub const WINDOWS: &str = "windows-x86_64";
 /// The runtimes for Linux on x86-64.
 pub const LINUX: &str = "linux-x86_64";
+/// The runtime for Android, and the folder of the outputs for it. The file in the first is
+/// the template that `scripts/android-template.py` makes.
+pub const ANDROID: &str = "android";
+pub const ANDROID_PLAYER: &str = "placewright-player.zip";
 /// The browser client's files: what `scripts/build-web.sh` writes.
 pub const WEB: &str = "web";
 /// The file in the runtimes folder that holds the build id they were built as.
@@ -119,8 +127,8 @@ pub struct Written {
 }
 
 /// The prebuilt runtimes: a folder holding `windows-x86_64` and `linux-x86_64`, each
-/// with `placewright-player` and `placewright-server`, `web` with the browser
-/// client's files, and `build`, the build id they are.
+/// with `placewright-player` and `placewright-server`, `android` with the player's template,
+/// `web` with the browser client's files, and `build`, the build id they are.
 pub struct Runtimes {
     pub folder: PathBuf,
 }
@@ -159,7 +167,15 @@ impl Runtimes {
                 }
             }
         }
+        if self.android().is_file() {
+            found.push(format!("{ANDROID}/{ANDROID_PLAYER}"));
+        }
         (found, self.web().is_some())
+    }
+
+    /// Where the template of the Android player is, if it is there.
+    fn android(&self) -> PathBuf {
+        self.folder.join(ANDROID).join(ANDROID_PLAYER)
     }
 
     /// A runtime's program for a platform, if it is there.
@@ -244,29 +260,31 @@ impl Runtimes {
 pub struct Writing<'a> {
     /// The output begun or the file being zipped, in words.
     pub what: &'a str,
-    /// How much of the outputs is made, from 0 to 1: the zips, which take nearly all of
-    /// the time, each counted as much and by its bytes.
+    /// How much of the outputs is made, from 0 to 1: the zips and the files for Android,
+    /// which take nearly all of the time, each counted as much, and a zip by its bytes.
     pub done: f32,
 }
 
-/// Says what writing the outputs is doing, with how many zips are made.
+/// Says what writing the outputs is doing, with how many of its files that take long, the
+/// zips and those for Android, are made.
 struct Teller<'a> {
     say: &'a mut dyn FnMut(Writing<'_>),
-    zips: usize,
-    zipped: usize,
+    files: usize,
+    made: usize,
 }
 
 impl Teller<'_> {
-    /// `of_zip` is how much of the zip being made is done.
-    fn say(&mut self, what: &str, of_zip: f32) {
-        let done = (self.zipped as f32 + of_zip) / self.zips.max(1) as f32;
+    /// `of_file` is how much of the file being made is done.
+    fn say(&mut self, what: &str, of_file: f32) {
+        let done = (self.made as f32 + of_file) / self.files.max(1) as f32;
         let done = done.min(1.0);
         (self.say)(Writing { what, done });
     }
 }
 
-/// How many zips the outputs a project asks for have, if none is skipped.
-fn zips(project: &Project) -> usize {
+/// How many zips and files for Android the outputs a project asks for have, if none is
+/// skipped.
+fn long_files(project: &Project) -> usize {
     let outputs = project.outputs;
     let games = [outputs.standalone_windows, outputs.standalone_linux];
     let games = games.into_iter().filter(|made| *made).count();
@@ -275,8 +293,9 @@ fn zips(project: &Project) -> usize {
         Hosting::Agents => 2,
     };
     usize::from(outputs.standalone && !outputs.attach) * games
-        + usize::from(outputs.client)
+        + usize::from(outputs.for_computers().1)
         + usize::from(outputs.server) * server
+        + android::files(&outputs)
 }
 
 /// Writes every output the project asks for under `out`, from the packs `built`
@@ -325,14 +344,16 @@ fn write_outputs(
     let outputs = project.outputs;
     let say = &mut Teller {
         say,
-        zips: zips(project),
-        zipped: 0,
+        files: long_files(project),
+        made: 0,
     };
     let name = &project.file_name();
     let players = runtimes.programs(PLAYER);
     disk::make_folder(out)?;
 
-    if outputs.standalone {
+    let (alone, client) = outputs.for_computers();
+
+    if alone {
         let what = "the single-player game";
         let players = asked(
             &players,
@@ -360,11 +381,21 @@ fn write_outputs(
         None
     };
 
-    if outputs.client {
-        let coordinator = project
-            .coordinator
-            .as_deref()
-            .ok_or_else(|| format!("{}: {CLIENT_NEEDS_COORDINATOR}", project.path.display()))?;
+    let join = match (&project.coordinator, &key) {
+        (Some(coordinator), Some((key, _))) => {
+            let public = key.public().to_string();
+            join_file(coordinator, &public, project.locked_down)
+        }
+        (None, _) if outputs.client => {
+            return Err(format!(
+                "{}: {CLIENT_NEEDS_COORDINATOR}",
+                project.path.display()
+            ))
+        }
+        _ => String::new(),
+    };
+
+    if client {
         let players = asked(&players, outputs.client_windows, outputs.client_linux);
         if runtimes.any(&players, PLAYER, "the client", &mut written.skipped) {
             say.say("making the client", 0.0);
@@ -384,12 +415,6 @@ fn write_outputs(
                     )?;
                 }
             }
-            let public = key.as_ref().map(|(key, _)| key.public().to_string());
-            let join = join_file(
-                coordinator,
-                public.as_deref().unwrap_or_default(),
-                project.locked_down,
-            );
             disk::write(folder.join(JOIN_FILE), join.as_bytes())?;
             written.made.push((
                 folder.clone(),
@@ -400,6 +425,8 @@ fn write_outputs(
             zip_folder(&folder, name, zip, what, built.effort, &mut written, say)?;
         }
     }
+
+    android::write(project, built, runtimes, &join, out, &mut written, say)?;
 
     if outputs.server {
         let programs = runtimes.programs(SERVER);
@@ -923,12 +950,17 @@ pub fn server_config(project: &Project, server: &Pack, browser: bool) -> String 
 }
 
 /// The providers of a game played on servers of which the project says all that is no secret.
+/// One that serves no output made, and is not told all it needs, is left out: the others sell
+/// without it.
 fn hosted(project: &Project) -> Vec<&Paid> {
+    let purchases = &project.purchases;
     let ready = |paid: &&Paid| {
         let missing = paid.missing_fields(&[Use::Hosted]);
-        missing.iter().all(|field| field.secret)
+        let uses = purchases.uses_of(paid.provider(), &project.outputs);
+        missing.is_empty()
+            || (uses.contains(&Use::Hosted) && missing.iter().all(|field| field.secret))
     };
-    let all = project.purchases.through().iter();
+    let all = purchases.through().iter();
     all.filter(ready).collect()
 }
 
@@ -1068,6 +1100,17 @@ fn joining_settings(text: &mut String, project: &Project, plain: bool, browser: 
     }
     let _ = writeln!(
         text,
+        "\n# The admin panel: a web page to watch and run the game, behind a password. It opens\n\
+         # once `placewright-server admin set-password` has set one on this machine.\n\
+         admin-panel = {}             # false for none\n\
+         admin-listen = \"127.0.0.1:{}\"   # its address and port, TCP: for this machine alone\n\
+         # admin-origin = \"https://admin.example.com\"   # the public address its page is opened \
+         at, behind a proxy",
+        project.admin_panel,
+        project.admin_port()
+    );
+    let _ = writeln!(
+        text,
         "\n# Whether the game has a chat. Change it here and start the server again: the game\n\
          # needs no new build, and players no new client.\n\
          chat = {}",
@@ -1152,6 +1195,11 @@ fn joined(project: &Project) -> Joined {
         plain,
         here,
     }
+}
+
+/// The port players join at, which the server listens on.
+pub(crate) fn join_port(project: &Project) -> u16 {
+    joined(project).port
 }
 
 /// The settings of `placewright-server coordinator` on the coordinator's machine of
@@ -1288,6 +1336,32 @@ fn start_lines(programs: &Programs, command: &str) -> String {
     text
 }
 
+/// What a readme says of the admin panel: how its password is set and where it opens, or
+/// how to turn it on.
+fn admin_words(project: &Project, programs: &Programs) -> String {
+    let mut commands = String::new();
+    for (platform, _) in programs.iter().filter(|(_, program)| program.is_some()) {
+        let (system, file) = if *platform == WINDOWS {
+            ("Windows", format!(".\\{SERVER}.exe"))
+        } else {
+            ("Linux", format!("./{}", packaged_name(platform, SERVER)))
+        };
+        let _ = writeln!(commands, "    {file} admin set-password   (on {system})");
+    }
+    let first = if project.admin_panel {
+        "The admin panel is a web page to watch and run the game, behind a password. It\n\
+         opens once you have set one, in a terminal in this folder:\n"
+    } else {
+        "The admin panel, a web page to watch and run the game, is off. To turn it on, set\n\
+         admin-panel = true in server.toml, start the server again, and set its password\n\
+         in a terminal in this folder:\n"
+    };
+    format!(
+        "\n{first}\n{commands}\nThen open http://localhost:{} on this machine.\n",
+        project.admin_port()
+    )
+}
+
 /// How to start the server's folder for one machine.
 fn server_readme(project: &Project, build: &str, programs: &Programs) -> String {
     let Joined { port, here, .. } = joined(project);
@@ -1316,9 +1390,10 @@ fn server_readme(project: &Project, build: &str, programs: &Programs) -> String 
          game-key/ holds the game key. game-key.pem, its private half, proves to players\n\
          that this server is the game's: keep it private, and never share it or this\n\
          folder's zip. The client is given game-key.pub alone.\n\
-         {pays}",
+         {admin}{pays}",
         name = project.name,
         start = start_lines(programs, "run"),
+        admin = admin_words(project, programs),
         pays = payments_words(project),
     )
 }
@@ -1338,9 +1413,11 @@ fn coordinator_readme(project: &Project, build: &str, programs: &Programs) -> St
          server.toml. It is never sent over the network. game-key/game-key.pem stays on\n\
          this machine: keep it private.\n\
          \n\
-         This machine lets in TCP to port {port}.\n",
+         This machine lets in TCP to port {port}.\n\
+         {admin}",
         name = project.name,
         start = start_lines(programs, "coordinator"),
+        admin = admin_words(project, programs),
     )
 }
 
@@ -1397,7 +1474,7 @@ fn zip_folder(
         before += entry.len;
     })?;
     say.say(&format!("zipped {file}"), 1.0);
-    say.zipped += 1;
+    say.made += 1;
     written.made.push((zip, what.into()));
     Ok(())
 }

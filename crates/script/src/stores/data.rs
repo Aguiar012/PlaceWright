@@ -12,6 +12,7 @@ use mlua::{Function, Lua, MultiValue, Thread, Value as LuaValue};
 use placewright_core::{InstanceId, Value};
 use placewright_roles::{
     DataError, DataKey, DataReply, DataRequest, DataResult, Entry, RequestId, Version, Write,
+    LONGEST_NAME,
 };
 
 use super::budget::{self, Bucket, Budgets};
@@ -58,9 +59,6 @@ pub(super) const METHODS: &[ServiceMethod] = &[
     ),
     (STANDARD, "RemoveVersionAsync", Does::Waits(remove_version)),
 ];
-
-/// The most characters a store's name, its scope or a key may have.
-const MOST_NAME: usize = 50;
 
 /// The most bytes a value may take, encoded: 4 MB.
 const MOST_VALUE: usize = 4_194_304;
@@ -183,7 +181,12 @@ fn key_of(request: &DataRequest) -> Option<&DataKey> {
         | DataRequest::GetVersionAt { key, .. }
         | DataRequest::RemoveVersion { key, .. } => Some(key),
         DataRequest::ListVersions(list) => Some(&list.key),
-        DataRequest::ListKeys(_) | DataRequest::ListStores(_) | DataRequest::Sorted(_) => None,
+        DataRequest::ListKeys(_)
+        | DataRequest::ListEntries(_)
+        | DataRequest::ListStores(_)
+        | DataRequest::Sorted(_)
+        | DataRequest::SortedEntries(_)
+        | DataRequest::ListKeysOf(_) => None,
     }
 }
 
@@ -365,7 +368,7 @@ fn checked_name(what: &str, text: String) -> mlua::Result<String> {
     if text.is_empty() {
         return fail(format!("{what} can't be empty string"));
     }
-    if text.chars().count() > MOST_NAME {
+    if text.chars().count() > LONGEST_NAME {
         return fail(format!("{what} is too long"));
     }
     Ok(text)
@@ -375,9 +378,9 @@ fn checked_key(key: &str) -> mlua::Result<()> {
     if key.is_empty() {
         return fail("101: Key name can't be empty.");
     }
-    if key.chars().count() > MOST_NAME {
+    if key.chars().count() > LONGEST_NAME {
         return fail(format!(
-            "102: Key name exceeds the {MOST_NAME} character limit."
+            "102: Key name exceeds the {LONGEST_NAME} character limit."
         ));
     }
     Ok(())
@@ -1018,6 +1021,7 @@ fn changed(
                 user_ids: user_ids.clone(),
                 metadata: metadata.clone(),
                 now_ms,
+                keep: false,
             }))
         }
         Change::Transform(function) => {

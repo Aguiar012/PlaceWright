@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Ui};
 use placewright_download::why_not;
-use placewright_packager::project::{MOST_ROBUX, MOST_SALE_NAME};
+use placewright_packager::project::{Paid, MOST_ROBUX, MOST_SALE_NAME};
 use placewright_payments::Use;
 use placewright_roles::{Goods, Money};
 
@@ -31,10 +31,8 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
         style::stat(ui, unpriced, "without a price", bad);
     });
     let uses = wizard.project().outputs.uses();
-    for how in &uses {
-        if let Err(why) = wizard.project().purchases.provider().serves(*how) {
-            style::warning_text(ui, why);
-        }
+    for warning in wizard.purchase_warnings() {
+        style::warning_text(ui, &warning);
     }
     if wizard.project().logins.guest && uses.contains(&Use::Hosted) {
         let warning = style::warning_text(
@@ -50,6 +48,7 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
     style::space_group(ui);
     style::card(ui, |ui| {
         style::card_title(ui, "Payment");
+        super::setup::paid_through(ui, wizard);
         worth(ui, wizard);
         if uses.contains(&Use::Alone) {
             super::setup::alone(ui, wizard);
@@ -70,9 +69,10 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
 /// What one Robux is worth, and in what.
 fn worth(ui: &mut Ui, wizard: &mut Wizard) {
     let help = "What a player pays for each Robux of a price. At 0.01 in USD, what the game \
-                sells for 300 Robux costs $3.00.";
+                sells for 300 Robux costs $3.00. In a game from Google Play players are shown \
+                and pay Google Play's own prices.";
     let purchases = &wizard.project().purchases;
-    let provider = purchases.provider();
+    let through: Vec<_> = purchases.through().iter().map(Paid::provider).collect();
     let (mut currency, mut robux) = (purchases.sales.currency.clone(), purchases.sales.robux);
     style::setting(ui, "1 Robux is worth", NAMES, help, |ui, label| {
         let amount = egui::DragValue::new(&mut robux)
@@ -84,7 +84,9 @@ fn worth(ui: &mut Ui, wizard: &mut Wizard) {
             .selected_text(&currency)
             .width(80.0)
             .show_ui(ui, |ui| {
-                for code in Money::currencies().filter(|code| provider.takes(code)) {
+                for code in
+                    Money::currencies().filter(|code| through.iter().all(|one| one.takes(code)))
+                {
                     ui.selectable_value(&mut currency, code.to_owned(), code);
                 }
             })

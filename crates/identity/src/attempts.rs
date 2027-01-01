@@ -4,6 +4,8 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 
+use placewright_roles::Network;
+
 /// How long attempts are counted for, from the first, in milliseconds. **Proposed.**
 pub const WINDOW_MS: u64 = 15 * 60 * 1000;
 /// The most logins tried for one email in that time. A login that succeeds starts its
@@ -21,8 +23,8 @@ const MOST_KEPT: usize = 100_000;
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Of {
     Email(String),
-    Address(IpAddr),
-    Registering(IpAddr),
+    Address(Network),
+    Registering(Network),
 }
 
 /// The counts, each with when it began.
@@ -33,14 +35,14 @@ impl Attempts {
     /// Counts a login for `email` from `from`. `false` if it may not be tried.
     pub(crate) fn login(&mut self, email: &str, from: Option<IpAddr>, now: u64) -> bool {
         // The address first, so that one that is out of attempts uses up no email's.
-        from.is_none_or(|from| self.count(Of::Address(whole(from)), MOST_BY_ADDRESS, now))
+        from.is_none_or(|from| self.count(Of::Address(Network::of(from)), MOST_BY_ADDRESS, now))
             && self.count(Of::Email(email.to_owned()), MOST_BY_EMAIL, now)
     }
 
     /// Counts an account made from `from`. `false` if none may be.
     pub(crate) fn register(&mut self, from: Option<IpAddr>, now: u64) -> bool {
         let most = MOST_REGISTERED_BY_ADDRESS;
-        from.is_none_or(|from| self.count(Of::Registering(whole(from)), most, now))
+        from.is_none_or(|from| self.count(Of::Registering(Network::of(from)), most, now))
     }
 
     /// Starts an email's count again.
@@ -62,14 +64,6 @@ impl Attempts {
         }
         *count += 1;
         *count <= most
-    }
-}
-
-/// An address as it is counted: one customer of a provider has a whole /64 of IPv6.
-fn whole(address: IpAddr) -> IpAddr {
-    match address.to_canonical() {
-        IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) >> 64 << 64).into()),
-        v4 => v4,
     }
 }
 

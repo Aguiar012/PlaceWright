@@ -58,7 +58,7 @@ pub fn write_apk(template: &Path, game: &Game, key: &SigningKey, out: &Path) -> 
         let (table, pictures) = chunks::resources(&table, game.app.id, icon_id)?;
         // Android 11 and later refuse an app whose table is compressed or out of place.
         zip.store("resources.arsc", &table, 4)?;
-        let mut pictures = Pictures::new(&icon, pictures)?;
+        let mut pictures = Pictures::new(icon.as_ref(), pictures)?;
         for (folder, to) in [
             ("apk/res/", "res/"),
             ("dex/", ""),
@@ -144,7 +144,7 @@ fn aab(
         if !abis.is_empty() {
             zip.deflate("base/native.pb", &bundle::native(&abis)?)?;
         }
-        let mut pictures = Pictures::new(&icon, pictures)?;
+        let mut pictures = Pictures::new(icon.as_ref(), pictures)?;
         for (folder, to) in [
             ("aab/res/", "res/"),
             ("dex/", "dex/"),
@@ -226,14 +226,15 @@ fn whole(out: &Path, fill: impl FnOnce(File) -> Result<(), String>) -> Result<()
     made
 }
 
-/// The template's pictures of the icon, which the game's take the place of.
+/// The template's pictures of the icon, which the game's take the place of. They stay for a
+/// game with none.
 struct Pictures<'a> {
-    icon: &'a Icon,
+    icon: Option<&'a Icon>,
     left: HashMap<String, Picture>,
 }
 
 impl Pictures<'_> {
-    fn new(icon: &Icon, found: Vec<Picture>) -> Result<Pictures<'_>, String> {
+    fn new(icon: Option<&Icon>, found: Vec<Picture>) -> Result<Pictures<'_>, String> {
         if !found.iter().any(|picture| picture.layer) {
             return Err(format!(
                 "the template has no picture named `{}` for the icon",
@@ -250,7 +251,7 @@ impl Pictures<'_> {
     /// The game's picture for a path, if it is one of the icon's.
     fn take(&mut self, path: &str) -> Option<Result<Vec<u8>, String>> {
         let picture = self.left.remove(path)?;
-        Some(self.icon.draw(&picture))
+        Some(self.icon?.draw(&picture))
     }
 
     fn finish(self) -> Result<(), String> {

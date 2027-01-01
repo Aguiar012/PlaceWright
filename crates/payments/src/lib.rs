@@ -15,8 +15,9 @@
 //! - [`Sales`] is what a game sells and what a Robux is worth in it.
 //! - [`Till`] is the providers a game chose with their settings, as a hosted game has them, and
 //!   [`Cashier`] is all of them at work.
-//! - [`relay`] is what takes the payments of a game played on the player's own machine, and
-//!   [`hosts`] are the services it can run on.
+//! - [`Alone`] is how a game played on the player's own machine sells: by a [`relay`], for which
+//!   [`hosts`] are the services it can run on, or by the store of the device.
+//! - [`google_play`] is Google Play's billing, and what puts a game's list there.
 //!
 //! The design is in `.claude/docs/design/purchases.md`.
 
@@ -24,6 +25,7 @@ mod asks;
 pub mod fake;
 pub mod fake_store;
 mod fault;
+pub mod google_play;
 mod guide;
 pub mod hosts;
 mod paypal;
@@ -38,9 +40,9 @@ pub use fault::Fault;
 pub use guide::Step;
 pub use hosts::{host, hosts, Host};
 pub use provider::{
-    env_var, provider, providers, serving, Field, Provider, Settings, Teller, Use,
-    DEFAULT_PROVIDER, PAGES,
+    env_var, planned, provider, providers, serving, Field, FromFile, Provider, Sends, Settings,
+    Teller, Use, DEFAULT_PROVIDER, PAGES,
 };
 pub use relay::Relay;
 pub use sales::{Item, Sales};
-pub use till::{Cashier, Practice, Till};
+pub use till::{Alone, Cashier, Practice, Till};

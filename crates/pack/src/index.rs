@@ -15,6 +15,7 @@
 //! google-client-secret <secret>
 //! google-web-client <client id>
 //! relay <address> <public key>
+//! store <provider> <key> <value>
 //! piece <hash> <stored size> <encoding> <size> [at <offset>]
 //! asset <kind> <hash> <content id>
 //! alias <content id> <reference>
@@ -446,6 +447,10 @@ pub struct Index {
     /// The relay of the game played alone. A pack for one side alone has none: that game's
     /// servers are the ones who sell.
     pub relay: Option<RelayAt>,
+    /// What sells in the game played alone with no relay, by the store of the player's device:
+    /// each provider's name, and what it goes by, none of which is a secret. A pack for one
+    /// side alone has none.
+    pub stores: BTreeMap<String, BTreeMap<String, String>>,
     pub pieces: BTreeMap<Hash, Piece>,
     /// Each content id and its asset.
     pub assets: BTreeMap<String, Asset>,
@@ -598,7 +603,7 @@ impl Index {
         let pack = self.sides.names().join(" and ");
         self.assets
             .iter()
-            .filter(|(_, asset)| !asset.kind.sides().meet(self.sides))
+            .filter(|(id, asset)| !carriers(id, asset.kind).meet(self.sides))
             .map(|(id, asset)| {
                 format!(
                     "{id} is a {} asset, which a {pack} pack does not carry",
@@ -641,6 +646,12 @@ impl Index {
         }
         if let Some(relay) = &self.relay {
             let _ = writeln!(out, "relay {} {}", relay.address, relay.key);
+        }
+        for (provider, settings) in &self.stores {
+            for (key, value) in settings {
+                let value: Vec<_> = value.split_whitespace().collect();
+                let _ = writeln!(out, "store {provider} {key} {}", value.join(" "));
+            }
         }
         for piece in self.pieces.values() {
             let _ = write!(
@@ -708,6 +719,7 @@ impl Index {
         let mut options = GameOptions::default();
         let mut logins = Logins::default();
         let mut relay = None;
+        let mut stores: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
         let mut pieces = BTreeMap::new();
         let mut assets = BTreeMap::new();
         let mut aliases = BTreeMap::new();
@@ -779,6 +791,16 @@ impl Index {
                         key: key.to_owned(),
                     });
                 }
+                "store" => {
+                    let mut words = rest.splitn(3, ' ').map(str::to_owned);
+                    let (Some(provider), Some(key), Some(value)) =
+                        (words.next(), words.next(), words.next())
+                    else {
+                        let why = "a store is `store <provider> <key> <value>`";
+                        return Err(malformed(number, why));
+                    };
+                    stores.entry(provider).or_default().insert(key, value);
+                }
                 "sides" => {
                     let mut found = Sides {
                         client: false,
@@ -843,6 +865,7 @@ impl Index {
             options,
             logins,
             relay,
+            stores,
             pieces,
             assets,
             aliases,
@@ -860,7 +883,7 @@ impl Index {
         let assets: BTreeMap<String, Asset> = self
             .assets
             .iter()
-            .filter(|(_, asset)| asset.kind.sides().has(side) && wanted(asset.kind))
+            .filter(|(id, asset)| carriers(id, asset.kind).has(side) && wanted(asset.kind))
             .map(|(id, asset)| (id.clone(), asset.clone()))
             .collect();
         let named: BTreeSet<Hash> = assets.values().map(|asset| asset.piece).collect();
@@ -884,6 +907,7 @@ impl Index {
                 Side::Server => self.logins.told(),
             },
             relay: None,
+            stores: BTreeMap::new(),
             pieces: self
                 .pieces
                 .iter()
@@ -898,6 +922,16 @@ impl Index {
                 .collect(),
             assets,
         }
+    }
+}
+
+/// The sides whose pack carries an asset: those of its kind, and both for the game's icon,
+/// which a server's admin panel shows.
+fn carriers(id: &str, kind: Kind) -> Sides {
+    if id == crate::ids::GAME_ICON {
+        Sides::BOTH
+    } else {
+        kind.sides()
     }
 }
 

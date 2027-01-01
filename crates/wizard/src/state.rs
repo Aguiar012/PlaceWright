@@ -6,8 +6,10 @@
 //! the file is written by [`Project::to_toml`], so a field the wizard does not know
 //! is kept when it saves.
 
+mod android;
 mod looked;
 mod place_ids;
+mod providers;
 mod purchases;
 mod setup;
 
@@ -21,14 +23,17 @@ use placewright_packager::project::{
     AGENTS_NEED_COORDINATOR, CLIENT_NEEDS_COORDINATOR, FILE_NAME, MOST_PLAYERS,
 };
 use placewright_packager::{icon, ids, PlaceReport, Resolution};
+use placewright_payments::{providers, Provider};
 
 use crate::assets::{Assets, Services, Typed};
 use crate::build::{self, Ended, Report, Running, Said, Track};
 use crate::scan::{Looking, Progress, Read, Scanning};
 
+use android::Phone;
 pub use looked::icon_words;
 pub use place_ids::PlaceId;
 use place_ids::PlaceIds;
+pub use providers::sells_on;
 use purchases::Shop;
 pub use purchases::{LookUp, Sold};
 use setup::Setup;
@@ -50,9 +55,12 @@ fn made_for(made: bool, windows: bool, linux: bool) -> (bool, bool) {
     (made && windows, made && linux)
 }
 
-/// The project's three fields for an output made for these platforms. With neither,
-/// the file says the output is not made and no more.
-fn make_for(windows: bool, linux: bool) -> (bool, bool, bool) {
+/// The project's three fields for an output made for these platforms, and for `android` if
+/// it was. With none, the file says the output is not made and no more.
+fn make_for(windows: bool, linux: bool, android: bool) -> (bool, bool, bool) {
+    if android {
+        return (true, windows, linux);
+    }
     (windows || linux, windows || !linux, linux || !windows)
 }
 
@@ -163,6 +171,10 @@ pub struct Wizard {
     /// What the places sell.
     shop: Shop,
     setup: Setup,
+    /// The payment providers there are to choose from.
+    providers: Vec<&'static dyn Provider>,
+    /// What the outputs for Android are made with.
+    phone: Phone,
     /// The places being read now, if any are.
     reading: Option<Reading>,
     /// Whether long work is done on threads of its own.
@@ -211,6 +223,8 @@ impl Wizard {
             ids: PlaceIds::default(),
             shop: Shop::default(),
             setup: Setup::default(),
+            providers: providers().to_vec(),
+            phone: Phone::default(),
             reading: None,
             off_thread: false,
             looking: None,
@@ -288,7 +302,9 @@ impl Wizard {
         assets.start_again();
         let effort = self.effort;
         let off_thread = self.off_thread;
+        let providers = std::mem::take(&mut self.providers);
         *self = Wizard::new();
+        self.providers = providers;
         self.off_thread = off_thread;
         self.runtimes = runtimes;
         self.effort = effort;
@@ -346,7 +362,7 @@ impl Wizard {
         let opening = match open {
             Some(path) => {
                 let path = absolute(path);
-                let project = match project::read_unfinished(&path) {
+                let project = match project::read_unfinished_among(&path, &self.providers) {
                     Ok(project) => project,
                     Err(error) => return self.refuse(error.to_string()),
                 };
@@ -460,7 +476,10 @@ impl Wizard {
         self.close_shop();
         self.changed |= self.take_sold();
         self.recall_secrets();
-        self.trust_provider();
+        self.trust_providers();
+        self.phone = Phone::default();
+        self.follow_app_ids();
+        self.look_at_key();
         self.recall_token();
         self.assets.start_again();
         self.step = Step::Places;
@@ -606,6 +625,7 @@ impl Wizard {
         if outputs != self.project.outputs {
             self.project.outputs = outputs;
             self.changed = true;
+            self.follow_app_ids();
         }
     }
 
@@ -626,7 +646,11 @@ impl Wizard {
     /// made, and no pack is attached to it.
     pub fn set_standalone_platforms(&mut self, windows: bool, linux: bool) {
         self.set_outputs(|o| {
-            (o.standalone, o.standalone_windows, o.standalone_linux) = make_for(windows, linux);
+            let android = o.for_android().0;
+            (o.standalone, o.standalone_windows, o.standalone_linux) =
+                make_for(windows, linux, android);
+            // Said of an output that was not made, it is not of this one.
+            o.standalone_android = android;
             o.attach &= o.standalone;
         });
     }
@@ -640,7 +664,9 @@ impl Wizard {
     /// Has the client made for these platforms; for neither, it is not made.
     pub fn set_client_platforms(&mut self, windows: bool, linux: bool) {
         self.set_outputs(|o| {
-            (o.client, o.client_windows, o.client_linux) = make_for(windows, linux);
+            let android = o.for_android().1;
+            (o.client, o.client_windows, o.client_linux) = make_for(windows, linux, android);
+            o.client_android = android;
         });
     }
 
@@ -654,9 +680,10 @@ impl Wizard {
     /// is the browser client, which it serves.
     pub fn set_server_platforms(&mut self, windows: bool, linux: bool) {
         self.set_outputs(|o| {
-            (o.server, o.server_windows, o.server_linux) = make_for(windows, linux);
+            (o.server, o.server_windows, o.server_linux) = make_for(windows, linux, false);
             o.browser &= o.server;
         });
+        self.drop_hidden_admin_port();
     }
 
     /// Whether the Windows exe of the single-player game has its pack attached.
@@ -676,6 +703,7 @@ impl Wizard {
             outputs.server = on;
             outputs.browser &= on;
         });
+        self.drop_hidden_admin_port();
     }
 
     /// The browser client, served by the server.
@@ -707,6 +735,36 @@ impl Wizard {
         if self.project.locked_down != on {
             self.project.locked_down = on;
             self.changed = true;
+        }
+    }
+
+    /// Whether the hosted game's server has its admin panel.
+    pub fn set_admin_panel(&mut self, on: bool) {
+        if self.project.admin_panel != on {
+            self.project.admin_panel = on;
+            self.changed = true;
+            self.drop_hidden_admin_port();
+        }
+    }
+
+    /// The port of the admin panel, as typed: what is no digit is left out, and with none
+    /// it is the default. One that cannot be is kept, and stops the step with the
+    /// packager's words.
+    pub fn set_admin_port(&mut self, text: &str) {
+        let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+        let port = (!digits.is_empty()).then(|| digits.parse().unwrap_or(u32::MAX));
+        if self.project.admin_port != port {
+            self.project.admin_port = port;
+            self.changed = true;
+        }
+    }
+
+    /// Takes away a port that cannot be one once its field is not shown, where it could
+    /// not be put right.
+    fn drop_hidden_admin_port(&mut self) {
+        let shown = self.project.outputs.server && self.project.admin_panel;
+        if !shown && self.project.check_admin_port().is_err() {
+            self.project.admin_port = None;
         }
     }
 
@@ -1100,6 +1158,12 @@ impl Wizard {
                 if let Err((_, why)) = project::check_outputs(outputs) {
                     return Some(capitalise(why));
                 }
+                if let Err(wrong) = project::check_android(&self.project.android, outputs) {
+                    return Some(capitalise(&wrong.message));
+                }
+                if let ((true, _) | (_, true), Err(why)) = (self.android(), self.signing_key()) {
+                    return Some(capitalise(why));
+                }
                 let many = outputs.server && self.project.hosting == Hosting::Agents;
                 let players = match &self.project.coordinator {
                     None if outputs.client => Some(capitalise(CLIENT_NEEDS_COORDINATOR)),
@@ -1107,12 +1171,14 @@ impl Wizard {
                     Some(address) => project::check_coordinator(address).err().map(capitalise),
                     None => None,
                 };
-                players.or_else(|| {
-                    let hosts = self.project.coordinator_for_hosts.as_deref()?;
-                    project::check_coordinator_for_hosts(hosts)
-                        .err()
-                        .map(capitalise)
-                })
+                players
+                    .or_else(|| {
+                        let hosts = self.project.coordinator_for_hosts.as_deref()?;
+                        project::check_coordinator_for_hosts(hosts)
+                            .err()
+                            .map(capitalise)
+                    })
+                    .or_else(|| self.project.check_admin_port().err().map(capitalise))
             }
             Step::Game => project::check_name(&self.project.name)
                 .err()
@@ -1230,6 +1296,7 @@ impl Wizard {
             None => true,
             Some(ended) => {
                 self.running = None;
+                self.take_built_key();
                 match &ended.result {
                     // The step's own page says how it ended.
                     _ if self.step == Step::Build => {}
@@ -1321,12 +1388,15 @@ impl Wizard {
             // A folder that cannot be read is told of by the notice it sets.
             let _ = self.look_at_assets();
         }
+        if matches!(step, Step::Outputs | Step::Build) {
+            self.look_at_key();
+        }
     }
 
     /// Whether the project can be saved: the packager's own check of the file the
     /// wizard would write.
     pub fn check(&self) -> Result<(), String> {
-        project::parse(&self.project.path, &self.project.to_toml())
+        project::parse_among(&self.project.path, &self.project.to_toml(), &self.providers)
             .map(|_| ())
             .map_err(|error| error.to_string())
     }
@@ -1350,6 +1420,7 @@ impl Wizard {
             .map(|place| self.project.place_path(place))
             .collect();
         let icon = self.project.icon_path();
+        self.look_at_key();
         let mut project = self.project.clone();
         project.path = path.to_owned();
         let folder = project.folder().to_owned();
@@ -1361,8 +1432,9 @@ impl Wizard {
             project.assets = relative_to(&folder, &self.project.assets_folder());
         }
         project.icon = icon.map(|icon| relative_to(&folder, &icon));
+        project.android.key = self.key_folder_from(&folder);
         let text = project.to_toml();
-        let checked = match project::parse(path, &text) {
+        let checked = match project::parse_among(path, &text, &self.providers) {
             Ok(checked) => checked,
             Err(error) => return self.refuse(error.to_string()),
         };
@@ -1372,9 +1444,22 @@ impl Wizard {
         // The file has no secrets: the project goes on with those it was given.
         let mut old = std::mem::replace(&mut self.project, checked);
         self.project.purchases.take_told(&mut old.purchases);
-        self.saved = Some(path.to_owned());
+        let before = self.saved.replace(path.to_owned());
         self.changed = false;
-        self.done(format!("Saved {}.", path.display()));
+        // A folder saved in for the first time may have a key already.
+        if self.look_at_key() {
+            self.save()?;
+            let folder = self.project.android_key_folder();
+            self.done(format!(
+                "Saved {}. The game is signed for Android with the key that is in {} already.",
+                path.display(),
+                folder.display()
+            ));
+            return Ok(());
+        }
+        let key = self.key_stays(before.as_deref());
+        let key = key.map(|key| format!(" {key}")).unwrap_or_default();
+        self.done(format!("Saved {}.{key}", path.display()));
         self.remember_secrets();
         self.remember_token();
         self.look_at_assets()
@@ -1447,7 +1532,7 @@ pub(crate) fn plural(count: usize, one: &'static str, more: &'static str) -> &'s
     }
 }
 
-fn capitalise(message: &str) -> String {
+pub(crate) fn capitalise(message: &str) -> String {
     let mut chars = message.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect::<String>() + ".",

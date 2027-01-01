@@ -1,6 +1,6 @@
 # Android
 
-How a game is built for Android phones and tablets: the single-player game and the client, as an APK and for Google Play. Of it are built the player, which runs on a phone in [an app built by a script](#building-the-app), [who a player pays through](#purchases), and the crate that [makes the two outputs](design/android-outputs.md) from a template, which the packager does not call yet. The slices are in [the roadmap](roadmap.md#m11-android-xl).
+How a game is built for Android phones and tablets: the single-player game and the client, as an APK and for Google Play. Of it are built the player, which runs on a phone; [the app](#building-the-app) it is in; [the two outputs](#the-outputs), which the packager makes of that app and a game; [who a player pays through](#purchases); Google Play's billing, but for the app's half; and [the wizard's side](wizard.md#android) of it all. The slices are in [the roadmap](roadmap.md#m11-android-xl).
 
 **Proposed:** everything in this doc but these, which are decided:
 
@@ -40,10 +40,10 @@ Left out: 32-bit devices and Chromebooks with x86 processors. A device without G
 
 - **One runtime for every game.** A release ships one prebuilt Android runtime, which serves both outputs. The packager puts in the pack, the name, the icon, the version, the app id and, for the client, `join.toml`, and signs the result, all in Rust: see [how they are made](design/android-outputs.md), what the runtime must hold, and how the player finds the pack.
 - **Sizes.** Play takes [500 MB for a module, 1.5 GB for an asset pack and 4 GB for all that is installed with the app](https://support.google.com/googleplay/android-developer/answer/9859372?hl=en).
-- **The signing key** is made at the first build, kept as the [game key](packager.md#the-outputs) is, and used by every later build. A game whose key is lost cannot update the copies installed from its APK. Play signs what it hands out with a key of its own, so the two have different fingerprints.
-- **The project file** gets `standalone-android` and `client-android`, off by default; the app id, as `com.studio.mygame`, which can never change once published; and a build number, a whole number that goes up with each upload, as `game.version` with its four parts does not fit in the one Android wants.
+- **The signing key** is made at the first build, kept as the [game key](packager.md#the-outputs) is, and used by every later build. A game whose key is lost cannot update the copies installed from its APK, so the project file says which key it is and no build signs with another. Play signs what it hands out with a key of its own, so the two have different fingerprints.
+- **The project file** has [`standalone-android` and `client-android`](packager.md#the-project-file), off by default; an app id for each, as `com.studio.mygame`, which can never change once published; and a build number, a whole number that goes up with each upload, as `game.version` with its four parts does not fit in the one Android wants.
 
-Google is extending [developer verification](https://android-developers.googleblog.com/2026/03/android-developer-verification-rolling-out-to-all-developers.html?m=1) to all countries in 2027: an app installed from outside Play must then be registered by a verified developer, or its player goes through extra steps. The documentation site has to say so.
+Google is extending [developer verification](https://android-developers.googleblog.com/2026/03/android-developer-verification-rolling-out-to-all-developers.html?m=1) to all countries in 2027: an app installed from outside Play must then be registered by a verified developer, or its player goes through extra steps. The documentation site says so.
 
 ## The app
 
@@ -51,15 +51,15 @@ The sources are in `crates/player/android`. A game's app is the template with th
 
 | Entry | What | For a game |
 |---|---|---|
-| `AndroidManifest.xml` | Binary XML. Package `dev.placewright.template`, label `Game`, `versionCode` 1, `versionName` 0.0.0.0. Every class is named in full, so the package can change alone | The app id, name, build number, version and orientation |
-| `res/mipmap-xxxhdpi-v4/icon.png` | The icon, `@mipmap/icon`, a placeholder of our own | The game's icon |
-| `resources.arsc` | Stored and aligned to 4 bytes, as Android 11 and newer ask | Left as it is, unless an icon is added |
+| `AndroidManifest.xml` | Binary XML. Package `dev.placewright.template`, label `Game`, `versionCode` 1, `versionName` 0.0.0.0. Every class is named in full, so the package can change alone | The app id, name, build number and version |
+| `res/mipmap-anydpi-v21/icon.xml`, `res/drawable-xxxhdpi-v4/icon_foreground.png`, `res/mipmap-xxxhdpi-v4/icon.png` | The icon, `@mipmap/icon`, a placeholder of our own: [two layers](design/android-outputs.md#the-icon), and whole | The game's picture as the front layer and as the whole; the back layer stays |
+| `resources.arsc` | Stored and aligned to 4 bytes, as Android 11 and newer ask | The app id |
 | `classes.dex` | `dev.placewright.player.PlayerActivity`, Google's `GameActivity` and what that needs of AndroidX | Left as it is |
 | `lib/arm64-v8a/libplacewright_player.so` | The player, stored and aligned to 16 KB, as Android reads it where it lies | Left as it is |
-| `assets/game.pwpack` | The game's pack. It has to be stored: a compressed one is refused | Put in |
+| `assets/game.pwpack` | The game's pack. It has to be stored: a compressed one is refused | Put in; in a large bundle, [in pieces](design/android-outputs.md#how-the-player-finds-the-pack) |
 | `assets/join.toml` | Where a client joins. The single-player game has none | Put in for the client |
 
-- **The pack is read where it lies.** The player opens the asset, and Android says which file it is in, where it starts and how long it is. It is asked of Android and not looked for in the app's own file, so a pack in a split APK is expected to be found as well.
+- **The pack is read where it lies.** The player opens the asset, and Android says which file it is in, where it starts and how long it is. It is asked of Android and not looked for in the app's own file, so a pack in a split APK is expected to be found as well. One in pieces is read as if it were whole, a read going on from one to the next.
 - **With no pack** the player says that the game's files are missing, and ends.
 - **Saves, the log and the player's look** are in the app's internal `files` folder: `data.sqlite`, `log.txt` and `look.txt`.
 - **Command line.** There is none, so the player reads one argument a line from `files/arguments.txt`, which only the app, or a developer through `run-as` in an app open to a debugger, can write.
@@ -164,24 +164,15 @@ This is built, with stand-ins in Google Play's place: [who a player pays through
 
 Google Play asks for [its own billing](https://support.google.com/googleplay/android-developer/answer/9858738?hl=en) for digital goods, except in some countries under programmes a developer joins. Those are not planned for.
 
-Google Play is to be a provider with [a store of the device](design/purchases.md#a-store-of-the-device), whose interface is built:
+[Google Play](design/google-play.md) is a provider with [a store of the device](design/purchases.md#a-store-of-the-device). Its server's half is built and the app's is not, so no game can choose it yet:
 
-- **No page.** The app shows Google's own screen and gets a purchase token, which it sends to the server. The app is given `DeviceStore`, which Android's part of the player implements.
-- **The server asks Google** [whether the token is good](https://developer.android.com/google/play/billing/security) before it gives anything, for which it has the key of a Google service account: a secret, kept as PayPal's is. A purchase is then consumed, or for a pass acknowledged. The account and the order that the server compares are what Google keeps with a purchase as its [obfuscated account and profile ids](https://developer.android.com/reference/com/android/billingclient/api/BillingFlowParams.Builder).
-- **The single-player game** checks Google's signature on the purchase itself, with the app's public key. It is expected to need no [relay](design/purchase-relay.md); slice 7 finds out.
-- **Products** have to be in the Play Console too. The wizard sends the project's list there, with starting prices worked out from Robux.
-- **An APK installed directly** is expected to sell nothing. Slice 7 finds out.
+- **No page.** The app shows Google's own screen and gets a purchase token, which it sends to the server. The app is given `DeviceStore`, which Android's part of the player is [still to implement](design/google-play.md#the-apps-half).
+- **The server asks Google** whether the token is good before it gives anything, with the key of a Google service account: a secret, kept as PayPal's is. The purchase is then consumed, a pass's too, since what is owned is the game's own record.
+- **The single-player game** needs no relay. It checks [Google's signature on the purchase](design/google-play.md#a-game-played-alone) with the app's public key, and the app consumes it.
+- **Products** have to be in Google Play too. What [sends the project's list there](design/google-play.md#the-products-in-google-play), with starting prices worked out from Robux, is built, and [the wizard](wizard.md#setting-up) calls it.
+- **An APK installed directly** sells to nobody but the [licence testers](https://developer.android.com/google/play/billing/test) the developer names in Play Console.
 
-What the wizard says, for a game that sells something:
-
-| Chosen | It says |
-|---|---|
-| PayPal alone, with an Android output | Android players cannot buy anything; add Google Play to sell to them |
-| Google Play alone, with another output | Players on those cannot buy anything; add PayPal to sell to them |
-| Google Play, with no Android output | Google Play is used by Android builds alone, and none is being made |
-| Google Play, with an Android output | Purchases work only in copies installed from Google Play |
-
-A provider's stages of setting up are there only when an output uses it.
+The wizard [warns](wizard.md#who-cannot-buy) where the providers and the outputs chosen leave players unable to buy, and has a provider's stages of setting up only when an output uses it. It shows Google Play as not available yet until the app's half is there.
 
 ## Risks
 
@@ -199,4 +190,4 @@ A provider's stages of setting up are there only when an output uses it.
 | Slice 1 | A phone to test on. The Android SDK, its NDK and a JDK are installed on the development machine |
 | Slice 4 | A Play Console account in good standing; an app made there for testing, with the id `baseplate.placewright.test` |
 | Slice 5 | The app's fingerprints registered for Google Login |
-| Slice 7 | A payments profile, a licence tester, and a service account's key, kept outside the repo |
+| Slice 7 | A payments profile, a licence tester, and a service account's key, kept outside the repo: [in order](design/google-play.md#trying-it) |

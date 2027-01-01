@@ -3,6 +3,7 @@
 //! the system's file manager are behind [`Dialogs`], so the screens run in a test
 //! with no window.
 
+mod android;
 mod build;
 mod places;
 mod purchases;
@@ -36,6 +37,11 @@ pub trait Dialogs {
     fn pick_runtimes(&mut self) -> Option<PathBuf>;
     /// Where the outputs go.
     fn pick_out(&mut self) -> Option<PathBuf>;
+    /// The folder that the key signing the game for Android is in.
+    fn pick_key_folder(&mut self) -> Option<PathBuf>;
+    /// A file that a payment provider made, as `Google service account key`, by what its name
+    /// ends in.
+    fn pick_key_file(&mut self, what: &str, ending: &str) -> Option<PathBuf>;
     /// Shows a folder in the system's file manager.
     fn open_folder(&mut self, folder: &Path);
     /// Opens a page in the system's browser.
@@ -144,7 +150,7 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
                             wizard.next();
                         }
                         if let Some(problem) = problem.filter(|_| !says_why) {
-                            style::muted(ui, &problem);
+                            style::muted_line(ui, &problem);
                         }
                     }
                 });
@@ -167,7 +173,7 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
             Step::Start => start(ui, wizard, dialogs),
             Step::Places => places::show(ui, wizard, dialogs),
             Step::Assets => assets(ui, wizard, dialogs),
-            Step::Outputs => outputs(ui, wizard),
+            Step::Outputs => outputs(ui, wizard, dialogs),
             Step::Game => game(ui, wizard, dialogs),
             Step::Purchases => purchases::show(ui, wizard, dialogs),
             Step::Build => build::show(ui, wizard, dialogs, room),
@@ -746,7 +752,7 @@ fn row(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, asset: &Asse
 
 /// The whole step fits the window as it opens, with no scrolling: one line a choice,
 /// with what each means in its hover text.
-fn outputs(ui: &mut Ui, wizard: &mut Wizard) {
+fn outputs(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     style::page_title(ui, "Outputs");
     style::muted(
         ui,
@@ -757,7 +763,7 @@ fn outputs(ui: &mut Ui, wizard: &mut Wizard) {
     // A name, and under it a line of choices with what they mean in a mark after them.
     let line = |ui: &mut Ui, name: &str, choices: &mut [(&mut bool, bool, &str)], help: &str| {
         ui.label(name).on_hover_text(help);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add_space(12.0);
             for (on, enabled, name) in choices.iter_mut() {
                 ui.add_enabled(*enabled, egui::Checkbox::new(on, *name))
@@ -772,6 +778,8 @@ fn outputs(ui: &mut Ui, wizard: &mut Wizard) {
     let mut attach = outputs.attach;
     let mut client = wizard.client_platforms();
     let mut server = wizard.server_platforms();
+    let android = wizard.android();
+    let mut phones = android;
     let mut browser = outputs.browser;
     style::card_pair(
         ui,
@@ -780,10 +788,15 @@ fn outputs(ui: &mut Ui, wizard: &mut Wizard) {
             line(
                 ui,
                 "Game:",
-                &mut [(&mut windows, true, "Windows"), (&mut linux, true, "Linux")],
+                &mut [
+                    (&mut windows, true, "Windows"),
+                    (&mut linux, true, "Linux"),
+                    (&mut phones.0, true, "Android"),
+                ],
                 "The game for one player, for each system ticked: a folder for each in \
                  single-player of the output folder, and a zip of each for players. The Linux \
-                 one is one program, with its pack attached.",
+                 one is one program, with its pack attached. Android is an APK to install and a \
+                 bundle for Google Play, in the folder android.",
             );
             let help = "Beside: the Windows exe with its pack in a file beside it, and a zip of \
                         both. Attached: one exe that holds its pack, and no zip.";
@@ -815,10 +828,12 @@ fn outputs(ui: &mut Ui, wizard: &mut Wizard) {
                 &mut [
                     (&mut client.0, true, "Windows"),
                     (&mut client.1, true, "Linux"),
+                    (&mut phones.1, true, "Android"),
                     (&mut browser, outputs.server, "Browser"),
                 ],
                 "The program players join your server with, for each system ticked; it \
-                 needs where players join, below. Browser is the game as a web page, which \
+                 needs where players join, below. Android is an app, as of the single-player \
+                 game. Browser is the game as a web page, which \
                  the server serves to players' browsers: it is made only with a server.",
             );
         },
@@ -828,6 +843,9 @@ fn outputs(ui: &mut Ui, wizard: &mut Wizard) {
     }
     if attach != outputs.attach {
         wizard.set_attach(attach);
+    }
+    if phones != android {
+        wizard.set_android(phones.0, phones.1);
     }
     if client != wizard.client_platforms() {
         wizard.set_client_platforms(client.0, client.1);
@@ -842,6 +860,14 @@ fn outputs(ui: &mut Ui, wizard: &mut Wizard) {
     if outputs.client || outputs.server {
         style::space_group(ui);
         style::card(ui, |ui| hosting(ui, wizard));
+    }
+    if wizard.android() != (false, false) {
+        style::space_group(ui);
+        style::card(ui, |ui| android::show(ui, wizard, dialogs));
+    }
+    if let Some(warning) = wizard.players_who_cannot_buy() {
+        style::space_group(ui);
+        style::warning_text(ui, &warning);
     }
 }
 
@@ -899,6 +925,42 @@ fn hosting(ui: &mut Ui, wizard: &mut Wizard) {
     if outputs.client || (outputs.server && hosting == Hosting::Agents) {
         locked_down(ui, wizard);
     }
+    if outputs.server {
+        admin_panel(ui, wizard);
+    }
+}
+
+/// Whether the server has its admin panel, and the port it is opened at.
+fn admin_panel(ui: &mut Ui, wizard: &mut Wizard) {
+    let help = "The panel opens on the server's own machine, at http://localhost with this port. \
+                Nothing listens there until a password is set, with placewright-server admin \
+                set-password. Both can be changed later, in the server's server.toml.";
+    ui.horizontal(|ui| {
+        let mut on = wizard.project().admin_panel;
+        ui.checkbox(&mut on, "Admin panel").on_hover_text(help);
+        wizard.set_admin_panel(on);
+        if on {
+            ui.add_space(8.0);
+            let label = ui.label("Port").on_hover_text(help);
+            let mut port = match wizard.project().admin_port {
+                Some(port) => port.to_string(),
+                None => String::new(),
+            };
+            let field = egui::TextEdit::singleline(&mut port)
+                .hint_text(wizard.project().admin_port().to_string())
+                .char_limit(5)
+                .desired_width(PORT_WIDTH);
+            let field = ui.add(field).labelled_by(label.id);
+            if field.on_hover_text(help).changed() {
+                wizard.set_admin_port(&port);
+            }
+        }
+        style::help_mark(ui, help);
+        style::muted(
+            ui,
+            "A web page to watch and run the game. It opens once you set a password on the server.",
+        );
+    });
 }
 
 /// Warns where Steam Login would not work at the address players join at. It stands both by
@@ -959,6 +1021,7 @@ fn hosts_join(ui: &mut Ui, wizard: &mut Wizard) {
 /// how wide an address's field is.
 const HOSTING_NAMES: f32 = 140.0;
 const ADDRESS_WIDTH: f32 = 360.0;
+const PORT_WIDTH: f32 = 60.0;
 
 /// The whole step fits the window as it opens, with no scrolling: each setting is one
 /// line, and what it means is in its hover text.

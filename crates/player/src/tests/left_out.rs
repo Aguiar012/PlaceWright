@@ -168,3 +168,46 @@ fn what_is_left_in_the_top_bar_begins_at_its_edge_without_the_core_menu() {
     );
     assert_eq!(taken(&pair), 0.0);
 }
+
+/// What every card of a notification says.
+fn cards(pair: &Pair) -> Vec<(String, f32)> {
+    let model = pair.client.runtime.model().borrow();
+    let Some(list) = find(&model, "CoreGui.DefaultNotifications") else {
+        return Vec::new();
+    };
+    let labels = model.descendants(list).unwrap().into_iter();
+    let labels = labels.filter(|id| model.read(*id).text("Text").is_some());
+    labels
+        .map(|id| {
+            let read = model.read(id);
+            let size = read.pair("AbsoluteSize").unwrap();
+            (read.text("Text").unwrap().to_string(), size[1])
+        })
+        .collect()
+}
+
+#[test]
+fn what_the_host_announces_is_read_whole_without_a_chat() {
+    let mut pair = play(false, true, 64.0);
+    let long = "The servers close for repairs at noon and open again at one. ".repeat(4);
+    let long = long.trim_end();
+    pair.server.runtime().announce(long);
+    pair.whole_frames(30);
+    let cards = cards(&pair);
+    let (_, high) = cards.iter().find(|(text, _)| text == long).unwrap();
+    assert!(*high > 60.0, "{cards:?}");
+}
+
+#[test]
+fn what_the_host_announces_is_in_the_chat_of_a_game_with_one() {
+    let mut pair = play(true, true, 64.0);
+    pair.server.runtime().announce("Back at <b>noon</b>");
+    pair.whole_frames(30);
+    assert!(cards(&pair).is_empty());
+    let model = pair.client.runtime.model().borrow();
+    let core = model.service("CoreGui").unwrap();
+    let shown = model.descendants(core).unwrap().into_iter();
+    let shown: Vec<_> = shown.filter_map(|id| model.read(id).text("Text")).collect();
+    let line = "Back at &lt;b&gt;noon&lt;/b&gt;";
+    assert!(shown.iter().any(|text| text.contains(line)), "{shown:?}");
+}

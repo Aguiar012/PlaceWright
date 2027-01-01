@@ -11,9 +11,14 @@
 
 use std::time::Duration;
 
-use placewright_datasql::{carry_out, expired_ms, written_key, Bound, Query, Sweep, Tables};
+use placewright_datasql::{
+    carry_out, expired_ms, sales_expired_ms, written_key, Bound, Query, Sweep, Tables,
+};
 use placewright_native::worker::StoreWorker;
-use placewright_roles::{DataError, DataKey, DataRequest, DataResult, DataStore, Info, RequestId};
+use placewright_roles::{
+    DataError, DataKey, DataRequest, DataResult, DataStore, GameId, Info, RequestId, SALES,
+    SALES_SCOPE,
+};
 use sqlx::postgres::{PgArguments, PgPool, PgRow};
 use sqlx::{AssertSqlSafe, PgConnection, Postgres, Row};
 
@@ -160,9 +165,9 @@ async fn answer(pool: &PgPool, request: DataRequest, sweeps: &mut Sweep) -> Data
             Some(lock) => in_transaction(pool, &lock, request).await,
             None => read(pool, request).await,
         };
-        if let Some(now_ms) = due {
+        if let Some((now_ms, game)) = due {
             sweeps.swept(now_ms);
-            sweep(pool, now_ms).await;
+            sweep(pool, now_ms, game).await;
         }
         result
     };
@@ -179,7 +184,7 @@ async fn answer(pool: &PgPool, request: DataRequest, sweeps: &mut Sweep) -> Data
 
 /// Removes what has expired. Nothing depends on it but the database's size, so a
 /// failure is left for the next time. Rows another server works on are left to it.
-async fn sweep(pool: &PgPool, now_ms: u64) {
+async fn sweep(pool: &PgPool, now_ms: u64, game: GameId) {
     for sql in [
         "DELETE FROM old_versions WHERE ctid = ANY (ARRAY(
              SELECT ctid FROM old_versions WHERE replaced_ms <= $1
@@ -191,6 +196,18 @@ async fn sweep(pool: &PgPool, now_ms: u64) {
         let expired = expired_ms(now_ms);
         let _ = sqlx::query(sql).bind(expired).execute(pool).await;
     }
+    let _ = sqlx::query(
+        "DELETE FROM records WHERE ctid = ANY (ARRAY(
+             SELECT ctid FROM records
+             WHERE ordered AND game = $1 AND store = $2 AND scope = $3 AND rank <= $4
+             LIMIT 10000 FOR UPDATE SKIP LOCKED))",
+    )
+    .bind(game.0 as i64)
+    .bind(SALES)
+    .bind(SALES_SCOPE)
+    .bind(sales_expired_ms(now_ms))
+    .execute(pool)
+    .await;
 }
 
 async fn read(pool: &PgPool, request: DataRequest) -> Result<DataResult, sqlx::Error> {
@@ -231,13 +248,15 @@ async fn in_transaction(
 /// The tables of a database, on one of the pool's connections.
 struct InDatabase<'c>(&'c mut PgConnection);
 
-fn ready(query: Query) -> sqlx::query::Query<'static, Postgres, PgArguments> {
+pub(crate) fn ready(query: Query) -> sqlx::query::Query<'static, Postgres, PgArguments> {
     let (sql, bound) = query.into_parts();
     let query = sqlx::query(AssertSqlSafe(sql));
     bound.into_iter().fold(query, |query, value| match value {
         Bound::Number(number) => query.bind(number),
         Bound::Flag(flag) => query.bind(flag),
         Bound::Text(text) => query.bind(text),
+        Bound::MaybeNumber(number) => query.bind(number),
+        Bound::MaybeText(text) => query.bind(text),
     })
 }
 
@@ -247,6 +266,7 @@ impl Tables for InDatabase<'_> {
 
     const ORDERED: &'static str = "ordered";
     const STANDARD: &'static str = "NOT ordered";
+    const IS_ORDERED: &'static str = "ordered::int::bigint";
 
     async fn rows(&mut self, query: Query) -> Result<Vec<PgRow>, sqlx::Error> {
         ready(query).fetch_all(&mut *self.0).await
@@ -292,6 +312,15 @@ impl Tables for InDatabase<'_> {
     fn starts_with(query: &mut Query, column: &str, prefix: &str) {
         query.push("starts_with(").push(column).push(", ");
         query.bind(prefix).push(")");
+    }
+
+    fn holds_user(query: &mut Query, user: i64) {
+        query.bind(user).push(" = ANY(user_ids)");
+    }
+
+    fn has_number(query: &mut Query, number: i64) {
+        query.push("key ~ ");
+        query.bind(format!("(^|[^0-9]){number}($|[^0-9])").as_str());
     }
 
     fn number(row: &PgRow, column: &str) -> Result<i64, sqlx::Error> {

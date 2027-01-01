@@ -34,8 +34,9 @@ pub struct App<'a> {
     pub version_code: u32,
     /// The version players are shown, as `1.2.0`.
     pub version_name: &'a str,
-    /// A square PNG, of 512 pixels a side or more to be sharp on every phone.
-    pub icon: &'a [u8],
+    /// A square PNG, of 512 pixels a side or more to be sharp on every phone. Without one
+    /// the template's own stays.
+    pub icon: Option<&'a [u8]>,
 }
 
 /// A game to put in the template.

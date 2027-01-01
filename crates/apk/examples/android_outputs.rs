@@ -25,7 +25,7 @@ fn main() -> Result<(), String> {
             label: "Proof Gamé",
             version_code: 42,
             version_name: "1.2.3",
-            icon: &icon,
+            icon: Some(&icon),
         },
         pack: Path::new(pack),
         files: &[("join.toml", b"join = true\n")],

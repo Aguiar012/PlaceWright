@@ -4133,6 +4133,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "placewright-admin"
+version = "0.1.2"
+dependencies = [
+ "argon2",
+ "axum",
+ "getrandom 0.4.4",
+ "placewright-http",
+ "placewright-native",
+ "placewright-roles",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tokio",
+ "tokio-rustls",
+ "url",
+]
+
+[[package]]
 name = "placewright-apk"
 version = "0.1.2"
 dependencies = [
@@ -4399,8 +4419,10 @@ dependencies = [
  "placewright-players",
  "placewright-roles",
  "placewright-sound",
+ "rustix 1.1.6",
  "serde_json",
  "toml_edit",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4437,6 +4459,7 @@ dependencies = [
  "editpe",
  "intel_tex_2",
  "miniz_oxide 0.8.9",
+ "placewright-apk",
  "placewright-assets",
  "placewright-classdata",
  "placewright-core",
@@ -4473,6 +4496,8 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.4",
  "placewright-roles",
+ "placewright-testkit",
+ "ring",
  "rustls",
  "serde_json",
  "sha2",
@@ -4704,6 +4729,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "mimalloc",
+ "placewright-admin",
  "placewright-assets",
  "placewright-character",
  "placewright-classdata",
@@ -4729,6 +4755,7 @@ dependencies = [
  "placewright-web",
  "placewright-websocket",
  "rcgen",
+ "rpassword",
  "rustls",
  "serde_json",
  "tokio",
@@ -4813,6 +4840,8 @@ dependencies = [
 name = "placewright-testkit"
 version = "0.1.2"
 dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.4",
  "placewright-character",
  "placewright-classdata",
  "placewright-core",
@@ -4825,6 +4854,8 @@ dependencies = [
  "rbx_dom_weak",
  "rbx_reflection_database",
  "rbx_types",
+ "ring",
+ "rsa",
 ]
 
 [[package]]
@@ -4919,6 +4950,7 @@ dependencies = [
  "egui_kittest",
  "keyring",
  "modern-egui",
+ "placewright-apk",
  "placewright-download",
  "placewright-native",
  "placewright-pack",
@@ -5516,6 +5548,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e27ee8bb91ca0adcf0ecb116293afa12d393f9c2b9b9cd54d33e8078fe19839"
 
 [[package]]
+name = "rpassword"
+version = "8.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31faf93cc417e2ac862450bc241c6ec2453ad2e35cf3a6721e5fd5617ef6de8f"
+dependencies = [
+ "libc",
+ "rtoolbox",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "rsa"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5545,6 +5588,16 @@ dependencies = [
  "heapless",
  "num-traits",
  "smallvec",
+]
+
+[[package]]
+name = "rtoolbox"
+version = "0.0.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6fb768b4677f3225ac2d5817e9402bcac0e377ddb2c709013ff1e9728aa46c03"
+dependencies = [
+ "libc",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

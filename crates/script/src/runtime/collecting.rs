@@ -68,6 +68,10 @@ pub(crate) type Gone = FxHashSet<InstanceId>;
 const FEW_HELD: usize = 64;
 const TURN: usize = 600;
 
+/// How many seconds after Luau last looked it is made to again though fewer are held than
+/// it would take: a game that has fallen quiet may never come to hold as many.
+const AGAIN: f64 = 30.0;
+
 /// The bytes of its heap Luau goes through at a time, and the fewest and the most times it
 /// does in a step then.
 const AT_A_TIME: usize = 2048;
@@ -126,10 +130,11 @@ pub(crate) struct Collecting {
 /// What Luau's collector is doing for this.
 #[derive(Clone, Copy, Default)]
 enum Luau {
-    /// It goes by itself until so many are held.
+    /// It goes by itself until a few are held.
     #[default]
     Usual,
-    Until(usize),
+    /// It goes by itself until so many are held, or a few are at this time.
+    Until(usize, f64),
     /// It goes through its heap, some in each step, and so many times more after this one:
     /// what was let go of as it went stays until the next.
     Goes(u8),
@@ -324,14 +329,15 @@ fn find_loose(shared: &Shared, now: f64) -> Vec<Vec<InstanceId>> {
 
 /// Has Luau collect what scripts let go of, a little in each step. By itself it does so
 /// only once its heap has about doubled, and an instance is far smaller there than here. It
-/// is asked each time as many again are held as really were the last time.
+/// is asked each time as many again are held as really were the last time, and after a while
+/// if there are more than a few.
 fn help_luau(shared: &Shared, now: f64) {
     let state = &shared.collecting;
     let held = state.held.borrow().len();
     let next = match state.luau.get() {
         Luau::Usual if held >= FEW_HELD => Luau::Goes(1),
-        Luau::Until(many) if held >= many => Luau::Goes(1),
-        Luau::Went(until) if now > until => Luau::Until((held * 2).max(FEW_HELD)),
+        Luau::Until(many, from) if held >= many || held >= FEW_HELD && now >= from => Luau::Goes(1),
+        Luau::Went(until) if now > until => Luau::Until((held * 2).max(FEW_HELD), now + AGAIN),
         Luau::Goes(more) => {
             let Some(lua) = shared.lua.try_upgrade() else {
                 return;

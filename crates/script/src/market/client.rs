@@ -165,6 +165,11 @@ pub(super) fn hear(shared: &Rc<Shared>, lua: &Lua, said: &Word) {
                 store.buy(&sale);
             }
         }
+        words::FINISH => {
+            if let Some(store) = state.store.borrow_mut().as_mut() {
+                store.finish(text(0), text(1));
+            }
+        }
         words::FAILED => {
             if let Some(shown) = ours {
                 shown.prompt.state = ShopState::Told(text(1).to_owned());
@@ -231,6 +236,13 @@ pub(super) fn step(shared: &Shared) {
                     shown.prompt.price = price.unwrap_or_default();
                 }
             }
+            // Made outside the game, as with a promo code. The server could give it to nobody, so
+            // it is left as it is: the store gives the money back.
+            StoreSaid::Purchase { order, .. } if order.is_empty() => {
+                let why = "the store of this device has a purchase that was not made in this \
+                           game. It is not given, and not finished with the store";
+                shared.emit(OutputLevel::Warn, why);
+            }
             StoreSaid::Purchase { order, token } => {
                 if let Some(shown) = shown.as_mut().filter(|shown| is_shown(shown, &order)) {
                     if shown.prompt.state == ShopState::Paying {
@@ -247,6 +259,9 @@ pub(super) fn step(shared: &Shared) {
                 if is_open {
                     close(shared);
                 }
+            }
+            StoreSaid::Finished { order } => {
+                say(shared, player, word(words::FINISHED, [order], Vec::new()));
             }
             StoreSaid::Failed { order, why } => {
                 let why = format!("the store of this device could not sell: {why}");

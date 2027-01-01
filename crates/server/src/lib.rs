@@ -17,7 +17,7 @@ mod coordinator;
 mod game;
 
 pub use coordinator::{agents, face, hearing, relays, routes};
-pub use game::{host, server, teleports};
+pub use game::{host, hosting, server, teleports};
 
 // What a game server and a client both step, from the crate they share, under the
 // names the server's own modules use.

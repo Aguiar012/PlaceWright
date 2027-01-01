@@ -70,6 +70,8 @@ pub struct Built {
     pub baked: Baked,
     /// The game's icon as the packs hold it, a PNG, if the project gives one.
     pub icon: Option<Vec<u8>>,
+    /// That icon as the project's file has it, which may be larger: for Android.
+    pub whole_icon: Option<Vec<u8>>,
     /// How hard the packs are compressed, and the outputs' zips are to be.
     pub effort: Effort,
 }
@@ -154,14 +156,14 @@ pub fn build_for(
     say("the engine's own images, rig and animations");
     let mut builder = content::engine_with(effort)?;
 
-    let icon = match &icon_path {
+    let (icon, whole_icon) = match &icon_path {
         Some(path) => {
             say("the game's icon");
-            let png = icon::read(path)?;
+            let (png, whole) = icon::read_both(path)?;
             builder.add(icon::ICON_ID, Kind::Image, png.clone());
-            Some(png)
+            (Some(png), Some(whole))
         }
-        None => None,
+        None => (None, None),
     };
 
     let translations = match &translations {
@@ -263,6 +265,7 @@ pub fn build_for(
         address: at.address().to_owned(),
         key: at.key().to_owned(),
     });
+    game.index.stores = project.purchases.stores_used();
     // Every pack of this build carries the game's build id: the runtime's, and the
     // start of the hash of the game's whole index, which names every piece by its
     // hash. Another build of the same game with any content changed has another id,
@@ -292,6 +295,7 @@ pub fn build_for(
         boxes,
         baked,
         icon,
+        whole_icon,
         effort,
     })
 }

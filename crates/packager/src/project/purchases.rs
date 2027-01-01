@@ -3,26 +3,24 @@
 //! a table of its own. What a provider needs of the developer is the provider's own to say, in
 //! `placewright_payments`; here its settings are checked and kept as it declares them.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use placewright_payments::{
-    env_var, provider, providers, serving, Field, Item as Sale, Provider, Relay as Reached, Sales,
-    Settings, Use, DEFAULT_PROVIDER,
+    env_var, planned, provider, providers, serving, Field, Item as Sale, Provider,
+    Relay as Reached, Sales, Settings, Use, DEFAULT_PROVIDER,
 };
 use placewright_roles::{Goods, Money, Platform};
 use toml_edit::{Array, ArrayOfTables, Item, Table, TableLike};
 
 use super::relay::{self, Relay};
-use super::{put, put_ids, put_text, Checker, Note, ProjectError, LARGEST_ID};
+use super::{put, put_ids, put_text, Checker, Note, Outputs, ProjectError, LARGEST_ID};
 
 /// The most Robux a product or a pass may cost, as on Roblox.
 pub const MOST_ROBUX: u64 = 1_000_000_000;
 
 /// The longest name of what is sold, in characters.
 pub const MOST_SALE_NAME: usize = 100;
-
-/// Providers that are named in the docs and that no build has yet, by name and title.
-const NOT_BUILT: [(&str, &str); 1] = [("google-play", "Google Play")];
 
 const FIELDS: [(&str, bool); 11] = [
     ("provider", true),
@@ -91,6 +89,11 @@ impl Paid {
         let uses = uses.to_vec();
         let fields = self.provider().fields().iter();
         fields.filter(move |field| field.is_for(&uses))
+    }
+
+    /// Whether it sells in the game played alone with no relay, by the store of the device.
+    pub fn sells_by_device(&self) -> bool {
+        self.provider().relay().is_none() && self.provider().serves(Use::Alone).is_ok()
     }
 
     /// Those of [`fields`](Self::fields) that are not given, or will not do.
@@ -165,9 +168,37 @@ impl Purchases {
         uses
     }
 
+    /// The ways of playing these outputs have whose players pay through a provider: none for
+    /// one that serves no output that sells.
+    pub fn uses_of(&self, provider: &dyn Provider, outputs: &Outputs) -> Vec<Use> {
+        self.sells_in(outputs.uses_on(provider.platforms()))
+    }
+
     /// The relay that a game played alone is built with.
     pub fn relay_used(&self) -> Option<&Reached> {
         self.relay.at.as_ref().filter(|_| self.sells_alone)
+    }
+
+    /// What sells by the store of the device in a game played alone, and what the game is built
+    /// with for each: its settings for [`Use::Alone`], of which none is a secret. One that is not
+    /// told all of them is left out.
+    pub fn stores_used(&self) -> BTreeMap<String, Settings> {
+        let used = self.through.iter().filter(|paid| {
+            self.sells_alone
+                && paid.sells_by_device()
+                && paid.missing_fields(&[Use::Alone]).is_empty()
+        });
+        let given = |paid: &Paid| {
+            let fields = paid.fields(&[Use::Alone]).filter(|field| !field.secret);
+            fields
+                .filter_map(|field| {
+                    let given = field.given(&paid.settings)?;
+                    Some((field.key.to_owned(), given.to_owned()))
+                })
+                .collect()
+        };
+        used.map(|paid| (paid.provider().name().to_owned(), given(paid)))
+            .collect()
     }
 
     /// The providers chosen, in their order.
@@ -210,43 +241,6 @@ impl Purchases {
         self.through.iter().find(has_relay)
     }
 
-    /// The place of the one the wizard sets up: that of the relay, or else the first.
-    fn main(&self) -> usize {
-        let relayed = self.relayed().map(|paid| paid.provider().name());
-        let is = |paid: &Paid| Some(paid.provider().name()) == relayed;
-        self.through.iter().position(is).unwrap_or(0)
-    }
-
-    /// The provider the wizard sets up, which is the only one of most games.
-    pub fn provider(&self) -> &'static dyn Provider {
-        self.through[self.main()].provider()
-    }
-
-    /// What [`provider`](Self::provider) was told.
-    pub fn settings(&self) -> &Told {
-        &self.through[self.main()].settings
-    }
-
-    pub fn settings_mut(&mut self) -> &mut Told {
-        let main = self.main();
-        &mut self.through[main].settings
-    }
-
-    /// Chooses another in the place of [`provider`](Self::provider), with none of its settings
-    /// given yet. One that is chosen beside it already is not chosen twice.
-    pub fn set_provider(&mut self, chosen: &'static dyn Provider) {
-        if self.provider().name() == chosen.name() {
-            return;
-        }
-        let main = self.main();
-        self.through[main] = Paid::new(chosen);
-        let mut at = 0;
-        self.through.retain(|paid| {
-            at += 1;
-            at == main + 1 || paid.provider().name() != chosen.name()
-        });
-    }
-
     /// Takes over what the providers of another were told, and its relay's host: what a
     /// project file just written does not say of them.
     pub fn take_told(&mut self, from: &mut Purchases) {
@@ -287,16 +281,6 @@ impl Purchases {
             Goods::Product => &self.skipped_products,
             Goods::Pass => &self.skipped_passes,
         }
-    }
-
-    /// What [`provider`](Self::provider) needs for a game played in these ways.
-    pub fn fields(&self, uses: &[Use]) -> impl Iterator<Item = &'static Field> {
-        self.through[self.main()].fields(uses)
-    }
-
-    /// Those of [`fields`](Self::fields) that are not given, or will not do.
-    pub fn missing_fields(&self, uses: &[Use]) -> Vec<&'static Field> {
-        self.through[self.main()].missing_fields(uses)
     }
 
     /// Takes each secret that is not given yet from `var`, by the name [`env_var`] gives:
@@ -392,11 +376,12 @@ impl Checker<'_> {
         let find = |name: &str, field: &str, line: Option<usize>, how: &str| {
             let mut all = self.providers.iter().copied();
             all.find(|one| one.name() == name).ok_or_else(|| {
-                let planned = NOT_BUILT.iter().find(|(planned, _)| *planned == name);
+                let planned = planned().iter().find(|one| one.name() == name);
                 let why = match planned {
-                    Some((_, title)) => format!(
-                        "{within}.{field} names {title}, which is not built yet: no game can sell \
-                         through it. Leave it out"
+                    Some(one) => format!(
+                        "{within}.{field} names {}, which is not built yet: no game can sell \
+                         through it. Leave it out",
+                        one.title()
                     ),
                     None => format!("{within}.{field} must be {how}"),
                 };

@@ -25,9 +25,15 @@ pub const SMALLEST: u32 = 16;
 /// Reads the icon at `path`: a square PNG of at least 16 pixels a side, scaled down
 /// to 256 if it is larger. Gives the PNG as the packs and executables hold it.
 pub fn read(path: &Path) -> Result<Vec<u8>, String> {
+    Ok(read_both(path)?.0)
+}
+
+/// As [`read`], with the file as it is beside it: Android shows an icon larger.
+pub fn read_both(path: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
     let bytes = std::fs::read(path)
         .map_err(|error| format!("cannot read the icon `{}`: {error}", path.display()))?;
-    from_png(&bytes).map_err(|why| format!("the icon `{}` {why}", path.display()))
+    let small = from_png(&bytes).map_err(|why| format!("the icon `{}` {why}", path.display()))?;
+    Ok((small, bytes))
 }
 
 /// The icon from a PNG's bytes; see [`read`].

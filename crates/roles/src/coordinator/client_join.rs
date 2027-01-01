@@ -2,10 +2,11 @@
 //! order by whatever carries it to the coordinator.
 
 use std::fmt;
+use std::net::IpAddr;
 
 use crate::{
-    build, Coordinator, GameId, Identity, JoinAnswer, JoinError, JoinRequest, Login, LoginError,
-    LoginRefusal, PlaceId, UserRecord,
+    build, Barred, Coordinator, GameId, Identity, JoinAnswer, JoinError, JoinRequest, Login,
+    LoginError, LoginRefusal, PlaceId, UserRecord,
 };
 
 /// What a client asks of the coordinator to play a place. Unlike a [`JoinRequest`],
@@ -27,6 +28,8 @@ pub enum AdmitError {
     WrongBuild { client: String, coordinator: String },
     /// The login proved nobody.
     Login(LoginError),
+    /// The login was good, and its user may not come in.
+    Barred(Barred),
     /// The login was good but no server could be given.
     Join(JoinError),
 }
@@ -39,6 +42,7 @@ impl fmt::Display for AdmitError {
                 coordinator,
             } => f.write_str(&build::wrong_build(client, coordinator)),
             AdmitError::Login(error) => error.fmt(f),
+            AdmitError::Barred(barred) => barred.fmt(f),
             AdmitError::Join(error) => write!(f, "the join failed: {error}"),
         }
     }
@@ -47,12 +51,14 @@ impl fmt::Display for AdmitError {
 impl std::error::Error for AdmitError {}
 
 /// Takes a client's join: refuses another build before anything else, so no server
-/// is started for it; then logs the client in; then has the coordinator answer the
-/// join for the user the login proved. Returns that user with the answer.
+/// is started for it; then logs the client in; then refuses a user who is banned, or whose
+/// network address `from` is; then has the coordinator answer the join for the user the
+/// login proved. Returns that user with the answer.
 pub fn admit(
     identity: &mut dyn Identity,
     coordinator: &mut dyn Coordinator,
     request: &ClientJoin,
+    from: Option<IpAddr>,
 ) -> Result<(JoinAnswer, UserRecord), AdmitError> {
     if request.build != build::id() {
         return Err(AdmitError::WrongBuild {
@@ -69,6 +75,10 @@ pub fn admit(
         }
     }
     let user = identity.login(&request.login).map_err(AdmitError::Login)?;
+    let barred = identity.barred(user.user, from);
+    if let Some(barred) = barred.map_err(AdmitError::Login)? {
+        return Err(AdmitError::Barred(barred));
+    }
     let answer = coordinator
         .join(&JoinRequest {
             game: request.game,
@@ -76,6 +86,7 @@ pub fn admit(
             user: user.clone(),
         })
         .map_err(AdmitError::Join)?;
+    identity.came(user.user, from);
     Ok((answer, user))
 }
 
@@ -112,6 +123,7 @@ mod tests {
             &mut identity,
             &mut coordinator,
             &request("someone-else", Login::Local),
+            None,
         )
         .unwrap_err();
         assert_eq!(
@@ -130,6 +142,7 @@ mod tests {
             &mut identity,
             &mut coordinator,
             &request(build::BUILD_ID, Login::Local),
+            None,
         )
         .unwrap();
         assert_eq!(user.user, UserId(1));
@@ -152,6 +165,7 @@ mod tests {
             &mut LocalIdentity::default(),
             &mut coordinator,
             &request(build::BUILD_ID, Login::Guest(proof.clone())),
+            None,
         );
         assert_eq!(
             refused,
@@ -170,6 +184,7 @@ mod tests {
                     ..proof
                 }),
             ),
+            None,
         );
         assert_eq!(refused, Err(AdmitError::Login(LoginError::Unsupported)));
         assert!(started.specs().is_empty());

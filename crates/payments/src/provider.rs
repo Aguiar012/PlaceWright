@@ -6,8 +6,12 @@ use placewright_roles::{Begun, Bill, Goods, Looked, Order, OrderId, Platform};
 
 use crate::asks::Asks;
 use crate::fault::Fault;
+use crate::google_play::catalog::{Prices, Sent};
+use crate::google_play::GooglePlay;
 use crate::guide::Step;
+use crate::hosts::Job;
 use crate::paypal::PayPal;
+use crate::sales::Sales;
 
 /// The provider of a game that names none.
 pub const DEFAULT_PROVIDER: &str = "paypal";
@@ -24,7 +28,8 @@ pub type Settings = BTreeMap<String, String>;
 pub enum Use {
     /// On the developer's servers, which keep a secret and are believed.
     Hosted,
-    /// On the player's own machine alone, where a relay keeps the secret.
+    /// On the player's own machine alone, where a relay keeps the secret, or no secret is
+    /// needed.
     Alone,
 }
 
@@ -35,7 +40,8 @@ pub struct Field {
     pub key: &'static str,
     /// What the wizard calls it.
     pub label: &'static str,
-    /// An example, shown in the box while it is empty.
+    /// An example, shown in the box while it is empty. One that ends in `...` is only how a
+    /// long text begins.
     pub hint: &'static str,
     /// What it is for.
     pub help: &'static str,
@@ -43,7 +49,8 @@ pub struct Field {
     /// what a game that says nothing has; empty for a text of the developer's own.
     pub choices: &'static [(&'static str, &'static str)],
     /// The ways of playing it is needed for. What a game played alone needs goes to its
-    /// relay, and never to the player.
+    /// relay, and never to the player; or, for a provider that needs no relay, into the game's
+    /// pack, and is then no secret.
     pub needed: &'static [Use],
     /// Whether nobody but the developer may see it. It is kept out of the project file and
     /// of everything a player is given.
@@ -65,6 +72,20 @@ impl Field {
         self.needed.iter().any(|one| uses.contains(one))
     }
 }
+
+/// How a field is given by a file the service made for the developer, who picks it and
+/// pastes nothing.
+pub struct FromFile {
+    /// What its name ends in, as `json`.
+    pub ending: &'static str,
+    /// What is given of such a file's text: one run of characters with no space or line in
+    /// it, so that it can be remembered as a secret is. Why it will not do, as
+    /// [`Field::check`] says it, tells nothing of what is in the file.
+    pub read: fn(&str) -> Result<String, String>,
+}
+
+/// Puts what a game sells in a store: [`crate::google_play::catalog::send`].
+pub type Sends = fn(&Settings, &Sales, &str, Prices, &Job<'_>) -> Result<Sent, Fault>;
 
 /// A service that takes players' money.
 pub trait Provider: Send + Sync {
@@ -90,6 +111,23 @@ pub trait Provider: Send + Sync {
     /// How a developer gets what the fields ask for.
     fn guide(&self) -> &'static [Step];
 
+    /// How the field of that key is given by a file, for one that is.
+    fn key_file(&self, _key: &str) -> Option<FromFile> {
+        None
+    }
+
+    /// The key of the field that holds the ids of the game's apps on Android, with commas
+    /// between them, for one that goes by them.
+    fn app_ids(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// For one in whose store each thing has to be before it can be sold: what puts the list
+    /// there, with the settings that are for [`Use::Hosted`].
+    fn sends(&self) -> Option<Sends> {
+        None
+    }
+
     /// Asks the provider whether it knows the developer by these settings: what is so, or
     /// what is wrong.
     fn check(&self, settings: &Settings, asks: &dyn Asks) -> Result<String, Fault>;
@@ -109,6 +147,14 @@ pub trait Provider: Send + Sync {
 
     /// Goes to work with a developer's settings.
     fn open(&self, settings: &Settings, asks: Box<dyn Asks>) -> Box<dyn Teller>;
+
+    /// For one that sells in a game played alone with no relay, by the store of the device:
+    /// goes to work there, with the settings that are for [`Use::Alone`]. It can ask nobody, and
+    /// says [`Looked::ToFinish`] where another would take the money. `None` for one that needs
+    /// a relay.
+    fn open_alone(&self, _: &Settings) -> Option<Result<Box<dyn Teller>, String>> {
+        None
+    }
 }
 
 /// A provider at work for one developer, on a thread that may wait for it.
@@ -131,6 +177,15 @@ pub trait Teller: Send {
 /// The providers a game may choose.
 pub fn providers() -> &'static [&'static dyn Provider] {
     &[&PayPal]
+}
+
+/// Providers that are written and that no game can choose yet, as a part they need is still to
+/// be built: a project file that names one is told so. To let games choose one, move it to
+/// [`providers`].
+///
+/// Google Play waits for the app's half: the `DeviceStore` that calls Google's billing library.
+pub fn planned() -> &'static [&'static dyn Provider] {
+    &[&GooglePlay]
 }
 
 /// The provider of that name.
@@ -162,9 +217,15 @@ mod tests {
     fn every_provider_can_be_chosen_by_its_name() {
         assert!(provider(DEFAULT_PROVIDER).is_some());
         assert!(provider("nobody").is_none());
+        for one in planned() {
+            assert!(provider(one.name()).is_none());
+        }
         for one in providers() {
             assert_eq!(provider(one.name()).map(Provider::name), Some(one.name()));
-            assert!(one.name().bytes().all(|byte| byte.is_ascii_lowercase()));
+        }
+        for one in providers().iter().chain(planned()) {
+            let plain = |byte: u8| byte.is_ascii_lowercase() || byte == b'-';
+            assert!(one.name().bytes().all(plain));
             assert!(one.takes(placewright_roles::DEFAULT_CURRENCY));
             assert!(!one.platforms().is_empty());
             for step in one.guide() {
@@ -172,13 +233,22 @@ mod tests {
                     .page
                     .is_none_or(|(_, page)| page.starts_with("https://")));
             }
+            let has = |key: &str| one.fields().iter().any(|field| field.key == key);
+            assert!(one.app_ids().is_none_or(has));
             for field in one.fields() {
-                assert!((field.check)(field.hint).is_ok(), "{}", field.hint);
+                let is_whole = !field.hint.ends_with("...");
+                assert_eq!(
+                    (field.check)(field.hint).is_ok(),
+                    is_whole,
+                    "{}",
+                    field.hint
+                );
                 for (value, _) in field.choices {
                     assert!((field.check)(value).is_ok(), "{value}");
                 }
                 // A player's machine keeps no secret: a relay does.
-                assert!(!(field.is_for(&[Use::Alone]) && one.relay().is_none()));
+                let is_kept = field.secret && field.is_for(&[Use::Alone]);
+                assert!(!is_kept || one.relay().is_some());
                 // Nothing is asked for that is of no use.
                 for how in field.needed {
                     assert!(one.serves(*how).is_ok());

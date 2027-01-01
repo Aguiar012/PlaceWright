@@ -28,6 +28,8 @@ pub struct TestDialogs {
     runtimes: Option<PathBuf>,
     out: Option<PathBuf>,
     opened: Vec<PathBuf>,
+    pub key_folder: Option<PathBuf>,
+    pub key_file: Option<PathBuf>,
     pub pages: Vec<String>,
 }
 
@@ -52,6 +54,12 @@ impl Dialogs for TestDialogs {
     }
     fn pick_out(&mut self) -> Option<PathBuf> {
         self.out.clone()
+    }
+    fn pick_key_folder(&mut self) -> Option<PathBuf> {
+        self.key_folder.take()
+    }
+    fn pick_key_file(&mut self, _what: &str, _ending: &str) -> Option<PathBuf> {
+        self.key_file.take()
     }
     fn open_folder(&mut self, folder: &Path) {
         self.opened.push(folder.to_owned());
@@ -916,6 +924,89 @@ fn an_address_steam_refuses_is_warned_of_on_both_steps_it_is_chosen_on() {
     for step in [Step::Outputs, Step::Game] {
         assert!(!warned(&mut harness, step));
     }
+}
+
+#[test]
+fn the_admin_panel_is_turned_off_and_given_a_port_where_there_is_a_server() {
+    use eframe::egui::{accesskit::Role, Key, Modifiers, Theme};
+
+    let folder = common::folder("admin-panel");
+    let mut wizard = Wizard::new();
+    wizard.start_new();
+    wizard
+        .add_place(&common::small_place(&folder, "Lobby.rbxlx"))
+        .unwrap();
+    wizard.set_client_platforms(true, true);
+    wizard.set_coordinator("https://play.example.com:50000");
+    wizard.go(Step::Outputs);
+    assert_eq!(wizard.step(), Step::Outputs);
+    let mut harness = harness((wizard, TestDialogs::default()), Theme::Dark);
+    harness.run();
+    // A client alone has no server to have a panel.
+    assert!(harness.query_by_label("Admin panel").is_none());
+    system(&harness, "server", "Linux").click();
+    harness.run();
+    assert!(harness.state().0.project().admin_panel, "on to begin with");
+    assert!(harness
+        .query_by_label_contains("It opens once you set a password on the server")
+        .is_some());
+    picture(&mut harness, "5-outputs-admin-on");
+
+    let type_port = |harness: &mut Harness<'_, State>, text: &str| {
+        labelled(harness, Role::TextInput, "Port").focus();
+        harness.run();
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        harness.key_press(Key::Backspace);
+        harness.run();
+        labelled(harness, Role::TextInput, "Port").type_text(text);
+        harness.run();
+    };
+    for (port, why) in [
+        ("70000", project::ADMIN_PORT_RANGE),
+        ("0", project::ADMIN_PORT_RANGE),
+        ("50000", project::ADMIN_PORT_TAKEN),
+    ] {
+        type_port(&mut harness, port);
+        let why = why.replacen("outputs", "Outputs", 1);
+        let problem = harness.state().0.problem(Step::Outputs);
+        assert!(problem.as_deref().is_some_and(|p| p.starts_with(&why)));
+        assert!(harness.query_by_label(&problem.unwrap()).is_some());
+        assert!(!harness.state().0.can_next());
+    }
+    picture(&mut harness, "5-outputs-admin-wrong-port");
+    // With many machines, every choice and a refusal still fit the window.
+    labelled(&harness, Role::RadioButton, "Many machines").click();
+    harness.run();
+    assert_eq!(scrolled(&mut harness, "Outputs"), 0.0);
+    picture(&mut harness, "5-outputs-admin-many-machines");
+    labelled(&harness, Role::RadioButton, "One machine").click();
+    harness.run();
+
+    // Turned off, its port is not asked for, and a wrong one left there stops nothing.
+    type_port(&mut harness, "70000");
+    labelled(&harness, Role::CheckBox, "Admin panel").click();
+    harness.run();
+    assert!(harness.query_by_label("Port").is_none());
+    assert_eq!(harness.state().0.problem(Step::Outputs), None);
+    assert!(harness
+        .state()
+        .0
+        .project()
+        .to_toml()
+        .contains("admin-panel = false"));
+    picture(&mut harness, "5-outputs-admin-off");
+    labelled(&harness, Role::CheckBox, "Admin panel").click();
+    harness.run();
+    type_port(&mut harness, "9000");
+    assert!(harness.state().0.can_next());
+    let saved = folder.join(project::FILE_NAME);
+    harness.state_mut().0.save_as(&saved).unwrap();
+    let back = project::read(&saved).unwrap();
+    assert_eq!((back.admin_panel, back.admin_port), (true, Some(9000)));
+    // Emptied, it is the default again.
+    type_port(&mut harness, "");
+    assert_eq!(harness.state().0.project().admin_port, None);
+    assert!(harness.state().0.can_next());
 }
 
 #[test]

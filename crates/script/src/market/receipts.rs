@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use mlua::{Lua, MultiValue, Value as LuaValue};
 use placewright_core::Value;
-use placewright_roles::{Goods, OrderId};
+use placewright_roles::{Goods, Order, OrderId};
 
 use super::server::{given, with_order};
 use super::{PROCESS_RECEIPT, SERVICE};
@@ -65,10 +65,15 @@ pub(super) fn give(shared: &Rc<Shared>, lua: &Lua, user: i64) {
         with_order(shared, &id, |open| open.busy = true);
         let done = Rc::new(Cell::new(false));
         let (weak, finished) = (Rc::downgrade(shared), done.clone());
-        let of = id.clone();
+        let of = (id.clone(), order.clone());
         let finish = move |lua: &Lua, values: MultiValue| {
             if let Some(shared) = weak.upgrade().filter(|_| !finished.replace(true)) {
-                decided(&shared, lua, &of, outcome(PROCESS_RECEIPT, values));
+                decided(
+                    &shared,
+                    lua,
+                    (&of.0, &of.1),
+                    outcome(PROCESS_RECEIPT, values),
+                );
             }
             Ok(())
         };
@@ -93,13 +98,18 @@ pub(super) fn give(shared: &Rc<Shared>, lua: &Lua, user: i64) {
             Ok(vec![LuaValue::Table(receipt)])
         });
         if let Some(message) = failed.filter(|_| !done.replace(true)) {
-            decided(shared, lua, &id, Err(message));
+            decided(shared, lua, (&id, &order), Err(message));
         }
     }
 }
 
 /// Hears what the function said of one receipt.
-fn decided(shared: &Rc<Shared>, lua: &Lua, id: &OrderId, said: Result<Vec<LuaValue>, String>) {
+fn decided(
+    shared: &Rc<Shared>,
+    lua: &Lua,
+    (id, order): (&OrderId, &Order),
+    said: Result<Vec<LuaValue>, String>,
+) {
     let decision = match said {
         Ok(values) => values.into_iter().next().unwrap_or(LuaValue::Nil),
         Err(why) => {
@@ -114,7 +124,7 @@ fn decided(shared: &Rc<Shared>, lua: &Lua, id: &OrderId, said: Result<Vec<LuaVal
         _ => false,
     };
     if granted {
-        given(shared, lua, id);
+        given(shared, lua, id, order);
     } else {
         with_order(shared, id, |open| open.busy = false);
     }

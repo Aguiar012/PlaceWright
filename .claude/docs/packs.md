@@ -62,6 +62,7 @@ google-client <id>
 google-client-secret <secret>
 google-web-client <id>
 relay <address> <public key>
+store <provider> <key> <value>
 piece <hash> <stored size> <encoding> <size> [at <offset>]
 asset <kind> <hash> <content id>
 alias <content id> <reference>
@@ -73,6 +74,7 @@ end <hash>
 - `options`: what the game's project chose other than the defaults: `hide-core-menu` leaves the [core menu](design/core-menu.md) out, and `windowed` starts the game in a window and not fullscreen; `no-landscape` leaves a phone in fullscreen as its player holds it; `no-chat` and `no-player-list` leave the engine's [chat](design/chat.md#a-game-without-a-chat) and [list of players](design/client-scripts.md#the-list-of-players) out. A client pack carries all five and a server pack the last two. The native player and the browser client both follow it.
 - `login`: the [ways to log in](design/login-screen.md) the game has; left out for guests alone. The three `google-` lines are what Google knows the game by. The single-player game's pack carries them all, its `google-client-secret` too, since it asks Google itself; a server's carries them without the secret, for a server whose settings do not say; a client's carries none, as its [coordinator tells it](design/login-screen.md#the-ways). **Proposed.**
 - `relay`: where the single-player game sells and what its [receipts](design/purchase-relay.md) are signed with. No other pack has one. **Proposed.**
+- `store`: what a provider that sells by the store of the device goes by in the single-player game, a line for each of its settings, none of them a secret: [Google Play's](design/google-play.md#what-the-developer-gives) app id and licence key. No other pack has one. **Proposed.**
 - `id`: the game's id, which `game.GameId` tells and its saved data is kept under; left out for 0.
 - `place`: each place of the game, with the most players a server of it takes; `start` marks the one players join in. Every side's pack names them all, since a [teleport](design/teleports.md) may go to any.
 - `piece`: a piece's hash, how many bytes are stored, `none` or `deflate`, and how many bytes it holds decoded. `at` is its offset in a bundle; a folder has none. Pieces are sorted by hash.
@@ -105,7 +107,7 @@ The packager attaches the pack, and a developer who wants their own name on the 
 
 | Kind | Holds | Client pack | Server pack |
 |---|---|---|---|
-| `image` | A PNG, or a JPEG as the game was given it: written again as a PNG it would only grow. The packager makes a PNG of any other type. Each is decoded as it is loaded, a JPEG by `zune-jpeg` | Yes | No |
+| `image` | A PNG, or a JPEG as the game was given it: written again as a PNG it would only grow. The packager makes a PNG of any other type. Each is decoded as it is loaded, a JPEG by `zune-jpeg` | Yes | The icon of the game alone, for its [admin panel](design/admin-panel.md) |
 | `font` | A font file, TrueType or OpenType, whole, or [the faces of a game's own family](design/text.md#fonts-of-a-games-own); see [text](design/text.md#fonts-in-the-pack) | Yes | No |
 | `mesh` | A [mesh file](design/meshes.md) as the game was given it; a server's parts [collide as it](design/physics.md#meshes) | Yes | Yes |
 | `texture` | An image as [blocks a graphics card reads](#ready-forms), in the image's stead | Yes, but a browser's | No |

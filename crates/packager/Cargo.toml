@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 placewright-core.workspace = true
+placewright-apk.workspace = true
 placewright-classdata.workspace = true
 placewright-place.workspace = true
 placewright-rig.workspace = true
@@ -36,7 +37,7 @@ bcdec_rs.workspace = true
 vorbis_rs.workspace = true
 
 [dev-dependencies]
-placewright-testkit = { workspace = true, features = ["world"] }
+placewright-testkit = { workspace = true, features = ["keys", "world"] }
 
 [lints]
 workspace = true

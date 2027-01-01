@@ -148,15 +148,15 @@ pub fn missing(project: &Project, found: &Evidence) -> Vec<String> {
     let purchases = &project.purchases;
     let mut missing = Vec::new();
     let uses = purchases.sells_in(project.outputs.uses());
-    // What the game played alone needs is its relay, which had the rest when it was made.
-    let hosted: Vec<_> = uses
-        .iter()
-        .copied()
-        .filter(|how| *how == Use::Hosted)
-        .collect();
+    let mut selling = project.outputs;
+    selling.standalone &= purchases.sells_alone;
     let each = purchases.through();
     let fields = each.iter().flat_map(|paid| {
-        let fields = paid.missing_fields(&hosted).into_iter();
+        // What the game played alone needs otherwise is its relay, which had the rest when it
+        // was made.
+        let mut needs = purchases.uses_of(paid.provider(), &project.outputs);
+        needs.retain(|how| *how == Use::Hosted || paid.sells_by_device());
+        let fields = paid.missing_fields(&needs).into_iter();
         fields.map(|field| (paid.provider(), field))
     });
     for (provider, field) in fields {
@@ -181,8 +181,6 @@ pub fn missing(project: &Project, found: &Evidence) -> Vec<String> {
             .filter_map(|how| paid.provider().serves(*how).err());
         missing.extend(refused.map(|why| why.trim_end_matches('.').to_owned()));
     }
-    let mut selling = project.outputs;
-    selling.standalone &= purchases.sells_alone;
     for platform in selling.platforms() {
         if purchases.serving(platform).is_none() {
             let titles: Vec<_> = each.iter().map(|paid| paid.provider().title()).collect();
@@ -194,7 +192,12 @@ pub fn missing(project: &Project, found: &Evidence) -> Vec<String> {
             ));
         }
     }
-    if uses.contains(&Use::Alone) && purchases.relayed().is_some() {
+    // The relay serves the game played alone where the provider it is of sells.
+    let relayed = purchases.relayed().is_some_and(|paid| {
+        let uses = purchases.uses_of(paid.provider(), &project.outputs);
+        uses.contains(&Use::Alone)
+    });
+    if relayed {
         missing.extend(match purchases.relay_stands(project.game_id) {
             Standing::None => Some(
                 "nothing can be bought in the single-player game: its relay is not deployed. \
