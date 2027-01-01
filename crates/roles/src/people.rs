@@ -230,6 +230,16 @@ impl FindPeople {
     }
 }
 
+/// How many users there are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counted {
+    pub all: u64,
+    /// Those who were last given a game server, or left one, since the time asked after.
+    pub here: u64,
+    /// Those of them who came for the first time since then.
+    pub new: u64,
+}
+
 /// Who is in a coordinator's game servers and since when, to add up how long each user has
 /// played. It notes that in records of its own, so that no login waits for it.
 pub struct Attendance {

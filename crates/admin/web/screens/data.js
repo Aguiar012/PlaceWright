@@ -49,7 +49,7 @@ export default {
   title: "Player data",
   under: "What the game’s scripts have saved in its data stores",
   async show(root, page) {
-    let can_kick = false;
+    let first = page.at || null;
     const list = el("section", { class: "card side" });
     const main = el("section", { class: "card wide" });
     const older = el("section", { class: "card narrow" });
@@ -120,7 +120,7 @@ export default {
       const names = now.map((one) => one.name ?? `Player ${one.user}`).join(" and ");
       put(playing, el("strong", {}, `${names} ${now.length > 1 ? "are" : "is"} playing. `),
         "The game may save over your change, at the latest when they leave.",
-        can_kick && " Kick them first to be sure it stays.");
+         " Kick them first to be sure it stays.");
     };
     page.watch(() => asking("data/playing", { users: open ? open.about.join(",") : "" }), (now) => {
       if (!open) return;
@@ -200,7 +200,7 @@ export default {
           editing = false;
           await openAgain();
         }),
-        can_kick && open.playing.length === 1 && button("Kick and save", save(open.playing[0].user)),
+        open.playing.length === 1 && button("Kick and save", save(open.playing[0].user)),
         button("Save", save(null), "primary"),
       ];
       const made = head(buttons());
@@ -300,7 +300,17 @@ export default {
       });
       put(top, field("Player", box), state);
       close();
-      find();
+      // Who the address names, as a link from Players does, and only when it is opened.
+      const given = first;
+      first = null;
+      if (given) {
+        read(asking("data/people", { text: given })).then(({ people }) => {
+          const person = people.find((one) => String(one.id) === given);
+          return person ? choose(person) : find();
+        }).catch((error) => failed(list, error));
+      } else {
+        find();
+      }
     };
 
     // ---- By store
@@ -401,7 +411,6 @@ export default {
       root.append(eachItsOwn());
       return;
     }
-    can_kick = about.can_kick;
     let way = byPlayer;
     const turnTo = button("Browse the stores", async () => {
       if (!(await mayLeave())) return;

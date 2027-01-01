@@ -1,8 +1,8 @@
 //! What every store of user records must do.
 
 use crate::{
-    Ban, Credential, FindPeople, GuestPublicKey, ListBans, Network, NewBan, Person, UserAsk,
-    UserId, UserRecord, UserRecords, UserReply, ADDRESS_BAN_MS,
+    Ban, Counted, Credential, FindPeople, GuestPublicKey, ListBans, Network, NewBan, Person,
+    UserAsk, UserId, UserRecord, UserRecords, UserReply, ADDRESS_BAN_MS,
 };
 
 fn user(records: &mut dyn UserRecords, ask: UserAsk) -> Option<UserRecord> {
@@ -149,6 +149,15 @@ fn people(records: &mut dyn UserRecords, guest: &UserRecord, steam: &UserRecord,
     let of = seen(records, ada);
     assert_eq!(of.ways, ["email"]);
     assert!(!format!("{of:?}").contains('@'));
+
+    // All four of them, three of whom were here.
+    let count = |records: &mut dyn UserRecords, since| {
+        let Counted { all, here, new } = records.count(since).unwrap();
+        (all, here, new)
+    };
+    assert_eq!(count(records, 0), (4, 3, 3));
+    assert_eq!(count(records, NOW + 55), (4, 3, 2));
+    assert_eq!(count(records, u64::MAX >> 1), (4, 0, 0));
 
     let mut find = |text: &str, after: Option<&Person>, limit| {
         let text = text.to_owned();

@@ -8,7 +8,7 @@
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
-use placewright_roles::{DataStore, GameId, Goods, UserRecords};
+use placewright_roles::{Counted, DataStore, GameId, Goods, UserRecords};
 use tokio::sync::{oneshot, Mutex};
 
 use crate::refusal::Refusal;
@@ -19,6 +19,10 @@ const MOST_WAITING: usize = 32;
 
 /// How long an answer is waited for.
 const WAIT: Duration = Duration::from_secs(10);
+
+/// How long a count of players is good for, and how long it is waited for.
+const COUNT_KEPT: Duration = Duration::from_secs(10);
+const COUNT_WITHIN: Duration = Duration::from_secs(2);
 
 /// Opens a handle, on the thread that is to have it.
 pub type Opens<T> = Arc<dyn Fn() -> Result<Box<T>, String> + Send + Sync>;
@@ -46,6 +50,7 @@ pub(crate) struct Desk {
     sales: Option<Line<dyn DataStore>>,
     /// The sums made last, for a screen that asks again and again.
     pub(crate) totals: Mutex<KeptTotals>,
+    counted: Mutex<Option<(Instant, u64, Option<Counted>)>>,
 }
 
 impl Desk {
@@ -62,7 +67,26 @@ impl Desk {
             providers: kept.providers,
             items: kept.items,
             totals: Mutex::default(),
+            counted: Mutex::default(),
         }
+    }
+
+    /// How many players there are, and how many of them were here since a time; `None` while
+    /// that cannot be told. Screens ask it every 2 seconds, and it is up to 10 seconds old.
+    pub(crate) async fn counted(&self, since_ms: u64) -> Option<Counted> {
+        // Held meanwhile, so that of two who ask at once one counts.
+        let mut kept = self.counted.lock().await;
+        if let Some((at, since, counted)) = *kept {
+            if since == since_ms && at.elapsed() < COUNT_KEPT {
+                return counted;
+            }
+        }
+        let counted = self
+            .people
+            .ask_within(COUNT_WITHIN, move |people| people.count(since_ms));
+        let counted = counted.await.ok();
+        *kept = Some((Instant::now(), since_ms, counted));
+        counted
     }
 
     /// Whether there is one data store for all the game's servers.

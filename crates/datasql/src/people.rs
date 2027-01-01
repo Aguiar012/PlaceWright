@@ -3,7 +3,8 @@
 //! The SQLite records and the Postgres records share it, and each keeps its own schema.
 
 use placewright_roles::{
-    Ban, FindPeople, ListBans, Network, NewBan, Person, UserAsk, UserId, UserRecord, UserReply,
+    Ban, Counted, FindPeople, ListBans, Network, NewBan, Person, UserAsk, UserId, UserRecord,
+    UserReply,
 };
 
 use crate::Query;
@@ -32,7 +33,11 @@ pub trait People {
 pub fn only_reads(ask: &UserAsk) -> bool {
     matches!(
         ask,
-        UserAsk::Barred { .. } | UserAsk::Bans(_) | UserAsk::Person(_) | UserAsk::People(_)
+        UserAsk::Barred { .. }
+            | UserAsk::Bans(_)
+            | UserAsk::Person(_)
+            | UserAsk::People(_)
+            | UserAsk::Count { .. }
     )
 }
 
@@ -80,6 +85,7 @@ pub async fn people<T: People>(
             UserReply::People(persons(tables, query).await?)
         }
         UserAsk::People(find) => UserReply::People(found(tables, find).await?),
+        UserAsk::Count { since_ms } => UserReply::Counted(counted(tables, *since_ms as i64).await?),
         _ => return Ok(None),
     }))
 }
@@ -231,6 +237,26 @@ async fn persons<T: People>(tables: &mut T, query: Query) -> Result<Vec<Person>,
             })
         })
         .collect()
+}
+
+async fn counted<T: People>(tables: &mut T, since_ms: i64) -> Result<Counted, T::Error> {
+    // No time is kept as 0, and is of nobody who was here.
+    let since_ms = since_ms.max(1);
+    let mut query = Query::new("SELECT count(*) AS every, count(CASE WHEN last_ms >= ");
+    query.bind(since_ms);
+    query.push(" THEN 1 END) AS here, count(CASE WHEN first_ms >= ");
+    query
+        .bind(since_ms)
+        .push(" THEN 1 END) AS new_ones FROM users");
+    let rows = tables.rows(query).await?;
+    let Some(row) = rows.first() else {
+        return Ok(Counted::default());
+    };
+    Ok(Counted {
+        all: T::number(row, "every")? as u64,
+        here: T::number(row, "here")? as u64,
+        new: T::number(row, "new_ones")? as u64,
+    })
 }
 
 async fn found<T: People>(tables: &mut T, find: &FindPeople) -> Result<Vec<Person>, T::Error> {
