@@ -58,12 +58,14 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | [purchase-relay.md](design/purchase-relay.md) | Working on purchases in the single-player game: the relay, its protocol, the hosts it runs on, or adding a host |
 | [purchases.md](design/purchases.md) | Working on `MarketplaceService`, orders, prices, the prompt, PayPal, or adding a payment provider |
 | [server-executable.md](design/server-executable.md) | Working on `placewright-server`, its `run` command or the launcher's control lines |
+| [admin-panel.md](design/admin-panel.md) | Working on the web panel a host runs their game from: its screens, its login, bans, or asking a game server to do something. Partly proposed; not built |
 | [http-api.md](design/http-api.md) | Working on the coordinator's HTTP API or the game key |
 | [tier-guard.md](design/tier-guard.md) | Working on the tier check guard test, or on code it flags |
 | [client-and-server.md](design/client-and-server.md) | Working on replication: which side does what, the messages, joining a server, leaving, a frame of both sides |
 | [streaming.md](design/streaming.md) | Working on `StreamingEnabled`: which instances a client has, pausing, foci, models seen from afar |
 | [characters-over-the-wire.md](design/characters-over-the-wire.md) | Working on a client's own character across the boundary, movement limits, loose parts or other players' characters |
 | [remotes.md](design/remotes.md) | Working on remote events and functions, bindables, kicking a player, the ping, or `game.Loaded` and the default loading screen |
+| [android-outputs.md](design/android-outputs.md) | Working on the APK or the bundle for Google Play: the template they are made from, where the player finds the pack, the signing key, or checking them with Google's tools |
 | [to-verify.md](design/to-verify.md) | Checking behaviour against Studio; it lists what is still to verify, by number |
 | [known-gaps.md](design/known-gaps.md) | Planning work or meeting a limit; it lists what is not built yet, by number |
 
@@ -109,6 +111,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | `placewright-login` | roles, transport, `ed25519-dalek` without `rand_core`, `sha2`, `base64` | Yes |
 | `placewright-identity` | roles, login, pack, `getrandom`, `argon2`, `sha2`, `base64`, `ring`, `ureq`, `rustls`, `serde_json` | No |
 | `placewright-packager` | core, classdata, place, rig, script, pack, assets, native, roles, payments, sound, video, mesh, physics, render, simulation, http1, http, `serde_json`, `toml_edit`, `miniz_oxide`, `crc32fast`, `editpe`, `intel_tex_2`, `bcdec_rs`, `vorbis_rs` | No |
+| `placewright-apk` | native, pack, `base64`, `crc32fast`, `getrandom`, `miniz_oxide`, `rcgen`, `ring`, `rsa`, `rustls` | No |
 | `placewright-download` | native, pack, roles, `ureq`, `rustls`, `flate2`, `serde_json` | No |
 | `placewright-wizard` | packager, pack, download, native, roles, payments, `eframe`, `egui`, `rfd`, `modern-egui`; on Windows and macOS, `keyring` | No |
 | `placewright-cli` | core, classdata, script, place, simulation, roles, pack, assets, native, packager | No |

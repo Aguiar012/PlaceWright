@@ -91,9 +91,9 @@ A game with [more ways to log in](design/login-screen.md) than Guest Key needs l
 
 ## Taking payments
 
-A game that [sells something](design/purchases.md) has a `payments.toml` in the folder that runs its game servers, which `server.toml`'s `payments` names: the provider and its settings, from the project file, with the provider's secret. Keep it as private as the game key.
+A game that [sells something](design/purchases.md) has a `payments.toml` in the folder that runs its game servers, which `server.toml`'s `payments` names: the providers and their settings, from the project file, with their secrets. Keep it as private as the game key.
 
-- The game servers reach the provider themselves, over HTTPS on port 443. Nothing comes in, so payments need no port, address or certificate of yours, and the coordinator has no part in them.
+- The game servers reach the providers themselves, over HTTPS on port 443. Nothing comes in, so payments need no port, address or certificate of yours, and the coordinator has no part in them.
 - Where the secret is not in the file, it is read from the environment, as `PLACEWRIGHT_PAYPAL_SECRET`.
 - With many machines, give every host the same `data-url`: orders are kept there. Without it payments are off.
 - Try it in the provider's sandbox, and then with a payment of your own, before any player does. A game server's log says of each payment that failed why.

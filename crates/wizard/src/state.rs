@@ -1370,12 +1370,8 @@ impl Wizard {
             return self.refuse(format!("cannot write {}: {error}", path.display()));
         }
         // The file has no secrets: the project goes on with those it was given.
-        let old = &mut self.project.purchases;
-        let told = std::mem::take(&mut old.settings);
-        let relay_told = std::mem::take(&mut old.relay.told);
-        self.project = checked;
-        self.project.purchases.settings = told;
-        self.project.purchases.relay.told = relay_told;
+        let mut old = std::mem::replace(&mut self.project, checked);
+        self.project.purchases.take_told(&mut old.purchases);
         self.saved = Some(path.to_owned());
         self.changed = false;
         self.done(format!("Saved {}.", path.display()));

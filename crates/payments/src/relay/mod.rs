@@ -19,10 +19,14 @@ use placewright_roles::{Begun, Bill, Goods, Looked, Money, Order, OrderId};
 use serde_json::{json, Value};
 
 use crate::asks::{is_plain, Asks, Method, Reply, Request};
-use crate::{Cashier, Teller};
+use crate::till::Counter;
+use crate::{Cashier, Teller, PAGES};
 
 pub use package::{relay_name, try_out, Package, PRIVATE_KEY};
 pub use receipt::make_key;
+
+/// What an order paid through a relay says that it was paid through.
+const NAME: &str = "relay";
 
 /// What an item is called between the game and its relay: `product/71`.
 fn item_name(goods: Goods, id: impl std::fmt::Display) -> String {
@@ -64,11 +68,18 @@ impl Relay {
     /// Goes to work.
     pub fn open(&self, asks: Box<dyn Asks>) -> Result<Cashier, String> {
         let key = receipt::read_key(&self.key).ok_or("the relay's key is damaged")?;
-        Cashier::start(Box::new(AtWork {
+        let teller = AtWork {
             address: self.address.clone(),
             key,
             asks,
-        }))
+        };
+        // Whoever takes the money behind it, the player pays on a page.
+        Cashier::start(vec![Counter {
+            name: NAME,
+            platforms: PAGES,
+            product: Box::new(|_, _| None),
+            teller: Box::new(teller),
+        }])
     }
 }
 
@@ -151,7 +162,7 @@ impl Teller for AtWork {
             // Only the receipt is believed. A bad one ends nothing: the player may have paid.
             "paid" => match receipt::paid(&self.key, text("receipt"), id, order) {
                 Some(amount) => Looked::Paid {
-                    amount,
+                    amount: Some(amount),
                     receipt: text("receipt").to_owned(),
                 },
                 None => Looked::Unknown("the receipt is not the relay's for this order".into()),

@@ -55,6 +55,7 @@ fn enter(connection: &mut dyn Connection, answer: &JoinAnswer) {
         ticket: answer.ticket.0.clone(),
         data: Vec::new(),
         locale: "en-us".to_owned(),
+        platform: 0,
     };
     connection
         .send(Channel::Reliable, &encode(&join).unwrap())

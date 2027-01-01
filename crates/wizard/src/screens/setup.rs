@@ -307,11 +307,11 @@ fn provider(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         fields.into_iter().partition(|one| !one.choices.is_empty());
     for (at, one) in choices.iter().chain(&texts).enumerate() {
         if at == choices.len() {
-            let told = wizard.project().purchases.settings.0.clone();
+            let told = wizard.project().purchases.settings().0.clone();
             let told = with_choices(&choices, told);
             steps(ui, chosen.guide(), &told, dialogs);
         }
-        let told = &wizard.project().purchases.settings;
+        let told = wizard.project().purchases.settings();
         if let Some(given) = field(ui, one, &kept, told) {
             wizard.set_provider_field(one.key, &given);
         }

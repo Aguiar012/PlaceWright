@@ -56,6 +56,7 @@ mod packaged;
 mod parts;
 mod pointer;
 mod purchases_place;
+mod purchases_stores;
 mod reaching;
 mod remotes;
 mod replicated;

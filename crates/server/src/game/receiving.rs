@@ -2,7 +2,7 @@
 //! player in, and taking each message.
 
 use placewright_replication::{close, ClientView, ToClient, ToServer, Verdict};
-use placewright_roles::{build, ServerNotice, UserRecord};
+use placewright_roles::{build, Platform, ServerNotice, UserRecord};
 use placewright_script::{ExitReason, Request, SoundPlayed, TrackMirror, User};
 use placewright_starter::starter;
 use placewright_ticket::Refusal;
@@ -90,6 +90,7 @@ impl GameServer {
                 ticket,
                 data,
                 locale,
+                platform,
             } => {
                 if self.clients[index].view.player().is_some() {
                     return;
@@ -152,7 +153,7 @@ impl GameServer {
                 };
                 let joined = self
                     .runtime
-                    .add_arriving_player(&user, arrival, &locale)
+                    .add_arriving_player(&user, arrival, &locale, Platform::of_code(platform))
                     .map_err(|error| error.to_string())
                     .and_then(|player| {
                         // The player's settings, and the starter scripts into its

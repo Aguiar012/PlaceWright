@@ -100,18 +100,30 @@ pub struct Order {
     pub item: i64,
     /// Its price as the game's scripts know it.
     pub robux: u64,
-    /// What the player is asked to pay.
-    pub amount: Money,
+    /// The provider it is paid through, by its name; empty in an order from before orders
+    /// said so.
+    pub through: String,
+    /// What the player is asked to pay; `None` where the store of their device asks its own
+    /// price.
+    pub amount: Option<Money>,
     /// The place it was ordered in.
     pub place: u64,
     pub made_ms: u64,
     /// The provider's name for the payment, once it has begun.
     pub begun: Option<String>,
+    /// What the player's device handed in for a purchase in its store. It is the device's
+    /// word, kept so that the store can be asked about it whatever stops.
+    pub token: Option<String>,
     /// The provider's name for the money it took, once it has.
     pub paid: Option<String>,
 }
 
 impl Order {
+    /// Whether the player pays in the store of their device.
+    pub fn is_in_store(&self) -> bool {
+        self.amount.is_none()
+    }
+
     /// The order as it is kept.
     pub fn write(&self) -> Vec<u8> {
         let goods = self.goods.name();
@@ -120,15 +132,17 @@ impl Order {
             name.replace(char::is_control, " ")
         };
         let text = format!(
-            "2\t{goods}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "3\t{goods}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             self.item,
             self.robux,
-            self.amount.parts,
-            self.amount.currency(),
+            self.amount.map_or(0, |amount| amount.parts),
+            self.amount.map_or("", |amount| amount.currency()),
             self.place,
             self.made_ms,
             plain(&self.begun),
             plain(&self.paid),
+            self.through,
+            plain(&self.token),
         );
         text.into_bytes()
     }
@@ -136,7 +150,8 @@ impl Order {
     /// Reads one that is kept.
     pub fn read(bytes: &[u8]) -> Option<Order> {
         let mut parts = std::str::from_utf8(bytes).ok()?.split('\t');
-        if parts.next()? != "2" {
+        // The second form had neither of the last two.
+        if !matches!(parts.next()?, "2" | "3") {
             return None;
         }
         let goods = match parts.next()? {
@@ -147,6 +162,10 @@ impl Order {
         let item = parts.next()?.parse().ok()?;
         let robux = parts.next()?.parse().ok()?;
         let amount = parts.next()?.parse().ok()?;
+        let amount = match parts.next()? {
+            "" => None,
+            currency => Some(Money::new(amount, currency)?),
+        };
         let named = |name: Option<&str>| {
             let name = name.filter(|name| !name.is_empty());
             name.map(str::to_owned)
@@ -155,11 +174,13 @@ impl Order {
             goods,
             item,
             robux,
-            amount: Money::new(amount, parts.next()?)?,
+            amount,
             place: parts.next()?.parse().ok()?,
             made_ms: parts.next()?.parse().ok()?,
             begun: named(parts.next()),
             paid: named(parts.next()),
+            through: parts.next().unwrap_or_default().to_owned(),
+            token: named(parts.next()),
         })
     }
 }
@@ -174,10 +195,12 @@ mod tests {
             goods: Goods::Product,
             item: 71,
             robux: 300,
-            amount: Money::new(300, "USD").unwrap(),
+            through: "paypal".to_owned(),
+            amount: Money::new(300, "USD"),
             place: 1,
             made_ms: 5,
             begun: None,
+            token: None,
             paid: None,
         };
         assert_eq!(Order::read(&order.write()), Some(order.clone()));
@@ -187,8 +210,22 @@ mod tests {
         let read = Order::read(&order.write()).unwrap();
         assert_eq!(read.begun.as_deref(), Some("5O1"));
         assert_eq!(read.paid.as_deref(), Some("9AB 1"));
+        order.paid = None;
+        order.amount = None;
+        order.token = Some("a.token-of_9".to_owned());
+        assert_eq!(Order::read(&order.write()), Some(order));
         assert_eq!(Order::read(b"3\tpass"), None);
         assert_eq!(Order::read(b""), None);
+    }
+
+    /// One kept by a server of before is still its player's.
+    #[test]
+    fn an_order_of_the_form_before_is_read() {
+        let old = Order::read(b"2\tproduct\t71\t300\t300\tUSD\t1\t5\t5O1\t").unwrap();
+        assert_eq!((old.through.as_str(), old.token.as_ref()), ("", None));
+        assert_eq!(old.amount, Money::new(300, "USD"));
+        assert_eq!(old.begun.as_deref(), Some("5O1"));
+        assert_eq!(old.paid, None);
     }
 
     #[test]

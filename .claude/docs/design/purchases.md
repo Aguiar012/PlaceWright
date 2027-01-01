@@ -1,11 +1,12 @@
 # Purchases
 
-What a game sells for Robux on Roblox it sells for real money here, through `MarketplaceService` and a payment provider of the developer's choice. PayPal is the one there is.
+What a game sells for Robux on Roblox it sells for real money here, through `MarketplaceService` and the payment providers of the developer's choice, each for the platforms it serves. PayPal is the one there is, for Windows, Linux and browsers.
 
 **Proposed:** everything in this doc but these, which are decided:
 
-- Prices are shown as real money and never as Robux or a currency of the game's: a price in Robux times what the developer says one Robux is worth, 0.01 in USD unless they say otherwise. 300 Robux is `$3.00`. On [Android](../android.md#purchases), which is not built, the price is Google Play's own.
+- Prices are shown as real money and never as Robux or a currency of the game's: a price in Robux times what the developer says one Robux is worth, 0.01 in USD unless they say otherwise. 300 Robux is `$3.00`. On [Android](../android.md#purchases) the price is Google Play's own, whose provider is not built.
 - A game sells through Google Play Billing on Android and nowhere else, and through no other provider there.
+- With PayPal alone, players on Android are refused purchases, with words that say so; with Google Play alone, the others are; with both, each player pays through that of their platform.
 - A provider is a module of its own behind an interface, so that others are easily added.
 - The products and passes a game sells are found in its places as [the ids of places](../packager.md#which-id-each-place-has) are, looked up on Roblox, and kept in a list the developer can change; that list is what the game reads.
 - In a hosted game a purchase is never given on the client's word.
@@ -28,9 +29,22 @@ script: PromptProductPurchase
   <- game server: marks the order paid; gives the pass, or asks ProcessReceipt
 ```
 
+Through a [store of the player's device](#a-store-of-the-device) there is no page:
+
+```text
+  -> client: what the store calls it; the store says its price; the player presses Buy
+  -> game server: writes the order
+  -> client: has the store sell it, for this order and this account
+  <- client: the token the store gave for the purchase
+  -> game server: writes the token in the order
+     game server -> provider: is the token good, and of this order? then finishes the purchase
+  <- game server: marks the order paid; gives the pass, or asks ProcessReceipt
+```
+
 | Part | Where |
 |---|---|
 | Orders, money and the `Checkout` a game server takes payments with | `crates/roles/src/purchases/` |
+| What a player plays on, and the interface of a device's store | `crates/roles/src/purchases/platform.rs`, `device.rs` |
 | Providers, the list of what is sold, the `Till` and the `Cashier` at work on a thread of its own | `crates/payments` |
 | The relay, its hosts and what deploys it | `crates/payments/relay`, `src/relay`, `src/hosts` |
 | `MarketplaceService`, both sides, and what becomes of an order | `crates/script/src/market/` |
@@ -39,9 +53,17 @@ script: PromptProductPurchase
 | Looking them up | `crates/download/src/sold.rs`, `open_cloud.rs` |
 | The wizard's step | `crates/wizard/src/screens/purchases.rs`, `setup.rs`, `state/purchases.rs`, `setup.rs` |
 
+## Who a player pays through
+
+A provider says which platforms it serves: `Desktop`, `Browser` or `Android`, where a browser on a phone is `Browser`. The server goes by each player's platform, through the first of the game's providers that serves it, since a phone and a computer share a server. Where none does, the prompt says so: `Nothing can be bought in this game on Android.`, or `on a computer` or `in a browser`. The words name no other way to pay, as Google Play [does not let an app lead its players to one](https://support.google.com/googleplay/android-developer/answer/9858738?hl=en).
+
+- **The client says its platform as it joins**, in [`Join`](client-and-server.md#joining-a-server), so that the server knows it before any script can prompt. It is the platform the client was built for.
+- **A client that lies** is shown another provider, and is given nothing by it: every provider is asked by the server whether it was paid.
+- **The order keeps its provider's name**, so one begun on a phone is asked after where it was paid, by whichever server and whatever the player plays on next. A server with no settings for that provider keeps the order, and says so in its log. An order from before orders had the name was paid on a page.
+
 ## Orders
 
-An order is one entry of the game's data store, in a store whose name is longer than a script may give one, so no script reads or writes it. It holds what is bought, its price in Robux, the amount asked, the place, the time, the provider's name for the payment, and its receipt once the money is taken. It is removed once what it is for is given.
+An order is one entry of the game's data store, in a store whose name is longer than a script may give one, so no script reads or writes it. It holds what is bought, its price in Robux, the amount asked, the place, the time, the provider it is paid through and its name for the payment, what the player's device handed in, if it is paid in a store, and its receipt once the money is taken. It is removed once what it is for is given.
 
 - The amount is worked out by the server from the game's own list. The client sends only which prompt it answers, and where its player's browser is to go afterwards.
 - **Nothing is lost by a server that stops.** The order is written before the payment begins, and the provider's name for the payment before the player is shown the page. A player's orders from before are read as they join, on whichever server, and each is asked after: one agreed to meanwhile is taken then, one taken already is found taken, and it is given once. An order with no payment's name was never shown to its player, and is dropped.
@@ -53,6 +75,26 @@ An order is one entry of the game's data store, in a store whose name is longer 
 
 Servers on many machines must share the data store, so each host needs the same `--data-url`; without it `agent` says that payments are off. The coordinator has no part in payments.
 
+## A store of the device
+
+Google Play sells through its own screen in the app, and an app's server learns of a purchase from the app. A provider of this kind gives a name of the store's for each product (`Provider::product`), and that is what makes it one.
+
+- **The price is the store's own**, in the player's currency. Only the device can ask for it, so the prompt shows none, and has no Buy, until it is there. An item still needs a price in Robux to be for sale.
+- **The token is the device's word and no more.** The store keeps with a purchase the account and the order it was told of, and the provider gives nothing for one whose product, account or order is another (`Looked::NotIts`): so a token that was stolen, used before or made up is refused, and the order goes on waiting for its own. After ten refusals a player's tokens are not heard until they join again.
+- **The token is written in the order before the provider is asked about it**, as the provider finishes the purchase with the store as it answers, and from then on the device no longer knows of it. A server that stops at any point leaves an order that the next one goes on with.
+- **A purchase that is paid later**, as in cash, ends the prompt with words that say so. Its order is asked after like any other, when the player joins too, and is kept until the store says that it is paid or is not to be.
+- **What the client could not hand in**, as when it or the server stopped while the player paid, it hands in when it next joins: it asks the store then for every purchase that is not finished. One for which there is no order is neither given nor finished.
+- **A store closed with nothing bought** closes the prompt and drops the order.
+
+The client's half is `placewright_roles::DeviceStore`, which a host gives its client with `Client::set_device_store`; there is none yet but the tests'. A client with none says `Nothing can be bought on this device.`
+
+| Function | Does |
+|---|---|
+| `price(product)` | Asks what a product costs: `StoreSaid::Price`, with the text to show, or `None` for one not sold |
+| `buy(sale)` | Opens the store's screen for a `StoreSale`: the product, and the account and the order to keep with the purchase. Answered with `Purchase`, `Closed` or `Failed` |
+| `unfinished()` | Asks for every purchase not finished: a `Purchase` for each. Once for each client |
+| `poll()` | What the store has said since, asked each step. A `Purchase` has the order, as the store kept it, and the token |
+
 ## A provider
 
 `placewright_payments::Provider` is all anything else knows of one:
@@ -63,6 +105,8 @@ Servers on many machines must share the data store, so each host needs the same 
 | `fields` | What it needs of the developer: each a key, a label, an example, a help text, a check, what there is to choose from if it is a choice, which `Use` it is needed for, and whether it is secret |
 | `guide` | How the developer gets those, a step each, with the page it is done on |
 | `check(settings, asks)` | Whether it knows the developer by those, asked of the provider itself; a `Fault` if not, with a short name, the whole of it, and whether it is the service's own and may pass |
+| `platforms` | The [platforms](#who-a-player-pays-through) it serves |
+| `product(goods, item)` | The store's own name for an item, for one that sells by a [store of the device](#a-store-of-the-device); `None` for one with a page |
 | `relay` | Its module of the [relay](purchase-relay.md#the-code), for the single-player game |
 | `serves(use)` | Whether players can pay in a game played so, and if not why, as a sentence for the developer |
 | `takes(currency)` | Whether it takes a currency |
@@ -70,9 +114,11 @@ Servers on many machines must share the data store, so each host needs the same 
 
 A `Use` is `Hosted` or `Alone`: on the developer's servers, or on the player's machine with a relay. The outputs of a project say which it has. The project file, the wizard, the packager and the server ask only these functions, and know no provider's fields.
 
-A `Teller` has `begin(bill)`, which gives the page the player pays on and the provider's name for the payment, and `look(order, payment)`, which says how it stands and takes the money if the player has agreed.
+A `Teller` has `begin(bill)`, which gives the page the player pays on and the provider's name for the payment, or what the store of the device is to sell; and `look(id, order)`, which says how it stands and takes the money if the player has agreed. Each teller works on a thread of its own, so a slow provider holds up no other.
 
-**To add a provider:** write a module in `crates/payments/src` that implements `Provider`, and add it to the list in `providers()`. With more than one, the wizard shows a choice. One that serves `Alone` also gives its module of the relay. `fake.rs` is a second provider, for tests, which no project can name.
+**To add a provider:** write a module in `crates/payments/src` that implements `Provider`, and add it to the list in `providers()`. With more than one, the wizard shows a choice. One that serves `Alone` also gives its module of the relay. `fake.rs` is another with a page and `fake_store.rs` one with a store of the device, both for tests, which no project can name.
+
+**Several at once.** A project names [one or several](../packager.md#the-project-file), each with a table of its own. `payments.toml` holds the settings of them all. The relay is of the first that has one, and sells nothing on Android, as it pays by a page.
 
 **Secrets.** A field marked secret is refused in the project file, which others may come to have. The wizard remembers it [where it keeps keys](../wizard.md#where-keys-are-kept); a build by the command line and a server take it from the environment, as `PLACEWRIGHT_PAYPAL_SECRET`. A build writes it to one file, the `payments.toml` of the folder that runs game servers, and to no pack, client, single-player game or browser file. The relay has it as a secret of its host.
 
@@ -129,4 +175,4 @@ A guest is a key on one computer, so what a guest bought is gone when the key is
 
 ## Tests
 
-None calls a provider or Roblox. `crates/payments` asks a stand-in for PayPal's servers (`stand_in.rs`) for tokens, orders and captures, with each way they fail; `crates/player/src/tests/purchases_place.rs` plays [the fixture place](../purchases-place.md) from both sides through the same stand-in: a purchase, a server that stops between the player's agreeing and the taking, one that stops after it, a decline, a player who never pays, a receipt put off, a pass, and a client that cheats; and the same place through a [stand-in for the relay](purchase-relay.md#tests). `crates/packager/tests/all/purchases.rs` finds ids, says what each choice of outputs needs, and builds every output to find the provider's secret in the game servers' folder and nowhere else, and the relay's private key and the host's token nowhere at all; `crates/download/tests/fetch.rs` looks ids up from a stand-in; `crates/wizard/tests/all/purchases.rs` drives the step and its stages, with a fetch and checks that hang while the window goes on.
+None calls a provider or Roblox. `crates/payments` asks a stand-in for PayPal's servers (`stand_in.rs`) for tokens, orders and captures, with each way they fail; `crates/player/src/tests/purchases_place.rs` plays [the fixture place](../purchases-place.md) from both sides through the same stand-in: a purchase, a server that stops between the player's agreeing and the taking, one that stops after it, a decline, a player who never pays, a receipt put off, a pass, and a client that cheats; `purchases_stores.rs` beside it puts players on a computer, in a browser and on Android in one server, with PayPal, a stand-in for a store of the device (`fake_store.rs`), or both: who pays through which, servers that stop, purchases that are pending, and tokens that are stolen, used again or made up; and the same place through a [stand-in for the relay](purchase-relay.md#tests). `crates/packager/tests/all/purchases.rs` finds ids, says what each choice of outputs needs, and builds every output to find the provider's secret in the game servers' folder and nowhere else, and the relay's private key and the host's token nowhere at all; `crates/download/tests/fetch.rs` looks ids up from a stand-in; `crates/wizard/tests/all/purchases.rs` drives the step and its stages, with a fetch and checks that hang while the window goes on.

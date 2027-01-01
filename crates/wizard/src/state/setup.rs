@@ -129,7 +129,7 @@ impl Wizard {
         let relay = &purchases.relay;
         match stage {
             Stage::Provider => {
-                let given = given(purchases.fields(&self.sells_in()), &purchases.settings);
+                let given = given(purchases.fields(&self.sells_in()), purchases.settings());
                 self.checked(stage, purchases.provider().name(), given)
             }
             Stage::Host => {
@@ -179,12 +179,12 @@ impl Wizard {
 
     /// Takes what the provider is told now as right.
     pub(super) fn trust_provider(&mut self) {
-        self.setup.trusted = Some(self.project.purchases.settings.0.clone());
+        self.setup.trusted = Some(self.project.purchases.settings().0.clone());
     }
 
     /// Whether the provider is told what it was as the project was opened.
     pub(super) fn is_trusted(&self) -> bool {
-        self.setup.trusted.as_ref() == Some(&self.project.purchases.settings.0)
+        self.setup.trusted.as_ref() == Some(&self.project.purchases.settings().0)
     }
 
     pub(super) fn show_stage(&mut self, stage: Option<Stage>) {
@@ -199,7 +199,7 @@ impl Wizard {
     /// What was given for the stages that have fields of a service's own.
     fn told(&self, stage: Stage) -> &Settings {
         match stage {
-            Stage::Provider => &self.project.purchases.settings,
+            Stage::Provider => self.project.purchases.settings(),
             _ => &self.project.purchases.relay.told,
         }
     }
@@ -307,7 +307,7 @@ impl Wizard {
             running,
             doing: (doing, None),
             stopping: false,
-            told: self.project.purchases.settings.0.clone(),
+            told: self.project.purchases.settings().0.clone(),
         });
     }
 
@@ -463,7 +463,7 @@ impl Wizard {
         // A secret changed meanwhile is not the one the relay has.
         let purchases = &self.project.purchases;
         let mut secrets = purchases.provider().fields().iter().filter(|f| f.secret);
-        let same = secrets.all(|field| told.get(field.key) == purchases.settings.get(field.key));
+        let same = secrets.all(|field| told.get(field.key) == purchases.settings().get(field.key));
         let was_saved = !self.changed;
         self.set_purchases(|purchases| {
             purchases.relay.is_at(deployed);

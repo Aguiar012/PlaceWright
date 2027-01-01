@@ -750,7 +750,7 @@ fn payments(options: &Options) -> Result<Option<String>, String> {
         );
         return Ok(None);
     }
-    let title = read_till(file)?.provider().title();
+    let title = read_till(file)?.titles();
     eprintln!("placewright-server: players pay through {title}");
     Ok(Some(file.clone()))
 }

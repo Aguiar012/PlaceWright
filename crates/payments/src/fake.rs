@@ -2,9 +2,9 @@
 //! It shows that nothing outside a provider's module knows PayPal: it needs other things,
 //! and one of them for a game played alone too.
 
-use placewright_roles::{Begun, Bill, Looked, Order, OrderId};
+use placewright_roles::{Begun, Bill, Looked, Order, OrderId, Platform};
 
-use crate::{Asks, Fault, Field, Provider, Settings, Step, Teller, Use};
+use crate::{Asks, Fault, Field, Provider, Settings, Step, Teller, Use, PAGES};
 
 pub struct Fake;
 
@@ -40,6 +40,10 @@ impl Provider for Fake {
                 check: |_| Ok(()),
             },
         ]
+    }
+
+    fn platforms(&self) -> &'static [Platform] {
+        PAGES
     }
 
     fn guide(&self) -> &'static [Step] {
