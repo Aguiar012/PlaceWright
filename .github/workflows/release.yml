@@ -1,14 +1,15 @@
 name: Release
 
-# On a tag v*, or by hand: builds PlaceWright's release for Windows, its zip and its
+# The release made on GitHub's machines, for when scripts/release-local.sh cannot make it
+# on ours, or to have it signed. By hand alone, on a tag for a release:
+#   gh workflow run release.yml --ref v<version>
+# Builds PlaceWright's release for Windows, its zip and its
 # installer, and attaches both to a draft GitHub release for the owner to look over
 # and publish. The Linux job builds the Linux server and player and the browser client,
 # and the Android job the Android player's template, while the Windows job builds the
 # rest; the package job puts them together.
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       profile:
