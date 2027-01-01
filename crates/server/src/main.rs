@@ -56,7 +56,8 @@ commands:
         [--allow-plain-http-on-network]] [--certificate <file.pem> --private-key
         <file.pem>] [--game-id N] [--place-id N] [--max-players N]
         [--keep-empty-servers] [--ready-server] [--allow-origin <origin>]...
-        [--save <folder>] [--users-url <url>] [--web-root <folder>]
+        [--save <folder>] [--users-url <url>] [--data-url <url>]
+        [--web-root <folder>]
         [--page-origin <origin>]... [--login <ways>] [--google-client <id>]
         [--google-client-secret <secret>] [--google-web-client <id>]
         [--no-admin-panel] [--admin-listen <ip:port>] [--admin-origin <origin>]
@@ -235,6 +236,8 @@ coordinator:
                        the agents' secret, made there if there is none (default:
                        agent-secret in the save folder). Each agent is given a
                        copy; it is never sent over the network
+  --data-url <url>     the database every agent is given, for the admin panel to
+                       show players' data and purchases; or PLACEWRIGHT_DATA_URL
   --agent-timeout <seconds>
                        drop an agent, and its game servers, not heard from in
                        this long, from 1 to 10 (default: 10)
