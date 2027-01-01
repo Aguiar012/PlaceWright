@@ -44,6 +44,8 @@ pub struct Options {
     /// there must be one.
     pub tls: Option<Arc<rustls::ServerConfig>>,
     pub front: Front,
+    /// Whether who starts it says where it is, or that it has no password, and not it.
+    pub quiet: bool,
     /// The log that it shows and writes what the admin did to.
     pub log: Option<Log>,
     /// What the game was started with.
@@ -68,6 +70,9 @@ pub struct Front {
 pub struct Panel {
     /// Gone before the thread is waited for, so that nothing waits for an answer.
     asks: Option<mpsc::Receiver<Ask>>,
+    /// Where it listens, and whether it does yet.
+    listen: SocketAddr,
+    is_open: bool,
     samples: tokio::sync::mpsc::Sender<Minute>,
     stop: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
@@ -109,12 +114,19 @@ impl Panel {
                 if options.listen_given {
                     runtime.block_on(could_listen(listen)).map_err(taken)?;
                 }
-                eprintln!(
-                    "placewright-server: no admin panel, as it has no password. Set one with \
-                     `placewright-server admin set-password`"
-                );
+                if !options.quiet {
+                    eprintln!(
+                        "placewright-server: no admin panel, as it has no password. Set one with \
+                         `placewright-server admin set-password`"
+                    );
+                }
                 None
             }
+        };
+        let is_open = ready.is_some();
+        let listen = match &ready {
+            Some((_, listener)) => listener.local_addr().unwrap_or(listen),
+            None => listen,
         };
         let (ask, asks) = mpsc::channel();
         let (samples, minutes) = tokio::sync::mpsc::channel(MOST_MINUTES);
@@ -138,6 +150,11 @@ impl Panel {
                             _ = &mut stopped => None,
                         },
                     };
+                    // One opened later is always told of.
+                    let options = Options {
+                        quiet: options.quiet && is_open,
+                        ..options
+                    };
                     if let Some((store, listener)) = ready {
                         serve::serve(options, store, listener, ask, minutes, stopped).await;
                     }
@@ -146,10 +163,22 @@ impl Panel {
             .map_err(|error| format!("cannot start the admin panel's thread: {error}"))?;
         Ok(Some(Panel {
             asks: Some(asks),
+            listen,
+            is_open,
             samples,
             stop: Some(stop),
             thread: Some(thread),
         }))
+    }
+
+    /// Where it listens, or is to once it has a password.
+    pub fn listen(&self) -> SocketAddr {
+        self.listen
+    }
+
+    /// Whether it had a password when it was started, and so listens.
+    pub fn is_open(&self) -> bool {
+        self.is_open
     }
 
     /// Has a minute of samples written. It waits for nothing: while there is no password there

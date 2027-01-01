@@ -5,7 +5,7 @@
 //! A program that is killed loses what is still in the pipe, so the pipe must be read at
 //! once, by a thread that waits for nothing else.
 
-use std::io::{self, PipeReader};
+use std::io::{self, IsTerminal, PipeReader};
 
 /// Standard error as it is from [`take`] on. It goes back to where it went when this is
 /// dropped, and the pipe then ends.
@@ -27,6 +27,12 @@ pub fn take() -> io::Result<(Taken, PipeReader, Terminal)> {
         _writer: system::lead_to(writer)?,
     };
     Ok((taken, reader, terminal))
+}
+
+/// Whether standard error is a terminal that takes the codes for colours, which Windows'
+/// console is set to do here.
+pub fn shows_colour() -> bool {
+    io::stderr().is_terminal() && system::take_codes()
 }
 
 /// Has standard error lead nowhere, for a process whose reader of it is gone: writing there
@@ -79,6 +85,10 @@ mod system {
         lead_back(&File::options().write(true).open("/dev/null")?)
     }
 
+    pub fn take_codes() -> bool {
+        true
+    }
+
     pub fn write(to: &mut Kept, bytes: &[u8]) -> io::Result<()> {
         to.write_all(bytes)
     }
@@ -97,7 +107,8 @@ mod system {
     use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::WriteFile;
     use windows_sys::Win32::System::Console::{
-        GetConsoleMode, GetStdHandle, SetStdHandle, WriteConsoleW, STD_ERROR_HANDLE,
+        GetConsoleMode, GetStdHandle, SetConsoleMode, SetStdHandle, WriteConsoleW,
+        ENABLE_VIRTUAL_TERMINAL_PROCESSING, STD_ERROR_HANDLE,
     };
 
     /// The most of a text handed to the console at once, in UTF-16's units.
@@ -150,6 +161,20 @@ mod system {
     pub fn to_nowhere() -> io::Result<()> {
         // A process may have no standard error, and what it writes there is then dropped.
         set(ptr::null_mut())
+    }
+
+    pub fn take_codes() -> bool {
+        let Ok(Kept { handle, .. }) = now() else {
+            return false;
+        };
+        let mut mode = 0;
+        // SAFETY: as in `now`.
+        if unsafe { GetConsoleMode(handle, &mut mode) } == 0 {
+            // A terminal that is no console of Windows', as Git Bash's is, takes them.
+            return true;
+        }
+        // SAFETY: the call takes numbers, and refuses what it does not know.
+        unsafe { SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0 }
     }
 
     pub fn write(to: &mut Kept, bytes: &[u8]) -> io::Result<()> {
@@ -218,6 +243,9 @@ mod system {
     }
     pub fn to_nowhere() -> io::Result<()> {
         Ok(())
+    }
+    pub fn take_codes() -> bool {
+        false
     }
     pub fn write(_: &mut Kept, _: &[u8]) -> io::Result<()> {
         Ok(())

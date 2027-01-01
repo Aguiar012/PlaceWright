@@ -72,7 +72,9 @@ pub(crate) async fn serve(
     let public = options.origin.map_or_else(String::new, |origin| {
         format!(", and opened at {origin}/admin/")
     });
-    eprintln!("placewright-server: the admin panel is at {scheme}://{listen}{public}");
+    if !options.quiet {
+        eprintln!("placewright-server: the admin panel is at {scheme}://{listen}{public}");
+    }
     if let Some(why) = options.config.restarted.and_then(|how| how.failed) {
         let what = format!("Could not restart with the new settings: {why}");
         let noted = panel.store().add_action("the server", &what, wall_clock());
