@@ -45,7 +45,7 @@ commands:
         [--secrets <file>] [--text-filter <url | file | none>] [--http-allow-private]
         [--web-root <folder>] [--page-origin <origin>]...
         [--login <ways>] [--google-client <id>] [--google-client-secret <secret>]
-        [--google-web-client <id>]
+        [--google-web-client <id>] [--chat on|off] [--no-quic-warning]
         [--no-admin-panel] [--admin-listen <ip:port>] [--admin-origin <origin>]
                        a coordinator that clients join, starting a game server
                        process for them, until stopped (Ctrl+C, or a line `stop`
@@ -60,6 +60,7 @@ commands:
         [--web-root <folder>]
         [--page-origin <origin>]... [--login <ways>] [--google-client <id>]
         [--google-client-secret <secret>] [--google-web-client <id>]
+        [--chat on|off] [--no-quic-warning]
         [--no-admin-panel] [--admin-listen <ip:port>] [--admin-origin <origin>]
                        the coordinator alone: clients join it, and their game
                        servers run on the agents that join it, until stopped
@@ -70,7 +71,7 @@ commands:
         [--data-url <url>] [--redis-url <url>] [--payments <file>]
         [--secrets <file>]
         [--text-filter <url | file | none>] [--http-allow-private]
-        [--server-script <file.luau>]...
+        [--server-script <file.luau>]... [--locked-down]
                        join a coordinator from a host machine and start the
                        game servers it asks for as processes, until stopped
   admin set-password [--config <file>] [--save <folder>]
@@ -188,6 +189,8 @@ run:
                        the secret Google shows with the game's desktop client
                        id, for Google Login; or PLACEWRIGHT_GOOGLE_CLIENT_SECRET,
                        which keeps it out of the list of processes
+  --no-quic-warning    do not warn when most players come by WebSocket, as they do
+                       behind a proxy that carries no UDP
   --server-bind <ip>   the address game servers listen on (default 127.0.0.1)
   --server-ports <first>-<last>
                        the UDP ports game servers listen on, one each, lowest
@@ -253,6 +256,8 @@ agent:
                        a copy of the coordinator's agents' secret
   --max-servers N      the most game servers it runs at once (default: the
                        number of --server-ports, or 20)
+  --locked-down        join only a coordinator that holds the game key, and not one
+                       behind a proxy with a certificate of its own
   --server-bind, --server-ports, --server-host, --save, --data-url,
   --redis-url, --payments, --secrets, --text-filter, --http-allow-private,
   --server-script

@@ -11,6 +11,8 @@ Build with the server and the client among your outputs, and with the address wh
 
 Ctrl+C stops it. Every setting in `server.toml` has a comment beside it, [how players log in](login.md#changing-it-later) among them. A change takes effect when you start the server again.
 
+To see who is playing and run the game from a web page, set a password for [the admin panel](admin-panel.md).
+
 ## Ports
 
 | What | Protocol | Port |
@@ -18,7 +20,7 @@ Ctrl+C stops it. Every setting in `server.toml` has a comment beside it, [how pl
 | Players joining | TCP | The one in your address, such as 50000 |
 | The game servers | UDP | The range in `server-ports`, such as `"50001-50020"` |
 
-Let both in through the machine's firewall, and forward both on a router in front of it. Each game server takes one port of the range, and up to `max-players` players, so 20 ports with 50 players each is room for 1,000. When every port is in use, a player is told that the game is full for now.
+Let both in through the machine's firewall, and forward both on a router in front of it. The [admin panel](admin-panel.md#open-it) needs no port opened. Each game server takes one port of the range, and up to `max-players` players, so 20 ports with 50 players each is room for 1,000. When every port is in use, a player is told that the game is full for now.
 
 A player whose UDP does not get through still joins, over a WebSocket on the TCP port. The game is less smooth for them, so open the UDP ports if you can. The server's log says which way each player came, and warns you when most of them come by WebSocket.
 
@@ -26,10 +28,10 @@ A player whose UDP does not get through still joins, over a WebSocket on the TCP
 
 ## Keep these safe
 
-- **The `save` folder** holds your players' data and accounts. Keep it between updates, and back it up.
+- **The `save` folder** holds your players' data and accounts, and the admin panel's password and log. Keep it between updates, and back it up.
 - **`game-key/game-key.pem`** proves that your server is your game's. Never share it, or the server's zip.
 
-To update the game, build again, replace the server's folder but keep `save`, and hand out the new client: an older one is told to update.
+To update the game, build again, replace the server's folder but keep `save`, make again any change you made to `server.toml`, and hand out the new client: an older one is told to update.
 
 ## Browser players
 
@@ -89,9 +91,11 @@ Hosts share nothing by default. Give every host the same:
 - **`data-url`**, a Postgres database, so that data stores follow players from one machine to another;
 - **`redis-url`**, a Redis server, so that `MessagingService` and `MemoryStoreService` reach from one game server to another. A server on one machine needs it for this too.
 
+The coordinator has the [admin panel](admin-panel.md) for the whole game. Give it the same `data-url`, so that the panel can show saved data and purchases.
+
 ## Chat
 
-`chat` in `server.toml` turns the game's chat on or off. Change it and start the server again: you need no new build, and players keep the client they have.
+`chat` in `server.toml` turns the game's chat on or off. Change it there or in the [admin panel](admin-panel.md), and start the server again: you need no new build, and players keep the client they have.
 
 **What players write is filtered from the start,** in the chat and wherever a script asks `TextService` to. PlaceWright comes with a list of slurs, swearing and sexual words, in English, and shows each as `####`. To change that, set `text-filter` in `server.toml`:
 
