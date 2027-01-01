@@ -164,6 +164,9 @@ async function play({ page, evaluate, say, result, errors }) {
     await type(`document.querySelector("dialog input[type=password]")`, password);
     await confirm("Kick and save", "Saved.");
     await until("the new value", shows('"coins": 9', "pre"));
+    await press(button("Erase"));
+    await type(`document.querySelector("dialog input[type=password]")`, password);
+    await confirm("Erase", "Erased.");
     await press(`document.getElementById("sign-out")`);
     await until("signed out", `document.getElementById("user")`);
   }

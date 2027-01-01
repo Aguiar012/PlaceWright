@@ -515,7 +515,8 @@ fn the_page_runs_servers_and_bans_players() {
     std::fs::create_dir_all(&save).unwrap();
     set_password(&save, NAME, PASSWORD);
     let mut records = SqliteUserRecords::open_in(&save).unwrap();
-    for seed in 1..=7u8 {
+    // The last is deleted as the demo is compared.
+    for seed in 1..=8u8 {
         let key = GuestKey::from_seed(&[seed; 32]).public();
         let name = match seed {
             1 => "<img src=x onerror=\"document.title='taken'\">".to_owned(),
@@ -534,10 +535,10 @@ fn the_page_runs_servers_and_bans_players() {
         records.ask(came).unwrap();
     }
     drop(records);
-    // What two of them have saved, and a sale of today.
+    // What three of them have saved, one of it to be erased, and a sale of today.
     let mut store = SqliteDataStore::open_in(&save).unwrap();
     let game = GameId(0);
-    for user in [5, 6] {
+    for user in [4, 5, 6] {
         let key = DataKey::new(game, "Save", "global", format!("Player_{user}"));
         let write = DataRequest::Set(key, Write::new("{\"coins\":5}", now()));
         ask_and_wait(&mut store, write).unwrap();

@@ -58,6 +58,8 @@ export class Game {
       { name: "nyc-1", most: 4, ports: "50001-50004", memory: 16 * GB, disk: [38 * GB, 160 * GB], came: { of: 50, websocket: 34, warns: true } },
     ];
     this.players = new Map();
+    // Who was deleted: their number, when, and how many entries may still be about them.
+    this.deleted = [[417, 2 * DAY, 0], [288, 9 * DAY, 2]].map(([id, ago, left]) => ({ id, asked: now - ago, left }));
     this.servers = [];
     // Those that have ended, which the charts still have.
     this.ended = [];
@@ -256,6 +258,18 @@ export class Game {
     one.played += Math.max(0, Math.round((this.now - one.now.at) / 1000));
     one.last = this.now;
     one.now = null;
+  }
+
+  /** Deletes a player and what is saved of them; what they paid stays, without their name. */
+  erase(one) {
+    this.leave(one);
+    this.players.delete(one.id);
+    for (const [name, entry] of this.entries) {
+      const about = entry.users;
+      if ((about.length === 1 && about[0] === one.id) || entry.at.key === String(one.id)) this.entries.delete(name);
+    }
+    for (const sale of [...this.sales, ...this.orders]) if (sale.user === one.id) sale.name = null;
+    this.deleted.unshift({ id: one.id, asked: this.now, left: 0 });
   }
 
   end(server) {

@@ -119,13 +119,25 @@ pub(crate) async fn serve(
     }
 }
 
+/// The most deleted users that are taken out of the panel's file at once.
+const MOST_DELETED: u32 = 1000;
+
 async fn tidy(panel: &Shared) {
     let now = wall_clock();
     let tidied = async {
         let limits = panel.store().limits().await?;
         panel.store().forget_ended(&limits, now).await?;
         panel.store().forget_old(now).await?;
-        panel.store().forget_samples(now).await
+        panel.store().forget_samples(now).await?;
+        // Records that do not answer are asked again the next time.
+        let game = panel.desk().game;
+        let deleted = panel
+            .desk()
+            .people
+            .ask(move |people| people.deleted(game, MOST_DELETED));
+        let deleted = deleted.await.unwrap_or_default();
+        let deleted: Vec<i64> = deleted.iter().map(|one| one.user.0).collect();
+        panel.store().forget_users(&deleted).await
     };
     if let Err(error) = tidied.await {
         eprintln!("warning: the admin panel's file: {error}");

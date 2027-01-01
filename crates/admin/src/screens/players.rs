@@ -1,5 +1,5 @@
-//! Players: who plays now, everyone who has, who is banned, and one player; and kicking, banning
-//! and lifting a ban. Its page is `web/screens/players.js`. What a player logs in with is never
+//! Players: who plays now, everyone who has, who is banned, and one player; kicking, banning
+//! and lifting a ban; and deleting a player's account, and who was deleted. Its page is `web/screens/players.js`. What a player logs in with is never
 //! told, only the way.
 
 use std::collections::BTreeMap;
@@ -34,6 +34,8 @@ const MOST_BANS_READ: u32 = 20_000;
 /// The longest ban that has an end, in hours: ten years.
 const LONGEST_BAN: u64 = 10 * 365 * 24;
 const HOUR_MS: u64 = 60 * 60 * 1000;
+/// The most deleted players that are shown.
+const MOST_DELETED: u32 = 200;
 /// How long a banned player who is on their way in is waited for, and how often it is looked. A
 /// ticket is good for 30 seconds.
 const ARRIVES_WITHIN: Duration = Duration::from_secs(45);
@@ -47,10 +49,12 @@ pub(crate) fn routes() -> Router<Shared> {
         .route("/v1/admin/players/ways", get(ways))
         .route("/v1/admin/players/everyone", get(everyone))
         .route("/v1/admin/players/banned", get(banned))
+        .route("/v1/admin/players/deleted", get(deleted))
         .route("/v1/admin/players/one", get(one))
         .route("/v1/admin/players/kick", post(kick))
         .route("/v1/admin/players/ban", post(ban))
         .route("/v1/admin/players/lift", post(lift))
+        .route("/v1/admin/players/delete", post(delete))
 }
 
 fn now_ms() -> u64 {
@@ -201,6 +205,32 @@ async fn banned(State(panel): State<Shared>, query: Query) -> Result<Json<Value>
     Ok(Json(
         json!({ "players": found.collect::<Vec<_>>(), "next": next }),
     ))
+}
+
+/// The players deleted in the last weeks, by themselves or here, and how far erasing what the
+/// game saved of them is. Only their number is known.
+async fn deleted(State(panel): State<Shared>, query: Query) -> Result<Json<Value>, Refusal> {
+    let text = query.text("text").trim().to_owned();
+    let game = panel.desk().game;
+    let found = panel
+        .desk()
+        .people
+        .ask(move |people| people.deleted(game, MOST_DELETED));
+    let found = found.await?;
+    let found = found
+        .iter()
+        .filter(|one| text.is_empty() || one.user.to_string() == text)
+        .map(|one| {
+            json!({
+                "id": one.user.0,
+                "asked": one.asked_ms,
+                "erased": one.passes > 0,
+                "next": one.next_ms,
+                // Each machine with a store of its own says it in its own log.
+                "left": panel.desk().is_shared().then_some(one.left),
+            })
+        });
+    Ok(Json(json!({ "players": found.collect::<Vec<_>>() })))
 }
 
 fn nobody() -> Refusal {
@@ -419,6 +449,34 @@ async fn lift(
         }
         let what = format!("Lifted the ban of {name}");
         panel.record(&admin, what).await?;
+        Ok(Json(json!({})))
+    });
+    doing.await.map_err(Refusal::failed)?
+}
+
+#[derive(Deserialize)]
+struct Delete {
+    user: i64,
+    password: String,
+}
+
+/// Deletes a player's account as they can themselves. Whoever erases what the game saved of
+/// them puts them out of the game first. What is written down has nothing but their number.
+async fn delete(
+    State(panel): State<Shared>,
+    admin: Admin,
+    Json(given): Json<Delete>,
+) -> Result<Json<Value>, Refusal> {
+    let user = UserId(given.user);
+    panel.password_again(&admin, &given.password).await?;
+    let doing = tokio::spawn(async move {
+        let people = &panel.desk().people;
+        let deleted = people.change(move |people| people.delete(user, now_ms()));
+        deleted.await?.ok_or_else(nobody)?;
+        panel
+            .record(&admin, format!("Deleted the account of user {user}"))
+            .await?;
+        panel.store().forget_users(&[user.0]).await?;
         Ok(Json(json!({})))
     });
     doing.await.map_err(Refusal::failed)?

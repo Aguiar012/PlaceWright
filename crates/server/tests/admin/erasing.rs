@@ -15,9 +15,10 @@ use placewright_roles::{
 use placewright_store::{SqliteDataStore, SqliteUserRecords};
 use serde_json::{json, Value};
 
-use super::running::{until, Player, SAVING};
+use super::running::{until, Host, Player, SAVING};
 use super::support::panel::{ask, Answer};
 use super::support::{folder, server, Coordinator, Process};
+use super::{set_password, Hosted, NAME, PASSWORD};
 
 const GAME: GameId = GameId(0);
 
@@ -307,4 +308,67 @@ fn an_account_is_deleted_on_the_page_and_by_nothing_less() {
         limit.contains("too many") || limit.contains("Too many"),
         "{limit}"
     );
+}
+
+/// An admin deletes a player who plays: they are put out, what was written down has their number
+/// alone, and a ban of theirs holds for whoever logs in as they did.
+#[test]
+fn an_admin_deletes_a_player_and_their_ban_stays() {
+    let dir = folder("admin", "panel-deletes");
+    let save = dir.join("save");
+    std::fs::create_dir_all(&save).unwrap();
+    set_password(&save, NAME, PASSWORD);
+    let place = dir.join("saving.rbxlx");
+    std::fs::write(&place, SAVING).unwrap();
+    let hosted = Hosted::run(&dir, place.to_str().unwrap(), &[]);
+    let host = Host {
+        hosted: &hosted,
+        cookie: hosted.sign_in(PASSWORD),
+    };
+    let (_, mut ada) = host.joined(1);
+    let (_, mut bob) = host.joined(2);
+    until("both saved", || {
+        (holds(&save, saved(1)) && holds(&save, saved(2))).then_some(())
+    });
+    let wrong = json!({ "user": 1, "password": "something else" });
+    host.refused("players/delete", &wrong);
+    let nobody = json!({ "user": 9, "password": PASSWORD });
+    assert!(host
+        .refused("players/delete", &nobody)
+        .contains("no player"));
+    host.done(
+        "players/delete",
+        &json!({ "user": 1, "password": PASSWORD }),
+    );
+    assert_eq!(ada.closed().code, close::KICKED);
+    assert_eq!(host.last_action(), "Deleted the account of user 1");
+    let shown = until("erased", || {
+        let list = host.read("players/deleted");
+        (list["players"][0]["erased"] == true).then(|| list["players"][0].clone())
+    });
+    assert_eq!((&shown["id"], &shown["left"]), (&json!(1), &json!(0)));
+    assert!(!holds(&save, saved(1)));
+    // What nothing says it is about them, the admin erases by hand.
+    write(&save, key("Notes", "About_1"));
+    let at = json!({ "ordered": false, "store": "Notes", "scope": "global", "key": "About_1" });
+    let erase = json!({ "password": PASSWORD, "at": at });
+    host.done("data/erase", &erase);
+    assert!(!holds(&save, key("Notes", "About_1")));
+    assert!(host.refused("data/erase", &erase).contains("no such entry"));
+
+    let ban = json!({ "user": 2, "hours": null, "told": "Be kind.", "note": "", "address": false });
+    host.done("players/ban", &ban);
+    bob.closed();
+    host.done(
+        "players/delete",
+        &json!({ "user": 2, "password": PASSWORD }),
+    );
+    let record = host.read("access")["actions"].to_string();
+    assert!(record.contains("Banned user 2 for good"), "{record}");
+    assert!(!record.contains("Guest2"), "{record}");
+    // The same guest again is somebody new, and as banned as before.
+    let why = hosted.game.join(2).unwrap_err();
+    assert!(why.contains("Be kind."), "{why}");
+    let banned = host.read("players/banned");
+    assert_eq!(banned["players"][0]["id"], 3, "{banned}");
 }

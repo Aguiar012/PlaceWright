@@ -411,6 +411,17 @@ const ROUTES = {
     game.leave(one);
     return { playing, address: one.ban.address };
   },
+  "GET players/deleted"({ text }, game) {
+    const all = game.deleted.filter((one) => !text || String(one.id) === text.trim());
+    return { players: all.map((one) => ({ ...one, erased: game.now - one.asked > 5000, next: one.asked + HOUR > game.now ? one.asked + HOUR : null })) };
+  },
+  "POST players/delete"({ user, password }, game) {
+    this.again(password);
+    const one = this.one(user);
+    this.record(`Deleted the account of user ${one.id}`);
+    game.erase(one);
+    return {};
+  },
   "POST players/lift"({ user }) {
     const one = this.one(user);
     if (!this.barred(one)) throw wrong("That player is not banned any more.");
@@ -559,6 +570,13 @@ const ROUTES = {
       game.leave(one);
     }
     return this.change(given, value, (before) => `Changed ${storeWords(given.at)}${given.at.ordered ? `, from ${before} to ${value}` : ""}`);
+  },
+  "POST data/erase"({ at, password }, game) {
+    this.again(password);
+    if (!this.entry(at)) throw gone("There is no such entry any more.");
+    game.entries.delete(game.name(at));
+    this.record(`Erased ${storeWords(at)} with its older versions`);
+    return {};
   },
   "POST data/put-back"(given) {
     this.again(given.password);

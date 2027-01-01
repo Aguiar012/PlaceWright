@@ -86,11 +86,14 @@ async function compare(say) {
   await both("GET", "players/everyone", day);
   await both("GET", "players/one", ...known);
   const ban = { hours: 1, told: "Be kind", note: "", address: false };
-  // A player of each who is not playing: the panel's has seven users, of whom six are in.
+  // A player of each who is not playing: the panel's has eight users, of whom six are in.
   const away = [{ user: 7 }, { user: [...demo.game.players.values()].find((one) => !users[1].includes(one.id)).id }];
   await both("POST", "players/ban", ...away.map((who) => ({ ...ban, ...who })));
   await both("GET", "players/banned", day);
   await both("POST", "players/lift", ...away);
+  const gone = away.map((who, i) => ({ ...who, ...(i ? {} : { user: 8 }), password: i ? demo.login.password : password }));
+  await both("POST", "players/delete", ...gone);
+  await both("GET", "players/deleted");
   await both("POST", "announce", { text: "Hello" });
   await both("GET", "log", { file: "game" });
   await both("GET", "purchases");
@@ -108,6 +111,8 @@ async function compare(say) {
   const latest = (await both("GET", "data/entry", ...at)).map((entry) => entry.latest.version);
   await both("GET", "data/versions", ...at.map((entry, i) => ({ ...entry, before: latest[i] })));
   await both("GET", "data/version", ...at.map((entry, i) => ({ ...entry, version: latest[i] })));
+  const erased = [{ ...at[0], key: "Player_4" }, at[1]];
+  await both("POST", "data/erase", ...erased.map((entry, i) => ({ at: entry, password: i ? demo.login.password : password })));
   await both("POST", "sign-out");
   if (wrong.length) throw new Error(`the demo is not as the panel is:\n  ${wrong.join("\n  ")}`);
   say("the demo answers as the panel does");
@@ -225,6 +230,13 @@ async function play({ page, evaluate, say, result, errors }) {
     await until("them among the banned", shows("Be kind", "table"));
     await press(button("Lift the ban", "#player"));
     await confirm("Lift the ban", "may join again.");
+    await press(button("Delete account", "#player"));
+    await type(box("Your password"), "only-a-demonstration");
+    await confirm("Delete the account", "was deleted.");
+    await until("nothing more of them", shows("There is no player with that id.", "#player"));
+    await press(button("Deleted"));
+    await until("them among the deleted", shows("Being erased", "table"));
+    await picture(`deleted-${width}`);
 
     await go("servers");
     await press(button("Start a server"));
@@ -261,7 +273,7 @@ async function play({ page, evaluate, say, result, errors }) {
     await until("nothing waits", `document.querySelector(".unsaved").hidden`);
 
     await go("access");
-    await until("what was done", `${shows("What was done")} && ${shows("Banned")}`);
+    await until("what was done", `${shows("What was done")} && ${shows("Deleted the account of user")}`);
     await type(id("new-password"), "another password");
     await until("the password there already", `${id("password-now")}.value`);
     await press(button("Change"));

@@ -145,11 +145,25 @@ export default {
       editing = false;
       warn([]);
       put(main, el("div", { class: "stack entry" },
-        head(latest?.editable && button("Edit", edit)),
+        head(latest?.editable && button("Edit", edit), button("Erase", erase, "quiet-danger")),
         latest && el("pre", { class: "value", tabindex: "0", "aria-label": "Saved value" }, latest.value),
         latest && !latest.editable && el("p", { class: "note" }, "This is not JSON, so it cannot be edited here."),
         latest?.metadata && el("details", {}, el("summary", {}, "Metadata"), el("pre", { class: "value" }, latest.metadata))));
       versions();
+    };
+
+    const erase = async () => {
+      const { at } = open;
+      const done = await askPassword({
+        title: `Erase ${keyName(at)}?`,
+        words: "It is gone with all its older versions, and cannot be put back. This is for what the game saved of a player who was deleted.",
+        action: "Erase",
+        kind: "danger",
+      }, (password) => send("data/erase", { password, at }));
+      if (!done) return;
+      list.querySelector('.pick[aria-pressed="true"]')?.remove();
+      close("It is erased.");
+      toast("Erased.");
     };
 
     const edit = () => {
@@ -306,7 +320,8 @@ export default {
       if (given) {
         read(asking("data/people", { text: given })).then(({ people }) => {
           const person = people.find((one) => String(one.id) === given);
-          return person ? choose(person) : find();
+          // One who was deleted has no name any more, and may have entries.
+          return person ? choose(person) : /^\d+$/.test(given) ? choose({ id: Number(given), name: "Deleted player" }) : find();
         }).catch((error) => failed(list, error));
       } else {
         find();

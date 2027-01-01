@@ -12,8 +12,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use placewright_native::worker::ask_and_wait;
 use placewright_roles::{
-    is_engines, DataError, DataKey, DataReply, DataRequest, DataStore, Entry, FindPeople, ListKeys,
-    ListKeysOf, ListStores, ListVersions, Sorted, UserId, Version, VersionInfo, Write,
+    is_engines, DataError, DataKey, DataReply, DataRequest, DataStore, Entry, FindPeople, Forget,
+    ListKeys, ListKeysOf, ListStores, ListVersions, Sorted, UserId, Version, VersionInfo, Write,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -58,6 +58,7 @@ pub(crate) fn routes() -> Router<Shared> {
         .route("/v1/admin/data/version", get(version))
         .route("/v1/admin/data/save", post(save).layer(large()))
         .route("/v1/admin/data/put-back", post(put_back))
+        .route("/v1/admin/data/erase", post(erase))
 }
 
 /// Which entry, as the page names it.
@@ -632,6 +633,39 @@ async fn save(
             }
         })
         .await
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Erase {
+    password: String,
+    at: At,
+}
+
+/// Erases an entry with every version of it, as what is about a player who was deleted.
+async fn erase(
+    State(panel): State<Shared>,
+    admin: Admin,
+    Json(given): Json<Erase>,
+) -> Result<Response, Refusal> {
+    let key = given.at.key(&panel)?;
+    panel.desk().data()?;
+    panel.password_again(&admin, &given.password).await?;
+    to_its_end(async move {
+        let request = Forget::key(key.clone());
+        let erased = panel
+            .desk()
+            .data()?
+            .change(move |store| asked(store, request));
+        match erased.await? {
+            DataReply::Forgotten(0) => Err(Refusal::not_found("There is no such entry any more.")),
+            _ => {
+                let words = format!("Erased {} with its older versions", in_words(&key));
+                panel.record(&admin, words).await?;
+                Ok(Json(json!({})).into_response())
+            }
+        }
     })
     .await
 }

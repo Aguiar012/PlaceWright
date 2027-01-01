@@ -1,5 +1,5 @@
 // Players. Its routes are in src/screens/players.rs.
-import { brief, button, chip, dialog, el, facts, field, linked, midnight, number, put, read, segments, select, send, set, table, toast, typed, when } from "../lib.js";
+import { askPassword, brief, button, chip, dialog, el, facts, field, linked, midnight, number, put, read, segments, select, send, set, table, toast, typed, when } from "../lib.js";
 
 const WAYS = { "guest-key": "Guest key", steam: "Steam", google: "Google", email: "Email" };
 const ways = (all) => (all?.length ? all.map((way) => WAYS[way] ?? way).join(", ") : "–");
@@ -24,6 +24,11 @@ const LISTS = {
     words: "Banned",
     none: "Nobody to show.",
     columns: [{ name: "Player", width: 24 }, { name: "User id", width: 12 }, { name: "Ends", width: 24 }, { name: "What they are told", width: 40 }],
+  },
+  deleted: {
+    words: "Deleted",
+    none: "Nobody was deleted in the last weeks.",
+    columns: [{ name: "Player", width: 20 }, { name: "User id", width: 12 }, { name: "Deleted", width: 22 }, { name: "What the game saved", width: 24 }, { name: "To look at", width: 22 }],
   },
 };
 
@@ -75,6 +80,17 @@ async function lift(p, again) {
   again();
 }
 
+async function erase(p, again) {
+  const did = await askPassword({
+    title: `Delete the account of ${named(p)}?`,
+    words: `They can do this themselves, in the game's menu. Everything kept of them is deleted: their name, how they log in, and what the game saved of them, with what they bought. The record of each sale stays, without their name. ${p.ban ? "Their ban stays too. " : ""}If they play, they are disconnected. It cannot be undone.`,
+    action: "Delete the account",
+    kind: "danger",
+  }, (password) => send("players/delete", { user: p.id, password }));
+  if (did) toast(`The account of user ${p.id} was deleted.`);
+  again();
+}
+
 /** One player, drawn once; `fill` gives it how they are now. */
 function one(again) {
   let now = null;
@@ -86,9 +102,10 @@ function one(again) {
   const kicks = button("Kick", () => kick(now, again));
   const bans = button("Ban", () => ban(now, again), "quiet-danger");
   const lifts = button("Lift the ban", () => lift(now, again));
+  const erases = button("Delete account", () => erase(now, again), "quiet-danger");
   const made = el("section", { class: "card", id: "player" },
     el("div", {}, title, id, " ", banned), list, links,
-    el("div", { class: "more" }, el("div", { class: "actions" }, kicks, lifts, bans)));
+    el("div", { class: "more" }, el("div", { class: "actions" }, kicks, lifts, bans, erases)));
   const nothing = el("p", { class: "soft" }, "Choose a player to see more of them.");
   const parts = [...made.children];
   const show = (...given) => given[0] !== made.firstChild && put(made, ...given);
@@ -140,6 +157,7 @@ export default {
     let next = null;
     const known = new Map();
     const opens = new Map();
+    const looks = new Map();
     const detail = one(() => (stop.now(), look.now()));
     const search = typed(el("input", { type: "search", id: "find", placeholder: "Name or user id", "aria-label": "Find a player", autocomplete: "off", spellcheck: "false" }), () => go([null]));
     const tabs = segments("Which players", Object.entries(LISTS).map(([id, list]) => [id, list.words]), shown, (id) => turn(id));
@@ -164,10 +182,18 @@ export default {
       set(opens.get(p.id), named(p));
       return opens.get(p.id);
     };
+    // What is left of one who was deleted, of which nothing says whether it is about them.
+    const left = (p) => {
+      if (!p.left) return !p.erased ? "–" : p.left === null ? "See each machine's log" : "Nothing";
+      if (!looks.has(p.id)) looks.set(p.id, linked("", `data/${p.id}`));
+      set(looks.get(p.id), p.left === 1 ? "1 entry" : `${number(p.left)} entries`);
+      return looks.get(p.id);
+    };
     const cells = {
       now: (p) => [`${p.server} ${p.place}`, ways(known.get(p.id)), p.seconds === null ? "On the way in" : brief(p.seconds), p.seconds === null ? "–" : p.websocket ? "WebSocket" : "QUIC", p.ping === null ? "–" : `${p.ping} ms`],
       everyone: (p) => [p.last === null ? "–" : when(p.last), ways(p.ways), brief(p.played)],
       banned: (p) => [until(p.until), p.told || "–"],
+      deleted: (p) => [when(p.asked), !p.erased ? "Being erased" : p.next === null ? "Erased" : `Erased, looked again ${when(p.next)}`, left(p)],
     };
     let players = [];
     const draw = () => list.fill(players.map((p) => Object.assign([opener(p), String(p.id), ...cells[shown](p)], { chosen: p.id === chosen })));
