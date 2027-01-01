@@ -199,6 +199,11 @@ fn the_log_and_the_charts_go_on_after_a_restart() {
     let cookie = hosted.sign_in(PASSWORD);
     let (minutes, machines) = measured(&hosted, &cookie);
     assert!(minutes > 0);
+    // The Overview draws them too: nobody played, and then one did.
+    let overview = hosted.get("/v1/admin/overview?from=0", &cookie).json();
+    let players = overview["chart"]["values"].as_array().unwrap();
+    assert_eq!(players.len(), 24 * 6);
+    assert!(players.iter().any(Value::is_number), "{overview}");
     assert_eq!(machines[0]["name"], "This machine");
     // Each start and the stop between them.
     assert_eq!(
@@ -220,7 +225,7 @@ fn the_log_and_the_charts_go_on_after_a_restart() {
 }
 
 /// A day of two machines and three game servers.
-fn a_day(save: &Path) {
+pub fn a_day(save: &Path) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()

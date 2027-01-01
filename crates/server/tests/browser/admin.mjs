@@ -76,7 +76,28 @@ async function play({ page, evaluate, say, result, errors }) {
     await type(box("new-name"), MARKUP);
     await type(box("password-now"), now);
     await type(box("new-password"), next);
+    // What the page asked by itself just before is refused, as its session ends with the change.
+    await evaluate(`(() => {
+      const own = window.fetch;
+      let changed;
+      const change = new Promise((ok) => (changed = ok));
+      window.fetch = async (path, options) => {
+        if (options.method === "POST") {
+          const answer = await own(path, options);
+          window.fetch = own;
+          setTimeout(changed, 100);
+          return answer;
+        }
+        window.held = true;
+        await change;
+        setTimeout(() => (window.late = true), 50);
+        return new Response('{"error":"Sign in first."}', { status: 401 });
+      };
+      window.held = window.late = false;
+    })()`);
+    await until("a question on its way", "window.held");
     await press(button("Change"));
+    await until("its late refusal", "window.late");
     await until("the change", shows("Changed. Every other session is signed out."));
     await until("a name that is markup as text", `${box("who")}.textContent === ${JSON.stringify(MARKUP)} && ${shows("Changed the username to <img")}`);
     if (await evaluate(`document.querySelectorAll('img[src="x"]').length || document.title === "taken"`)) {

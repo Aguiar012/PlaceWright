@@ -2,14 +2,17 @@
 //! [`Ask`] has an arm in [`Answering::answer`]; none may wait on anything, as players'
 //! joins wait meanwhile.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use placewright_admin::{Ask, Game, Live, Panel, Restart};
+use placewright_admin::{Ask, Game, Live, Order, Panel, Reply, Restart};
 use placewright_roles::build::{self, GAME_MARK};
-use placewright_roles::{Coordinator, GameId, InProcessCoordinator};
+use placewright_roles::{Coordinator, GameId, InProcessCoordinator, PlaceId, TaskId, TaskOutcome};
 use placewright_server::hearing::Hearing;
 use placewright_ticket::unix_ms;
 
+use crate::commands::pack::Places;
+use crate::commands::panel_seen::Seen;
 use crate::commands::samples::{self, Sampler};
 
 /// With how many seconds left players are told again that the game restarts.
@@ -19,8 +22,12 @@ const TOLD_AGAIN: [u64; 4] = [300, 60, 30, 10];
 pub struct Answering {
     panel: Option<Panel>,
     game: GameId,
+    places: Vec<PlaceId>,
     since: Instant,
     sampler: Sampler,
+    seen: Seen,
+    /// Where the outcome of each task is told.
+    tasks: HashMap<TaskId, Reply<TaskOutcome>>,
     restart: Option<Coming>,
 }
 
@@ -39,13 +46,16 @@ impl Coming {
 }
 
 impl Answering {
-    pub fn new(panel: Option<Panel>, game: GameId) -> Answering {
+    pub fn new(panel: Option<Panel>, places: &Places, seen: Seen) -> Answering {
         Answering {
             panel,
-            game,
+            game: places.game,
+            places: places.all.iter().map(|(place, _)| *place).collect(),
             since: Instant::now(),
+            seen,
+            tasks: HashMap::new(),
             restart: None,
-            sampler: Sampler::new(game),
+            sampler: Sampler::new(places.game),
         }
     }
 
@@ -55,15 +65,16 @@ impl Answering {
         coming.is_some_and(|coming| coming.at <= Instant::now())
     }
 
-    /// Answers what has been asked since the last turn, takes the samples, and tells players
-    /// of a restart that is near. `take_up` takes up what of a changed config file needs no restart, and `tell`
-    /// shows a text to everyone who is playing.
+    /// Answers what has been asked since the last turn, takes the samples, tells what came of
+    /// what was done, and tells players of a restart that is near. `take_up` takes up what of a
+    /// changed config file needs no restart.
     pub fn answer(
         &mut self,
         coordinator: &mut Hearing<InProcessCoordinator>,
-        take_up: impl Fn(&mut Hearing<InProcessCoordinator>, Live),
-        tell: impl Fn(&mut Hearing<InProcessCoordinator>, &str),
+        take_up: impl Fn(&mut InProcessCoordinator, Live),
     ) {
+        let game = self.game;
+        self.seen.look(coordinator.inner(), game);
         let Some(panel) = &self.panel else {
             return;
         };
@@ -71,11 +82,16 @@ impl Answering {
         if let Some(minute) = sampler.look(coordinator.inner(), Instant::now(), unix_ms() as i64) {
             panel.sample(minute);
         }
+        let (seen, tasks) = (&self.seen, &mut self.tasks);
         let restart = &mut self.restart;
+        // Nobody waits for what comes of it.
+        let tell = |coordinator: &mut Hearing<InProcessCoordinator>, text: &str| {
+            coordinator.inner().announce(game, None, text);
+        };
         panel.answer(|ask| match ask {
             // One who has gone asks for no answer.
             Ask::Game(reply) => {
-                let servers = coordinator.servers(self.game);
+                let servers = coordinator.servers(game);
                 let _ = reply.send(Game {
                     state: "Running",
                     version: version(),
@@ -86,10 +102,17 @@ impl Answering {
                 });
             }
             Ask::Performance(reply) => {
-                let _ = reply.send(samples::now(coordinator.inner(), self.game));
+                let _ = reply.send(samples::now(coordinator.inner(), game));
+            }
+            Ask::Picture(reply) => {
+                let picture = seen.picture(coordinator.inner(), game, self.places.clone());
+                let _ = reply.send(picture);
+            }
+            Ask::Order { order, reply } => {
+                tasks.insert(begin(coordinator.inner(), game, order), reply);
             }
             Ask::TakeUp { live, reply } => {
-                take_up(coordinator, live);
+                take_up(coordinator.inner(), live);
                 let _ = reply.send(());
             }
             Ask::Restart { in_seconds, reply } => {
@@ -99,7 +122,7 @@ impl Answering {
                 });
                 let mut told = 0;
                 if in_seconds > 0 {
-                    let servers = coordinator.servers(self.game);
+                    let servers = coordinator.servers(game);
                     told = servers.iter().map(|server| server.players.len()).sum();
                     tell(coordinator, &restarts_in(in_seconds));
                 }
@@ -116,7 +139,7 @@ impl Answering {
                 let _ = reply.send(was);
             }
             Ask::Playing { users, reply } => {
-                let servers = coordinator.servers(self.game);
+                let servers = coordinator.servers(game);
                 let here = servers.iter().flat_map(|server| {
                     let players = server.players.iter().copied();
                     players.map(|user| (user, server.server))
@@ -133,6 +156,22 @@ impl Answering {
                 tell(coordinator, &restarts_in(left));
             }
         }
+        for outcome in coordinator.inner().outcomes() {
+            if let Some(reply) = tasks.remove(&outcome.task) {
+                let _ = reply.send(outcome);
+            }
+        }
+    }
+}
+
+/// Has the coordinator begin what the host wants done.
+fn begin(coordinator: &mut InProcessCoordinator, game: GameId, order: Order) -> TaskId {
+    match order {
+        Order::Kick { user, message } => coordinator.kick(game, user, &message),
+        Order::Announce { text } => coordinator.announce(game, None, &text),
+        Order::Drain { server } => coordinator.drain(game, server),
+        Order::Stop { server, message } => coordinator.stop_server(game, server, &message),
+        Order::Start { place } => coordinator.start_server_of(game, place),
     }
 }
 

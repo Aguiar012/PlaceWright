@@ -27,6 +27,8 @@
 //!   charts are made of. `web/chart.js` draws them.
 //! - `Shared::desk` has the threads that ask the game's data store and its user records, and
 //!   may wait for them. `screens::sales_since` adds up sales.
+//! - `tasks::run` has the coordinator do something to the game, waits for what came of it and
+//!   writes it down.
 //! - `Shared::store` is the panel's own file. A table more is a step more in
 //!   `store/mod.rs`, and what reads and writes it a file more beside it.
 //! - `Refusal` is every answer but a good one: a status, and words the page shows.
@@ -51,6 +53,7 @@ mod own;
 mod page;
 mod panel;
 mod password;
+mod picture;
 mod query;
 mod refusal;
 pub mod samples;
@@ -59,8 +62,9 @@ mod serve;
 mod set;
 mod sign_in;
 mod store;
+mod tasks;
 
-pub use ask::{Ask, Game, Reply, Restart};
+pub use ask::{Ask, Came, Event, Game, Happened, Order, Picture, Reply, Restart};
 pub use config::{put_back, Check, Config, ConfigFile, Live, OnMachine, PutBack, Restarted};
 pub use kept::{Kept, Opens};
 pub use own::own_origin;

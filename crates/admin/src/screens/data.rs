@@ -151,7 +151,7 @@ fn page<T>(mut all: Vec<T>, most: u32) -> (Vec<T>, bool) {
 }
 
 async fn about(State(panel): State<Shared>) -> Json<Value> {
-    Json(json!({ "shared": panel.desk().is_shared(), "can_kick": kick::CAN_KICK }))
+    Json(json!({ "shared": panel.desk().is_shared() }))
 }
 
 async fn people(State(panel): State<Shared>, query: Query) -> Result<Json<Value>, Refusal> {
@@ -607,7 +607,7 @@ async fn save(
     panel.password_again(&admin, &given.password).await?;
     to_its_end(async move {
         if let Some(user) = given.kick {
-            kick::kick_and_wait(&panel, UserId(user), &key).await?;
+            kick::kick_and_wait(&panel, &admin, UserId(user), &key).await?;
         }
         let (at, to) = (key.clone(), value.clone());
         let changed = panel.desk().data()?.change(move |store| {

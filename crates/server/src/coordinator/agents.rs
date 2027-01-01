@@ -653,6 +653,7 @@ impl Launcher for AgentLauncher {
             host: joined.and_then(|joined| joined.host.clone()),
             ports: joined.and_then(|joined| joined.ports.clone()),
             seen_at: joined.map(|joined| joined.seen_at.to_string()),
+            unheard_ms: joined.map(|joined| joined.last_heard.elapsed().as_millis() as u64),
             most_servers: joined.map(|joined| joined.max_servers),
             servers: 0,
             load: joined.and_then(|joined| joined.machine),

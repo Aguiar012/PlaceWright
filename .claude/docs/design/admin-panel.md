@@ -2,7 +2,7 @@
 
 Part of the [headless core design](../core-design.md): a web page, served by the coordinator, from which the person who hosts a game watches it and runs it.
 
-It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. **Built:** the login and [its guards](#keeping-others-out), the page's heading and tabs, Admin access, [Settings](#settings) and the [restart](#a-restart), [Player data](#saved-data) but for kicking a player before an edit, [Purchases](#purchases), [Performance](#performance) and the [Log](#the-log). The other screens say that they are not built yet. [Asking a game server](#asking-a-game-server), and what the panel keeps and asks of the [bans](#bans) and the [players](#players), are built too. These are decided, and everything else in this doc is **Proposed**:
+It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. **Built:** the login and [its guards](#keeping-others-out), the page's heading and tabs, the [restart](#a-restart), and the screens Overview, Game servers, [Players](#players), [Performance](#performance), the [Log](#the-log), [Player data](#saved-data), [Purchases](#purchases), [Settings](#settings) and Admin access. These are decided, and everything else in this doc is **Proposed**:
 
 - One panel is for one game: its coordinator, all its places and game servers, and every machine that hosts them.
 - It asks for a user name and a password. There is one admin.
@@ -97,9 +97,20 @@ Each screen is a file of routes, `src/screens/<name>.rs`, and a file of the page
 - **Stopping** one server gives its players the host's words, and what the game [bound to its close](instance-tree.md#the-end-of-a-game) still runs.
 - **A crash** is a server that exited with an error, did not start, or was lost with its agent. The last 1,000 are kept in memory, with when, where, why and how many played.
 
+### What the panel asks of it
+
+Two questions go to the main thread: `Ask::Picture`, for all that is seen of the running game, and `Ask::Order`, for one thing done. The answer to an order is kept by its `TaskId` until `outcomes` has it, so the request waits and the thread does not. A route carries its order out on a task of its own, and the record of what was done has it, or why it failed, even if the page was closed meanwhile. `crates/server/src/commands/panel_seen.rs` keeps what the coordinator itself does not: who came and left, how the last players of each machine came, and the last 100 things that happened. These begin anew with the coordinator.
+
+- **What is wrong**, at the top of Overview: a crash in the last hour; a server silent for 10 seconds, or under 50 steps a second once it has run for 15; a machine with 90% of its memory or disk in use; and one whose players [come by WebSocket](websocket.md#telling-the-host).
+- **Names.** A pack does not name its places, so a game's only place goes by the game's name, and one of several is `Place` and its id.
+- **Players today** are those who came or left since midnight where the admin is, from the user records, with how many of them are new.
+- Starting, draining and stopping a server, a kick and a ban ask for no password again.
+
 ### Bans
 
-A ban is a user id, until when, what the player is told and a note for the admin. It is kept with the [user records](identity.md#bans), so coordinators that share `users-url` share bans at once. The coordinator refuses a banned user after the login and before a ticket, with the words and the time left. The panel kicks one who is playing: a ban is looked up at a join alone, so it does not end a game under way, a teleport within it, or a ticket given just before.
+A ban is a user id, until when, what the player is told and a note for the admin. It is kept with the [user records](identity.md#bans), so coordinators that share `users-url` share bans at once. The coordinator refuses a banned user after the login and before a ticket, with the words and the time left. The panel kicks one who is playing: a ban is looked up at a join alone, so it does not end a game under way, a teleport within it, or a ticket given just before. Someone on their way in is tried again until they have arrived, or their ticket is dead. On another coordinator that shares the records, whoever is playing plays on.
+
+The panel offers an hour, 1, 3, 7 and 30 days, a year, and for good. A new ban of a user takes the place of the one there is.
 
 A guest can make a new key and come back, so a ban may also hold for the address the player last came from, an IPv6 one being its /64. That shuts out everyone behind the same address, which the panel says, and it ends after 30 days at most. Behind a forwarder that hides where players come from, that is everyone.
 
@@ -109,7 +120,7 @@ This is also what [`Players:BanAsync`](../features/players.md) lacks. It can wor
 
 Everyone who has come is in the [user records](identity.md#who-has-come), with when they first and last came, their last address, their ways to log in and how long they have played, found by name or id.
 
-**Not wired:** the coordinator does not yet say who left, so the time played stays 0.
+The coordinator tells `Attendance` who joined and left, so the time played is added as a player leaves, and the panel adds the time of one who is in.
 
 ### Saved data
 
@@ -117,7 +128,7 @@ Everyone who has come is in the [user records](identity.md#who-has-come), with w
 - The engine's own stores are never listed, read or written, whatever a request names: a store that `is_engines` names ([the engine's own](data-store.md)) is refused before anything is asked.
 - **Finding a player's entries** is the request [`ListKeysOf`](data-store.md#for-the-admin-panel): the keys whose `user_ids` hold the user, and those whose text holds the id as a whole number, as `Player_1042`. A game that names no user ids and keys its data some other way is found by store and key.
 - **An edit is a `WriteIf`** at the version that was shown, made with `Write::edit`, so it never writes over what the game saved meanwhile; the admin is shown the newer value. What was there stays as an older version, even within the hour. The value must be JSON of the kind the [services write](store-services.md), at most 4 MB of it: no name twice in an object, and no `null` but where the services write one. It is shown with a line for each member and saved without them, its numbers and names as they were typed. Its user ids and metadata stay. An older version is put back in the same way, and so is one of an entry that was removed.
-- **A player who is playing** has the value in the game's memory, and the game may save over the edit when they leave. The panel says so, and offers to kick the player and then save: it waits up to 20 seconds for the player to have left, then until the entry has stayed as it is for 3 seconds. The edit is still at the version that was shown, so a last save by the game is shown and not written over. **Not wired:** `kick` in `crates/admin/src/kick.rs` is the one function that kicks; until it does, `CAN_KICK` there is false and the page makes no such offer.
+- **A player who is playing** has the value in the game's memory, and the game may save over the edit when they leave. The panel says so, and offers to kick the player and then save: it waits up to 20 seconds for the player to have left, then until the entry has stayed as it is for 3 seconds. The edit is still at the version that was shown, so a last save by the game is shown and not written over.
 - An ordered store keeps no older versions, so the panel's own record of the change holds the value it replaced.
 - Which versions the admin wrote is kept in `admin.sqlite`, for the list of older versions to say so.
 
@@ -137,7 +148,7 @@ The coordinator looks at every machine and game server once a second, by what [t
 - A machine is known by its host name, or else by the address its agent comes from; the coordinator's own is "This machine", or "Coordinator" once there are others. A game server is known by its number and when it started, as the numbers start again with the coordinator.
 - `GET /v1/admin/performance` is what is true now. `GET /v1/admin/performance/charts?hours=&of=` takes `1`, `24` or `168` hours, and `machines`, `servers` or the id of one. A step of a chart is 1 minute, 10 minutes or an hour. Four lines are drawn at most, and the answer says how many were left out.
 - A time with no sample is a gap in the line, never 0.
-- `samples::players_over` gives the players of the whole game over some hours, for the Overview.
+- `samples::players_over` gives the players of the whole game over some hours, which the Overview draws for the last 24.
 
 `web/chart.js` draws every chart, as SVG: a line for each thing, or an area for one alone. The values at a moment are shown to a pointer, a finger and the arrow keys, and each chart can be read as a table. Its four colours are told apart without full colour vision, and each line is named beside its colour.
 

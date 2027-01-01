@@ -168,6 +168,11 @@ const RULES: &[Rule] = &[
                       panel's charts",
             },
             Allow {
+                path: "crates/server/src/commands/panel_seen.rs",
+                item: None,
+                why: "reads the servers and machines of that same coordinator, for the admin panel",
+            },
+            Allow {
                 path: "crates/netstore/",
                 item: None,
                 why: "defines the Postgres data store and user records, and the Redis memory \

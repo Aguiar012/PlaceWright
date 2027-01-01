@@ -106,7 +106,6 @@ impl Span {
 
 /// One line of a chart: its value in each step, null where there is none.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-#[allow(dead_code, reason = "it is for the Overview screen")]
 pub(crate) struct Chart {
     /// When the first step begins, in milliseconds since 1970, and how long each is.
     pub from: i64,
@@ -116,7 +115,6 @@ pub(crate) struct Chart {
 
 /// The most players there were at once in each step of the last so many hours, 168 at most:
 /// what `web/chart.js` draws.
-#[allow(dead_code, reason = "it is for the Overview screen")]
 pub(crate) async fn players_over(panel: &Shared, hours: i64) -> Result<Chart, Refusal> {
     let span = Span::hours(hours, wall_clock());
     let store = panel.store();
