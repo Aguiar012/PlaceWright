@@ -1050,6 +1050,16 @@ fn payments(options: &Options) -> Result<Option<String>, String> {
     Ok(Some(file.clone()))
 }
 
+/// Says which PlaceWright this is and which build it serves: the first line of each start,
+/// once the log is kept, so that the log has it too.
+fn say_version() {
+    eprintln!(
+        "placewright-server: PlaceWright {}, build {}",
+        env!("CARGO_PKG_VERSION"),
+        placewright_roles::build::id()
+    );
+}
+
 /// Writes a line of the start, unless the banner says it.
 fn say(line: std::fmt::Arguments) {
     if !start::has_banner() {
@@ -1337,6 +1347,7 @@ fn run(options: &Options, before: &mut Before) -> Result<End, String> {
     let place = take_place(options.place.as_deref().unwrap_or_default())?;
     let save = save_of(options)?;
     let log = before.log(options, &save);
+    say_version();
     let (side, mut coordinator) = coordinator_side(options, &save, before, log.as_deref())?;
     let places = side.places.clone();
     let stop = Stop::listen(false)?;
@@ -1382,6 +1393,7 @@ fn coordinator(options: &Options, before: &mut Before) -> Result<End, String> {
     }
     let save = save_of(options)?;
     let log = before.log(options, &save);
+    say_version();
     let secret = options
         .agent_secret
         .as_ref()
@@ -1458,6 +1470,7 @@ fn agent(options: &Options) -> Result<(), String> {
     let place = take_place(options.place.as_deref().unwrap_or_default())?;
     let save = save_of(options)?;
     let log = Capture::for_news();
+    say_version();
     let address = options.coordinator.as_ref().ok_or_else(|| {
         "`agent` needs the coordinator's address: `--coordinator https://<host>:<port>`".to_owned()
     })?;

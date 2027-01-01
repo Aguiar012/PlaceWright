@@ -29,6 +29,9 @@ fn program(dir: &Path) -> PathBuf {
     })
 }
 
+/// The start's first line, up to the build. The log leaves out the program's name.
+const VERSION: &str = concat!("PlaceWright ", env!("CARGO_PKG_VERSION"), ", build ");
+
 #[test]
 fn started_with_no_arguments_beside_its_config_it_serves_and_says_how() {
     for (name, command) in [("run", ""), ("coordinator", "command = \"coordinator\"\n")] {
@@ -60,6 +63,7 @@ fn started_with_no_arguments_beside_its_config_it_serves_and_says_how() {
         // The panel's own port may be another program's on the machine that tests.
         assert!(banner.contains("  Admin panel     "), "{banner}");
         assert!(!banner.contains("players log in by"), "{banner}");
+        assert!(banner.contains(VERSION), "{banner}");
         // A pipe is given no colours.
         assert!(!banner.contains('\x1b'), "{banner:?}");
         // Its settings came from the file: the save folder beside it.
@@ -98,6 +102,7 @@ fn a_banner_told_to_be_in_colour_is_and_its_log_is_plain() {
         kept.contains("Players join    https://127.0.0.1:"),
         "{kept}"
     );
+    assert!(kept.contains(VERSION), "{kept}");
     assert!(!kept.contains('\x1b'), "{kept:?}");
 }
 
