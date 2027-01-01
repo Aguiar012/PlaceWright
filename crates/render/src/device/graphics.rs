@@ -156,6 +156,7 @@ impl Graphics {
             flat,
             description: format!("{} ({:?}), off screen", info.name, info.backend),
             bends: flags.contains(wgpu::DownlevelFlags::VERTEX_STORAGE),
+            llvmpipe: is_vulkan_llvmpipe(info.backend, &info.name),
         }
     }
 }
@@ -171,6 +172,8 @@ pub struct Attached {
     pub(super) description: String,
     /// Whether its vertex shaders read storage, which bends meshes.
     pub(super) bends: bool,
+    /// Whether the adapter is Mesa's llvmpipe on Vulkan.
+    pub(super) llvmpipe: bool,
 }
 
 impl Attached {
@@ -216,6 +219,7 @@ impl Attached {
             flat,
             description,
             bends: flags.contains(wgpu::DownlevelFlags::VERTEX_STORAGE),
+            llvmpipe: is_vulkan_llvmpipe(info.backend, &info.name),
         })
     }
 }
@@ -269,4 +273,59 @@ pub(super) async fn device_for(
         .await
         .map_err(|error| RenderError::Device(error.to_string()))?;
     Ok((adapter, device, queue))
+}
+
+/// Whether the adapter is Mesa's llvmpipe (lavapipe) software renderer on Vulkan,
+/// where anisotropic sampling can turn solid surfaces black.
+pub(super) fn is_vulkan_llvmpipe(backend: wgpu::Backend, name: &str) -> bool {
+    backend == wgpu::Backend::Vulkan && name.to_ascii_lowercase().contains("llvmpipe")
+}
+
+/// The anisotropy clamp for a sampler wanting `wanted`, disabling it on Vulkan llvmpipe.
+pub(crate) fn anisotropy_clamp(wanted: u16, llvmpipe: bool) -> u16 {
+    if llvmpipe {
+        1
+    } else {
+        wanted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{anisotropy_clamp, is_vulkan_llvmpipe};
+
+    #[test]
+    fn llvmpipe_only_matches_vulkan() {
+        assert!(is_vulkan_llvmpipe(
+            wgpu::Backend::Vulkan,
+            "llvmpipe (LLVM 19.1.7, 256 bits)"
+        ));
+        assert!(is_vulkan_llvmpipe(wgpu::Backend::Vulkan, "LLVMPIPE"));
+        assert!(!is_vulkan_llvmpipe(
+            wgpu::Backend::Vulkan,
+            "NVIDIA GeForce RTX 4090"
+        ));
+        assert!(!is_vulkan_llvmpipe(
+            wgpu::Backend::Vulkan,
+            "AMD Radeon RX 7800 XT"
+        ));
+        assert!(!is_vulkan_llvmpipe(
+            wgpu::Backend::Gl,
+            "llvmpipe (LLVM 19.1.7, 256 bits)"
+        ));
+        assert!(!is_vulkan_llvmpipe(
+            wgpu::Backend::Dx12,
+            "Microsoft Basic Render Driver"
+        ));
+        assert!(!is_vulkan_llvmpipe(wgpu::Backend::Dx12, "llvmpipe"));
+        assert!(!is_vulkan_llvmpipe(wgpu::Backend::Metal, "llvmpipe"));
+    }
+
+    #[test]
+    fn anisotropy_is_disabled_only_on_llvmpipe() {
+        assert_eq!(anisotropy_clamp(16, true), 1);
+        assert_eq!(anisotropy_clamp(8, true), 1);
+        assert_eq!(anisotropy_clamp(16, false), 16);
+        assert_eq!(anisotropy_clamp(8, false), 8);
+    }
 }

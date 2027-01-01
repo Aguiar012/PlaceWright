@@ -7,7 +7,7 @@ use wgpu::util::DeviceExt;
 
 use crate::adorn::{self, AdornPainter};
 use crate::device::faults::{catch_errors, catch_loss, shader};
-use crate::device::graphics::Attached;
+use crate::device::graphics::{anisotropy_clamp, Attached};
 use crate::device::images::{hold, SKY_IMAGES};
 use crate::device::later::Later;
 use crate::device::make::{
@@ -86,6 +86,7 @@ impl WgpuRenderer {
             flat,
             description,
             bends,
+            llvmpipe,
         } = attached;
         // From here an error of the device is kept to be told, not a panic of
         // whichever thread made it.
@@ -155,7 +156,7 @@ impl WgpuRenderer {
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             // The ground is seen at a shallow angle, where plain filtering blurs.
-            anisotropy_clamp: 16,
+            anisotropy_clamp: anisotropy_clamp(16, llvmpipe),
             ..Default::default()
         });
         // A sky image stops at its edge, where the next one carries on.
@@ -276,6 +277,7 @@ impl WgpuRenderer {
                 globals: &globals_layout,
                 screen: flat,
                 world: config.format,
+                llvmpipe,
             },
             &faults,
         );

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::device::faults::Faults;
+use crate::device::graphics::anisotropy_clamp;
 use crate::device::later::{Away, Later, Work};
 use crate::device::make::{
     buffer_of, group_layout, image_entry, picture_pass, sampler_entry, texture_of, uniform_entry,
@@ -28,6 +29,8 @@ pub(crate) struct Setup<'a> {
     pub screen: wgpu::TextureFormat,
     /// The format of the picture the world is drawn into.
     pub world: wgpu::TextureFormat,
+    /// Whether the adapter is Mesa's llvmpipe on Vulkan.
+    pub llvmpipe: bool,
 }
 
 /// Draws the frame's interfaces.
@@ -101,7 +104,7 @@ impl GuiPainter {
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             // An interface in the world is seen at a slant.
-            anisotropy_clamp: 8,
+            anisotropy_clamp: anisotropy_clamp(8, setup.llvmpipe),
             ..Default::default()
         });
         let nearest = device.create_sampler(&wgpu::SamplerDescriptor {
