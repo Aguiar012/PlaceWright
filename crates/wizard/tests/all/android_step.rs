@@ -285,6 +285,11 @@ fn what_was_done_by_hand_is_remembered_and_not_in_the_project() {
         format!("{}/tracks/internal-testing", PAGES[0])
     );
     assert_eq!(wizard.own_page(address, Some(App::Client)), address);
+    let content = "https://play.google.com/console/app/app-content/summary";
+    assert_eq!(
+        wizard.own_page(content, Some(App::Alone)),
+        format!("{}/app-content/summary", PAGES[0])
+    );
     // Ticks are of an app: another id has none.
     wizard.set_app_ids("com.studio.another", APPS[1]);
     assert!(!wizard.is_ticked(&Tick::Made(App::Alone)));

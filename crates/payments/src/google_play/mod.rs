@@ -104,6 +104,8 @@ const STORE: Store = Store {
         ))
     },
     send: catalog::send,
+    products: "Make no promo codes for these in Google Play, and do not feature them there. The game \
+               cannot tell who such a purchase is for, so it gives nothing.",
     shared: TOO_MUCH,
 };
 

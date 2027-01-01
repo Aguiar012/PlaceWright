@@ -105,6 +105,8 @@ pub struct Store {
     /// Asks the store whether the key may send. Nothing is changed there.
     pub check: fn(&str, &Settings, &dyn Asks) -> Result<String, Fault>,
     pub send: Sends,
+    /// What the developer is not to do with the products there.
+    pub products: &'static str,
     /// What is wrong with a game's server being given the same account.
     pub shared: &'static str,
 }

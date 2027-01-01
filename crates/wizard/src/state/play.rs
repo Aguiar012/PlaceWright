@@ -686,7 +686,11 @@ impl Wizard {
             .into_iter()
             .flatten()
             .filter_map(|one| self.console_page(one));
-        let (Some(page), Some(rest)) = (pages.next(), address.strip_prefix(CONSOLE)) else {
+        // Google gives some of its links without the developers.
+        let rest = address
+            .strip_prefix(CONSOLE)
+            .or_else(|| address.strip_prefix("https://play.google.com/console"));
+        let (Some(page), Some(rest)) = (pages.next(), rest) else {
             return address.to_owned();
         };
         let account = page.split("/app/").next().unwrap_or(page);

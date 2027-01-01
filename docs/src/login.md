@@ -35,7 +35,7 @@ Google Login also needs `google-client`, `google-client-secret` and, for players
 
 ## Setting up Google Login
 
-In the [Google Cloud console](https://console.cloud.google.com/):
+For a game made for Android, the wizard's **Android** step leads you through this. Otherwise, in the [Google Cloud console](https://console.cloud.google.com/):
 
 1. Make a project, and fill in the branding and audience of Google Auth Platform. While the app is in testing, only the test users you list can log in, so publish it when you are ready.
 2. Make a client of the type **Desktop app**. Its id is `google-client`, and its secret is `google-client-secret`.
@@ -54,7 +54,7 @@ Google lets an app log players in only if it knows the app's id and the key the 
 | The game from Google Play | The same | Play's, and there may be more than one |
 
 1. Build for Android once, so that your key is made.
-2. Run `placewright-cli check placewright.toml`. It shows each app id and your key's SHA-1. The wizard's **Outputs** step shows the SHA-1 too, under **Fingerprints, for Google**.
+2. Run `placewright-cli check placewright.toml`. It shows each app id and your key's SHA-1. The wizard's **Android** step has them too, with a **Copy** button for each line and a tick for each client.
 3. Make the Android client: choose **Android** as its type, paste the app id as the package name, and paste the SHA-1.
 4. If the game is on Google Play, open **Play app signing** in the [Play Console](https://play.google.com/console) and make another Android client for each SHA-1 it shows under the app signing key.
 

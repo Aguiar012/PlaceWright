@@ -58,7 +58,7 @@ The first build for Android makes a key, in `android-key` beside your project, a
 
 Once the project file has the key's fingerprint, as `key-sha256`, no build signs with another: if the key is gone or is not the same, the build stops and says so. The wizard puts it there by itself. Saving the project in another folder does not copy the key: both projects use it where it is.
 
-The wizard's **Outputs** step and `placewright-cli check` show its fingerprints, which Google asks for. Google Play signs what it hands out with a key of its own, which [has others](android.md#the-two-keys).
+The wizard's **Android** step and `placewright-cli check` show its fingerprints, which Google asks for. Google Play signs what it hands out with a key of its own, which [has others](android.md#the-two-keys).
 
 ## The game key
 

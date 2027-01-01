@@ -11,12 +11,22 @@ How a game sells through Google Play on Android: the provider `google-play` in `
 | Field | For | Where it goes |
 |---|---|---|
 | `app-id` | Both | The project file; the server's `payments.toml`; the single-player game's pack. Several have commas between them, for a game whose client and single-player game are two apps |
-| `service-account` | A hosted game, and sending the list | **Secret**: the whole text of the JSON file Google gives for a service account's key. `payments.toml`, or the environment as `PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT`; never the project file, a pack, a client or a log |
+| `service-account` | A hosted game | **Secret**: the server's key, the whole text of the JSON file Google gives for a service account's key. `payments.toml`, or the environment as `PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT`; never the project file, a pack, a client or a log |
 | `licence-key` | The single-player game | The project file and the single-player game's pack. It is public: the half of a key that [Play Console shows](https://support.google.com/googleplay/android-developer/answer/186113) under Licensing on the app's Monetization setup page |
+
+To send the list there is [another key](#the-key-that-makes-products), which is no field of the project's.
 
 In `payments.toml` the JSON is one TOML text in `'...'`. On a command line it is the file's text in the variable: `PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT="$(cat key.json)"`, or `$env:PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT = Get-Content -Raw key.json`. In the wizard the developer chooses the file, and it keeps the four fields that are used (`service::Account::short`), on one line. It is the text and not the file's path, so that it goes the way of PayPal's secret everywhere. What is wrong with it is said without repeating any of it.
 
-`check` asks for a token with the key, and for the list of [voided purchases](https://developers.google.com/android-publisher/voided-purchases) of each app, which needs no purchase to ask by. It tells apart a key Google does not take, an API that is not turned on, an account that is not let in, an app that is not there, too many questions, and Google being out of order. It cannot tell whether the account may consume: that shows at the first purchase. Nor can anyone be asked whether a licence key is the app's.
+`check` asks for a token with the key, and for the list of [voided purchases](https://developers.google.com/android-publisher/voided-purchases) of each app, which needs no purchase to ask by. It tells apart a key Google does not take, an API that is not turned on, an account that is not let in, an app that is not there, too many questions, and Google being out of order. Then it asks for what the server should not be let do, [to make products](#the-key-that-makes-products): a key that may is warned of, and holds nothing up. It cannot tell whether the account may consume: that shows at the first purchase. Nor can anyone be asked whether a licence key is the app's.
+
+A refusal says what to do next, the likeliest first. Of purchases, a 401, it may be Google's own delay, which can be hours after the account was let in. Of products, a 403, "Admin (all permissions)" is not ticked, or was not saved: in Play Console Apply alone keeps nothing, and the user's page has to be saved too. A 403 that says there were too many questions is neither.
+
+### The key that makes products
+
+Google takes products from no account with less than "Admin (all permissions)" for the app; "Manage store presence" says that it covers them, and does not. So the developer's own computer has a key apart from the server's, of an account that is Admin of this one app (`STORE`, a `Store`). Only `catalog::send` and its check are given it. The check asks Google to [work out prices](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization/convertRegionPrices), which changes nothing and takes the same right.
+
+An Admin can also invite users to the developer account. So the file is kept as a password is, and the key can be deleted in Google Cloud when it is not needed.
 
 ## A hosted game
 
@@ -62,7 +72,7 @@ A payment that is paid later and is not within 30 days is dropped, as nobody tel
 ## What was chosen, and why
 
 - **A pass is consumed like a product.** Google leaves it to the developer whether a product is used up. Here what a player owns is the game's own record of the user, which is what makes a pass bought on a phone theirs on a computer. A purchase that is only acknowledged stays with the Google account: a second user of the game on that phone could never buy the pass, nor could a player who started again. The price of it is that Google cannot be asked later what was owned, so the single-player game cannot [restore](purchase-relay.md#restoring-what-was-bought) a pass from it.
-- **A purchase with no order's tag is neither given nor finished.** It was made outside the game: with a promo code, from a featured product in the store, or as a reward, which [have no obfuscated ids](https://developer.android.com/google/play/billing/test/out-of-app). No user of the game is known for it. Google [gives the money back after 3 days](https://developer.android.com/google/play/billing/integrate) if nobody acknowledges a purchase, and until then the product cannot be bought again on that account. The client's log says so, and the guide tells the developer to make no promo codes and feature no products. Google offers `orders.refund` to do it at once; the game does not, as nothing else here gives money back by itself.
+- **A purchase with no order's tag is neither given nor finished.** It was made outside the game: with a promo code, from a featured product in the store, or as a reward, which [have no obfuscated ids](https://developer.android.com/google/play/billing/test/out-of-app). No user of the game is known for it. Google [gives the money back after 3 days](https://developer.android.com/google/play/billing/integrate) if nobody acknowledges a purchase, and until then the product cannot be bought again on that account. The client's log says so, and the wizard tells the developer, where the list is sent, to make no promo codes and feature no products. Google offers `orders.refund` to do it at once; the game does not, as nothing else here gives money back by itself.
 - **An order with no token is dropped after 4 days**, as any that is not paid. A purchase for it that is handed in after that has no order left, so nobody finishes it and Google refunds it, if it has not by then.
 - **Several bought at once are refused**, as a game is told of one. The products the wizard makes do not allow it.
 - **Refunds take nothing back**, here or with PayPal: a provider tells nothing of them.
@@ -71,7 +81,7 @@ A payment that is paid later and is not within 30 days is dropped, as nobody tel
 
 Each product and pass has to be in Google Play before it can be sold. Its id is `product_<id>` or `pass_<id>`, by Play's rules: small letters, digits, `_` and `.`, a letter or digit first; an id can never be changed or used again.
 
-`google_play::catalog::send(settings, sales, language, prices, job)` puts the list there by [`monetization.onetimeproducts`](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization.onetimeproducts), for each app. It takes the same `Job` as a relay's deployment: it says what it is doing and how far it is, and stops between two requests when told to. Sent again, it goes on where it was.
+`google_play::catalog::send(key, settings, sales, language, prices, job)` puts the list there by [`monetization.onetimeproducts`](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization.onetimeproducts), for each app. It takes the same `Job` as a relay's deployment: it says what it is doing and how far it is, and stops between two requests when told to. Sent again, it goes on where it was.
 
 - **New ones** are made with the name, the description and a price for every country, which [Google works out](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization/convertRegionPrices) from the project's price, and are turned on. That price is taken as before tax; Google adds the tax where prices have it in them.
 - **Those there** get the project's name and description if they differ, in the one language; other languages stay. **Their prices stay** with `Prices::Keep`, whatever the project says. Only `Prices::Reset`, for a developer who asks, sets them anew, in the countries they are sold in.
@@ -171,9 +181,9 @@ Leaving the app and coming back afterwards gave nothing twice. Not tried on a ph
 
 1. In Play Console: the [payments profile](https://support.google.com/googleplay/android-developer/answer/3092739), and the app.
 2. Upload a bundle with the billing library in it to the internal testing track, and take part in the test on the phone.
-3. Under Settings, License testing, add the phone's Google account. A [licence tester](https://developer.android.com/google/play/billing/test) pays with test cards, one of which is pending for some minutes, and may use a copy that was installed directly. Nobody else can buy in such a copy.
-4. In Google Cloud: a project, the [Google Play Android Developer API](https://console.developers.google.com/apis/api/androidpublisher.googleapis.com/) turned on, a service account, and a JSON key of it, kept outside the repo.
-5. In Play Console, Users and permissions: [invite the service account's email](https://developers.google.com/android-publisher/getting_started) with "View financial data" (for the whole account it is called "View financial data, orders, and cancellation survey responses"), "Manage orders and subscriptions" and "Manage store presence".
+3. Under Manage account, Play apps settings, Monetization settings, License testing, add the phone's Google account. A [licence tester](https://developer.android.com/google/play/billing/test) pays with test cards, one of which is pending for some minutes, and may use a copy that was installed directly. Nobody else can buy in such a copy.
+4. In Google Cloud: a project, the [Google Play Android Developer API](https://console.developers.google.com/apis/api/androidpublisher.googleapis.com/) turned on, and two service accounts, one for the wizard and one for the server, each with a JSON key, kept outside the repo.
+5. In Play Console, Users and permissions: [invite each account's email](https://developers.google.com/android-publisher/getting_started). The server's gets "View financial data" and "Manage orders and subscriptions" for the app, and nothing else; the wizard's gets "Admin (all permissions)" for the app. Apply, and then save the user's page.
 6. The licence key from Monetization setup.
 7. Run the check, send the list, then buy.
 

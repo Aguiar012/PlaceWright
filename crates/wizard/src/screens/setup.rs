@@ -551,6 +551,9 @@ fn products(ui: &mut Ui, wizard: &mut Wizard, name: &'static str) {
             style::muted(ui, why);
         }
     });
+    if let Some(store) = wizard.store_used(name) {
+        style::muted(ui, store.products);
+    }
     style::fold(ui, &format!("Change the prices in {title}"), |ui| {
         let here = match wizard.stages().contains(&stage) {
             true => "below",
