@@ -111,7 +111,7 @@ Secrets, certificates, databases and folders are changed in `server.toml` on the
 
 ## File permissions
 
-The user the server runs as must be able to write the save folder and the `game-key` folder, where the server writes the public half of the key at each start. For the Settings screen it must be able to write `server.toml` too. If it cannot, Settings says so and changes nothing; the rest of the panel works.
+The user the server runs as must be able to write the save folder, and to read the rest. For the Settings screen it must be able to write `server.toml` too. If it cannot, Settings says so and changes nothing; the rest of the panel works.
 
 On Linux with systemd, for a server in `/opt/mygame`:
 
@@ -121,7 +121,7 @@ sudo mkdir -p /opt/mygame/save
 sudo chown -R root:mygame /opt/mygame
 sudo chmod -R g+rX,o-rwx /opt/mygame
 sudo chmod 660 /opt/mygame/server.toml
-sudo chown -R mygame:mygame /opt/mygame/save /opt/mygame/game-key
+sudo chown -R mygame:mygame /opt/mygame/save
 ```
 
 `/etc/systemd/system/mygame.service`:
@@ -140,7 +140,7 @@ Restart=on-failure
 NoNewPrivileges=yes
 ProtectHome=yes
 ProtectSystem=strict
-ReadWritePaths=/opt/mygame/save /opt/mygame/game-key /opt/mygame/server.toml
+ReadWritePaths=/opt/mygame/save /opt/mygame/server.toml
 
 [Install]
 WantedBy=multi-user.target

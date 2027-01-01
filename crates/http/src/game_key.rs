@@ -78,8 +78,8 @@ impl GameKey {
         GameKey::generate()?.keep(folder)
     }
 
-    /// The key kept in `folder`, if there is one. The public half is written again, in
-    /// case it was lost.
+    /// The key kept in `folder`, if there is one. The public half is written again if it
+    /// was lost or is another's, so a folder that holds both need not be writable.
     fn read(folder: &Path) -> Result<Option<GameKey>, String> {
         let private = folder.join(PRIVATE_FILE);
         let cannot = |error: String| format!("cannot read `{}`: {error}", private.display());
@@ -131,6 +131,14 @@ impl GameKey {
 
 fn write_public(folder: &Path, public: &GamePublicKey) -> Result<(), String> {
     let path = folder.join(PUBLIC_FILE);
+    let kept = std::fs::read_to_string(&path).ok();
+    if kept
+        .and_then(|text| GamePublicKey::from_hex(&text))
+        .as_ref()
+        == Some(public)
+    {
+        return Ok(());
+    }
     write(path, format!("{public}\n").as_bytes())
 }
 
