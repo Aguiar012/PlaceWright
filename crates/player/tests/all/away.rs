@@ -7,14 +7,16 @@ use std::process::Command;
 use placewright_testkit::places;
 use placewright_testkit::process::{self, apart};
 
-/// Tells of every time between two steps that was long by one clock.
+/// Tells of every time between two steps that was long by one clock, and whether each of the
+/// game's own clocks stood still for most of it. They go on for as long as a busy computer takes
+/// over a step, so what they may show grows with the whole.
 const WATCH: &str = r#"
     local was, ran, now = time(), os.clock(), tick()
     game:GetService("RunService").Heartbeat:Connect(function(dt)
         local gone, run, real = time() - was, os.clock() - ran, tick() - now
         was, ran, now = time(), os.clock(), tick()
         if real > 0.9 or gone > 0.9 or run > 0.9 or dt > 0.9 then
-            print("gap", math.round(real), gone < 0.5, run < 0.5, dt < 0.5)
+            print("gap", math.round(real), gone < real / 2, run < real / 2, dt < real / 2)
         end
     end)
 "#;
