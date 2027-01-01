@@ -12,11 +12,14 @@ Play out of the bundle. Nothing here is needed to use PlaceWright or to run its 
 --phone  installs the outputs on the phone with this serial as dev.placewright.apktest,
          starts each for two seconds, reads what it says of its pack, and removes it
 --save   writes the template the tests use, crates/apk/tests/fixtures/template.zip
+--outputs <folder>  builds nothing, and has the tools check every APK and bundle that is in
+         this folder, such as the `android` of a game's build
 
-Needs, in tools/ of this checkout or the main one: android/jdk, android/sdk with
-build-tools, the platform and the NDK, and bundletool/bundletool-all-1.18.3.jar from
-https://github.com/google/bundletool/releases, whose SHA-256 is checked. Everything it
-writes is under <target>/android-check.
+Needs, in tools/ of this checkout or the main one, what scripts/android-tools.sh puts
+there: android/jdk, android/sdk with build-tools, the platform and the NDK, and bundletool,
+whose SHA-256 is checked. With no android/ there, the SDK that ANDROID_HOME names and the
+JDK of JAVA_HOME_21_X64 or JAVA_HOME are used. Everything it writes is under
+<target>/android-check.
 """
 
 import argparse
@@ -51,15 +54,18 @@ def tools():
     main = Path(subprocess.check_output(common, text=True).strip()).parent
     for root in (ROOT, main):
         if (root / "tools/android").is_dir():
-            return root / "tools"
-    sys.exit("android-check: there is no tools/android")
+            return root / "tools", root / "tools/android/sdk", root / "tools/android/jdk"
+    sdk = os.environ.get("ANDROID_HOME")
+    jdk = os.environ.get("JAVA_HOME_21_X64") or os.environ.get("JAVA_HOME")
+    if not sdk or not jdk:
+        sys.exit("android-check: there are no Android tools: see scripts/android-tools.sh")
+    return main / "tools", Path(sdk), Path(jdk)
 
 
-TOOLS = tools()
-JDK = TOOLS / "android/jdk"
-SDK = TOOLS / "android/sdk"
-BUILD = sorted((SDK / "build-tools").iterdir())[-1]
-PLATFORM = sorted((SDK / "platforms").iterdir())[-1] / "android.jar"
+# The versions scripts/android-env.sh has: a runner has newer ones too.
+TOOLS, SDK, JDK = tools()
+BUILD = SDK / "build-tools/36.0.0"
+PLATFORM = SDK / "platforms/android-36/android.jar"
 AAPT2 = BUILD / f"aapt2{EXE}"
 ADB = SDK / f"platform-tools/adb{EXE}"
 
@@ -120,7 +126,7 @@ def template():
     d8 = [JDK / f"bin/java{EXE}", "-cp", BUILD / "lib/d8.jar", "com.android.tools.r8.D8"]
     d8 += ["--release", "--min-api", "29", "--lib", PLATFORM, "--output", work]
     run(*d8, *sorted(classes.rglob("*.class")))
-    clang = next(SDK.glob(f"ndk/*/toolchains/llvm/prebuilt/*/bin/clang{EXE}"))
+    clang = next(SDK.glob(f"ndk/29.*/toolchains/llvm/prebuilt/*/bin/clang{EXE}"))
     flags = ["--target=aarch64-linux-android29", "-shared", "-s", "-Os"]
     flags += ["-Wl,-z,max-page-size=16384", "-Wl,--build-id=none"]
     run(clang, *flags, SOURCE / "proof.c", "-o", work / "libproof.so")
@@ -176,7 +182,9 @@ def offsets(path):
     return places
 
 
-def check_aab(aab, size, pieces, folder):
+def phone_apks(aab, folder):
+    """Has `jarsigner` and `bundletool` check a bundle; gives the folder of the APKs that a
+    phone would get of it."""
     signed = run(JDK / f"bin/jarsigner{EXE}", "-verify", aab)
     want(signed, "jar verified.")
     if "unsigned entries" in signed:
@@ -195,6 +203,11 @@ def check_aab(aab, size, pieces, folder):
     splits = folder / "splits"
     with zipfile.ZipFile(apks) as file:
         file.extractall(splits)
+    return splits
+
+
+def check_aab(aab, size, pieces, folder):
+    splits = phone_apks(aab, folder)
     found = {}
     for apk in sorted(splits.rglob("*.apk")):
         places = offsets(apk)
@@ -260,11 +273,50 @@ def case(made, size, pieces, serial):
     shutil.rmtree(folder)
 
 
+def check_outputs(given):
+    """Checks outputs made elsewhere, of which nothing is known but their form."""
+    apks, aabs = sorted(given.rglob("*.apk")), sorted(given.rglob("*.aab"))
+    if not apks or not aabs:
+        sys.exit(f"android-check: {given} lacks an APK or a bundle")
+    for apk in apks:
+        zipalign = run(BUILD / f"zipalign{EXE}", "-c", "-P", "16", "-v", "4", apk)
+        want(zipalign, "Verification successful")
+        said = java(BUILD / "lib/apksigner.jar", "verify", "--verbose", "--print-certs", apk)
+        want(said, "Verified using v3 scheme (APK Signature Scheme v3): true")
+        if "WARNING" in said:
+            sys.exit(f"android-check: apksigner warns\n{said}")
+        print(f"  {apk.name}: {looks(apk)}")
+    for at, aab in enumerate(aabs):
+        folder = WORK / f"bundle-{at}"
+        folder.mkdir()
+        splits = phone_apks(aab, folder)
+        print(f"  {aab.name}: {looks(next(splits.rglob('base-master.apk')))}")
+        shutil.rmtree(folder)
+
+
+def looks(apk):
+    """What `aapt2` says an APK is, its libraries being where a phone can map them."""
+    said = run(AAPT2, "dump", "badging", apk)
+    want(said, "launchable-activity: name=", "application-label:")
+    for name, (at, _) in offsets(apk).items():
+        if name.endswith(".so") and at % PAGE:
+            sys.exit(f"android-check: {name} in {apk.name} is out of place")
+    return said.splitlines()[0]
+
+
+def play_key():
+    """The key that stands in for Google Play's own."""
+    keytool = [JDK / f"bin/keytool{EXE}", "-genkeypair", "-keystore", WORK / "play.p12"]
+    keytool += ["-alias", "play", "-keyalg", "RSA", "-storepass", "no-secret", "-dname", "CN=Play"]
+    run(*keytool, "-validity", "10000")
+
+
 def main():
     options = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     options.add_argument("--large", action="store_true")
     options.add_argument("--phone")
     options.add_argument("--save", action="store_true")
+    options.add_argument("--outputs", type=Path)
     given = options.parse_args()
     os.environ["JAVA_HOME"] = str(JDK)
     sys.stdout.reconfigure(encoding="utf-8")
@@ -274,6 +326,11 @@ def main():
 
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
+    play_key()
+    if given.outputs:
+        check_outputs(given.outputs)
+        print("android-check: all is well")
+        return
     made = template()
     if given.save:
         FIXTURE.parent.mkdir(exist_ok=True)
@@ -282,10 +339,6 @@ def main():
     cargo = ["cargo", "build", "--release", "-p", "placewright-apk", "--example", "android_outputs"]
     run(*cargo, cwd=ROOT)
     png(WORK / "icon.png", 512, lambda x, y: (x // 2, y // 2, 255 * ((x // 64 + y // 64) % 2), 255))
-    # The key that stands in for Google Play's own.
-    keytool = [JDK / f"bin/keytool{EXE}", "-genkeypair", "-keystore", WORK / "play.p12"]
-    keytool += ["-alias", "play", "-keyalg", "RSA", "-storepass", "no-secret", "-dname", "CN=Play"]
-    run(*keytool, "-validity", "10000")
     case(made, 1 << 20, 0, given.phone)
     if given.large:
         case(made, 210_000_000, 1, given.phone)

@@ -6,7 +6,7 @@ A release carries the file beside its programs, and the packager puts it in ever
 game it makes, since a game holds our player or server and so all that is in them.
 
 It holds PlaceWright's own licence, then each crate that Cargo.lock has for the shipped
-programs, on Windows, on Linux and in the browser, then what is no crate: Rust's own
+programs, on Windows, on Linux, on Android and in the browser, then what is no crate: Rust's own
 library, the C and C++ libraries linked in, and the fonts. Crates for building are
 counted too, as some carry C++ that is linked in, such as Luau's; naming one too many does
 no harm. Each licence's text is written once, with all it is the licence of.
@@ -34,6 +34,7 @@ NATIVE = ["placewright-player", "placewright-server", "placewright-cli", "placew
 SHIPPED = {
     "x86_64-pc-windows-msvc": NATIVE,
     "x86_64-unknown-linux-gnu": NATIVE,
+    "aarch64-linux-android": ["placewright-player"],
     "wasm32-unknown-unknown": ["placewright-browser"],
 }
 
@@ -55,8 +56,11 @@ WITHOUT_A_FILE = {
     "gl_generator": "apache-2.0",
     "httlib-huffman": "httlib-rs",
     "ispc_rt": "ispc-rs",
+    "jni": "jni",
+    "jni-sys": "jni-sys",
     "khronos_api": "apache-2.0",
     "mlua-sys": "mlua",
+    "ndk": "ndk",
     "ogg_next_sys": "vorbis-rs",
     "parry3d": "rapier",
     "profiling": "profiling",
@@ -79,8 +83,12 @@ OTHERS = [
     ("wasi-libc, in the browser client", "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
      "https://github.com/WebAssembly/wasi-libc", "wasi-libc"),
     ("musl, in wasi-libc", "MIT", "https://musl.libc.org", "musl"),
-    ("LLVM's libc++, libc++abi and compiler-rt, in the browser client",
+    ("LLVM's libc++, libc++abi and compiler-rt, in the browser client and the Android app",
      "Apache-2.0 WITH LLVM-exception", "https://github.com/llvm/llvm-project", "llvm"),
+    ("AndroidX Core, in the Android app", "Apache-2.0",
+     "https://developer.android.com/jetpack/androidx/releases/core", "apache-2.0"),
+    ("GameActivity and GameTextInput of the Android Game Development Kit, in the Android app",
+     "Apache-2.0", "https://developer.android.com/games/agdk", "apache-2.0"),
     ("List of Dirty, Naughty, Obscene, and Otherwise Bad Words, changed, in the text filter",
      "CC-BY-4.0", "https://github.com/LDNOOBW", "ldnoobw"),
 ]

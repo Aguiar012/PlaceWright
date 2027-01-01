@@ -22,6 +22,7 @@ An item with no price is not for sale. If the single-player game should sell not
 - A hosted game's server gives what was bought only after PayPal says that it was paid, never on the client's word.
 - What was bought in the **single-player game** is in the player's save alone. A lost save loses it.
 - A **guest** who loses their key loses what they bought. Offer another [way to log in](login.md) in a game that sells.
+- A hosted game's [admin panel](admin-panel.md) lists what was sold, and what was paid for and not yet given.
 - A refund in PayPal takes nothing back in the game.
 - Subscriptions, Premium and Roblox's own catalogue items are not sold.
 - On [several machines](hosting.md#several-machines), payments need a shared database, `data-url`.

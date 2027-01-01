@@ -12,7 +12,7 @@
 #   web/                             with --web, the browser client's files (build-web.sh)
 #   android/placewright-player.zip   with --android, the template of the Android player: the
 #                                    app that android-build.sh makes, by android-template.py;
-#                                    needs the Android tools that android-env.sh names
+#                                    needs what android-tools.sh downloads
 #   build                            the build id they are, which the packager checks
 #   THIRD-PARTY-NOTICES.txt          the licences of what they are made with, which the
 #                                    packager puts in each game (notices.py; needs Python 3)
@@ -23,8 +23,8 @@
 #
 # With --dist the player and the server are those of dist.sh: as fast as the compiler
 # makes them, at many times the build time, as a release ships. The Linux ones of --linux
-# are then optimised as one program too, with no profile. DIST_ARGS holds options to hand
-# to dist.sh.
+# and the Android one are then optimised as one program too, with no profile. DIST_ARGS
+# holds options to hand to dist.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 target="${CARGO_TARGET_DIR:-target}"
@@ -110,7 +110,9 @@ if [[ "$android" == 1 ]]; then
     # It sets compilers for the app, which no other build here may have.
     (
         # It builds into target/, wherever the rest goes.
-        env -u CARGO_TARGET_DIR bash scripts/android-build.sh
+        profile=release
+        [[ "$dist" == 1 ]] && profile=dist
+        env -u CARGO_TARGET_DIR bash scripts/android-build.sh --profile "$profile"
         source scripts/android-env.sh
         mkdir -p "$out/android"
         "$python" scripts/android-template.py target/android/template.apk \

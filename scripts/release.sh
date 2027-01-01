@@ -3,9 +3,11 @@
 # installer:
 #   bash scripts/release.sh [--no-web | --web-from <folder>] [--linux]
 #       [--linux-server <file>] [--linux-player <file>]
+#       [--android | --android-player <file> [--android-symbols <file>]]
 #   bash scripts/release.sh --folder-only [the same]
 #   bash scripts/release.sh --package-only [--web-from <folder>]
 #       [--linux-server <file>] [--linux-player <file>]
+#       [--android-player <file> [--android-symbols <file>]]
 #
 # Writes, under <target>/release/dist (<target> is CARGO_TARGET_DIR or target):
 #   PlaceWright-<version>-windows-x86_64/        the release folder:
@@ -15,6 +17,8 @@
 #       README.txt, LICENSE-MIT, LICENSE-APACHE, THIRD-PARTY-NOTICES.txt
 #   PlaceWright-<version>-windows-x86_64.zip     that folder, zipped
 #   PlaceWright-<version>-setup.exe              the installer, when ISCC is found
+#   PlaceWright-<version>-android-symbols.zip    what a crash of the Android player is read
+#                                                with, when it is built or given
 #
 # <version> is the workspace's version in Cargo.toml. The runtimes are those of
 # fill-runtimes.sh --dist, with --web unless --no-web; --web-from takes the browser client
@@ -22,6 +26,11 @@
 # player in a container as fill-runtimes.sh does; --linux-server and --linux-player put ones built
 # elsewhere (as CI does on Linux, from the same commit) in runtimes/linux-x86_64. Without
 # either a release lacks that program, and the packager says so when it skips it.
+#
+# --android builds the Android player's template as fill-runtimes.sh does; --android-player
+# puts one made elsewhere by android-build.sh and android-template.py, from the same commit,
+# in runtimes/android, and --android-symbols its symbols beside the release. The template is
+# not signed: each game's own key signs what is made of it.
 #
 # --folder-only stops at the folder. --package-only takes the folder as it is, adds the
 # files it is given that were built elsewhere, and makes the zip and the installer.
@@ -42,6 +51,9 @@ web_from=""
 linux=0
 linux_server=""
 linux_player=""
+android=0
+android_player=""
+android_symbols=""
 folder_only=0
 package_only=0
 while [[ $# -gt 0 ]]; do
@@ -49,6 +61,9 @@ while [[ $# -gt 0 ]]; do
         --no-web) web=0 ;;
         --web-from) shift; web=0; web_from="${1:?--web-from needs a folder}" ;;
         --linux) linux=1 ;;
+        --android) android=1 ;;
+        --android-player) shift; android_player="${1:?--android-player needs a file}" ;;
+        --android-symbols) shift; android_symbols="${1:?--android-symbols needs a file}" ;;
         --folder-only) folder_only=1 ;;
         --package-only) package_only=1 ;;
         --linux-server) shift; linux_server="${1:?--linux-server needs a file}" ;;
@@ -79,15 +94,18 @@ else
 fill=(--dist)
 [[ "$web" == 1 ]] && fill+=(--web)
 [[ "$linux" == 1 ]] && fill+=(--linux)
+[[ "$android" == 1 ]] && fill+=(--android)
 bash scripts/fill-runtimes.sh "${fill[@]}"
 export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static"
 cargo build --release -p placewright-wizard -p placewright-cli
 cargo build --release -p placewright-wizard --example stamp
 
-rm -rf "$folder" "$dist/$name.zip"
+symbols="$dist/PlaceWright-$version-android-symbols.zip"
+rm -rf "$folder" "$dist/$name.zip" "$symbols"
 mkdir -p "$folder"
 cp "$target/release/PlaceWright.exe" "$target/release/placewright-cli.exe" "$folder/"
 cp -r "$target/release/runtimes" "$folder/runtimes"
+[[ "$android" == 1 ]] && cp target/android/symbols.zip "$symbols"
 
 # The mark and the version on both programs, and the mark as the installer's icon.
 "$target/release/examples/stamp.exe" "$version" \
@@ -125,6 +143,13 @@ fi
 if [[ -n "$linux_player" ]]; then
     mkdir -p "$folder/runtimes/linux-x86_64"
     cp "$linux_player" "$folder/runtimes/linux-x86_64/placewright-player"
+fi
+if [[ -n "$android_player" ]]; then
+    mkdir -p "$folder/runtimes/android"
+    cp "$android_player" "$folder/runtimes/android/placewright-player.zip"
+fi
+if [[ -n "$android_symbols" ]]; then
+    cp "$android_symbols" "$dist/PlaceWright-$version-android-symbols.zip"
 fi
 if [[ -n "$web_from" ]]; then
     rm -rf "$folder/runtimes/web"

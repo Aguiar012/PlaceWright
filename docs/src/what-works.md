@@ -14,6 +14,7 @@ Most of what games use of Roblox's engine is built. The best way to know about y
 | Interface | `ScreenGui`, `SurfaceGui`, `BillboardGui`, layouts, viewports, click detectors, prompts, highlights |
 | Input and camera | Keyboard, mouse, touch and gamepads, every camera type |
 | Sound and effects | `Sound` and its effects, the newer audio instances, particles, beams, trails, explosions |
+| Hosting | One machine or several, players in a browser, an [admin panel](admin-panel.md) |
 | Services | Data stores, memory stores, messaging, tweens, `HttpService`, localisation, purchases |
 
 ## Missing or different
@@ -24,7 +25,8 @@ Most of what games use of Roblox's engine is built. The best way to know about y
 - **`IKControl`, voice chat and VR** are not built.
 - **Actors run one after another.** Parallel Luau works, and brings no speed.
 - **Union and mesh modelling at run time** holds up the game while it works, and very detailed results are refused.
-- **macOS and phones** have no player of their own. One for [Android](outputs.md#android) is being made.
+- **Android is not ready for players.** A game can be [built for it](android.md) and runs, but logging in with Google and selling do not work there.
+- **macOS and iPhones** have no player of their own.
 - **An asset must be in the build.** Nothing is fetched by id as the game runs.
 
 [The feature list](https://github.com/PlaceWright/PlaceWright/blob/main/.claude/docs/features/index.md) and [the known gaps](https://github.com/PlaceWright/PlaceWright/blob/main/.claude/docs/design/known-gaps.md) in the repository have every detail.

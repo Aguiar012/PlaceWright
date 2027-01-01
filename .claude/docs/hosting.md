@@ -89,6 +89,15 @@ A game with [more ways to log in](design/login-screen.md) than Guest Key needs l
 - **Behind a proxy** (`--plain-http`), have it set `X-Forwarded-For`: attempts at a password are counted by the player's address, and without it every player has the proxy's.
 - **`users.sqlite`** in the save folder, or the `--users-url` database, holds players' emails. Look after it, and its backups, as personal data. Passwords and logins are there only as hashes.
 
+## The admin panel
+
+[The panel](design/admin-panel.md#turning-it-on) opens once `placewright-server admin set-password` has been run in the server's folder, as the user the server runs as. The site's [page](../../docs/src/admin-panel.md) has it for a host, with nginx and systemd examples that have been run as they stand.
+
+- **Ports:** TCP 50443 on `127.0.0.1`, which `--admin-listen` changes. Reach it with `ssh -L 50443:127.0.0.1:50443 <server>`, and open nothing.
+- **Behind a proxy** on the same machine, `--admin-origin` names the public origin, and the proxy sends it `/admin/` and `/v1/admin/` with the request's `Host` and `X-Forwarded-For`.
+- **What the server must write:** the save folder; `server.toml`, for Settings to save; and the `--game-key` folder, as `game-key.pub` is written again at each start and a start fails where it cannot be. Under systemd with `ProtectSystem=strict` all three go in `ReadWritePaths=`.
+- **With many machines** it is the coordinator's alone. Give that the hosts' `--data-url`, or it shows no saved data and no purchases.
+
 ## Taking payments
 
 A game that [sells something](design/purchases.md) has a `payments.toml` in the folder that runs its game servers, which `server.toml`'s `payments` names: the providers and their settings, from the project file, with their secrets. Keep it as private as the game key.
@@ -115,7 +124,7 @@ A client accepts a coordinator that holds that key, whatever host name or addres
 | The coordinator's API, and the WebSockets of players whose UDP does not get through | TCP, HTTPS (TLS 1.3) | The `--listen` port, fixed by the host |
 | Each game server | UDP, QUIC for native clients and WebTransport (HTTP/3) for browsers, on the same port | One port of the `--server-ports` range; without the flag, one the system chooses |
 
-A player's machine needs only to reach out; nothing comes in to it. The server machine must let in TCP to the coordinator's port and UDP to the whole `--server-ports` range. With `--listen 0.0.0.0:<coordinator port> --server-ports <first port>-<last port>`, open TCP `<coordinator port>` and UDP `<first port>` to `<last port>`, and forward the same on a router in front.
+A player's machine needs only to reach out; nothing comes in to it. The server machine must let in TCP to the coordinator's port and UDP to the whole `--server-ports` range. With `--listen 0.0.0.0:<coordinator port> --server-ports <first port>-<last port>`, open TCP `<coordinator port>` and UDP `<first port>` to `<last port>`, and forward the same on a router in front. The [admin panel](#the-admin-panel) needs nothing let in.
 
 **Sizing.** Each running game server holds one port of the range, and takes up to `--max-players` players, so the range holds as many game servers as may run at once: a range of 20 ports with 50 players to a server serves up to 1000 players. A new server is given the lowest free port; a server's port is free again the moment it exits. A join that needs a new server when every port is in use is refused with `the game is full for now: try again in a moment`, and the coordinator goes on; the next join after a server exits is answered. A port another program holds is skipped, with a warning in the log, and tried only after the others for a minute.
 

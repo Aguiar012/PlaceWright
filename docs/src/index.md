@@ -36,6 +36,7 @@ Keep the tools you already use: Studio, Rojo, roblox-ts or your own editor. If i
 - [**Bring your assets**<br>Get your images, sounds and meshes into the game.](assets.md)
 - [**Hand it out**<br>Which file goes to whom.](outputs.md)
 - [**Host a server**<br>Ports, updates and several machines.](hosting.md)
+- [**Run it from a web page**<br>Players, bans, saved data, settings and restarts.](admin-panel.md)
 - [**The project file**<br>Every field and its default.](project-file.md)
 
 </div>

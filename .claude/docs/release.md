@@ -17,26 +17,28 @@ The mark on both is `crates/wizard/icon/placewright.png`, 256 pixels, drawn from
 
 ## The release folder
 
-`bash scripts/release.sh [--no-web | --web-from <folder>] [--linux] [--linux-server <file>] [--linux-player <file>]`, on Windows in Git Bash, writes under `<target>/release/dist`. `--folder-only` stops at the folder, and `--package-only` packages the one that is there, after adding what it is given:
+`bash scripts/release.sh [--no-web | --web-from <folder>] [--linux] [--linux-server <file>] [--linux-player <file>] [--android | --android-player <file> [--android-symbols <file>]]`, on Windows in Git Bash, writes under `<target>/release/dist`. `--folder-only` stops at the folder, and `--package-only` packages the one that is there, after adding what it is given:
 
 ```text
 PlaceWright-<version>-windows-x86_64/
     PlaceWright.exe
     placewright-cli.exe
-    runtimes/            fill-runtimes.sh's folder: build, windows-x86_64/, web/, linux-x86_64/
+    runtimes/            fill-runtimes.sh's folder: build, windows-x86_64/, web/, linux-x86_64/,
+                         android/placewright-player.zip
     README.txt, LICENSE-MIT, LICENSE-APACHE
     THIRD-PARTY-NOTICES.txt
 PlaceWright-<version>-windows-x86_64.zip    that folder, under its name
 PlaceWright-<version>-setup.exe              the installer, when Inno Setup is found
+PlaceWright-<version>-android-symbols.zip    what an Android crash is read with
 ```
 
-`<version>` is the workspace's version in `Cargo.toml`. The runtimes come from [`fill-runtimes.sh --dist`](packager.md#the-runtimes), with `--web` unless `--no-web` or `--web-from` gives the browser client built elsewhere; `--linux` builds the Linux server and player [in a container](#which-linux-systems), and `--linux-server` and `--linux-player` each take one built elsewhere from the same commit. All the release's programs link the C runtime in (`+crt-static`).
+`<version>` is the workspace's version in `Cargo.toml`. The runtimes come from [`fill-runtimes.sh --dist`](packager.md#the-runtimes), with `--web` unless `--no-web` or `--web-from` gives the browser client built elsewhere; `--linux` builds the Linux server and player [in a container](#which-linux-systems), and `--linux-server` and `--linux-player` each take one built elsewhere from the same commit. `--android` and `--android-player` do the same for [the Android player](#the-android-player). All the release's programs link the C runtime in (`+crt-static`).
 
-`python scripts/release-check.py [<folder>]` checks a laid-out folder as a developer would use it: `PlaceWright.exe` read by its headers alone, never started (the window subsystem, an icon, version information naming PlaceWright at the version), `placewright-cli.exe` a console program; then that folder's `placewright-cli --version`, `check` on the Baseplate, `check` and `build` of a single-player project with no `--runtimes`, and the game it made played hidden for 150 frames with a bare environment. It writes only under `<target>/release-check`.
+`python scripts/release-check.py [<folder>]` checks a laid-out folder as a developer would use it: `PlaceWright.exe` read by its headers alone, never started (the window subsystem, an icon, version information naming PlaceWright at the version), `placewright-cli.exe` a console program; then that folder's `placewright-cli --version`, `check` on the Baseplate, `check` and `build` of a single-player project with no `--runtimes`, and the game it made played hidden for 150 frames with a bare environment. With the Android player in the release, the project is built for Android too, and each APK and bundle is checked as far as no Android tool is needed: its files, its signatures, and a library that is stripped and lies where a phone can map it. `python scripts/android-check.py --outputs <target>/release-check/out/android` has Google's tools check them. It writes only under `<target>/release-check`.
 
 ## The notices
 
-`python scripts/notices.py <file>` writes `THIRD-PARTY-NOTICES.txt`: PlaceWright's own licence, then those of every crate `Cargo.lock` has for the shipped programs on Windows, on Linux and in the browser, of Rust's own library, of the C and C++ libraries linked in, and of the fonts. Each text is there once, with all it is the licence of. `fill-runtimes.sh` puts it in the runtimes folder, `release.sh` copies it beside the programs too, and the packager puts it [in every output](packager.md#the-outputs), since a game holds our programs and so all that is in them.
+`python scripts/notices.py <file>` writes `THIRD-PARTY-NOTICES.txt`: PlaceWright's own licence, then those of every crate `Cargo.lock` has for the shipped programs on Windows, on Linux, on Android and in the browser, of Rust's own library, of the C and C++ libraries linked in, and of the fonts. Each text is there once, with all it is the licence of. `fill-runtimes.sh` puts it in the runtimes folder, `release.sh` copies it beside the programs too, and the packager puts it [in every output](packager.md#the-outputs), since a game holds our programs and so all that is in them.
 
 A crate's licence is read from its source. One that ships none has its text in `installer/licences`, from its project's repository, and a line in the script; a crate with neither stops the release. What is linked in and is no crate is listed in the script's `OTHERS` by hand, so a new C library there, or a new Rust version's `rust-library.txt`, is for whoever adds it.
 
@@ -59,6 +61,14 @@ What each is worth, as the player's own work for a frame in the constraints plac
 - **Newer processors only** (`-C target-cpu=x86-64-v3`): no gain that shows, and a processor without AVX2 could not start the game.
 - **clang for the C and C++ code**, with or without optimising it as one with the Rust: no gain that shows over the whole program as one, and one more tool to install.
 - **mimalloc committing pages as they are used** (`MIMALLOC_PAGE_COMMIT_ON_DEMAND=1` tries it with no build): 0.2 to 0.7 GB less memory held in a large world, for perhaps 5% more work a frame. Its other settings gained nothing: `PURGE_DELAY=0` holds about as much, and `ARENA_EAGER_COMMIT=1` holds 2 GB more.
+
+### The Android player
+
+A release holds the template that every game's Android outputs are made from, `runtimes/android/placewright-player.zip`, [built](android.md#building-the-app) by `fill-runtimes.sh --android`, and with `--dist` with the `dist` profile. It adds 42 MB to the release, and the symbols are 48 MB. The build takes some 10 minutes on four processors and 8 GB of memory. What the profile gains in frames on a phone is not measured. The installer takes it in with the rest of the folder.
+
+- **It is not signed.** Each game's own key signs what the packager makes of it, as the Windows player is left for the game's developer to sign.
+- **Its symbols are apart**, in `PlaceWright-<version>-android-symbols.zip` beside the release and on its GitHub page: see [reading a crash](android.md#reading-a-crash).
+- **It has no profile of what runs most.** The counts would have to be made on a phone: a counting build played there by `train.py`'s places over `adb`, its counts fetched from the app's folder, and the second build made from them. Counts fit only the source they were made from and no runner has a phone, so each release would need a person with one.
 
 ### Which Linux systems
 
@@ -138,9 +148,11 @@ What the foundation asks of a project, from its [terms](https://signpath.org/ter
 
 `PLACEWRIGHT_REQUIRE_GRAPHICS`, set in CI, makes a test that finds no window or graphics adapter fail; without it such a test says `SKIPPED` and why.
 
+A job of its own, `android`, runs `scripts/check-android.sh --app` on `ubuntu-latest` beside those two: it [lints the Android player, builds its app and has Google's tools check an APK and a bundle](android.md#building-the-app) of it, with the quick profile. It takes some 9 minutes on four processors, at the same time as the others. The runner's image has the SDK, NDK and JDK at our versions; `scripts/android-tools.sh` downloads what it may come to lack, each checked against its SHA-256.
+
 To run what CI runs on one machine:
 
-- **Linux**: `bash scripts/ci-linux.sh`, with Docker, builds an image as the runner is, from what `ci.yml` installs, and runs the check there on the working tree. A command after it is run in place of the check, such as `xvfb-run -a cargo nextest run --workspace --no-fail-fast`. The build is kept in the volume `placewright-ci`.
+- **Linux**: `bash scripts/ci-linux.sh`, with Docker, builds an image as the runner is, from what `ci.yml` installs, and runs the check there on the working tree. A command after it is run in place of the check, such as `xvfb-run -a cargo nextest run --workspace --no-fail-fast`. The build is kept in the volume `placewright-ci`; two checkouts running it at once each need a volume of their own, by `VOLUME=<name>`. `--android` runs the Android job instead; its first run downloads Google's SDK and NDK, under [Google's licence](https://developer.android.com/studio/terms).
 - **Windows with no graphics card**: `PLACEWRIGHT_SOFTWARE_GRAPHICS=1` has the tests that draw, and the players that tests start, use the software adapter.
 
 `--ci` runs every test though one fails, and adds three steps to the check a developer runs:
@@ -155,7 +167,7 @@ A test of exact pixels allows for the least a software adapter may differ by, st
 
 ## The workflow
 
-`.github/workflows/release.yml` runs on a tag `v*` or by hand, in four jobs. The first checks the version. Two then build at the same time: a Linux job builds the browser client, and the Linux server and player with [`dist.sh --old-systems`](#the-programs-a-game-ships-with) under `xvfb-run`, checked for [the systems they run on](#which-linux-systems), with what the player needs to build and to draw in software as `LINUX_PACKAGES` and the WASI SDK and `wasm-bindgen` downloaded from their GitHub releases at pinned versions and checked against SHA-256 sums recorded from the first download; a Windows job runs `release.sh --folder-only --no-web`, which plays its places in software too. The last job adds what Linux built to the folder with `release.sh --package-only`, `--web-from`, `--linux-server` and `--linux-player`, signs, and attaches the zip and the installer to a draft prerelease. Publishing the draft is left to the owner. It runs no tests: CI does.
+`.github/workflows/release.yml` runs on a tag `v*` or by hand, in five jobs. The first checks the version. Three then build at the same time: a Linux job builds the browser client, and the Linux server and player with [`dist.sh --old-systems`](#the-programs-a-game-ships-with) under `xvfb-run`, checked for [the systems they run on](#which-linux-systems), with what the player needs to build and to draw in software as `LINUX_PACKAGES` and the WASI SDK and `wasm-bindgen` downloaded from their GitHub releases at pinned versions and checked against SHA-256 sums recorded from the first download; an Android job, on Linux, builds [the Android player's template](#the-android-player) and its symbols; a Windows job runs `release.sh --folder-only --no-web`, which plays its places in software too. The last job adds what the others built to the folder with `release.sh --package-only`, `--web-from`, `--linux-server`, `--linux-player`, `--android-player` and `--android-symbols`, signs, and attaches the zip, the installer and the symbols to a draft prerelease. Publishing the draft is left to the owner. It runs no tests: CI does.
 
 A run on a tag builds the programs [twice](#the-programs-a-game-ships-with), for what runs most, and stops if that fails. A trial by hand builds them once, which is much faster and makes slower programs; its `profile` input, `gh workflow run release.yml -f profile=true`, has it build as a tag does, and is worth a run before a tag when `dist.sh`, `train.py` or the workflow has changed. Push no change to a workflow while a trial runs: GitHub then refuses it the draft, with a 403, as its commit's workflows are not `main`'s.
 
@@ -166,6 +178,8 @@ To release: set the version in `Cargo.toml`, run any cargo command so that `Carg
 ## The documentation site
 
 `docs/` is the site for developers who use PlaceWright, at `https://placewright.dev/`: how to install it, make a game, host it, and what works. It is made with [mdBook](https://rust-lang.github.io/mdBook/); `mdbook serve docs` shows it on this machine. `.github/workflows/docs.yml` builds it on a change to `docs/` and puts it on GitHub Pages from `main`, for which the repository's Pages settings must have GitHub Actions as their source. mdBook was chosen as one program with nothing else to install, over plain Markdown. Its look is ours: `docs/theme/` holds the bar across the top, the colours for light and dark, which are the wizard's, the fonts and the names on the links between pages, all over mdBook's own style sheets and with no copy of its page template, so a new mdBook is taken by its version alone.
+
+Its pictures are made with no window. `wizard-outputs.png` is `5-outputs-chosen.png` of the [wizard's tests](wizard.md), with the 8 pixels round the window cut off. `admin-overview.png` and `admin-players.png` are the panel in headless Chrome, 1200 and 1360 pixels wide, on a test game with made-up players as in `crates/server/tests/admin/running.rs`; draw them again when those screens change.
 
 The README is a short description and a quick start, and what is longer goes on the site. A change to what a developer sees, such as a field of the project file, a step of the wizard or a flag of the server, changes the site in the same commit. The design of the engine stays in `.claude/docs/`.
 

@@ -14,11 +14,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric" });
 
-/** The marks of an axis that holds `most`: round numbers from 0, four or five steps of them. */
-export function marks(most) {
+/** The marks of an axis that holds `most`: round numbers from 0, five steps of them at most.
+ * With `whole` each is a whole number, as what is counted has no half. */
+export function marks(most, whole = false) {
   if (!(most > 0)) return [0, 1];
   const size = 10 ** Math.floor(Math.log10(most / 4));
-  const step = [1, 2, 2.5, 5, 10].map((n) => n * size).find((n) => n * 5 >= most * 0.999);
+  const steps = [1, 2, 2.5, 5, 10].map((n) => n * size).filter((n) => !whole || Number.isInteger(n));
+  const step = steps.find((n) => n * 5 >= most * 0.999);
   const count = Math.max(Math.ceil((most / step) * 0.999), 1);
   return Array.from({ length: count + 1 }, (_, i) => Number((i * step).toPrecision(6)));
 }
@@ -146,8 +148,8 @@ export function chart({ words = String, axis = String, whole = false, fixed = nu
     data = now;
     count = Math.max(0, ...now.lines.map((line) => line.values.length));
     const all = now.lines.flatMap((line) => line.values).filter(given);
-    const most = Math.max(...all, limit?.at ?? 0, whole ? 4 : 0);
-    const ticks = fixed ?? marks(most);
+    const most = Math.max(...all, limit?.at ?? 0);
+    const ticks = fixed ?? marks(most, whole);
     top = ticks[ticks.length - 1];
     put(levels, ticks.map((tick) => {
       const level = el("div", {}, el("span", {}, axis(tick)));

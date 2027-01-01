@@ -111,6 +111,12 @@ async function play({ page, evaluate, say, result, errors }) {
     await fits("the week");
     await picture(`servers-${width}`);
   }
+  // The axis of what is counted has whole numbers alone, few as they may be.
+  const wanted = { 0: [0, 1], 1: [0, 1], 2: [0, 1, 2], 3: [0, 1, 2, 3], 6: [0, 2, 4, 6], 12: [0, 5, 10, 15], 99: [0, 20, 40, 60, 80, 100] };
+  for (const [most, marks] of Object.entries(wanted)) {
+    const drawn = await evaluate(`import("./chart.js").then((m) => JSON.stringify(m.marks(${most}, true)))`);
+    if (drawn !== json(marks)) throw new Error(`an axis to ${most} is marked ${drawn}`);
+  }
   if (errors.length) throw new Error(errors.join(" | "));
   result.played = true;
 }
