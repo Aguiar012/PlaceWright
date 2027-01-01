@@ -17,7 +17,7 @@ use crate::dev::fly_camera::FlyCamera;
 use crate::dev::replay::FrameClock;
 use crate::host::give_real_time;
 use crate::machine::typing::TextEntry;
-use crate::machine::{audio, graphics, input, store};
+use crate::machine::{audio, emoji, graphics, input, store};
 use crate::session::game::Game;
 use crate::session::join::{Join, Joined, Progress};
 use crate::session::saves;
@@ -153,10 +153,15 @@ impl App {
         let threads = std::thread::available_parallelism().map_or(1, usize::from);
         let at_once = (threads / 2).clamp(1, 8);
         images.set_runner(graphics::runner(), at_once);
-        images.take_blocks((self.view.as_ref()).is_some_and(|view| view.renderer.takes_blocks()));
+        images.take_blocks(
+            (self.view.as_ref()).map_or_else(Default::default, |view| view.renderer.takes_blocks()),
+        );
         let typing = TextEntry::new(self.setup.hidden);
         if let Some(clipboard) = typing.clipboard() {
             client.runtime.gui().clipboard = Some(clipboard);
+        }
+        if let Some(emoji) = emoji::drawn() {
+            client.runtime.gui().fonts.draw_emoji_with(emoji);
         }
         // Before any script asks where the top bar begins.
         if self.menu.is_some() {

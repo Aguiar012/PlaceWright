@@ -11,7 +11,8 @@ use placewright_gui::{Gui, View};
 use placewright_pack::image::encode_png;
 use placewright_pack::{Kind, Loader, Location, MemoryFetch, PackBuilder, Sides};
 use placewright_render::{
-    GuiCast, GuiGradient, GuiGradientShape, GuiLayer, GuiPaint, GuiPlace, GuiQuad,
+    Frame, GuiCast, GuiGradient, GuiGradientShape, GuiLayer, GuiPaint, GuiPlace, GuiQuad, Image,
+    Presented, RenderError, Renderer,
 };
 use placewright_scene::gui::GuiPainter;
 use placewright_scene::images::ImageFeed;
@@ -702,4 +703,88 @@ fn a_video_fills_its_frame_with_round_corners_and_not_by_its_background() {
     let time = Value::Number(3.0);
     w.model.set(frame, "TimePosition", time).unwrap();
     assert_eq!(before[0].shapes.quads, w.paint()[0].shapes.quads);
+}
+
+/// Draws every emoji in one colour.
+struct Drawn;
+
+impl placewright_text::DrawEmoji for Drawn {
+    fn has(&mut self, _: &str) -> bool {
+        true
+    }
+    fn draw(&mut self, _: &str, side: u32) -> Option<Vec<u8>> {
+        Some([9, 8, 7, 255].repeat((side * side) as usize))
+    }
+}
+
+/// Keeps the name and the width of each image it is given.
+#[derive(Default)]
+struct Given(Vec<(String, u32)>);
+
+impl Renderer for Given {
+    fn resize(&mut self, _: u32, _: u32) {}
+    fn set_image(&mut self, name: &str, image: &Image) {
+        self.0.push((name.to_owned(), image.width()));
+    }
+    fn render(&mut self, _: &Frame) -> Presented {
+        Presented::Yes
+    }
+    fn capture(&mut self, _: &Frame) -> Result<Image, RenderError> {
+        Err(RenderError::Capture("not drawn".into()))
+    }
+    fn description(&self) -> String {
+        "given".into()
+    }
+}
+
+#[test]
+#[allow(clippy::disallowed_methods)] // A test reads a font from disk.
+fn an_emoji_is_an_image_in_its_own_colours_with_no_stroke_round_it() {
+    let mut w = World::new();
+    let screen = w.screen;
+    w.gui.fonts.draw_emoji_with(Box::new(Drawn));
+    let label = w.put(
+        screen,
+        "TextLabel",
+        &[
+            ("Size", px(200, 100)),
+            ("Text", Value::string("\u{1f44d}i\u{1f44d}")),
+            ("TextTransparency", Value::Number(0.5)),
+            ("TextStrokeTransparency", Value::Number(0.0)),
+            ("BackgroundTransparency", Value::Number(1.0)),
+        ],
+    );
+    w.paint();
+    for id in w.gui.fonts.take_wanted() {
+        let file = id.replace("placewright://", "../../assets/");
+        let font = std::fs::read(file).unwrap().into();
+        w.gui.fonts.supply(&id, font).unwrap();
+    }
+    let show = |w: &mut World| {
+        let images = pictures(&w.paint());
+        let mut given = Given::default();
+        w.painter.deliver(&mut given);
+        (images, given.0)
+    };
+    let (drawn, given) = show(&mut w);
+    assert_eq!(drawn.len(), 2);
+    let name = |quad: &GuiQuad| match &quad.paint {
+        GuiPaint::Image { name, .. } => name.to_string(),
+        _ => String::new(),
+    };
+    for (quad, ..) in &drawn {
+        assert_eq!(quad.colour, [1.0, 1.0, 1.0, 0.5]);
+        assert_eq!(name(quad), name(&drawn[0].0));
+    }
+    // One image is held for both, and a larger one in its place once it shows larger.
+    let name = name(&drawn[0].0);
+    assert_eq!(given, [(name.clone(), 32)]);
+    assert!(show(&mut w).1.is_empty());
+    (w.model)
+        .set(label, "TextSize", Value::Number(30.0))
+        .unwrap();
+    let (larger, given) = show(&mut w);
+    // The font of old is half as large again as its size says.
+    assert!((larger[0].0.half[0] - 23.0).abs() < 0.1);
+    assert_eq!(given, [(name, 64)]);
 }

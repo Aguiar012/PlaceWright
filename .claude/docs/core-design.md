@@ -100,7 +100,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | `placewright-quic` | transport, `quinn`, `wtransport`, `rustls`, `rcgen`, `ring`, `tokio`, `bytes`, `time` | No |
 | `placewright-websocket` | transport, quic, http1, `tokio-tungstenite`, `tokio`, `tokio-rustls`, `futures-util`, `rustls` | No |
 | `placewright-replication` | core, terrain, transport | Yes |
-| `placewright-pack` | roles, `sha2`, `miniz_oxide`, `png`, `zune-jpeg` | Yes |
+| `placewright-pack` | roles, `sha2`, `miniz_oxide`, `png`, `zune-jpeg`, `bcdec_rs`, `astc-decode` | Yes |
 | `placewright-assets` | core, classdata, mesh, render, scene, rig, replication, pack, sound, text, http1, native | No |
 | `placewright-roles` | Nothing | Yes |
 | `placewright-payments` | roles, `toml_edit`, `serde_json`, `base64`, `getrandom`, `ed25519-dalek`, `ring`, `sha2`, `rustls`, `ureq` | No |
@@ -112,7 +112,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | `placewright-ticket` | roles, transport, `ed25519-dalek`, `getrandom` | No |
 | `placewright-login` | roles, transport, `ed25519-dalek` without `rand_core`, `sha2`, `base64` | Yes |
 | `placewright-identity` | roles, login, pack, `getrandom`, `argon2`, `sha2`, `base64`, `ring`, `ureq`, `rustls`, `serde_json` | No |
-| `placewright-packager` | apk, core, classdata, place, rig, script, pack, assets, native, roles, payments, sound, video, mesh, physics, render, simulation, http1, http, `serde_json`, `toml_edit`, `miniz_oxide`, `crc32fast`, `editpe`, `intel_tex_2`, `bcdec_rs`, `vorbis_rs` | No |
+| `placewright-packager` | apk, core, classdata, place, rig, script, pack, assets, native, roles, payments, sound, video, mesh, physics, render, simulation, http1, http, `serde_json`, `toml_edit`, `miniz_oxide`, `crc32fast`, `editpe`, `intel_tex_2`, `ctt-astcenc`, `vorbis_rs` | No |
 | `placewright-admin` | roles, native, http, `axum`, `tokio`, `tokio-rustls`, `rustls`, `sqlx` with SQLite, `serde`, `serde_json`, `argon2`, `getrandom`, `sha2`, `url` | No |
 | `placewright-apk` | native, pack, `base64`, `crc32fast`, `getrandom`, `miniz_oxide`, `rcgen`, `ring`, `rsa`, `rustls` | No |
 | `placewright-download` | native, pack, roles, `ureq`, `rustls`, `flate2`, `serde_json` | No |
@@ -125,7 +125,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | `placewright-view` | client, gui, pack, render, roles, scene, script, simulation | Yes |
 | `placewright-browser` | core, client, view, gui, render, scene, script, starter, transport, pack, rig, roles, login, sound, `wgpu`, `wasm-bindgen`, `wasm-bindgen-futures`, `js-sys`, `web-sys`, `getrandom`; for `wasm32` alone, and empty for any other target | Yes |
 | `placewright-server` | core, classdata, script, character, simulation, starter, transport, replication, roles, pack, native, payments, store, netstore, web, ticket, quic, websocket, http, login, identity, admin, `axum`, `hyper`, `hyper-util`, `tokio`, `tokio-rustls`, `tokio-tungstenite`, `rustls`, `serde_json`, `toml_edit`, `ctrlc`, `rpassword`. Never render, scene, `wgpu` or `winit`; `scripts/check.sh` fails if they reach it | No |
-| `placewright-player` | core, classdata, script, place, render, scene, rig, starter, transport, replication, roles, store, web, ticket, server, client, view, gui, quic, websocket, http, login, identity, pack, assets, native, payments, simulation, sound, `winit`, `cpal`, `arboard`, `gilrs`, `egui`, `pollster`, `rustls`, `toml_edit`, `getrandom`; on Windows, `windows` and `windows-sys` | No |
+| `placewright-player` | core, classdata, script, place, render, scene, rig, starter, transport, replication, roles, store, web, ticket, server, client, view, gui, text, quic, websocket, http, login, identity, pack, assets, native, payments, simulation, sound, `winit`, `cpal`, `arboard`, `gilrs`, `egui`, `pollster`, `rustls`, `toml_edit`, `getrandom`; on Windows, `windows` and `windows-sys` | No |
 | `placewright-dev` | nothing; runs the scripts in `scripts/` for the cargo aliases in `.cargo/config.toml` | No |
 | `placewright-testkit` | core, classdata, place, pack, transport, `rbx_binary`, `rbx_dom_weak`, `rbx_reflection_database`, `rbx_types`; with its `world` feature, script, physics and character. A dev-dependency only: nothing that ships links it | No |
 

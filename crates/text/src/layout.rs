@@ -7,8 +7,9 @@ use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::caret::Stop;
+use crate::emoji;
 use crate::face::Face;
-use crate::families::{self, Choice};
+use crate::families::{self, Choice, FontRef};
 use crate::fonts::Fonts;
 use crate::raster::{GlyphKey, StrokeJoin, STEPS};
 use crate::rich::{self, Caps, Rich, Style};
@@ -556,6 +557,40 @@ impl Fonts {
                 script = None;
                 continue;
             }
+            if let Some((glyph, length)) = self.emoji.at(&content[at..range.end]) {
+                if let Some((choice, cut, small, rtl)) = current.take() {
+                    let run = run(self, choice, cut, small, rtl);
+                    self.shape_run(prepared, run, content, from..at, style.caps);
+                }
+                let end = at + length;
+                while characters
+                    .next_if(|(next, _)| range.start + next < end)
+                    .is_some()
+                {}
+                // It is as high and as wide as the line of the words' own font.
+                let run = run(self, choice, cut, false, level_at(prepared, at));
+                let advance = run.measures.ascent + run.measures.descent;
+                let first = prepared.glyphs.len();
+                prepared.glyphs.push(ShapedGlyph {
+                    id: glyph,
+                    x: 0.0,
+                    y: 0.0,
+                    emoji: true,
+                });
+                prepared.clusters.push(Cluster {
+                    start: at,
+                    end,
+                    run: prepared.runs.len(),
+                    advance,
+                    glyphs: first..first + 1,
+                    kind: Kind::Text,
+                    breaks: false,
+                });
+                prepared.runs.push(run);
+                from = end;
+                script = None;
+                continue;
+            }
             let small = style.caps == Caps::Small
                 && !character.to_uppercase().eq(std::iter::once(character));
             let mut found = (choice, cut);
@@ -970,9 +1005,16 @@ impl Prepared<'_> {
         for glyph in glyphs {
             let quarters = ((pen.x + glyph.x * em) * STEPS).round();
             let whole = (quarters / STEPS).floor();
+            let (file, em) = match glyph.emoji {
+                true => {
+                    let line = run.measures.ascent + run.measures.descent;
+                    (FontRef::Emoji, em * line / emoji::SIDE)
+                }
+                false => (run.choice.file, em),
+            };
             layout.glyphs.push(PlacedGlyph {
                 key: GlyphKey {
-                    file: run.choice.file,
+                    file,
                     glyph: glyph.id,
                     weight: run.choice.weight,
                     width: run.choice.width,

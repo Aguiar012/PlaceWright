@@ -213,6 +213,7 @@ impl App {
         let (key, drawn) = match press {
             Press::Back => (Key::Escape, egui::Key::Escape),
             Press::Return => (Key::Return, egui::Key::Enter),
+            Press::Edit(asked) => return self.edit_asked(asked),
         };
         match &mut self.phase {
             Phase::Playing(game) if game.shown => {
@@ -301,6 +302,7 @@ impl ApplicationHandler for App {
             view.ui.window_event(&event);
         }
         match &event {
+            WindowEvent::Touch(touch) => self.touched(touch),
             WindowEvent::CloseRequested => {
                 // Closing the window at a fault is the same as **Close**; at any other
                 // time it ends the game, or the join, which is dropped.
@@ -387,6 +389,7 @@ impl ApplicationHandler for App {
             self.pressed(press, event_loop);
         }
         self.run_frame(event_loop);
+        self.follow_edit_menu();
         // The window is shown once its first frame is drawn.
         if !self.visible {
             self.visible = true;

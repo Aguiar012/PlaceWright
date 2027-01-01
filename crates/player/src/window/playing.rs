@@ -14,7 +14,7 @@ use super::view::capture;
 use crate::dev::replay::Loss;
 use crate::dev::timings::{DRAWING, SCREENSHOT};
 use crate::machine::log;
-use crate::machine::pages::{NoPages, Pages, SystemPages};
+use crate::machine::pages::{NoPages, Pages, SystemPages, PAYS_ON_PAGES};
 use crate::screens::menu::{self, Choice, Menu};
 use crate::session::game::Game;
 use crate::session::saves;
@@ -121,7 +121,7 @@ impl App {
         }
         // The page the player pays on sends them to one of this machine's that says to go
         // back to the game. It is listened for from the first thing they are asked to buy.
-        if self.shop_pages.is_none() && !self.setup.hidden {
+        if PAYS_ON_PAGES && self.shop_pages.is_none() && !self.setup.hidden {
             let runtime = &game.client.runtime;
             if runtime.shop_prompt().is_some() {
                 let mut pages = SystemPages::default();
@@ -132,7 +132,7 @@ impl App {
                 self.shop_pages = Some(pages);
             }
         }
-        if let Some(page) = game.client.take_shop_page() {
+        if let Some(page) = (game.client.take_shop_page()).filter(|_| PAYS_ON_PAGES) {
             let opened = match self.setup.hidden {
                 true => NoPages.open(&page),
                 false => SystemPages::default().open(&page),

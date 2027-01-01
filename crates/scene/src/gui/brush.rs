@@ -766,6 +766,10 @@ impl<'a> Brush<'a> {
             let (key, x) = key.scaled(self.by, pen[0]);
             (key, [x, (pen[1] * self.by).round()])
         };
+        if key.emoji().is_some() {
+            self.emoji(lie, &key, [at[0] + pen[0], at[1] + pen[1]], colour[3]);
+            return;
+        }
         let slot = self.atlas.slot(self.fonts, key);
         let [width, height] = slot.size.map(|side| side as f32);
         let [x, y] = [at[0] + pen[0] + slot.left, at[1] + pen[1] + slot.top];
@@ -780,6 +784,27 @@ impl<'a> Brush<'a> {
         let [u, v] = slot.at.map(|n| n as f32);
         let uv = [u, v, u + width, v + height];
         self.push(lie.quad(edges, colour, GuiPaint::Glyph { uv }));
+    }
+
+    /// An emoji with its pen at a place, in its own colours. Nothing is drawn round it or
+    /// beneath it.
+    fn emoji(&mut self, lie: &Lie, key: &GlyphKey, pen: [f32; 2], alpha: f32) {
+        if key.is_round() {
+            return;
+        }
+        let (side, above) = key.emoji_square();
+        let Some(name) = self.atlas.emoji(self.fonts, key, side) else {
+            return;
+        };
+        let top = pen[1] - above;
+        let paint = GuiPaint::Image {
+            name,
+            uv: [0.0, 0.0, 1.0, 1.0],
+            tile: [1.0; 2],
+            pixelated: false,
+        };
+        let edges = [pen[0], top, pen[0] + side, top + side];
+        self.push(lie.quad(edges, [1.0, 1.0, 1.0, alpha], paint));
     }
 
     /// The thumbs of a scrolling frame's bars.

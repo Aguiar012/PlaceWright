@@ -33,7 +33,7 @@ miniz_oxide.workspace = true
 crc32fast.workspace = true
 editpe.workspace = true
 intel_tex_2.workspace = true
-bcdec_rs.workspace = true
+ctt-astcenc.workspace = true
 vorbis_rs.workspace = true
 
 [dev-dependencies]

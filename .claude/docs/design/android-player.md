@@ -5,9 +5,11 @@ Part of the [headless core design](../core-design.md): what the player does on a
 1. [The screen](#the-screen): fullscreen, the camera in it and the way it is held
 2. [Back](#back)
 3. [Typing](#typing): the keyboard on the screen
-4. [Leaving the app and coming back](#leaving-the-app-and-coming-back)
-5. [A change of network](#a-change-of-network)
-6. [Seen on a phone](#seen-on-a-phone): what was tried, and what was not
+4. [Copying and pasting](#copying-and-pasting)
+5. [Gamepads](#gamepads)
+6. [Leaving the app and coming back](#leaving-the-app-and-coming-back)
+7. [A change of network](#a-change-of-network)
+8. [Seen on a phone](#seen-on-a-phone): what was tried, and what was not
 
 What the system tells and is asked is in `machine/hand.rs`, and in `PlayerActivity` where only Java can: a computer has none of it, so there the same functions say nothing.
 
@@ -42,7 +44,7 @@ Android 13 and newer tell of Back by a callback, and older ones by a key, which 
 A keyboard on a phone's screen keeps a copy of the text of its own and changes any of it: it corrects a word behind the caret, and marks each word as it is typed as one that it may still change. `winit` passes none of that on, so the player asks `GameActivity`'s text input itself.
 
 - **Before a frame** `Kept::take` looks whether the system's copy is another than it was, and hands it over whole as [`Edit::Whole`](gui.md#what-the-host-serves): the text, the caret, the selection and the part still being composed, which has a line under it.
-- **After a frame** `Kept::keep` tells the system of the box where that is not as the system has it: a box newly typed in, one a script wrote to, or a tap that moved the caret.
+- **After a frame** `Kept::keep` tells the system of the box where that is not as the system has it: a box newly typed in, one a script wrote to, or a tap that moved the caret. The system takes that in on a thread of its own, so what it had before is not taken from it again until it has the new.
 - What is being composed is in `Text` as it is typed. Otherwise a script would hear of whole words alone, as the keyboard composes every one.
 - Android counts places in UTF-16 and the engine in bytes.
 - **Return** comes as an action and not as a key. In a box of one line it is `Return`, and one of many lines gets a line break in its text.
@@ -53,6 +55,28 @@ A keyboard on a phone's screen keeps a copy of the text of its own and changes a
 - `GameTextInput` writes what is typed to the system's log, passwords too. `keep.pro` has R8 take that out.
 
 **Proposed:** what is composed in `Text` at once, the interface shown higher, and the 8 pixels.
+
+## Copying and pasting
+
+A finger that stays for half a second on the box that is typed in selects the word under it, and Android's own menu comes up over it: Cut, Copy, Paste and Select all, those of them that can be done. It is so in the game, in the chat and on the login screen. What is asked for in the keyboard's own menu is done too.
+
+- `machine/edit_menu.rs` says when the menu is up and is tested with no phone; `window/edit_menu.rs` does what is asked; `EditMenu.java` is the system's side. The menu goes with the next touch, a change of the text, or the box.
+- **Nothing reads the clipboard until the player asks for Paste.** To say whether there is anything to paste, only the kind of what is there is asked, which Android tells without the text.
+- **A password** on the login screen is never copied, as on a computer: its menu has Paste and Select all. One in a box of the game's with such a `TextInputType` is copied marked as sensitive, so that the system shows it to nobody.
+- The keyboard asks through its `InputConnection`, and `GameActivity` keeps the class of its own to itself. `TypingView`, in Google's package for that reason, puts one in its place that passes the asking on.
+
+**Proposed:** the half second and the 10 pixels a finger may stray, as for [a long press](input-and-camera.md#gestures); and that a box has to be typed in first.
+
+## Gamepads
+
+One by Bluetooth or USB is the same `Gamepad1` as on a computer, with the buttons' names of its maker. While it is the [preferred input](input-and-camera.md#the-preferred-input) the touch controls are away, and a finger on the screen, or the gamepad gone, brings them back.
+
+`gilrs` has nothing for Android, so `Gamepads.java` asks the system: an `InputDeviceListener` tells of those that come and go, and the activity takes their buttons and sticks before `winit` does. `machine/gamepads/told.rs` makes of that what a game hears, and is tested on any machine; `phone.rs` beside it holds the calls from Java.
+
+- A trigger is an axis on most and a button on some, and the D-pad an axis that gives four buttons: both are told alike. A trigger that is both is told once.
+- What is held is let go of when the window loses the focus or the app is left.
+- The two motors run through `VibratorManager` from Android 12, and before it as one. They stop while the player is away.
+- The app says that it takes a gamepad and needs none (`android.hardware.gamepad`).
 
 ## Leaving the app and coming back
 
@@ -132,13 +156,16 @@ On a Galaxy A54 with Android 16 and the navigation bar of three buttons:
 - **Leaving** for 20 returns in the Baseplate and in Car Driving, seated in a car: the place, the clocks and the picture are as they were, and [memory](../android.md#measured-on-a-phone) levels off. A process ended while its player was away starts again with the value saved in its last second. **Leave** runs `PlayerRemoving` and `BindToClose`.
 - **A hosted game**, joined over a WebSocket: after 30 seconds away the connection is still there. With the server gone the player comes back to the words for a lost connection, and **Retry** joins again.
 - **A hosted game over QUIC**, its packets carried to the computer through the USB cable: the phone and a computer see each other walk. It played on after its address changed, and after 5 seconds of nothing passing and then another address. After 13 seconds of nothing came the words, and **Retry** joined again as the same user. After 45 seconds away from the app it was still connected. With nothing passing for 15 seconds of an absence, the words were there on return.
+- **Steam Login**: Steam's page opens over the app in the browser. With a page of our own in its place, which sends the browser back as Steam's does, the app was in front again within 2 seconds, and the made-up answer was refused; so it was after 45 seconds behind another app, in which Android had frozen it. Nobody was logged in with Steam.
 - **Google Login**: the system's picker opens over the login screen. Back closes it, and the screen says so with every way still there. No account was chosen.
 - **Typing** in boxes, the chat and the login: a word corrected, an emoji, a caret set in the middle, many lines, Return and Back.
+- **[Emoji](text.md#emoji)** in labels, rich text and a box, from 14 pixels to 80: with a colour of skin, a family, a flag and a key, half clear, and again after coming back to the app.
+- **The menu for text**: a word selected, cut, copied and pasted in a box, in the chat and on the login screen, and a password's menu with Paste alone once all of it is selected.
+- **A gamepad**, a stand-in made by the phone's own `hid` command with the layout Android knows: it was told of as it came, `PreferredInput` went from `Touch` to `Gamepad` and back, and the touch controls with it. It walked, jumped, turned the camera and gave a half-pressed trigger, the D-pad and Start.
 - **The GUI place and the interaction place**, each both ways round: buttons, tabs, a dialog, a click detector, a prompt and a drag.
 
-Not tried: QUIC over Wi-Fi or mobile data itself, a real change between the two, an account picked, a phone with no Google account or no Google services, one with Android 13 or older at the picker, the screen lock, a call, headphones pulled out while away, an app swiped away in the switcher, a phone with Android 12 or older, one with gestures in place of the bar, and hours away.
+Not tried: a login with a Steam account; the link on the last page; a browser other than Chrome; a keyboard's own menu for text; a real gamepad, and so its motors and Bluetooth; QUIC over Wi-Fi or mobile data itself, a real change between the two, an account picked, a phone with no Google account or no Google services, one with Android 13 or older at the picker, the screen lock, a call, headphones pulled out while away, an app swiped away in the switcher, a phone with Android 12 or older, one with gestures in place of the bar, and hours away.
 
 What was found and is left as it is:
 
 - A tap in the lower left, where [the thumbstick](client-scripts.md#the-control-script) comes up, reaches no click detector: its area takes it. The player turns the camera to tap what is there.
-- An emoji that is typed is in `Text` and is drawn as an empty box.

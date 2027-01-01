@@ -423,6 +423,14 @@ impl Gui {
         response
     }
 
+    /// The fingers on the box being typed in are no taps when they leave.
+    pub(crate) fn hold_box(&mut self) {
+        let focused = self.focused();
+        for finger in &mut self.input.fingers {
+            finger.boxed = finger.boxed.filter(|boxed| Some(*boxed) != focused);
+        }
+    }
+
     /// A finger that scrolled or turned pages left.
     fn let_go(&mut self, model: &mut DataModel, finger: &Finger, fires: &mut Vec<Fire>) {
         if let Some(pull) = finger.pull {

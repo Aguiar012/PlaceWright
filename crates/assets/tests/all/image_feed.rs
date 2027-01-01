@@ -11,8 +11,8 @@ use placewright_core::{DataModel, InstanceId, Value};
 use placewright_pack::ids::Form;
 use placewright_pack::{image, Kind, Loader, Location, MemoryFetch, PackBuilder, Side, Sides};
 use placewright_render::{
-    BlockTexture, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Patch, Presented,
-    RenderError, Renderer, Texture,
+    BlockTexture, Families, Frame, Image, LiveImage, MapKind, ModelMap, ModelMesh, Patch,
+    Presented, RenderError, Renderer, Texture,
 };
 use placewright_scene::images::ImageFeed;
 use placewright_scene::{avatar, blocks, lighting, placeholders};
@@ -82,7 +82,7 @@ fn the_images_a_picture_names_come_from_the_pack_as_they_were_drawn() {
     feed.deliver(&mut again);
     assert!(again.0.is_empty());
     // Another renderer is given them again, as its host says there is one.
-    feed.renew(false);
+    feed.renew(Families::default());
     feed.want(&blocks, &lighting);
     feed.poll(2.0);
     assert_eq!(feed.pending(), 0);
@@ -96,13 +96,13 @@ fn another_renderer_is_given_what_the_last_one_waited_for() {
     let (model, mut feed) = three_decals();
     let (blocks, lighting) = (blocks(&model), lighting(&model));
     for polls in [false, true] {
-        feed.renew(false);
+        feed.renew(Families::default());
         feed.want(&blocks, &lighting);
         if polls {
             feed.poll(0.0);
             assert_eq!(feed.ready(), 2);
         }
-        feed.renew(false);
+        feed.renew(Families::default());
         feed.want(&blocks, &lighting);
         feed.poll(1.0);
         assert_eq!((feed.pending(), feed.ready()), (0, 2));
@@ -162,6 +162,8 @@ struct Models {
     forgotten: Vec<String>,
     /// The images given in blocks, for one that takes them.
     blocks: Option<Vec<String>>,
+    /// The blocks it takes.
+    takes: Families,
 }
 
 impl Renderer for Models {
@@ -169,8 +171,8 @@ impl Renderer for Models {
     fn set_image(&mut self, name: &str, _: &Image) {
         self.images.push(name.to_owned());
     }
-    fn takes_blocks(&self) -> bool {
-        self.blocks.is_some()
+    fn takes_blocks(&self) -> Families {
+        self.takes
     }
     fn set_block_image(&mut self, name: &str, _: BlockTexture) {
         self.blocks.as_mut().unwrap().push(name.to_owned());
@@ -252,7 +254,7 @@ fn a_mesh_and_the_images_over_it_come_and_one_that_cannot_is_told() {
         let mut first = Models::default();
         feed.deliver(&mut first);
         // Another renderer is given the same, and nothing is warned of twice.
-        feed.renew(false);
+        feed.renew(Families::default());
         come(&mut feed);
         warnings.sort();
         assert_eq!(warnings.len(), 2, "{warnings:?}");
@@ -302,7 +304,7 @@ fn a_mesh_the_game_makes_is_read_from_its_tree_and_let_go_with_it() {
     // Made anew under its name, it is given again.
     made.put(&name, MESH.into(), true);
     assert_eq!(told(&mut feed), (true, 0));
-    feed.renew(false);
+    feed.renew(Families::default());
     assert_eq!(told(&mut feed), (true, 0), "another renderer is given it");
     made.remove(&name);
     assert_eq!(told(&mut feed), (false, 1));
@@ -368,9 +370,12 @@ fn what_the_pack_made_ready_is_taken_and_the_file_where_it_is_not_for_the_use() 
     pack.add("paint", Kind::Image, paint);
     pack.add(&form("paint"), Kind::Texture, texture.write());
     let pack = pack.build("test", Sides::CLIENT).unwrap();
-    for takes in [true, false] {
+    // A device that reads these blocks, one that reads only others, and one that reads none.
+    for (bc, astc) in [(true, false), (false, true), (false, false)] {
+        let takes = bc;
         let mut told = Models {
             blocks: takes.then(Vec::new),
+            takes: Families { bc, astc },
             ..Models::default()
         };
         let mut fetch = MemoryFetch::new();
@@ -422,9 +427,12 @@ fn an_image_the_pack_holds_in_blocks_alone_is_read_from_them_where_they_are_not_
     // The pixels are the blocks', which every reader of the file is given.
     let read = image::decode(&texture.write()).unwrap();
     assert_eq!((read.width, read.height), (4, 4));
-    for takes in [true, false] {
+    // A device that reads these blocks, one that reads only others, and one that reads none.
+    for (bc, astc) in [(true, false), (false, true), (false, false)] {
+        let takes = bc;
         let mut told = Models {
             blocks: takes.then(Vec::new),
+            takes: Families { bc, astc },
             ..Models::default()
         };
         let mut fetch = MemoryFetch::new();

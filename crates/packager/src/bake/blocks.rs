@@ -3,8 +3,10 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 
+use ctt_astcenc as astc;
 use intel_tex_2::{bc1, bc4, bc5, bc7, RSurface, RgSurface, RgbaSurface};
-use placewright_render::{BlockKind, Image, MapKind, Packing, Texture};
+use placewright_pack::eac;
+use placewright_render::{BlockKind, Family, Image, MapKind, Packing, Texture};
 
 use crate::bake::Want;
 use crate::project::Compression;
@@ -21,6 +23,7 @@ const NEAREST: f64 = 38.0;
 pub(super) fn texture(
     bytes: &[u8],
     wants: &BTreeSet<Want>,
+    family: Family,
     compression: Compression,
 ) -> Option<Vec<u8>> {
     let image = placewright_pack::image::decode(bytes).ok()?;
@@ -42,15 +45,16 @@ pub(super) fn texture(
     let tried: RefCell<Option<Vec<u8>>> = RefCell::new(None);
     let mut choose = |kind: BlockKind, width: u32, height: u32, pixels: &[u8]| {
         let opaque = pixels.chunks_exact(4).all(|pixel| pixel[3] == 255);
-        if kind != BlockKind::Color || compression == Compression::None || !opaque {
+        if !kind.is_color() || compression == Compression::None || !opaque {
             return kind;
         }
+        let smaller = kind.opaque();
         if high {
-            return BlockKind::Opaque;
+            return smaller;
         }
-        let blocks = pack(BlockKind::Opaque, width, height, pixels);
-        // Blocks of half the bytes are taken where they come as near as any must.
-        if nearness(BlockKind::Opaque, &blocks, width, pixels) < NEAREST {
+        let blocks = pack(smaller, width, height, pixels);
+        // Blocks of fewer bytes are taken where they come as near as any must.
+        if nearness(smaller, &blocks, width, pixels) < NEAREST {
             if compression == Compression::Minimal {
                 return kind;
             }
@@ -62,7 +66,7 @@ pub(super) fn texture(
             }
         }
         *tried.borrow_mut() = Some(blocks);
-        BlockKind::Opaque
+        smaller
     };
     let mut encode = |kind: BlockKind, width: u32, height: u32, pixels: &[u8]| {
         if !near.get() {
@@ -72,12 +76,13 @@ pub(super) fn texture(
             return blocks;
         }
         let blocks = pack(kind, width, height, pixels);
-        if kind == BlockKind::Color && width * height >= FEWEST && !high {
+        if kind.is_color() && width * height >= FEWEST && !high {
             near.set(nearness(kind, &blocks, width, pixels) >= NEAREST);
         }
         blocks
     };
     let packing = Packing {
+        family,
         smaller: high,
         choose: &mut choose,
         encode: &mut encode,
@@ -122,6 +127,40 @@ fn pack(kind: BlockKind, width: u32, height: u32, data: &[u8]) -> Vec<u8> {
             height,
             stride,
         }),
+        BlockKind::AstcColor | BlockKind::AstcOpaque => pack_astc(kind, width, height, data),
+        BlockKind::EacTwo | BlockKind::EacOne => eac::blocks(data, width, height, kind.channels()),
+    }
+}
+
+/// Packs colour and alpha into blocks of ASTC. Empty where the encoder will not, which it is
+/// given nothing to refuse for.
+fn pack_astc(kind: BlockKind, width: u32, height: u32, data: &[u8]) -> Vec<u8> {
+    let side = kind.side();
+    let mut out = vec![0; kind.blocks(width, height) * kind.block_bytes()];
+    let made = astc::config_init(
+        astc::Profile::LdrSrgb,
+        side,
+        side,
+        1,
+        astc::Preset::Medium,
+        astc::Flags::USE_DECODE_UNORM8,
+    )
+    .and_then(|config| astc::Context::new(&config))
+    .and_then(|mut context| {
+        // The encoder only reads them.
+        let mut slices = [data.as_ptr().cast_mut().cast()];
+        let mut image = astc::bindings::astcenc_image {
+            dim_x: width,
+            dim_y: height,
+            dim_z: 1,
+            data_type: astc::bindings::astcenc_type_ASTCENC_TYPE_U8,
+            data: slices.as_mut_ptr(),
+        };
+        context.compress(&mut image, astc::Swizzle::IDENTITY, &mut out)
+    });
+    match made {
+        Ok(_) => out,
+        Err(_) => Vec::new(),
     }
 }
 
@@ -144,19 +183,7 @@ fn nearness(kind: BlockKind, blocks: &[u8], width: u32, pixels: &[u8]) -> f64 {
 
 /// Reads blocks back to pixels.
 fn unpack(kind: BlockKind, blocks: &[u8], width: u32) -> Vec<u8> {
-    let (each, size) = (kind.channels(), kind.block_bytes());
-    let (across, stride) = (width as usize / 4, width as usize * each);
-    let mut out = vec![0; blocks.len() / size * 16 * each];
-    for (at, block) in blocks.chunks_exact(size).enumerate() {
-        let to = &mut out[(at / across * 4) * stride + at % across * 4 * each..];
-        match kind {
-            BlockKind::Color => bcdec_rs::bc7(block, to, stride),
-            BlockKind::Two => bcdec_rs::bc5(block, to, stride, false),
-            BlockKind::One => bcdec_rs::bc4(block, to, stride, false),
-            BlockKind::Opaque => bcdec_rs::bc1(block, to, stride),
-        }
-    }
-    out
+    placewright_pack::blocks::unpacked(kind.number(), blocks, width).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -177,7 +204,8 @@ mod tests {
     /// A texture's blocks read back are the image a player would make of the file.
     #[test]
     fn a_baked_texture_is_the_image_made_as_it_loads() {
-        for clear in [false, true] {
+        let families = [Family::Bc, Family::Astc];
+        for (family, clear) in families.into_iter().flat_map(|f| [(f, false), (f, true)]) {
             let kinds = [
                 MapKind::Over,
                 MapKind::Color,
@@ -187,17 +215,24 @@ mod tests {
             let uses = [None].into_iter().chain(kinds.map(Some));
             let wants = uses.clone().map(Want::Image).collect();
             let file = picture(clear);
-            let read = Texture::read(&texture(&file, &wants, Compression::None).unwrap()).unwrap();
+            let read =
+                Texture::read(&texture(&file, &wants, family, Compression::None).unwrap()).unwrap();
+            assert!(read.whole().unwrap().family() == family);
             let image = placewright_pack::image::decode(&file).unwrap();
             let image = Image::new(image.width, image.height, image.rgba).unwrap();
             for used in uses {
                 // The same work with pixels for blocks gives what it is to be near to.
                 let mut plain = Vec::new();
-                Texture::new(&image, &[used], &mut |kind, width, _, pixels| {
-                    plain.push((kind, width, pixels.to_vec()));
-                    Vec::new()
-                })
-                .unwrap();
+                let packing = Packing {
+                    family,
+                    smaller: false,
+                    choose: &mut |kind, _, _, _| kind,
+                    encode: &mut |kind, width, _, pixels| {
+                        plain.push((kind, width, pixels.to_vec()));
+                        Vec::new()
+                    },
+                };
+                Texture::packed(&image, &[used], packing).unwrap();
                 let levels = read.blocks(used).unwrap();
                 assert_eq!(levels.len(), plain.len(), "{used:?}");
                 for (blocks, (kind, width, pixels)) in levels.iter().zip(&plain) {
@@ -210,7 +245,7 @@ mod tests {
                     let off = (off / pixels.len() as f64).sqrt();
                     // A copy of a few pixels changes much from each to the next.
                     let most = if *width > 64 { 2.0 } else { 12.0 };
-                    assert!(off < most, "{used:?} {clear} {width}: {off}");
+                    assert!(off < most, "{family:?} {used:?} {clear} {width}: {off}");
                 }
             }
         }
@@ -220,7 +255,7 @@ mod tests {
     fn a_small_image_and_one_that_would_look_otherwise_are_not_packed() {
         let wants = [Want::Image(None)].into();
         let small = placewright_pack::image::encode_png(64, 64, &[9; 64 * 64 * 4]).unwrap();
-        assert_eq!(texture(&small, &wants, Compression::None), None);
+        assert_eq!(texture(&small, &wants, Family::Bc, Compression::None), None);
         let mut last = 1u32;
         let noise: Vec<u8> = (0..256 * 256 * 4)
             .map(|_| {
@@ -229,7 +264,7 @@ mod tests {
             })
             .collect();
         let noise = placewright_pack::image::encode_png(256, 256, &noise).unwrap();
-        assert_eq!(texture(&noise, &wants, Compression::None), None);
+        assert_eq!(texture(&noise, &wants, Family::Bc, Compression::None), None);
     }
 
     /// A picture of `side` pixels a side with nothing clear in it: flat tiles, which any
@@ -265,7 +300,7 @@ mod tests {
         let wants: BTreeSet<Want> = [Want::Image(None)].into();
         // The bytes of the largest copy, and the pixels the pack reads back of it.
         let made = |file: &[u8], compression| {
-            let kept = texture(file, &wants, compression)?;
+            let kept = texture(file, &wants, Family::Bc, compression)?;
             let largest = Texture::read(&kept)?.blocks(None)?.remove(0).len();
             assert!(placewright_pack::image::is_blocks(&kept));
             let read = placewright_pack::image::decode(&kept).unwrap();
@@ -303,6 +338,30 @@ mod tests {
         assert!(off < 30.0, "{off}");
         // An icon keeps its size, and one that is clear in places its kind.
         assert_eq!(made(&clear, Compression::High).unwrap().0, 256 * 256);
+        // A phone's are as large, and a quarter of it with nothing clear in them.
+        for (file, compression, bytes) in [
+            (&striped, Compression::None, color),
+            (&flat, Compression::Minimal, color / 4),
+            (&striped, Compression::Medium, color / 4),
+            (&clear, Compression::Medium, 256 * 256),
+            (&flat, Compression::High, color / 16),
+        ] {
+            let kept = texture(file, &wants, Family::Astc, compression).unwrap();
+            let read = Texture::read(&kept).unwrap();
+            assert_eq!(
+                read.blocks(None).unwrap()[0].len(),
+                bytes,
+                "{compression:?}"
+            );
+            let read = placewright_pack::image::decode(&kept).unwrap();
+            let own = placewright_pack::image::decode(file).unwrap();
+            let most = if compression == Compression::Minimal {
+                8.0
+            } else {
+                255.0
+            };
+            assert!(self::off(&read.rgba, &own.rgba) < most);
+        }
         // What no blocks come near to is packed all the same.
         let mut last = 1u32;
         let noise: Vec<u8> = (0..256 * 256 * 4)

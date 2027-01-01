@@ -112,11 +112,10 @@ The template is 73 MB, and 64 with the `dist` profile, nearly all of it the libr
 - The screen stays on while the game is in front.
 - **Leaving the app keeps the game**: a single-player game stands still with what it asked for saved, and the drawing is made again on return. [The player on Android](design/android-player.md) says how, and what the clocks show.
 - It fills the screen, in [landscape](design/android-player.md#the-screen) as the project says, with the interface clear of a camera in the screen. [Back](design/android-player.md#back) is Escape, and [the keyboard on the screen](design/android-player.md#typing) types in the game, the chat and the login.
+- [Gamepads](design/android-player.md#gamepads) play as on a computer, and text is [copied and pasted](design/android-player.md#copying-and-pasting) by the system's own menu.
 
 What Android still needs of it:
 
-- **Gamepads.** `gilrs` has nothing for Android, so their input is read another way.
-- **The clipboard and the browser**, which `arboard` and a started process do not reach on Android. Until then what is copied stays in the game.
 - **Failures in words.** What goes wrong before there is a window is only in the log and in `logcat`, under `RustStdoutStderr`.
 - **The display's rate.** `winit` does not tell it on Android. A display of 120 Hz stays at 120 while 60 pictures are drawn.
 
@@ -141,7 +140,14 @@ Car Driving is at the edge of what the phone draws at 60: of five runs of one pl
 | Baseplate | 367 MB | 380 MB | 396 MB | 406 MB |
 | Car Driving | 709 MB | 782 MB | 764 MB | 766 MB |
 
-The Baseplate levels off: 20 more returns end at 409 MB, and what it holds while its player is away stays between 185 and 198 MB.
+Both level off. 20 more returns of the Baseplate end at 409 MB, and what it holds while its player is away stays between 185 and 198 MB. Car Driving over 60 returns, in another run:
+
+| | 1st | 10th | 20th | 30th | 40th | 50th | 60th |
+|---|---|---|---|---|---|---|---|
+| While away | 274 MB | 342 MB | 353 MB | 345 MB | 355 MB | 342 MB | 350 MB |
+| Playing | | 712 MB | 768 MB | 754 MB | 815 MB | 752 MB | 793 MB |
+
+It played at 732 MB before the first. What is held while away grows over the first ten returns and then no more, so nothing is leaked.
 
 Hours of play, a phone that has grown hot and one with less memory are not measured.
 
@@ -156,7 +162,19 @@ Hours of play, a phone that has grown hot and one with less memory are not measu
 | Images | 9 MB | 25 MB |
 | Terrain images and maps | none | 59 MB |
 
-Blocks of one byte a pixel would take the 84 MB of Car Driving's images and terrain to 21 MB.
+These are with images held as pixels. The terrain's are drawn into as they come, which no blocks can be.
+
+**With images in [a phone's blocks](packs.md#the-blocks-of-a-phone)**, as the apps have them, beside the same build with a computer's blocks, which the phone reads to pixels. Each is the mean of three runs of 25 seconds:
+
+| | Baseplate | Car Driving | The Baseplate with 48 images of 1,024 pixels a side |
+|---|---|---|---|
+| Memory in all (PSS) | 404 MB, from 397 | 712 MB, from 703 | 451 MB, from 760 |
+| Of it, graphics, without the window's own | 179 MB, from 177 | 356 MB, from 382 | 217 MB, from 527 |
+| The game's pack | 17.6 MB, from 15.0 | 18.4 MB, from 15.8 | 52.7 MB, from 45.3 |
+| Start to the world shown | 1.7 s, from 1.8 | 3.3 s, from 3.3 | 1.8 s, from 1.8 |
+| Pictures a second | 60, from 60 | 60, from 60 | 60, from 60 |
+
+Our two places have few images, and what they gain is less than one run differs from the next by. A game with many gains most of what its images took.
 
 ## Login
 
@@ -164,7 +182,7 @@ Blocks of one byte a pixel would take the 84 MB of Car Driving's images and terr
 |---|---|
 | Guest Key, Email/Password | As elsewhere |
 | Google Login | [The system's account picker](#google-logins-picker) |
-| Steam Login | Needs a way back into the app from the browser |
+| Steam Login | [Steam's page in the player's browser](design/login-screen.md#the-browser-on-a-phone), and back to the app by itself |
 
 ### Google Login's picker
 
@@ -222,9 +240,9 @@ The wizard [warns](wizard.md#who-cannot-buy) where the providers and the outputs
 
 | Risk | Response |
 |---|---|
-| Most phones do not read the [blocks images are packed in](packs.md#ready-forms), so images are held whole, in four times the memory | Blocks would save [63 MB of some 700](#measured-on-a-phone) in the largest place measured, so those that phones read, ASTC or ETC2, stay in slice 10. A game with many large images would gain more |
+| A phone that reads no [ASTC or ETC2](packs.md#the-blocks-of-a-phone) holds each image whole, in four times the memory | The image is drawn all the same. No such phone with Vulkan is known |
 | A phone's graphics driver draws wrongly or not at all | One phone, with a Mali, draws rightly. Adreno and others are not tried |
-| A game takes more memory than a small phone has | Not tried. The blocks above, and looking into what else a game like Car Driving holds |
+| A game takes more memory than a small phone has | Not tried. Images in blocks, and looking into what else a game like Car Driving holds |
 | **The billing library's licence may not let a release of PlaceWright hold it.** It is under the [Android SDK's terms](https://developer.android.com/studio/terms), which license it "solely to develop applications for compatible implementations of Android" (3.1), not to develop another SDK (3.2), and not to be copied or redistributed (3.4). A game that holds it is what it is for. Our release holds it in the template, which others make games from | **The owner decides before a release with it is published**, with Google or a lawyer asked. Otherwise the template ships without it, and the wizard downloads the library from Google and adds it to a game that sells through Google Play, which is not built |
 | Play changes its rules | They are read again at slices 4 and 7 |
 
@@ -236,3 +254,4 @@ The wizard [warns](wizard.md#who-cannot-buy) where the providers and the outputs
 | Slice 4 | A Play Console account in good standing; an app made there for testing, with the id `baseplate.placewright.test` |
 | Slice 5 | The clients of Google Login made in Google Cloud, [for each app id and key](design/login-screen.md#what-a-developer-sets-up); an account picked on the phone; and a change from Wi-Fi to mobile data in a hosted game |
 | Slice 7 | A payments profile, a licence tester, and two service accounts' keys, kept outside the repo: [in order](design/google-play.md#trying-it) |
+| Slice 10 | A gamepad by Bluetooth or a cable, its buttons and motors tried in a game, and a login with Steam on the phone in a game that has it |

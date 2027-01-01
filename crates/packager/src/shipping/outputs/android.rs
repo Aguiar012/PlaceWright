@@ -92,13 +92,16 @@ pub(super) fn write(
 ) -> Result<(), String> {
     let (alone, client) = project.outputs.for_android();
     let android = &project.android;
+    let packs = (built.android.as_ref()).map_or((&built.game, &built.client), |made| {
+        (&made.game, &made.client)
+    });
     let asked = [
         (
             alone,
             "the single-player game",
             STANDALONE_FOLDER,
             &android.standalone_id,
-            &built.game,
+            packs.0,
             None,
         ),
         (
@@ -106,7 +109,7 @@ pub(super) fn write(
             "the client",
             CLIENT,
             &android.client_id,
-            &built.client,
+            packs.1,
             Some(join),
         ),
     ];

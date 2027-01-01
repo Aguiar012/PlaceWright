@@ -50,7 +50,7 @@ pub use style::{
     Sink, Stroke, TextStyle, ThumbImage, Typing,
 };
 pub use tree::{Canvas, Placed, State, Where};
-pub use typing::Held;
+pub use typing::{word_at, Held};
 pub use world::{Camera, View};
 
 use arrange::Pages;

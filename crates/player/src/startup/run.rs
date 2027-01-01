@@ -329,6 +329,7 @@ pub fn run(options: &Options, program: &Program) -> Result<(), Failure> {
         login,
         signing_off: false,
         clipboard: TextEntry::new(options.hidden).clipboard(),
+        edit_menu: Default::default(),
         keyboard: TextEntry::new(options.hidden),
         login_replay,
         login_time: 0.0,

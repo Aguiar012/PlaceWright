@@ -14,8 +14,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::{
-    Beside, BlockTexture, Clock, Detail, Frame, Image, Left, LiveImage, MapKind, ModelMap,
-    ModelMesh, Overlay, PassTimes, Patch, Presented, RenderError, Renderer, Runner,
+    Beside, BlockTexture, Clock, Detail, Families, Frame, Image, Left, LiveImage, MapKind,
+    ModelMap, ModelMesh, Overlay, PassTimes, Patch, Presented, RenderError, Renderer, Runner,
 };
 
 /// The most images and meshes given that wait to be taken in before a host is told that
@@ -134,7 +134,7 @@ pub struct Threaded {
     tasks: Option<Sender<Task>>,
     shared: Arc<Shared>,
     description: String,
-    blocks: bool,
+    blocks: Families,
     asked: Arc<Asked>,
     clock: Clock,
     /// How long a frame may spend readying beside the host, in seconds, if it does it there.
@@ -385,7 +385,7 @@ impl Renderer for Threaded {
         self.give(move |renderer| renderer.set_image(&name, &image));
     }
 
-    fn takes_blocks(&self) -> bool {
+    fn takes_blocks(&self) -> Families {
         self.blocks
     }
 

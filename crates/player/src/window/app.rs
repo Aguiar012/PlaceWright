@@ -26,6 +26,7 @@ use super::view::View;
 use crate::client::Departure;
 use crate::dev::replay::Replay;
 use crate::dev::timings::{self, Timings};
+use crate::machine::edit_menu::EditMenu;
 use crate::machine::gamepads::Gamepads;
 use crate::machine::pages::SystemPages;
 use crate::machine::program::IN_HAND;
@@ -122,9 +123,12 @@ pub struct App {
     pub login: Ways,
     /// Whether the end of a session was asked for and not yet answered.
     pub signing_off: bool,
-    /// The clipboard and the on-screen keyboard, for the login screen.
+    /// The clipboard, for the system's menu and the login screen, and that screen's on-screen
+    /// keyboard.
     pub clipboard: Option<Box<dyn Clipboard>>,
     pub keyboard: TextEntry,
+    /// The system's menu for the box that is typed in.
+    pub edit_menu: EditMenu,
     /// Recorded input to deliver to the login screen, and the time it has got to.
     pub login_replay: Option<Replay>,
     pub login_time: f64,

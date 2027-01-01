@@ -1,7 +1,7 @@
 //! An image of a custom mesh's surface made ready for the device: held in as few bytes
 //! as what it says needs, with each smaller copy of itself.
 
-use crate::{BlockKind, Image};
+use crate::{BlockKind, Family, Image};
 
 /// What an image of a mesh's surface says, which decides how it is held and made
 /// smaller.
@@ -65,9 +65,9 @@ impl ModelMap {
             .map_or_else(|| self.kind.format(), BlockKind::format)
     }
 
-    /// Whether only a device that takes images in blocks takes it.
-    pub fn is_in_blocks(&self) -> bool {
-        self.blocks.is_some()
+    /// The blocks it is in, if it is, which only a device that reads them takes.
+    pub fn family(&self) -> Option<Family> {
+        self.blocks.map(BlockKind::family)
     }
 
     pub fn new(kind: MapKind, image: Image) -> ModelMap {

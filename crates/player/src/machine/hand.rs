@@ -4,6 +4,8 @@
 
 use placewright_gui::{ReturnKey, TextKind, Typed};
 
+use super::edit_menu::{About, Asked};
+
 /// What the player pressed that no key tells of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -12,6 +14,8 @@ pub enum Press {
     Back,
     /// The return key of the keyboard on the screen.
     Return,
+    /// Something in the system's menu for a box, or the keyboard's own.
+    Edit(Asked),
 }
 
 /// What a box that is typed in is like, for the keyboard to suit it.
@@ -56,14 +60,25 @@ fn is_same(one: &Typed, other: &Typed) -> bool {
 pub struct Kept {
     /// What the system has, as far as it was told or said.
     has: Option<Typed>,
+    /// What it had before, which it may say again until it has that: it is told on a thread of
+    /// its own.
+    had: Vec<Typed>,
 }
 
 impl Kept {
     /// What the player made of the text since it was last asked, if anything.
     pub fn take(&mut self) -> Option<Typed> {
-        let has = self.has.as_ref()?;
-        let now = typed()?;
-        if now == *has {
+        self.has.as_ref()?;
+        self.heard(typed()?)
+    }
+
+    fn heard(&mut self, now: Typed) -> Option<Typed> {
+        let has = self.has.as_ref() == Some(&now);
+        if !has && self.had.contains(&now) {
+            return None;
+        }
+        self.had.clear();
+        if has {
             return None;
         }
         self.has = Some(now.clone());
@@ -74,7 +89,7 @@ impl Kept {
     /// box newly typed in, one a script wrote to, or one whose caret was moved by a tap.
     pub fn keep(&mut self, like: Like, now: Option<&Typed>, fresh: bool) {
         let Some(now) = now else {
-            self.has = None;
+            *self = Self::default();
             return;
         };
         if fresh || self.has.is_none() {
@@ -87,23 +102,25 @@ impl Kept {
             ..now.clone()
         };
         set_typed(&now);
-        self.has = Some(now);
+        self.had.extend(self.has.replace(now));
     }
 }
 
 #[cfg(not(target_os = "android"))]
-pub use computer::{beyond, covered, take_presses, turn};
+pub use computer::{beyond, covered, show_edit_menu, take_presses, turn};
 #[cfg(not(target_os = "android"))]
 use computer::{set_typed, suit, typed};
 #[cfg(target_os = "android")]
-pub use phone::{beyond, covered, hold, show_keyboard, take_presses, turn, with_activity};
+pub use phone::{
+    beyond, covered, hold, show_edit_menu, show_keyboard, take_presses, turn, with_activity,
+};
 #[cfg(target_os = "android")]
 use phone::{set_typed, suit, typed};
 
 /// A computer has none of it.
 #[cfg(not(target_os = "android"))]
 mod computer {
-    use super::{Like, Press, Typed};
+    use super::{About, Like, Press, Typed};
 
     pub fn beyond() -> [f32; 4] {
         [0.0; 4]
@@ -126,6 +143,8 @@ mod computer {
     pub fn set_typed(_: &Typed) {}
 
     pub fn suit(_: Like) {}
+
+    pub fn show_edit_menu(_: Option<&About>) {}
 }
 
 /// Android has it through the app's activity. `PlayerActivity` calls the functions at the
@@ -138,14 +157,14 @@ mod phone {
     use std::sync::{Mutex, OnceLock, PoisonError};
 
     use jni::objects::JObject;
-    use jni::{jni_sig, jni_str, Env, JavaVM};
+    use jni::{jni_sig, jni_str, Env, JValue, JavaVM};
     use placewright_gui::{ReturnKey, TextKind, Typed};
     use winit::platform::android::activity::input::{
         ImeOptions, InputType, TextInputAction, TextInputState, TextSpan,
     };
     use winit::platform::android::activity::{AndroidApp, InsetType};
 
-    use super::{to_bytes, to_units, Like, Press};
+    use super::{to_bytes, to_units, About, Asked, Like, Press};
     use crate::machine::log;
 
     static APP: OnceLock<AndroidApp> = OnceLock::new();
@@ -311,6 +330,46 @@ mod phone {
         app.set_ime_editor_info(kind, action, options);
     }
 
+    /// Has the system's menu for a box up by its caret, or gone.
+    pub fn show_edit_menu(about: Option<&About>) {
+        let asked = with_activity(|env, activity| {
+            let Some(about) = about else {
+                env.call_method(
+                    activity,
+                    jni_str!("hideEditMenu"),
+                    jni_sig!(() -> void),
+                    &[],
+                )?;
+                return Ok(());
+            };
+            let [left, top, right, bottom] = about.caret.map(|n| n.round() as i32);
+            let selected = about.typed.anchor.is_some();
+            let all = about
+                .typed
+                .anchor
+                .map_or(0, |anchor| anchor.abs_diff(about.typed.caret))
+                == about.typed.text.len();
+            let of = jni_sig!(
+                (jint, jint, jint, jint, jboolean, jboolean, jboolean, jboolean) -> void
+            );
+            let with: [JValue; 8] = [
+                left.into(),
+                top.into(),
+                right.into(),
+                bottom.into(),
+                (!all).into(),
+                (selected && about.editable && !about.hidden).into(),
+                (selected && !about.hidden).into(),
+                about.editable.into(),
+            ];
+            env.call_method(activity, jni_str!("showEditMenu"), of, &with)?;
+            Ok(())
+        });
+        if let Some(Err(error)) = asked {
+            log::say(&format!("the menu for text cannot be shown: {error}"));
+        }
+    }
+
     // SAFETY of the names: they are made from that of the one class that has them.
     #[no_mangle]
     extern "system" fn Java_dev_placewright_player_PlayerActivity_pressBack(
@@ -326,6 +385,22 @@ mod phone {
         _: *mut c_void,
     ) {
         presses().push(Press::Return);
+    }
+
+    /// By the numbers in `EditMenu.java`.
+    #[no_mangle]
+    extern "system" fn Java_dev_placewright_player_EditMenu_asked(
+        _: *mut c_void,
+        _: *mut c_void,
+        what: i32,
+    ) {
+        presses().push(Press::Edit(match what {
+            0 => Asked::SelectAll,
+            1 => Asked::Cut,
+            2 => Asked::Copy,
+            3 => Asked::Paste,
+            _ => Asked::Gone,
+        }));
     }
 }
 
@@ -362,5 +437,29 @@ mod tests {
             ..typed(None)
         };
         assert!(!is_same(&typed(None), &moved));
+    }
+
+    #[test]
+    fn what_the_system_had_before_it_was_told_is_not_taken_from_it() {
+        let like = Like {
+            kind: TextKind::Default,
+            return_key: ReturnKey::Default,
+            multi_line: false,
+        };
+        let at = |caret| Typed {
+            text: "hello".to_owned(),
+            caret,
+            ..Typed::default()
+        };
+        let mut kept = Kept::default();
+        for caret in [1, 2, 3] {
+            kept.keep(like, Some(&at(caret)), false);
+        }
+        for late in [1, 2, 3] {
+            assert_eq!(kept.heard(at(late)), None);
+        }
+        // From then on it is the player who goes back there.
+        assert_eq!(kept.heard(at(1)), Some(at(1)));
+        assert_eq!(kept.heard(at(1)), None);
     }
 }

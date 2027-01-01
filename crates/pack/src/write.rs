@@ -11,6 +11,7 @@ use placewright_roles::Logins;
 use crate::bundle::{Trailer, TRAILER_LEN};
 use crate::encoding;
 use crate::hash::Hash;
+use crate::ids::Form;
 use crate::image::Effort;
 use crate::index::{
     Asset, Encoding, GameOptions, Index, Kind, Piece, Place, Saves, Side, Sides, VERSION,
@@ -52,6 +53,16 @@ pub struct Stored {
 }
 
 impl Stored {
+    fn piece(&self, hash: Hash) -> Piece {
+        Piece {
+            hash,
+            stored_size: self.bytes.len() as u64,
+            encoding: self.encoding,
+            size: self.size,
+            offset: None,
+        }
+    }
+
     /// Compresses a piece where that is worth it.
     pub fn new(bytes: &[u8], kind: Kind, effort: Effort) -> Stored {
         let size = bytes.len() as u64;
@@ -201,16 +212,7 @@ impl PackBuilder {
                 Contents::Bytes(bytes) => Stored::new(bytes, *kind, self.effort),
             };
             let hash = Hash::of(&piece.bytes);
-            pieces.insert(
-                hash,
-                Piece {
-                    hash,
-                    stored_size: piece.bytes.len() as u64,
-                    encoding: piece.encoding,
-                    size: piece.size,
-                    offset: None,
-                },
-            );
+            pieces.insert(hash, piece.piece(hash));
             stored.insert(hash, piece.bytes);
             assets.insert(
                 id.clone(),
@@ -282,6 +284,33 @@ impl Pack {
             .map(|(hash, bytes)| (*hash, Arc::clone(bytes)))
             .collect();
         Pack { index, pieces }
+    }
+
+    /// The pack with other blocks of its images: for each image's blocks by their id, these,
+    /// or none. An image the pack does not have is let be.
+    pub fn with_textures(&self, textures: &BTreeMap<String, Option<Stored>>) -> Pack {
+        let mut pack = self.clone();
+        for (id, texture) in textures {
+            pack.index.assets.remove(id);
+            let (of, _) = Form::split(id);
+            let Some(texture) = texture
+                .as_ref()
+                .filter(|_| self.index.assets.contains_key(of))
+            else {
+                continue;
+            };
+            let hash = Hash::of(&texture.bytes);
+            let kind = Kind::Texture;
+            (pack.index.assets).insert(id.clone(), Asset { kind, piece: hash });
+            (pack.index.pieces).insert(hash, texture.piece(hash));
+            (pack.pieces).insert(hash, Arc::clone(&texture.bytes));
+        }
+        let named: BTreeSet<Hash> = (pack.index.assets.values())
+            .map(|asset| asset.piece)
+            .collect();
+        pack.index.pieces.retain(|hash, _| named.contains(hash));
+        pack.pieces.retain(|hash, _| named.contains(hash));
+        pack
     }
 
     /// The pack without the file of each image it also holds in blocks; see

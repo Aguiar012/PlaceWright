@@ -3,6 +3,8 @@
 
 pub(crate) mod audio;
 pub(crate) mod clipboard;
+pub(crate) mod edit_menu;
+pub(crate) mod emoji;
 pub(crate) mod gamepads;
 pub(crate) mod google;
 pub(crate) mod graphics;

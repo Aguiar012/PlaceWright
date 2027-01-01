@@ -1,12 +1,13 @@
-//! The gamepads that are plugged in, through `gilrs`: what they say as the engine's own
-//! input, and their motors.
+//! A computer's gamepads, through `gilrs`.
 
 use std::time::Duration;
 
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Replay, Ticks};
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
-use placewright_core::input::{PadButton, PadKind, Rumble, Stick, PADS};
+use placewright_core::input::{PadButton, Rumble, Stick, PADS};
 use placewright_script::InputEvent;
+
+use super::kind;
 
 /// How long one turn of the motors lasts. They take turns until they are told to stop.
 const TURN: Duration = Duration::from_secs(4);
@@ -156,21 +157,6 @@ impl Gamepads {
     }
 }
 
-/// What prints a gamepad has on its buttons, by who made it or by its name.
-fn kind(vendor: Option<u16>, name: &str) -> PadKind {
-    const MICROSOFT: u16 = 0x045e;
-    const SONY: u16 = 0x054c;
-    let name = name.to_lowercase();
-    let named = |words: &[&str]| words.iter().any(|word| name.contains(word));
-    match vendor {
-        Some(MICROSOFT) => PadKind::Xbox,
-        Some(SONY) => PadKind::PlayStation,
-        _ if named(&["xbox", "xinput"]) => PadKind::Xbox,
-        _ if named(&["playstation", "dualshock", "dualsense"]) => PadKind::PlayStation,
-        _ => PadKind::Plain,
-    }
-}
-
 fn button(button: Button) -> Option<PadButton> {
     Some(match button {
         Button::South => PadButton::A,
@@ -211,13 +197,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_gamepad_is_known_by_its_maker_or_its_name() {
-        assert_eq!(
-            kind(Some(0x054c), "Wireless Controller"),
-            PadKind::PlayStation
-        );
-        assert_eq!(kind(None, "Xbox 360 Controller"), PadKind::Xbox);
-        assert_eq!(kind(Some(0x2dc8), "Pro 2"), PadKind::Plain);
+    fn a_button_is_named_by_where_it_is() {
         assert_eq!(button(Button::South), Some(PadButton::A));
         assert_eq!(button(Button::Mode), None);
     }

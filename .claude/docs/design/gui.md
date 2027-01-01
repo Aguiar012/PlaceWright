@@ -214,16 +214,17 @@ A `TextBox` takes the focus when pressed, when tapped, or by `CaptureFocus`, and
 
 ### What the host serves
 
-`Gui` holds the state of typing, and a host serves it, natively and in a browser alike. After each frame it reads `Gui::entry()`: the box, its caret in the window, the keyboard it asks for, and a `session` that changes when the box took or dropped what was being composed. What the system does to the text, other than by keys, it hands over with `Gui::hand(Edit)`: `Compose`, `Commit`, `Paste` or `Cut`, or `Whole` where the system keeps the text itself, as on [Android](android-player.md#typing); `typed_text` then says what it is to be told. That returns an `InputEvent` to push, so an edit keeps its place among the keys.
+`Gui` holds the state of typing, and a host serves it, natively and in a browser alike. After each frame it reads `Gui::entry()`: the box, its caret in the window, the keyboard it asks for, and a `session` that changes when the box took or dropped what was being composed. What the system does to the text, other than by keys, it hands over with `Gui::hand(Edit)`: `Compose`, `Commit`, `Paste`, `Cut`, `Select` or, for a finger that stays, `Word`; or `Whole` where the system keeps the text itself, as on [Android](android-player.md#typing); `typed_text` then says what it is to be told. That returns an `InputEvent` to push, so an edit keeps its place among the keys.
 
 **Proposed:** that event is `InputEvent::EDIT`, a `Text` of a character that is no text, so nothing between the host and the interface has to know of it.
 
 ### The clipboard
 
-A host gives `Gui::clipboard`. The native player's is the system's, through `arboard`; a hidden run's is the interface's own, so that a test leaves the system's alone. In a browser it is none: the page's own `copy`, `cut` and `paste` events carry the text, so nothing asks for permission, and Command works on a Mac.
+A host gives `Gui::clipboard`. The native player's is the system's, through `arboard` or [Android's own](android-player.md#copying-and-pasting); a hidden run's is the interface's own, so that a test leaves the system's alone. In a browser it is none: the page's own `copy`, `cut` and `paste` events carry the text, so nothing asks for permission, and Command works on a Mac.
 
 - **Proposed:** in a single-line box each line break of what is pasted becomes a space, and one at the end is dropped, as Chrome does.
 - Tabs stay, and other control characters are dropped.
+- What is copied from a box for a password is marked as a secret, which keeps it out of Windows' clipboard history and cloud, and out of what Android shows.
 
 ### Input methods
 

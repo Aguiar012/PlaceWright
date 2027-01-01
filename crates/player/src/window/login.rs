@@ -185,7 +185,7 @@ impl App {
             login::draw(ui, covered, name, logins, &shown, form)
         });
         if let (Some(text), Some(clipboard)) = (view.ui.take_copied(), &mut self.clipboard) {
-            clipboard.put(&text);
+            clipboard.put(&text, false);
         }
         let now = form.typed(view.ui.context());
         let fresh = now.as_ref().map(|(id, ..)| *id) != was;

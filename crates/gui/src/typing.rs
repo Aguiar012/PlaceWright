@@ -105,6 +105,13 @@ fn word_after(text: &str, at: usize) -> usize {
         .map_or(text.len(), |(from, word)| at + from + word.len())
 }
 
+/// The word that a place is in or at an end of, or nothing there.
+pub fn word_at(text: &str, at: usize) -> Range<usize> {
+    let mut words = text.unicode_word_indices();
+    let found = words.find(|(from, word)| (*from..=from + word.len()).contains(&at));
+    found.map_or(at..at, |(from, word)| from..from + word.len())
+}
+
 /// The nearest place a caret can stand at or before `at`.
 fn settled(text: &str, at: usize) -> usize {
     let mut at = at.min(text.len());
@@ -424,10 +431,22 @@ impl Gui {
             return false;
         };
         self.heed(model, &text);
-        if !style.editable {
+        if !style.editable && !matches!(edit, Edit::Select(..) | Edit::Word(_)) {
             return true;
         }
         match edit {
+            Edit::Select(from, to) => self.select(model, index, &text, from..to),
+            Edit::Word(pixel) => {
+                let layer = self.tree.get(index).layer;
+                let point = self.pixel_in(pixel, layer);
+                let at = point.and_then(|point| self.offset_at(index, point));
+                let word = match style.kind.is_secret() {
+                    true => 0..text.len(),
+                    false => word_at(&text, settled(&text, at.unwrap_or(0))),
+                };
+                self.select(model, index, &text, word);
+                self.hold_box();
+            }
             Edit::Compose { text: new, clause } => {
                 self.compose(model, index, &fitted(&new, false), clause);
             }
@@ -453,6 +472,17 @@ impl Gui {
             Edit::Whole(typed) => self.take_whole(model, &text, &typed, style.multi_line),
         }
         true
+    }
+
+    /// Selects a stretch of the text, with the caret at its end.
+    fn select(&mut self, model: &mut DataModel, index: usize, text: &str, of: Range<usize>) {
+        if let Some(typing) = &mut self.typing {
+            typing.anchor = Some(settled(text, of.start));
+            typing.caret = settled(text, of.end);
+            // The pointer, which may still be down, draws no other.
+            typing.selecting = false;
+        }
+        self.typed(model, index);
     }
 
     /// Makes the box's text, its caret and its selection what the system has them as.
@@ -566,6 +596,12 @@ impl Gui {
     pub fn is_composing(&self) -> bool {
         let typing = self.typing.as_ref();
         typing.is_some_and(|typing| typing.composed.is_some())
+    }
+
+    /// Whether a press at a pixel of the window would be on the box being typed in.
+    pub fn is_typed_at(&mut self, pixel: [f32; 2], blocked: Blocked) -> bool {
+        let (reached, _) = self.pressed_at(pixel, blocked);
+        reached.last().copied() == self.focused() && self.typing.is_some()
     }
 
     /// The text that is selected in the box being typed in, for a host that copies it.
@@ -729,7 +765,7 @@ impl Gui {
                     let Some(clipboard) = &mut self.clipboard else {
                         return fires;
                     };
-                    clipboard.put(&text[range.clone()]);
+                    clipboard.put(&text[range.clone()], style.kind.is_secret());
                     if key == Key::X && style.editable {
                         self.replace(model, range, "");
                     }

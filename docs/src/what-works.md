@@ -20,12 +20,13 @@ Most of what games use of Roblox's engine is built. The best way to know about y
 ## Missing or different
 
 - **Roblox's platform is not there.** Friends, groups, badges, policies and analytics answer as for a player who has none. Nor are there private servers of players' own, parties or teleports to other people's experiences.
+- **Some characters are not drawn.** Chinese, Japanese, Korean, Arabic and Thai show as empty boxes, and so do emoji but in the Android app.
 - **Looks differ.** Materials, the default character, the sky and the default sounds are PlaceWright's own.
 - **Physics is close to Studio's, not the same.** A machine that depends on exact friction or on long chains may behave otherwise.
 - **`IKControl`, voice chat and VR** are not built.
 - **Actors run one after another.** Parallel Luau works, and brings no speed.
 - **Union and mesh modelling at run time** holds up the game while it works, and very detailed results are refused.
-- **Android is not ready for players.** A game can be [built for it](android.md) and runs, but Steam Login does not work there, Google Login has not been tried with a real account, and selling has not been tried with real purchases.
+- **Android is not ready for players.** A game can be [built for it](android.md) and runs, but neither Steam nor Google Login has been tried there with a real account, and selling has not been tried with real purchases.
 - **macOS and iPhones** have no player of their own.
 - **An asset must be in the build.** Nothing is fetched by id as the game runs.
 

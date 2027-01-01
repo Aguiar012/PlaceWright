@@ -9,7 +9,8 @@ mod mesh;
 mod texture;
 
 pub use texture::{
-    is_texture, BlockKind, BlockTexture, Chooser, Encoder, Packing, Texture, SMALLER_OVER,
+    family_of, is_texture, BlockKind, BlockTexture, Chooser, Encoder, Families, Family, Packing,
+    Texture, SMALLER_OVER,
 };
 
 /// Takes a number, or anything else of so many bytes, off the front.

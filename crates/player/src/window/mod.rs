@@ -4,6 +4,7 @@
 pub(crate) mod app;
 pub(crate) mod away;
 mod drawing;
+mod edit_menu;
 pub(crate) mod events;
 mod loading;
 mod login;

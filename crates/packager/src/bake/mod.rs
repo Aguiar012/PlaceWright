@@ -13,7 +13,7 @@ mod blocks;
 mod sound;
 mod wants;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -22,7 +22,7 @@ use placewright_pack::ids::{Form, GAME_ICON};
 use placewright_pack::image::Effort;
 use placewright_pack::{Encoding, Hash, Kind, PackBuilder, Stored};
 use placewright_physics::{write_cuts, Fit};
-use placewright_render::ModelMesh;
+use placewright_render::{Family, ModelMesh};
 
 use crate::project::{Compress, Compression};
 use crate::room::{self, Room};
@@ -45,39 +45,52 @@ pub struct Baked {
     pub sounds: usize,
 }
 
+/// Each image of a pack in the blocks a phone reads, by the id it is held under in those of
+/// a computer, or `None` for one that is not packed for a phone.
+pub type ForPhones = BTreeMap<String, Option<Stored>>;
+
 /// One thing to make: of which asset, as what, and what for.
 struct Work<'a> {
     id: String,
     kind: Kind,
     bytes: &'a [u8],
     wants: BTreeSet<Want>,
+    /// The blocks an image is packed in.
+    family: Family,
     /// How much smaller it is made; hulls are made the same whatever this is.
     compression: Compression,
 }
 
 /// Makes what the images and meshes of `builder` are wanted as, and adds it to them. What
 /// `kept` holds of an earlier build is taken from there, and what is made is put there.
-/// Images and meshes are made as small as `compress` says.
+/// Images and meshes are made as small as `compress` says. With `phones` each image is made
+/// for those too, which is given back and not added.
 pub fn add(
     builder: &mut PackBuilder,
     wants: &Wants,
     compress: Compress,
+    phones: bool,
     kept: Option<&Path>,
     told: &mut dyn FnMut(usize, usize),
-) -> Baked {
+) -> (Baked, ForPhones) {
     let mut work = Vec::new();
     for (names, bytes) in builder.named(Kind::Image) {
         // The window's icon is read by the player itself.
         if names[0] == GAME_ICON {
             continue;
         }
-        work.push(Work {
-            id: Form::Drawn.of(names[0]),
-            kind: Kind::Texture,
-            bytes,
-            wants: wants.of_image(&names),
-            compression: compress.images,
-        });
+        for family in [Family::Bc, Family::Astc] {
+            if family == Family::Bc || phones {
+                work.push(Work {
+                    id: Form::Drawn.of(names[0]),
+                    kind: Kind::Texture,
+                    bytes,
+                    wants: wants.of_image(&names),
+                    family,
+                    compression: compress.images,
+                });
+            }
+        }
     }
     for (names, bytes) in builder.named(Kind::Mesh) {
         for (form, kind) in [(Form::Drawn, Kind::DrawnMesh), (Form::Hulls, Kind::Hulls)] {
@@ -85,6 +98,7 @@ pub fn add(
                 id: form.of(names[0]),
                 kind,
                 bytes,
+                family: Family::Bc,
                 wants: match form {
                     Form::Drawn => BTreeSet::new(),
                     Form::Hulls => wants.of_mesh(&names),
@@ -103,6 +117,7 @@ pub fn add(
                 kind: Kind::Sound,
                 bytes,
                 wants: wants.of_sound(&names),
+                family: Family::Bc,
                 compression: compress.sound,
             });
         }
@@ -114,9 +129,15 @@ pub fn add(
         let used = made.iter().map(|(name, _)| name.as_str()).collect();
         forget_others(folder, &used);
     }
-    let ids: Vec<_> = work.into_iter().map(|work| (work.id, work.kind)).collect();
-    let mut baked = Baked::default();
-    for ((id, kind), (_, piece)) in ids.into_iter().zip(made) {
+    let ids: Vec<_> = (work.into_iter())
+        .map(|work| (work.id, work.kind, work.family))
+        .collect();
+    let (mut baked, mut for_phones) = (Baked::default(), ForPhones::new());
+    for ((id, kind, family), (_, piece)) in ids.into_iter().zip(made) {
+        if family == Family::Astc {
+            for_phones.insert(id, piece);
+            continue;
+        }
         let Some(piece) = piece else {
             continue;
         };
@@ -139,7 +160,7 @@ pub fn add(
         }
         builder.add_stored(&id, kind, piece);
     }
-    baked
+    (baked, for_phones)
 }
 
 /// Does each piece of work on as many threads as the machine runs at once, and gives the
@@ -189,14 +210,22 @@ fn on_threads<W: Sync, R: Send>(
 /// file it is kept in. Making one waits for its part of `room`.
 fn made_or_kept(work: &Work<'_>, folder: Option<&Path>, room: &Room) -> (String, Option<Stored>) {
     let how = work.compression.text();
-    let said = format!("{MADE_AS} {} {:?} {how} ", work.kind.name(), work.wants);
+    let blocks = match work.family {
+        Family::Bc => "",
+        Family::Astc => "astc ",
+    };
+    let said = format!(
+        "{MADE_AS} {} {:?} {how} {blocks}",
+        work.kind.name(),
+        work.wants
+    );
     let name = Hash::of(format!("{said}{}", Hash::of(work.bytes)).as_bytes()).to_string();
     let path = folder.map(|folder| folder.join(&name));
     if let Some(piece) = path.as_deref().and_then(read_kept) {
         return (name, piece);
     }
     let _part = room.take(room::needed(work.bytes, work.bytes.len() as u64));
-    let made = make(work.kind, work.bytes, &work.wants, work.compression);
+    let made = make(work);
     let piece = made.map(|bytes| Stored::new(&bytes, work.kind, Effort::Small));
     if let Some(path) = path {
         // One that cannot be kept is made again by the next build.
@@ -206,14 +235,10 @@ fn made_or_kept(work: &Work<'_>, folder: Option<&Path>, room: &Room) -> (String,
 }
 
 /// Makes one form of a file. `None` where it has none.
-fn make(
-    kind: Kind,
-    bytes: &[u8],
-    wants: &BTreeSet<Want>,
-    compression: Compression,
-) -> Option<Vec<u8>> {
-    match kind {
-        Kind::Texture => blocks::texture(bytes, wants, compression),
+fn make(work: &Work<'_>) -> Option<Vec<u8>> {
+    let (bytes, wants, compression) = (work.bytes, &work.wants, work.compression);
+    match work.kind {
+        Kind::Texture => blocks::texture(bytes, wants, work.family, compression),
         Kind::Sound => sound::smaller(bytes, wants, compression),
         Kind::DrawnMesh => {
             let mesh = placewright_mesh::read(bytes).ok()?;
@@ -373,10 +398,11 @@ mod tests {
         wants.note("rbxassetid://1", Want::Fit(Fit::Cut));
         let bake = |wants: &Wants| {
             let mut builder = builder.clone();
-            let baked = add(
+            let (baked, _) = add(
                 &mut builder,
                 wants,
                 Compress::all(Compression::None),
+                false,
                 Some(&folder),
                 &mut |_, _| {},
             );
@@ -433,10 +459,11 @@ mod tests {
         builder.add("placewright://m", Kind::Mesh, trough());
         let bake = |compress: Compress| {
             let mut builder = builder.clone();
-            let baked = add(
+            let (baked, _) = add(
                 &mut builder,
                 &Wants::default(),
                 compress,
+                false,
                 Some(&folder),
                 &mut |_, _| {},
             );

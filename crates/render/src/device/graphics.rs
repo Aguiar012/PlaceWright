@@ -262,7 +262,8 @@ pub(super) async fn device_for(
             label: Some("placewright"),
             // Timing a whole frame costs nothing until a host asks for it.
             required_features: adapter.features()
-                & (wgpu::Features::TEXTURE_COMPRESSION_BC
+                & (BC
+                    | ASTC
                     | if timed {
                         frame_timer::FEATURES | crate::frame::stamps::FEATURES
                     } else {
@@ -275,6 +276,11 @@ pub(super) async fn device_for(
         .map_err(|error| RenderError::Device(error.to_string()))?;
     Ok((adapter, device, queue))
 }
+
+/// What a device has that reads each [family](crate::Family) of blocks.
+pub(super) const BC: wgpu::Features = wgpu::Features::TEXTURE_COMPRESSION_BC;
+pub(super) const ASTC: wgpu::Features =
+    wgpu::Features::TEXTURE_COMPRESSION_ASTC.union(wgpu::Features::TEXTURE_COMPRESSION_ETC2);
 
 /// How graphics memory is taken from the system: in large blocks, which is faster, and in
 /// small ones on a phone, where the processor and the graphics share what there is.

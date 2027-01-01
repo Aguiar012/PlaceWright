@@ -10,7 +10,10 @@ use crate::outputs::{runtimes, ALL};
 use crate::purchases::{files, secret, selling, FULL, SECRET};
 
 use placewright_apk::{SigningKey, CERTIFICATE_FILE, PRIVATE_FILE};
-use placewright_pack::image::{decode_png, encode_png};
+use placewright_pack::ids::Form;
+use placewright_pack::image::{decode_png, encode_png, Effort};
+use placewright_pack::{Kind, Stored};
+use placewright_packager::build::ForAndroid;
 use placewright_packager::outputs::{self, Runtimes, Written};
 use placewright_packager::project::{self, Android};
 use placewright_packager::{inspect, purchases, Built, Project};
@@ -92,6 +95,19 @@ fn a_game_for_every_platform_has_an_apk_and_a_bundle_of_each_and_no_secret() {
     assert!(built.whole_icon.as_ref() == Some(&icon));
     // The Windows program made up here cannot take one.
     built.icon = None;
+    // Packs of their own, with an image in a phone's blocks.
+    let image = (built.client.index.assets.iter())
+        .find(|(_, asset)| asset.kind == Kind::Image)
+        .map(|(id, _)| Form::Drawn.of(id));
+    let blocks = Stored::new(&[7; 40], Kind::Texture, Effort::Quick);
+    let textures = [(image.unwrap(), Some(blocks))].into();
+    let android = ForAndroid {
+        game: built.game.with_textures(&textures),
+        client: built.client.with_textures(&textures),
+    };
+    assert!(android.game != built.game && android.client != built.client);
+    built.android = Some(android);
+    let android = built.android.as_ref().unwrap();
     let runtimes = with_template(runtimes(&dir, &ALL, true));
     let out = project.out_folder();
     let mut told = Vec::new();
@@ -113,13 +129,13 @@ fn a_game_for_every_platform_has_an_apk_and_a_bundle_of_each_and_no_secret() {
             "Test-single-player",
             "com.studio.mygame",
             "online",
-            &built.game,
+            &android.game,
         ),
         (
             "Test-client",
             "com.studio.mygame.online",
             "no other",
-            &built.client,
+            &android.client,
         ),
     ] {
         let join =

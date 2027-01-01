@@ -61,6 +61,8 @@ pub(crate) struct ShapedGlyph {
     pub x: f32,
     /// Above the baseline, in ems.
     pub y: f32,
+    /// Whether it is an emoji, and not a glyph of the font.
+    pub emoji: bool,
 }
 
 /// A font at one weight and width.
@@ -214,6 +216,7 @@ impl Cut {
                 id: u16::try_from(info.glyph_id).unwrap_or(0),
                 x: cluster.advance + position.x_offset as f32 / self.units,
                 y: position.y_offset as f32 / self.units,
+                emoji: false,
             });
             cluster.advance += position.x_advance as f32 / self.units;
             cluster.last += 1;

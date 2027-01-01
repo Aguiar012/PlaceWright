@@ -60,6 +60,8 @@ pub struct Built {
     web: Pack,
     /// The pack a game server reads: no images and no sounds.
     pub server: Pack,
+    /// The packs of the Android apps, in a project that has any.
+    pub android: Option<ForAndroid>,
     /// What each place holds, in the project's order.
     pub places: Vec<PlaceReport>,
     /// The assets the places name and the files the project has for them.
@@ -74,6 +76,14 @@ pub struct Built {
     pub whole_icon: Option<Vec<u8>>,
     /// How hard the packs are compressed, and the outputs' zips are to be.
     pub effort: Effort,
+}
+
+/// The single-player game's pack and the client's with their images in the blocks a phone
+/// reads. They are of the same build as the others.
+#[derive(Clone, Debug)]
+pub struct ForAndroid {
+    pub game: Pack,
+    pub client: Pack,
 }
 
 /// How much longer than all a build's other steps together the first making ready of the
@@ -211,7 +221,7 @@ pub fn build_for(
     say("the project's own assets");
     let assets = assets::list(project, &assets::uses(project, &places), &files);
     boxes.extend(assets::pack(&mut builder, &assets, &files, &mut wants)?);
-    let mut baked = Baked::default();
+    let (mut baked, mut for_phones) = (Baked::default(), None);
     // The meshes wanted as their files, which no pack is then without.
     let mut kept_files = BTreeSet::new();
     if bakes {
@@ -224,9 +234,10 @@ pub fn build_for(
                 .filter(|(names, _)| wants.keeps_file(names))
                 .map(|(names, _)| names[0].to_owned()),
         );
-        baked = bake::add(&mut builder, &wants, how, Some(&kept), &mut |done, of| {
-            tell(what, (done, of));
-        });
+        let phones = project.outputs.for_android() != (false, false);
+        let mut told = |done, of| tell(what, (done, of));
+        let made = bake::add(&mut builder, &wants, how, phones, Some(&kept), &mut told);
+        (baked, for_phones) = (made.0, phones.then_some(made.1));
     }
     placewright_native::sounds::list(&mut builder);
     let named = |entry: &PlaceEntry| {
@@ -278,8 +289,15 @@ pub fn build_for(
         pack.images_in_blocks_alone()
             .meshes_ready_alone(&kept_files)
     };
+    // Made from the packs that still have each image's file, which one that is packed for a
+    // computer alone then keeps.
+    let android = for_phones.map(|textures| ForAndroid {
+        game: ready_alone(&game.with_textures(&textures)),
+        client: ready_alone(&client.with_textures(&textures)),
+    });
     let (client, game) = (ready_alone(&client), ready_alone(&game));
-    for pack in [&game, &client, &web, &server] {
+    let phones = android.iter().flat_map(|made| [&made.game, &made.client]);
+    for pack in [&game, &client, &web, &server].into_iter().chain(phones) {
         let wrong = check(&pack.index);
         if !wrong.is_empty() {
             return Err(wrong.join("\n"));
@@ -290,6 +308,7 @@ pub fn build_for(
         client,
         web,
         server,
+        android,
         places,
         assets,
         boxes,

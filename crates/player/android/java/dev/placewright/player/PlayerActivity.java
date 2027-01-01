@@ -1,15 +1,18 @@
 package dev.placewright.player;
 
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.window.OnBackInvokedDispatcher;
 import com.google.androidgamesdk.GameActivity;
+import com.google.androidgamesdk.TypingView;
 
 /** The game's only screen. It loads the player's library, which does the rest. */
 public final class PlayerActivity extends GameActivity {
@@ -29,6 +32,8 @@ public final class PlayerActivity extends GameActivity {
     private static native void pressReturn();
 
     private final Billing billing = new Billing(this);
+    private Gamepads gamepads;
+    private EditMenu editMenu;
 
     /** What the game sells by on this device. The game's thread calls it. */
     Billing billing() {
@@ -38,6 +43,8 @@ public final class PlayerActivity extends GameActivity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        gamepads = new Gamepads(this);
+        editMenu = new EditMenu(this, mSurfaceView);
         // The picture is drawn beside and under a camera in the screen as well.
         WindowManager.LayoutParams window = getWindow().getAttributes();
         window.layoutInDisplayCutoutMode =
@@ -84,12 +91,27 @@ public final class PlayerActivity extends GameActivity {
         super.onWindowFocusChanged(focused);
         if (focused) {
             hideBars();
+        } else {
+            gamepads.unfocused();
         }
     }
 
-    /** Back, where it is still told as a key: before Android 13. */
+    /** Runs the motors of a gamepad this hard, of 255. The game's thread calls it. */
+    public void rumble(int device, int large, int small) {
+        runOnUiThread(() -> gamepads.rumble(device, large, small));
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        return gamepads.motion(event) || super.dispatchGenericMotionEvent(event);
+    }
+
+    /** A gamepad's buttons, and Back, where it is still told as a key: before Android 13. */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (gamepads.key(event)) {
+            return true;
+        }
         if (event.getKeyCode() != KeyEvent.KEYCODE_BACK
                 || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             return super.dispatchKeyEvent(event);
@@ -104,6 +126,62 @@ public final class PlayerActivity extends GameActivity {
     @Override
     public void onEditorAction(int action) {
         pressReturn();
+    }
+
+    /** What the keyboard is given to type with, which has its own menu for the text. */
+    @Override
+    protected InputEnabledSurfaceView createSurfaceView() {
+        return new TypingView(this, EditMenu::ask);
+    }
+
+    /** Shows the system's menu for the box that is typed in. The game's thread calls it. */
+    public void showEditMenu(
+            int left,
+            int top,
+            int right,
+            int bottom,
+            boolean all,
+            boolean cut,
+            boolean copy,
+            boolean paste) {
+        Rect caret = new Rect(left, top, right, bottom);
+        runOnUiThread(() -> editMenu.show(caret, all, cut, copy, paste));
+    }
+
+    public void hideEditMenu() {
+        runOnUiThread(() -> editMenu.hide());
+    }
+
+    /** Puts text on the clipboard. The game's thread calls it, as it does the next. */
+    public void copy(String text, boolean secret) {
+        editMenu.copy(text, secret);
+    }
+
+    /** The text on the clipboard, which the player asked to have put in. */
+    public String pasted() {
+        return editMenu.pasted();
+    }
+
+    /**
+     * Opens a page in the player's browser, and says whether there is one. The game's thread
+     * calls it, as it does the next.
+     */
+    public boolean openPage(String address) {
+        return Pages.open(this, address);
+    }
+
+    /** Has the game in front of the browser again. */
+    public void comeBack() {
+        runOnUiThread(() -> Pages.comeBack(this));
+    }
+
+    /** Whether the phone has an emoji. The game's thread calls it, as it does the next. */
+    public boolean hasEmoji(String emoji) {
+        return Emoji.has(emoji);
+    }
+
+    public int[] drawEmoji(String emoji, int side) {
+        return Emoji.draw(emoji, side);
     }
 
     /** Has the screen held this way, one of `ActivityInfo`'s. The game's thread calls it. */
@@ -121,11 +199,13 @@ public final class PlayerActivity extends GameActivity {
     protected void onResume() {
         super.onResume();
         billing.resumed();
+        gamepads.resumed();
     }
 
     @Override
     protected void onPause() {
         billing.paused();
+        gamepads.paused();
         super.onPause();
     }
 
@@ -146,6 +226,7 @@ public final class PlayerActivity extends GameActivity {
      */
     @Override
     protected void onDestroy() {
+        gamepads.close();
         sayOver();
         super.onDestroy();
         Process.killProcess(Process.myPid());

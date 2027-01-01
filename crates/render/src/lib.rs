@@ -55,7 +55,8 @@ pub use gui::{
 pub use highlight::MOST_HIGHLIGHTS;
 pub use image::Image;
 pub use kept::{
-    is_texture, BlockKind, BlockTexture, Chooser, Encoder, Packing, Texture, SMALLER_OVER,
+    family_of, is_texture, BlockKind, BlockTexture, Chooser, Encoder, Families, Family, Packing,
+    Texture, SMALLER_OVER,
 };
 pub use live::{LiveImage, Patch};
 pub use models::model::ModelMesh;
@@ -151,10 +152,10 @@ pub trait Renderer {
     /// already held under that name. A surface naming an image never given is not drawn.
     fn set_image(&mut self, name: &str, image: &Image);
 
-    /// Whether the device takes images in [blocks](Texture). Where it does not, each is
-    /// given as pixels.
-    fn takes_blocks(&self) -> bool {
-        false
+    /// Which [blocks](Texture) the device takes images in. One in no such blocks is given as
+    /// pixels.
+    fn takes_blocks(&self) -> Families {
+        Families::default()
     }
 
     /// Gives the renderer an image in blocks, as [`set_image`](Self::set_image) does one in
