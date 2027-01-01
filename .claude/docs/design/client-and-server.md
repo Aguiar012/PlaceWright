@@ -170,7 +170,7 @@ A client's own changes to its copy stay on the client, as on Roblox. What it say
 
 ## Joining a server
 
-1. The client connects and sends `Join` with its build id and the ticket the coordinator answered its join with.
+1. The client connects and sends `Join` with its build id, the ticket the coordinator answered its join with, the language its machine is set to, and the platform it runs on, which [how its player may pay](purchases.md#who-a-player-pays-through) goes by.
 2. A build id that is not the server's closes the connection with `BUILD_MISMATCH` and the [words for the player](tickets-and-build-id.md#the-build-id). So does a first message the server cannot read, as a `Join` of an older layout, or a frame of another protocol version: a client of the same build never sends one. After a client has joined, a message that does not read is dropped, as before.
 3. The server's `Door` holds its `TicketGate`. A ticket it refuses closes the connection with the refusal's code and a reason the player can read. A good one gives the seat: the user id, `Name` and `DisplayName` the coordinator signed.
 4. A user is in a server once, as on Roblox, where an account that joins from a second device takes the first one's place. If the seat's user already has a connection here, such as a second window on one machine, which is the same guest, that connection is closed with `JOINED_ELSEWHERE` and its player removed. The coordinator is not told of a leave, since the user still has the seat. **Proposed.**

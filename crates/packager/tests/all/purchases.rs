@@ -13,9 +13,11 @@ use placewright_pack::Side;
 use placewright_packager::project::{self, Project, Standing};
 use placewright_packager::purchases::{self, Evidence};
 use placewright_packager::{inspect, outputs};
+use placewright_payments::fake_store::FakeStore;
 use placewright_payments::hosts::stand_in::Servers;
 use placewright_payments::hosts::{self, Job};
-use placewright_payments::Use;
+use placewright_payments::{Provider, Till, Use};
+use placewright_roles::Platform;
 
 fn found(test: &str, source: &str) -> Evidence {
     let source = format!("local Market = game:GetService(\"MarketplaceService\")\n{source}");
@@ -263,6 +265,149 @@ fn what_is_wrong_in_it_is_said_with_its_line() {
     }
     let odd = parse(&FULL.replace("[purchases.paypal]\n", "[purchases.paypal]\nphone = 1\n"));
     assert_eq!(odd.unwrap().notes[0].field, "purchases.paypal.phone");
+}
+
+/// What a game may choose among in these tests: one that pays by a page, and one that sells
+/// by a store of the player's device.
+fn known() -> [&'static dyn Provider; 2] {
+    [
+        placewright_payments::provider("paypal").unwrap(),
+        &FakeStore,
+    ]
+}
+
+fn parse_known(more: &str) -> Result<Project, String> {
+    let path = std::path::Path::new("placewright.toml");
+    let project = project::parse_among(path, &format!("{PLACE}{more}"), &known());
+    project.map_err(|error| error.to_string())
+}
+
+fn names(purchases: &project::Purchases) -> Vec<&'static str> {
+    let through = purchases.through().iter();
+    through.map(|paid| paid.provider().name()).collect()
+}
+
+#[test]
+fn a_game_may_have_a_provider_for_each_platform() {
+    // One written with a provider alone is as it was, and so is one with a list of one.
+    let list = FULL.replace("provider = \"paypal\"", "providers = [ \"paypal\" ] # ours");
+    for text in [FULL, &list] {
+        let project = parse(text).unwrap();
+        assert!(project.notes.is_empty(), "{:?}", project.notes);
+        assert_eq!(names(&project.purchases), ["paypal"]);
+        assert_eq!(project.to_toml(), format!("{PLACE}{text}"));
+    }
+
+    let both = FULL.replace(
+        "provider = \"paypal\"",
+        "providers = [\"fake-store\", \"paypal\"]",
+    );
+    let mut project = parse_known(&both).unwrap();
+    assert!(project.notes.is_empty(), "{:?}", project.notes);
+    assert_eq!(project.to_toml(), format!("{PLACE}{both}"));
+    let purchases = &mut project.purchases;
+    assert_eq!(names(purchases), ["fake-store", "paypal"]);
+    let by = |purchases: &project::Purchases, platform| {
+        purchases.serving(platform).map(|provider| provider.name())
+    };
+    assert_eq!(by(purchases, Platform::Android), Some("fake-store"));
+    assert_eq!(by(purchases, Platform::Desktop), Some("paypal"));
+    assert_eq!(by(purchases, Platform::Browser), Some("paypal"));
+    // The relay is of the one that has one, and so is what the wizard sets up.
+    assert_eq!(purchases.provider().name(), "paypal");
+    assert_eq!(purchases.settings()["client-id"], "our-app");
+    assert!(purchases.relay_package(1, "a", None).is_some());
+    // Each secret is asked for by its provider's name.
+    purchases.take_secrets(|name| Some(name.to_ascii_lowercase()));
+    let told = |purchases: &project::Purchases, at: usize, key: &str| {
+        purchases.through()[at].settings.get(key).cloned()
+    };
+    let of_store = Some("placewright_fake_store_key".to_owned());
+    assert_eq!(told(purchases, 0, "key"), of_store);
+    let of_paypal = Some("placewright_paypal_secret".to_owned());
+    assert_eq!(told(purchases, 1, "secret"), of_paypal);
+    let text = project.to_toml();
+    assert!(!text.contains("placewright_"), "a secret is not said");
+
+    // From one to both and back: what the one was told stays.
+    let mut project = parse_known(FULL).unwrap();
+    project.purchases.choose(&known());
+    let text = project.to_toml();
+    assert!(!text.contains("provider ="), "{text}");
+    assert!(
+        text.contains("providers = [\"paypal\", \"fake-store\"]"),
+        "{text}"
+    );
+    let text = text.replacen(PLACE, "", 1);
+    let mut again = parse_known(&text).unwrap();
+    assert_eq!(again.purchases, project.purchases);
+    again.purchases.choose(&known()[..1]);
+    assert!(again.to_toml().contains("providers = [\"paypal\"]"));
+    assert_eq!(again.purchases.settings()["client-id"], "our-app");
+
+    for (wrong, says) in [
+        ("providers = []", "must be a list of these: paypal"),
+        ("providers = \"paypal\"", "must be a list of these"),
+        ("providers = [3]", "must be a list of these"),
+        ("providers = [\"paypal\", \"paypal\"]", "names paypal twice"),
+        (
+            "providers = [\"paypal\", \"google-play\"]",
+            "is not built yet",
+        ),
+        ("provider = \"google-play\"", "is not built yet"),
+        (
+            "provider = \"paypal\"\nproviders = [\"paypal\"]",
+            "both provider and providers",
+        ),
+    ] {
+        let why = parse(&format!("\n[purchases]\n{wrong}\n")).unwrap_err();
+        assert!(why.contains(says), "{wrong}: {why}");
+        assert!(why.starts_with("placewright.toml:"), "{why}");
+    }
+}
+
+#[test]
+fn a_server_is_given_the_settings_of_every_provider() {
+    let folder = common::folder("purchases", "several");
+    let outputs_of = "standalone = true\nserver = true\nbrowser = true";
+    let mut project = selling(&folder, outputs_of, FULL);
+    let report = inspect(&project.place_path(&project.places[0])).unwrap().1;
+    let found = purchases::of_project(&[report]);
+    let says = |project: &Project, what: &str| {
+        let missing = purchases::missing(project, &found);
+        missing.iter().filter(|one| one.contains(what)).count()
+    };
+
+    // With the store alone there are players who cannot buy, and the report says which.
+    let nowhere = "where Fake store does not sell";
+    project.purchases.choose(&known()[1..]);
+    assert_eq!(says(&project, nowhere), 2);
+    assert_eq!(says(&project, "nothing can be bought on a computer"), 1);
+    assert_eq!(says(&project, "nothing can be bought in a browser"), 1);
+    assert_eq!(says(&project, "relay"), 0, "there is none to deploy");
+
+    let mut project = selling(&folder, outputs_of, FULL);
+    project.purchases.choose(&known());
+    assert_eq!(says(&project, "does not sell"), 0);
+    assert_eq!(says(&project, "PLACEWRIGHT_FAKE_STORE_KEY"), 1);
+    let built = common::bake(&project);
+    let config = outputs::server_config(&project, &built.server, false);
+    assert!(config.contains("\n# payments = "), "{config}");
+
+    project.purchases.take_secrets(|name| match name {
+        "PLACEWRIGHT_FAKE_STORE_KEY" => Some("a-store-key".to_owned()),
+        _ => secret(name),
+    });
+    assert_eq!(says(&project, "is given, in the wizard"), 0);
+    let runtimes = crate::outputs::runtimes(&folder, &crate::outputs::ALL, false);
+    let out = folder.join("build");
+    outputs::write(&project, &built, &runtimes, &out).unwrap();
+    let config = std::fs::read_to_string(out.join("server/server.toml")).unwrap();
+    assert!(config.contains("\npayments = "), "{config}");
+    let text = std::fs::read_to_string(out.join("server/payments.toml")).unwrap();
+    let till = Till::read_among(&text, |_| None, &known()).unwrap();
+    assert_eq!(till.titles(), "PayPal and Fake store");
+    assert!(text.contains(SECRET) && text.contains("a-store-key"));
 }
 
 const SECRET: &str = "a-secret-no-player-may-have";

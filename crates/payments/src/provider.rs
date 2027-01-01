@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use placewright_roles::{Begun, Bill, Looked, Order, OrderId};
+use placewright_roles::{Begun, Bill, Goods, Looked, Order, OrderId, Platform};
 
 use crate::asks::Asks;
 use crate::fault::Fault;
@@ -11,6 +11,10 @@ use crate::paypal::PayPal;
 
 /// The provider of a game that names none.
 pub const DEFAULT_PROVIDER: &str = "paypal";
+
+/// Where a player can pay on a web page. Android is not among them: what its games sell is
+/// sold by the store of the device.
+pub const PAGES: &[Platform] = &[Platform::Desktop, Platform::Browser];
 
 /// What the developer gave a provider, by [`Field::key`].
 pub type Settings = BTreeMap<String, String>;
@@ -72,6 +76,17 @@ pub trait Provider: Send + Sync {
 
     fn fields(&self) -> &'static [Field];
 
+    /// The platforms whose players pay through it. Where two of a game's providers serve one,
+    /// its players pay through the first.
+    fn platforms(&self) -> &'static [Platform];
+
+    /// For one that sells by a store of the player's device, the store's own name for a product
+    /// or a pass: the store asks its own price then, and [`Teller::begin`] gives
+    /// [`Begun::Store`]. `None`, for all of them, for one with a page to pay on.
+    fn product(&self, _: Goods, _: i64) -> Option<String> {
+        None
+    }
+
     /// How a developer gets what the fields ask for.
     fn guide(&self) -> &'static [Step];
 
@@ -101,8 +116,15 @@ pub trait Teller: Send {
     /// Begins the payment of an order. The same order begun twice is one payment.
     fn begin(&mut self, bill: &Bill) -> Result<Begun, String>;
 
-    /// Says how the payment of an order that has begun stands, and takes the money if the player has agreed to
-    /// pay. It is taken once, however often this is called.
+    /// Says how the payment of an order that has begun stands, and takes the money if the
+    /// player has agreed to pay. It is taken once, however often this is called, and by
+    /// whichever server: asked again after that, it is as paid as before.
+    ///
+    /// For a store of the player's device, [`Order::token`] is all there is to ask by, and is
+    /// the device's word. Before anything is taken it must be found that the store knows the
+    /// purchase, and that it is of this order: of its product ([`Order::begun`]), with the
+    /// account and the order the device was told to have kept with it. One that is not is
+    /// [`Looked::NotIts`]. Finishing the purchase with the store is part of taking the money.
     fn look(&mut self, id: &OrderId, order: &Order) -> Looked;
 }
 
@@ -115,6 +137,15 @@ pub fn providers() -> &'static [&'static dyn Provider] {
 pub fn provider(name: &str) -> Option<&'static dyn Provider> {
     let mut all = providers().iter().copied();
     all.find(|provider| provider.name() == name)
+}
+
+/// Who of a game's providers a player on a platform pays through: the first that serves it.
+pub fn serving(
+    chosen: impl IntoIterator<Item = &'static dyn Provider>,
+    platform: Platform,
+) -> Option<&'static dyn Provider> {
+    let mut chosen = chosen.into_iter();
+    chosen.find(|one| one.platforms().contains(&platform))
 }
 
 /// The environment variable a secret may be given in, as `PLACEWRIGHT_PAYPAL_SECRET`.
@@ -135,6 +166,7 @@ mod tests {
             assert_eq!(provider(one.name()).map(Provider::name), Some(one.name()));
             assert!(one.name().bytes().all(|byte| byte.is_ascii_lowercase()));
             assert!(one.takes(placewright_roles::DEFAULT_CURRENCY));
+            assert!(!one.platforms().is_empty());
             for step in one.guide() {
                 assert!(step
                     .page

@@ -159,12 +159,12 @@ impl Purchases {
     /// The relay as this project would have it now, under `name`, for a game of that id.
     /// `None` for a provider that has none.
     pub fn relay_package(&self, game: u64, name: &str, new_key: Option<String>) -> Option<Package> {
-        let provider = self.provider();
+        let paid = self.relayed()?;
         Package::new(
             name,
             self.relay.host,
-            provider,
-            &self.settings,
+            paid.provider(),
+            &paid.settings,
             &self.sales,
             game,
             new_key,

@@ -6,23 +6,27 @@ use std::rc::Rc;
 
 use mlua::{Lua, Thread, Value as LuaValue};
 use placewright_core::word::Word;
+use placewright_roles::{DeviceStore, StoreSaid, StoreSale};
 
 use super::{finished, say, word, words, Kind};
 use crate::remote::session::local_player;
 use crate::runtime::call::fail;
 use crate::runtime::services::settle;
-use crate::runtime::{Runtime, Shared};
+use crate::runtime::{OutputLevel, Runtime, Shared};
 
 /// How far a prompt has come.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShopState {
+    /// The store of the device is asked what it costs.
+    Pricing,
     /// It can be bought.
     Offered,
     /// There is only something to read.
     Told(String),
     /// The server is asked to begin the payment.
     Asked,
-    /// The player pays, on a page of the provider's; the server says when it is done.
+    /// The player pays, on a page of the provider's or in the store of their device; the
+    /// server says when it is done.
     Paying,
     Bought,
     /// It is over and was not bought: why.
@@ -39,6 +43,8 @@ pub struct ShopPrompt {
     pub price: String,
     /// Whether nobody is charged.
     pub is_test: bool,
+    /// Whether the player pays in the store of their device, and not on a page.
+    pub in_store: bool,
     pub state: ShopState,
 }
 
@@ -46,6 +52,9 @@ struct Shown {
     prompt: ShopPrompt,
     /// The page to pay on, once the server has said it.
     page: Option<String>,
+    /// What the store of the device calls it, and the order it was asked to sell it for.
+    product: String,
+    order: Option<String>,
     kind: Kind,
     id: i64,
 }
@@ -59,7 +68,17 @@ pub(super) struct ClientState {
     asking: RefCell<HashMap<u64, Thread>>,
     /// Where the player's browser goes once they are done on the provider's page.
     back: RefCell<Option<String>>,
+    /// The store of the device, if it has one.
+    store: RefCell<Option<Box<dyn DeviceStore>>>,
+    /// Whether the store is still to be asked for what it sold before.
+    asks_store: Cell<bool>,
 }
+
+/// What a player is told where the device has no store to buy through.
+const NO_STORE: &str = "Nothing can be bought on this device.";
+const NOT_SOLD: &str = "This item is not for sale.";
+const STORE_FAILED: &str =
+    "The store could not sell this. If it did charge you, what you paid for is yours.";
 
 /// Asks the server whether a user owns a pass.
 pub(super) fn ask_owns(shared: &Shared, user: i64, pass: i64, thread: Thread) -> mlua::Result<()> {
@@ -90,19 +109,29 @@ pub(super) fn hear(shared: &Rc<Shared>, lua: &Lua, said: &Word) {
             let (Some(kind), Ok(id)) = (Kind::read(text(1)), text(2).parse()) else {
                 return;
             };
-            let message = text(5);
+            let (message, product) = (text(5), text(6));
+            let mut store = state.store.borrow_mut();
+            let now = match (message, product, store.as_mut()) {
+                ("", "", _) => ShopState::Offered,
+                ("", _, None) => ShopState::Told(NO_STORE.to_owned()),
+                ("", _, Some(store)) => {
+                    store.price(product);
+                    ShopState::Pricing
+                }
+                (message, ..) => ShopState::Told(message.to_owned()),
+            };
             *shown = Some(Shown {
                 prompt: ShopPrompt {
                     number: first,
                     name: text(3).to_owned(),
                     price: text(4).to_owned(),
                     is_test: number(0) == 1.0,
-                    state: match message {
-                        "" => ShopState::Offered,
-                        message => ShopState::Told(message.to_owned()),
-                    },
+                    in_store: !product.is_empty(),
+                    state: now,
                 },
                 page: None,
+                product: product.to_owned(),
+                order: None,
                 kind,
                 id,
             });
@@ -118,6 +147,22 @@ pub(super) fn hear(shared: &Rc<Shared>, lua: &Lua, said: &Word) {
                 shown.prompt.state = ShopState::Paying;
                 shown.page = Some(page.to_owned());
                 state.opens.set(true);
+            }
+        }
+        words::STORE => {
+            // The store sells only what the player asked for, and was shown the price of.
+            let asked = ours
+                .filter(|shown| shown.prompt.state == ShopState::Asked && shown.product == text(2));
+            let mut store = state.store.borrow_mut();
+            if let (Some(shown), Some(store)) = (asked, store.as_mut()) {
+                let sale = StoreSale {
+                    product: text(2).to_owned(),
+                    account: text(3).to_owned(),
+                    order: text(1).to_owned(),
+                };
+                shown.prompt.state = ShopState::Paying;
+                shown.order = Some(sale.order.clone());
+                store.buy(&sale);
             }
         }
         words::FAILED => {
@@ -154,7 +199,87 @@ pub(super) fn hear(shared: &Rc<Shared>, lua: &Lua, said: &Word) {
     }
 }
 
+/// Hears the store of the device, and tells the server what it sold.
+pub(super) fn step(shared: &Shared) {
+    let Some(player) = local_player(shared) else {
+        return;
+    };
+    let state = &shared.market.client;
+    let heard = {
+        let mut store = state.store.borrow_mut();
+        let Some(store) = store.as_mut() else {
+            return;
+        };
+        if state.asks_store.take() {
+            store.unfinished();
+        }
+        store.poll()
+    };
+    let is_shown = |shown: &Shown, order: &str| shown.order.as_deref() == Some(order);
+    for said in heard {
+        let mut shown = state.shown.borrow_mut();
+        match said {
+            StoreSaid::Price { product, price } => {
+                let waits = |shown: &&mut Shown| {
+                    shown.prompt.state == ShopState::Pricing && shown.product == product
+                };
+                if let Some(shown) = shown.as_mut().filter(waits) {
+                    shown.prompt.state = match &price {
+                        Some(_) => ShopState::Offered,
+                        None => ShopState::Told(NOT_SOLD.to_owned()),
+                    };
+                    shown.prompt.price = price.unwrap_or_default();
+                }
+            }
+            StoreSaid::Purchase { order, token } => {
+                if let Some(shown) = shown.as_mut().filter(|shown| is_shown(shown, &order)) {
+                    if shown.prompt.state == ShopState::Paying {
+                        shown.prompt.state = ShopState::Asked;
+                    }
+                }
+                let word = word(words::HANDS, [order, token], Vec::new());
+                say(shared, player, word);
+            }
+            StoreSaid::Closed { order } => {
+                let is_open = shown.as_ref().is_some_and(|shown| is_shown(shown, &order));
+                drop(shown);
+                say(shared, player, word(words::LEFT, [order], Vec::new()));
+                if is_open {
+                    close(shared);
+                }
+            }
+            StoreSaid::Failed { order, why } => {
+                let why = format!("the store of this device could not sell: {why}");
+                shared.emit(OutputLevel::Warn, &why);
+                if let Some(shown) = shown.as_mut().filter(|shown| is_shown(shown, &order)) {
+                    shown.prompt.state = ShopState::Told(STORE_FAILED.to_owned());
+                }
+            }
+        }
+    }
+}
+
+/// Takes what is shown away, and tells the server if it is not over there.
+fn close(shared: &Shared) {
+    let shown = shared.market.client.shown.take();
+    if let (Some(shown), Some(player)) = (shown, local_player(shared)) {
+        if !matches!(shown.prompt.state, ShopState::Bought | ShopState::Ended(_)) {
+            let texts = [shown.prompt.number.to_string()];
+            say(shared, player, word(words::CLOSE, texts, Vec::new()));
+            finished(shared, player, shown.kind, shown.id, false);
+        }
+    }
+}
+
 impl Runtime {
+    /// Gives a client's runtime the store of its device. It is asked at once for what it sold
+    /// before and the game's server has not finished.
+    pub fn set_device_store(&self, store: Box<dyn DeviceStore>) {
+        let state = &self.shared.market.client;
+        *state.store.borrow_mut() = Some(store);
+        state.asks_store.set(true);
+    }
+
     /// What the local player is asked to buy now, for the client to show.
     pub fn shop_prompt(&self) -> Option<ShopPrompt> {
         let shown = self.shared.market.client.shown.borrow();
@@ -184,15 +309,7 @@ impl Runtime {
     /// The local player closes what is shown. A payment that is under way may still be
     /// made, and is then given all the same.
     pub fn shop_close(&self) {
-        let shown = self.shared.market.client.shown.take();
-        let player = local_player(&self.shared);
-        if let (Some(shown), Some(player)) = (shown, player) {
-            if !matches!(shown.prompt.state, ShopState::Bought | ShopState::Ended(_)) {
-                let texts = [shown.prompt.number.to_string()];
-                say(&self.shared, player, word(words::CLOSE, texts, Vec::new()));
-                finished(&self.shared, player, shown.kind, shown.id, false);
-            }
-        }
+        close(&self.shared);
     }
 
     /// The page the local player is to pay on, once, for the host to open in a browser.

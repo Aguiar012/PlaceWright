@@ -305,6 +305,7 @@ fn every_message_crosses_unchanged_and_a_damaged_one_is_rejected() {
             ticket: vec![1, 2, 3, 250],
             data: vec![7],
             locale: "de-at".to_owned(),
+            platform: 2,
         },
         ToServer::Teleport(TeleportWish {
             place: 9_876_543_210_123,

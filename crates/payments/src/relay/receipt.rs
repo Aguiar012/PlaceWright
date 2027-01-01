@@ -71,10 +71,12 @@ mod tests {
             goods: Goods::Product,
             item: 71,
             robux: 300,
-            amount: Money::new(300, "USD").unwrap(),
+            through: String::new(),
+            amount: Money::new(300, "USD"),
             place: 1,
             made_ms: 5,
             begun: Some("ORDER1".to_owned()),
+            token: None,
             paid: None,
         };
         (id, order)

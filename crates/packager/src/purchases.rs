@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use placewright_core::{InstanceId, Value};
-use placewright_payments::{env_var, Use};
+use placewright_payments::{env_var, Use, DEFAULT_PROVIDER};
 use placewright_roles::Goods;
 
 use crate::asset_refs::ids;
@@ -147,7 +147,6 @@ pub fn missing(project: &Project, found: &Evidence) -> Vec<String> {
     }
     let purchases = &project.purchases;
     let mut missing = Vec::new();
-    let provider = purchases.provider();
     let uses = purchases.sells_in(project.outputs.uses());
     // What the game played alone needs is its relay, which had the rest when it was made.
     let hosted: Vec<_> = uses
@@ -155,7 +154,12 @@ pub fn missing(project: &Project, found: &Evidence) -> Vec<String> {
         .copied()
         .filter(|how| *how == Use::Hosted)
         .collect();
-    for field in purchases.missing_fields(&hosted) {
+    let each = purchases.through();
+    let fields = each.iter().flat_map(|paid| {
+        let fields = paid.missing_fields(&hosted).into_iter();
+        fields.map(|field| (paid.provider(), field))
+    });
+    for (provider, field) in fields {
         missing.push(if field.secret {
             format!(
                 "nothing can be bought until the {} is given, in the wizard or as {}",
@@ -171,9 +175,26 @@ pub fn missing(project: &Project, found: &Evidence) -> Vec<String> {
             )
         });
     }
-    let refused = uses.iter().filter_map(|how| provider.serves(*how).err());
-    missing.extend(refused.map(|why| why.trim_end_matches('.').to_owned()));
-    if uses.contains(&Use::Alone) && provider.serves(Use::Alone).is_ok() {
+    for paid in each {
+        let refused = uses
+            .iter()
+            .filter_map(|how| paid.provider().serves(*how).err());
+        missing.extend(refused.map(|why| why.trim_end_matches('.').to_owned()));
+    }
+    let mut selling = project.outputs;
+    selling.standalone &= purchases.sells_alone;
+    for platform in selling.platforms() {
+        if purchases.serving(platform).is_none() {
+            let titles: Vec<_> = each.iter().map(|paid| paid.provider().title()).collect();
+            missing.push(format!(
+                "nothing can be bought {}, where {} does not sell: add a provider that does, as \
+                 {DEFAULT_PROVIDER}, in [purchases]",
+                platform.words(),
+                titles.join(" or ")
+            ));
+        }
+    }
+    if uses.contains(&Use::Alone) && purchases.relayed().is_some() {
         missing.extend(match purchases.relay_stands(project.game_id) {
             Standing::None => Some(
                 "nothing can be bought in the single-player game: its relay is not deployed. \

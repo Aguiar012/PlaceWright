@@ -115,9 +115,11 @@ impl Wizard {
         let given = given.trim();
         self.set_purchases(|purchases| {
             if given.is_empty() {
-                purchases.settings.remove(key);
+                purchases.settings_mut().remove(key);
             } else {
-                purchases.settings.insert(key.to_owned(), given.to_owned());
+                purchases
+                    .settings_mut()
+                    .insert(key.to_owned(), given.to_owned());
             }
         });
         let fields = self.project.purchases.provider().fields();
@@ -138,7 +140,7 @@ impl Wizard {
         let provider = purchases.provider();
         let mut told = String::new();
         for field in provider.fields().iter().filter(|field| !field.secret) {
-            told.push_str(field.given(&purchases.settings)?);
+            told.push_str(field.given(purchases.settings())?);
             told.push('\n');
         }
         let hash = Hash::of(told.as_bytes()).to_string();
@@ -168,7 +170,7 @@ impl Wizard {
             }
             let kept = self.assets.secrets.iter();
             let mut kept = kept.filter(|kept| Some(&kept.name) == name.as_ref());
-            let settings = &mut self.project.purchases.settings;
+            let settings = self.project.purchases.settings_mut();
             match kept.next() {
                 Some(kept) => settings.insert(field.key.to_owned(), kept.key.expose().to_owned()),
                 None => settings.remove(field.key),
@@ -186,7 +188,7 @@ impl Wizard {
             let is_typed = self.shop.typed_secrets.remove(field.key);
             let store = self.assets.services.as_ref().map(|all| &all.secrets);
             let kept = &mut self.assets.secrets;
-            let given = self.project.purchases.settings.get(field.key);
+            let given = self.project.purchases.settings().get(field.key);
             let result = match given.map(|given| NamedKey::new(&name, given)) {
                 Some(Ok(key)) if !kept.contains(&key) => {
                     crate::keys::put(kept, &key);
@@ -546,7 +548,7 @@ impl Wizard {
             })
         };
         let of = |stage, why: String| (Some(stage), why);
-        if let Some(why) = wrong(purchases.fields(&uses).collect(), &purchases.settings) {
+        if let Some(why) = wrong(purchases.fields(&uses).collect(), purchases.settings()) {
             return Some(of(Stage::Provider, why));
         }
         let relay = &purchases.relay;

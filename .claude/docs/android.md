@@ -1,6 +1,6 @@
 # Android
 
-How a game is built for Android phones and tablets: the single-player game and the client, as an APK and for Google Play. Nothing of it is built; the slices are in [the roadmap](roadmap.md#m11-android-xl).
+How a game is built for Android phones and tablets: the single-player game and the client, as an APK and for Google Play. Only [who a player pays through](#purchases) is built; the slices are in [the roadmap](roadmap.md#m11-android-xl).
 
 **Proposed:** everything in this doc but these, which are decided:
 
@@ -76,12 +76,14 @@ Which provider a player pays through goes by the client they play with:
 
 A browser on a phone counts as a browser. Players of a hosted game on a phone and on a computer share its servers, so the server chooses for each player and not once for the game. What is owned is the game's record of the user, so a pass bought on one platform is owned on the others.
 
+This is built, with stand-ins in Google Play's place: [who a player pays through](design/purchases.md#who-a-player-pays-through).
+
 Google Play asks for [its own billing](https://support.google.com/googleplay/android-developer/answer/9858738?hl=en) for digital goods, except in some countries under programmes a developer joins. Those are not planned for.
 
-How it differs from [a provider as there is now](design/purchases.md#a-provider):
+Google Play is to be a provider with [a store of the device](design/purchases.md#a-store-of-the-device), whose interface is built:
 
-- **No page.** The app shows Google's own screen and gets a purchase token, which it sends to the server. The interface widens to take that.
-- **The server asks Google** [whether the token is good](https://developer.android.com/google/play/billing/security) before it gives anything, for which it has the key of a Google service account: a secret, kept as PayPal's is. A purchase is then consumed, or for a pass acknowledged.
+- **No page.** The app shows Google's own screen and gets a purchase token, which it sends to the server. The app is given `DeviceStore`, which Android's part of the player implements.
+- **The server asks Google** [whether the token is good](https://developer.android.com/google/play/billing/security) before it gives anything, for which it has the key of a Google service account: a secret, kept as PayPal's is. A purchase is then consumed, or for a pass acknowledged. The account and the order that the server compares are what Google keeps with a purchase as its [obfuscated account and profile ids](https://developer.android.com/reference/com/android/billingclient/api/BillingFlowParams.Builder).
 - **The single-player game** checks Google's signature on the purchase itself, with the app's public key. It is expected to need no [relay](design/purchase-relay.md); slice 7 finds out.
 - **Products** have to be in the Play Console too. The wizard sends the project's list there, with starting prices worked out from Robux.
 - **An APK installed directly** is expected to sell nothing. Slice 7 finds out.

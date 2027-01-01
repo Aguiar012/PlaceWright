@@ -104,6 +104,7 @@ See [Selling things](purchases.md). Let the wizard write this part: it also depl
 
 | Field | Default | What it is |
 |---|---|---|
+| `provider` | `"paypal"` | Who takes your players' money. PayPal is the only one so far |
 | `currency` | `"USD"` | What players pay in |
 | `robux` | `0.01` | What one Robux is worth in it |
 | `standalone` | `true` | Whether the single-player game sells anything |

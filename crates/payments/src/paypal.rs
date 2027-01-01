@@ -8,11 +8,11 @@
 use std::time::{Duration, Instant};
 
 use base64::prelude::{Engine, BASE64_STANDARD};
-use placewright_roles::{Begun, Bill, Looked, Money, Order, OrderId};
+use placewright_roles::{Begun, Bill, Looked, Money, Order, OrderId, Platform};
 use serde_json::{json, Value};
 
 use crate::asks::{is_plain, Asks, Method, Reply, Request};
-use crate::{Fault, Field, Provider, Settings, Step, Teller, Use};
+use crate::{Fault, Field, Provider, Settings, Step, Teller, Use, PAGES};
 
 /// PayPal's own servers, and those that move no real money.
 const LIVE: &str = "https://api-m.paypal.com";
@@ -86,6 +86,10 @@ impl Provider for PayPal {
                 check: check_word,
             },
         ]
+    }
+
+    fn platforms(&self) -> &'static [Platform] {
+        PAGES
     }
 
     fn guide(&self) -> &'static [Step] {
@@ -305,7 +309,7 @@ fn taken(order: &Value) -> Looked {
     let amount = Money::parse(text(amount, "/value"), text(amount, "/currency_code"));
     match (status, amount) {
         ("COMPLETED", Some(amount)) => Looked::Paid {
-            amount,
+            amount: Some(amount),
             receipt: text(capture, "/id").to_owned(),
         },
         ("PENDING", _) => Looked::Coming,
@@ -398,6 +402,7 @@ mod tests {
 
     fn bill(unique: &str) -> Bill {
         Bill {
+            through: "paypal".to_owned(),
             order: OrderId {
                 game: GameId(9),
                 user: 42,
@@ -427,10 +432,12 @@ mod tests {
             goods: Goods::Product,
             item: 71,
             robux: 300,
-            amount: Money::new(300, "USD").unwrap(),
+            through: "paypal".to_owned(),
+            amount: Money::new(300, "USD"),
             place: 1,
             made_ms: 5,
             begun: Some(payment.to_owned()),
+            token: None,
             paid: None,
         };
         teller.look(id, &order)
@@ -438,7 +445,7 @@ mod tests {
 
     fn paid() -> Looked {
         Looked::Paid {
-            amount: Money::new(300, "USD").unwrap(),
+            amount: Money::new(300, "USD"),
             receipt: "TAKEN-1".to_owned(),
         }
     }

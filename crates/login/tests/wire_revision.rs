@@ -30,7 +30,7 @@ use placewright_ticket::TicketSigner;
 use placewright_transport::{encode, Control, Message};
 
 /// The revision and the sum of the samples at that revision.
-const RECORDED: (&str, u32) = ("19", 4_270_875_786);
+const RECORDED: (&str, u32) = ("20", 2_886_919_142);
 
 /// The gist of a chunk of flat ground, as a server sends it.
 fn far_chunks() -> Vec<u8> {
@@ -303,6 +303,7 @@ fn frames() -> Vec<Vec<u8>> {
             ticket: vec![1, 2, 3],
             data: vec![4],
             locale: "de-at".to_owned(),
+            platform: 2,
         },
         ToServer::Teleport(TeleportWish {
             place: 6,

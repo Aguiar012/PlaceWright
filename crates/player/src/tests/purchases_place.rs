@@ -10,25 +10,25 @@ use placewright_pack::{ids, Kind, Loader, Location, MemoryFetch, Sides};
 use placewright_payments::relay::stand_in as relays;
 use placewright_payments::stand_in::{self, StandIn};
 use placewright_payments::{Practice, Sales, Till};
-use placewright_roles::{Checkout, DataRequest, DataResult, DataStore, RequestId};
+use placewright_roles::{Checkout, DataRequest, DataResult, DataStore, Goods, Platform, RequestId};
 use placewright_simulation::details::DetailFeed;
 
 use super::*;
 use crate::client::{ContentFeed, FontFeed};
 
-const PLACE_FILE: &str = "18-purchases/Purchases.rbxlx";
+pub(super) const PLACE_FILE: &str = "18-purchases/Purchases.rbxlx";
 const SCREEN: &str = "Players.Ada.PlayerGui.Purchases";
-const PANEL: &str = "CoreGui.Purchase.Panel";
+pub(super) const PANEL: &str = "CoreGui.Purchase.Panel";
 
 /// One data store with a handle for each who uses it, as the servers of a game each have.
 #[derive(Clone)]
-struct Shared {
+pub(super) struct Shared {
     store: Rc<RefCell<MemoryDataStore>>,
     replies: Vec<(RequestId, DataResult)>,
 }
 
 impl Shared {
-    fn new() -> Shared {
+    pub(super) fn new() -> Shared {
         Shared {
             store: Rc::new(RefCell::new(MemoryDataStore::new())),
             replies: Vec::new(),
@@ -50,7 +50,7 @@ impl DataStore for Shared {
 }
 
 /// What the place's project file says it sells, as a pack holds it.
-fn pack() -> MemoryFetch {
+pub(super) fn pack() -> MemoryFetch {
     let file = places::path(PLACE_FILE).with_file_name("placewright.toml");
     let document: toml_edit::DocumentMut = std::fs::read_to_string(file).unwrap().parse().unwrap();
     let sales = Sales::read(document["purchases"].as_table_like().unwrap());
@@ -117,8 +117,8 @@ fn press(pair: &mut Pair, button: &str) {
 /// The game's own way to `paypal`, as every server of it opens one.
 fn till(paypal: &StandIn) -> Box<dyn Checkout> {
     let provider = placewright_payments::provider("paypal").unwrap();
-    let till = Till::new(provider, stand_in::settings());
-    Box::new(till.open(Box::new(paypal.clone())).unwrap())
+    let till = Till::new(vec![(provider, stand_in::settings())]);
+    Box::new(till.open(|_| Box::new(paypal.clone())).unwrap())
 }
 
 /// Plays on until something is so. The provider is asked on a thread of its own, so it is
@@ -417,6 +417,10 @@ fn through(relay: &relays::StandIn) -> Box<dyn Checkout> {
 #[test]
 fn alone_a_product_is_given_once_by_the_relays_receipt() {
     let (pack, store, relay) = (pack(), Shared::new(), relay());
+    // Its payments are made on a page, which an app on Android may not sell by.
+    let offer = |platform| through(&relay).offer(platform, Goods::Product, 3754210372);
+    assert!(offer(Platform::Desktop).is_some_and(|offer| offer.product.is_none()));
+    assert_eq!(offer(Platform::Android), None);
     let mut pair = playing(&pack, &store, through(&relay));
     assert_eq!(prompt(&mut pair, "BuyCoins")[1], "$3.00");
     let order = go_to_pay(&mut pair);

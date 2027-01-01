@@ -35,13 +35,14 @@ pub(crate) struct Panel {
 }
 
 /// The buttons a prompt has: the first stands out.
-fn buttons(state: &ShopState) -> &'static [(Press, &'static str, &'static str)] {
-    match state {
+fn buttons(prompt: &ShopPrompt) -> &'static [(Press, &'static str, &'static str)] {
+    match &prompt.state {
         ShopState::Offered => &[
             (Press::Buy, "Buy", "Buy"),
             (Press::Close, "Close", "Cancel"),
         ],
-        ShopState::Asked => &[(Press::Close, "Close", "Cancel")],
+        ShopState::Pricing | ShopState::Asked => &[(Press::Close, "Close", "Cancel")],
+        ShopState::Paying if prompt.in_store => &[(Press::Close, "Close", "Close")],
         ShopState::Paying => &[
             (Press::OpenAgain, "OpenAgain", "Open the page again"),
             (Press::Close, "Close", "Close"),
@@ -57,9 +58,14 @@ fn message(prompt: &ShopPrompt) -> String {
         ShopState::Offered if prompt.is_test => {
             "This is a test purchase. You will not be charged.".to_owned()
         }
+        ShopState::Offered if prompt.in_store => "You pay in the store of this device.".to_owned(),
         ShopState::Offered => "You pay on a page that opens in your browser.".to_owned(),
         ShopState::Told(why) | ShopState::Ended(why) => why.clone(),
-        ShopState::Asked => "One moment...".to_owned(),
+        ShopState::Pricing | ShopState::Asked => "One moment...".to_owned(),
+        ShopState::Paying if prompt.in_store => {
+            "Pay in the store that has opened. If you close this, what you pay for is still yours."
+                .to_owned()
+        }
         ShopState::Paying => {
             "Pay on the page that has opened in your browser. The game can take a \
                               minute to notice. If you close this, what you pay for is still \
@@ -126,7 +132,7 @@ impl Panel {
             put(model, Some(ground), "TextLabel", name, &line)?;
         }
         let pressed: Rc<RefCell<Vec<Press>>> = Rc::default();
-        let shown = buttons(&prompt.state);
+        let shown = buttons(&prompt);
         let each = (WIDE - EDGE * 2.0 - 10.0 * (shown.len() - 1) as f32) / shown.len() as f32;
         // What it is for is at the right, where it is on Roblox's own.
         for (at, (press, name, text)) in shown.iter().rev().enumerate() {

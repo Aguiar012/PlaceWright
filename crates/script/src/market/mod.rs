@@ -4,8 +4,12 @@
 //! server's: it says to the player's client what is sold and for how much, and the client
 //! says back that the player wants it or does not. What the client says starts a payment
 //! and never ends one: an order is written in the game's data store, and is marked paid only
-//! once the payment provider, asked by the server, says that it has the money. The server then gives the pass, or has
-//! `ProcessReceipt` give the product.
+//! once the payment provider, asked by the server, says that it has the money. The server then
+//! gives the pass, or has `ProcessReceipt` give the product.
+//!
+//! Each player pays through the provider that serves the platform they play on. One that
+//! serves it by a store of the player's device has no page: the client has the store sell,
+//! and hands the server what the store gave it, which the server asks the provider about.
 //!
 //! The design is in `.claude/docs/design/purchases.md`.
 
@@ -18,7 +22,7 @@ use std::rc::Rc;
 use mlua::{Lua, MultiValue, Thread, Value as LuaValue};
 use placewright_core::word::{Details, Word};
 use placewright_core::{InstanceId, Value};
-use placewright_roles::Goods;
+use placewright_roles::{Goods, Platform};
 
 pub use self::client::{ShopPrompt, ShopState};
 pub(crate) use self::receipts::callback_set;
@@ -81,6 +85,10 @@ mod words {
     pub const BUY: u8 = SHOP + 1;
     pub const CLOSE: u8 = SHOP + 2;
     pub const OWNS: u8 = SHOP + 3;
+    /// What the store of the player's device gave for an order.
+    pub const HANDS: u8 = SHOP + 4;
+    /// The player left the store of their device with nothing.
+    pub const LEFT: u8 = SHOP + 5;
     /// The server's.
     pub const SHOW: u8 = SHOP + 16;
     pub const PAY: u8 = SHOP + 17;
@@ -88,6 +96,8 @@ mod words {
     pub const OWNED: u8 = SHOP + 19;
     /// The payment could not begin.
     pub const FAILED: u8 = SHOP + 20;
+    /// The player is to pay in the store of their device.
+    pub const STORE: u8 = SHOP + 21;
 
     pub fn is_ours(what: u8) -> bool {
         (SHOP..SHOP + 32).contains(&what)
@@ -152,6 +162,11 @@ fn word<const N: usize>(what: u8, texts: [String; N], numbers: Vec<f32>) -> Word
 /// Says something to the other side of a player.
 fn say(shared: &Shared, player: InstanceId, word: Word) {
     placewright_core::word::say(&shared.model.borrow(), player, word);
+}
+
+/// Says what the client of a player who is joining runs on.
+pub(crate) fn set_platform(shared: &Shared, player: InstanceId, platform: Platform) {
+    shared.market.server.set_platform(player, platform);
 }
 
 /// Tells the scripts here how a prompt ended.
@@ -270,11 +285,12 @@ pub(crate) fn step(shared: &Rc<Shared>, lua: &Lua) {
         for (_, word) in heard {
             client::hear(shared, lua, &word);
         }
+        client::step(shared);
     }
 }
 
 impl Runtime {
-    /// Gives a game server's runtime its way to the payment provider the game chose. A
+    /// Gives a game server's runtime its way to the payment providers the game chose. A
     /// runtime given none, or no [stores](Self::set_stores), sells nothing, and says so to a
     /// player who is prompted.
     pub fn set_checkout(&self, checkout: Box<dyn placewright_roles::Checkout>) {

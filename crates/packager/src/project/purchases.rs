@@ -1,15 +1,16 @@
 //! The table `[purchases]`: how players pay, what a Robux is worth, and what the game
-//! sells. What a provider needs of the developer is the provider's own to say, in
+//! sells. A game may have several providers, each for the platforms it serves, and each with
+//! a table of its own. What a provider needs of the developer is the provider's own to say, in
 //! `placewright_payments`; here its settings are checked and kept as it declares them.
 
 use std::fmt;
 
 use placewright_payments::{
-    env_var, provider, providers, Field, Item as Sale, Provider, Relay as Reached, Sales, Settings,
-    Use, DEFAULT_PROVIDER,
+    env_var, provider, providers, serving, Field, Item as Sale, Provider, Relay as Reached, Sales,
+    Settings, Use, DEFAULT_PROVIDER,
 };
-use placewright_roles::{Goods, Money};
-use toml_edit::{ArrayOfTables, Item, Table, TableLike};
+use placewright_roles::{Goods, Money, Platform};
+use toml_edit::{Array, ArrayOfTables, Item, Table, TableLike};
 
 use super::relay::{self, Relay};
 use super::{put, put_ids, put_text, Checker, Note, ProjectError, LARGEST_ID};
@@ -20,8 +21,12 @@ pub const MOST_ROBUX: u64 = 1_000_000_000;
 /// The longest name of what is sold, in characters.
 pub const MOST_SALE_NAME: usize = 100;
 
-const FIELDS: [(&str, bool); 10] = [
+/// Providers that are named in the docs and that no build has yet, by name and title.
+const NOT_BUILT: [(&str, &str); 1] = [("google-play", "Google Play")];
+
+const FIELDS: [(&str, bool); 11] = [
     ("provider", true),
+    ("providers", true),
     ("currency", true),
     ("robux", true),
     ("experience", true),
@@ -44,11 +49,9 @@ const SALE_FIELDS: [(&str, bool); 6] = [
 /// How a game's players buy what it sells.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Purchases {
-    /// The provider that takes their money.
-    provider: Chosen,
-    /// What the provider was told, by [`Field::key`]; one not given is not in it. Its
-    /// secrets are here only while the program runs: the file never has them.
-    pub settings: Told,
+    /// The providers that take their money, one at least. A player pays through the first
+    /// that serves the platform they play on.
+    through: Vec<Paid>,
     pub sales: Sales,
     /// The game's id on Roblox, which its products and passes are looked up by.
     pub experience: Option<u64>,
@@ -60,6 +63,44 @@ pub struct Purchases {
     pub sells_alone: bool,
     /// What a game played on the player's own machine sells through.
     pub relay: Relay,
+}
+
+/// A provider of a game's, with what it was told.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Paid {
+    of: Chosen,
+    /// What it was told, by [`Field::key`]; one not given is not in it. Its secrets are here
+    /// only while the program runs: the file never has them.
+    pub settings: Told,
+}
+
+impl Paid {
+    fn new(provider: &'static dyn Provider) -> Paid {
+        Paid {
+            of: Chosen(provider),
+            settings: Told::default(),
+        }
+    }
+
+    pub fn provider(&self) -> &'static dyn Provider {
+        self.of.0
+    }
+
+    /// What it needs for a game played in these ways.
+    pub fn fields(&self, uses: &[Use]) -> impl Iterator<Item = &'static Field> {
+        let uses = uses.to_vec();
+        let fields = self.provider().fields().iter();
+        fields.filter(move |field| field.is_for(&uses))
+    }
+
+    /// Those of [`fields`](Self::fields) that are not given, or will not do.
+    pub fn missing_fields(&self, uses: &[Use]) -> Vec<&'static Field> {
+        let fails = |field: &&'static Field| {
+            let given = field.given(&self.settings);
+            given.is_none_or(|given| (field.check)(given).is_err())
+        };
+        self.fields(uses).filter(fails).collect()
+    }
 }
 
 /// A provider, which is the one of its name.
@@ -104,8 +145,9 @@ impl fmt::Debug for Told {
 impl Default for Purchases {
     fn default() -> Purchases {
         Purchases {
-            provider: Chosen(provider(DEFAULT_PROVIDER).unwrap_or(providers()[0])),
-            settings: Told::default(),
+            through: vec![Paid::new(
+                provider(DEFAULT_PROVIDER).unwrap_or(providers()[0]),
+            )],
             sales: Sales::default(),
             experience: None,
             skipped_products: Vec::new(),
@@ -128,17 +170,93 @@ impl Purchases {
         self.relay.at.as_ref().filter(|_| self.sells_alone)
     }
 
-    pub fn provider(&self) -> &'static dyn Provider {
-        self.provider.0
+    /// The providers chosen, in their order.
+    pub fn through(&self) -> &[Paid] {
+        &self.through
     }
 
-    /// Chooses another provider, with none of its settings given yet.
-    pub fn set_provider(&mut self, chosen: &'static dyn Provider) {
-        let chosen = Chosen(chosen);
-        if self.provider != chosen {
-            self.provider = chosen;
-            self.settings.clear();
+    pub fn through_mut(&mut self) -> &mut [Paid] {
+        &mut self.through
+    }
+
+    /// Chooses the providers. One that was chosen before keeps what it was told; with none
+    /// named, all stay.
+    pub fn choose(&mut self, chosen: &[&'static dyn Provider]) {
+        if chosen.is_empty() {
+            return;
         }
+        let old = std::mem::take(&mut self.through);
+        for provider in chosen {
+            let same = |paid: &&Paid| paid.provider().name() == provider.name();
+            if self.through.iter().any(|paid| same(&paid)) {
+                continue;
+            }
+            let kept = old.iter().find(same).cloned();
+            self.through
+                .push(kept.unwrap_or_else(|| Paid::new(*provider)));
+        }
+    }
+
+    /// Who a player on a platform pays through; `None` where nothing can be bought.
+    pub fn serving(&self, platform: Platform) -> Option<&'static dyn Provider> {
+        serving(self.through.iter().map(Paid::provider), platform)
+    }
+
+    /// The provider whose payments the relay takes: the first that has one.
+    pub fn relayed(&self) -> Option<&Paid> {
+        let has_relay = |paid: &&Paid| {
+            paid.provider().relay().is_some() && paid.provider().serves(Use::Alone).is_ok()
+        };
+        self.through.iter().find(has_relay)
+    }
+
+    /// The place of the one the wizard sets up: that of the relay, or else the first.
+    fn main(&self) -> usize {
+        let relayed = self.relayed().map(|paid| paid.provider().name());
+        let is = |paid: &Paid| Some(paid.provider().name()) == relayed;
+        self.through.iter().position(is).unwrap_or(0)
+    }
+
+    /// The provider the wizard sets up, which is the only one of most games.
+    pub fn provider(&self) -> &'static dyn Provider {
+        self.through[self.main()].provider()
+    }
+
+    /// What [`provider`](Self::provider) was told.
+    pub fn settings(&self) -> &Told {
+        &self.through[self.main()].settings
+    }
+
+    pub fn settings_mut(&mut self) -> &mut Told {
+        let main = self.main();
+        &mut self.through[main].settings
+    }
+
+    /// Chooses another in the place of [`provider`](Self::provider), with none of its settings
+    /// given yet. One that is chosen beside it already is not chosen twice.
+    pub fn set_provider(&mut self, chosen: &'static dyn Provider) {
+        if self.provider().name() == chosen.name() {
+            return;
+        }
+        let main = self.main();
+        self.through[main] = Paid::new(chosen);
+        let mut at = 0;
+        self.through.retain(|paid| {
+            at += 1;
+            at == main + 1 || paid.provider().name() != chosen.name()
+        });
+    }
+
+    /// Takes over what the providers of another were told, and its relay's host: what a
+    /// project file just written does not say of them.
+    pub fn take_told(&mut self, from: &mut Purchases) {
+        for paid in &mut self.through {
+            let mut from = from.through.iter_mut();
+            if let Some(from) = from.find(|one| one.of == paid.of) {
+                paid.settings = std::mem::take(&mut from.settings);
+            }
+        }
+        self.relay.told = std::mem::take(&mut from.relay.told);
     }
 
     /// The products, or the passes, on the list.
@@ -171,33 +289,29 @@ impl Purchases {
         }
     }
 
-    /// What the provider needs for a game played in these ways.
+    /// What [`provider`](Self::provider) needs for a game played in these ways.
     pub fn fields(&self, uses: &[Use]) -> impl Iterator<Item = &'static Field> {
-        let uses = uses.to_vec();
-        let fields = self.provider().fields().iter();
-        fields.filter(move |field| field.is_for(&uses))
+        self.through[self.main()].fields(uses)
     }
 
     /// Those of [`fields`](Self::fields) that are not given, or will not do.
     pub fn missing_fields(&self, uses: &[Use]) -> Vec<&'static Field> {
-        let fails = |field: &&'static Field| {
-            let given = field.given(&self.settings);
-            given.is_none_or(|given| (field.check)(given).is_err())
-        };
-        self.fields(uses).filter(fails).collect()
+        self.through[self.main()].missing_fields(uses)
     }
 
     /// Takes each secret that is not given yet from `var`, by the name [`env_var`] gives:
     /// the project file never has them.
     pub fn take_secrets(&mut self, var: impl Fn(&str) -> Option<String>) {
-        let provider = self.provider();
-        for field in provider.fields().iter().filter(|field| field.secret) {
-            if self.settings.contains_key(field.key) {
-                continue;
-            }
-            let given = var(&env_var(provider, field)).map(|given| given.trim().to_owned());
-            if let Some(given) = given.filter(|given| !given.is_empty()) {
-                self.settings.insert(field.key.to_owned(), given);
+        for paid in &mut self.through {
+            let provider = paid.provider();
+            for field in provider.fields().iter().filter(|field| field.secret) {
+                if paid.settings.contains_key(field.key) {
+                    continue;
+                }
+                let given = var(&env_var(provider, field)).map(|given| given.trim().to_owned());
+                if let Some(given) = given.filter(|given| !given.is_empty()) {
+                    paid.settings.insert(field.key.to_owned(), given);
+                }
             }
         }
     }
@@ -238,52 +352,20 @@ impl Checker<'_> {
         };
         // Each provider has a table of its own.
         let mut known = FIELDS.to_vec();
-        known.extend(providers().iter().map(|one| (one.name(), true)));
+        known.extend(self.providers.iter().map(|one| (one.name(), true)));
         self.note_fields(table, "purchases.", &known, notes);
-        let names: Vec<_> = providers().iter().map(|one| one.name()).collect();
-        let how = format!(
-            "one of these: {}, as provider = \"{DEFAULT_PROVIDER}\"",
-            names.join(", ")
-        );
-        if let Some(name) = self.string(table, within, "provider", &how)? {
-            let Some(chosen) = provider(&name) else {
-                let why = format!("purchases.provider must be {how}");
-                return Err(self.error(self.value_line(table, "provider"), &why));
-            };
-            purchases.set_provider(chosen);
-        }
-        let chosen = purchases.provider();
-        let own = format!("{within}.{}", chosen.name());
-        if let Some(settings) = self.table(table, chosen.name(), false)? {
-            let fields: Vec<_> = chosen.fields().iter().map(|one| (one.key, true)).collect();
-            self.note_fields(settings, &format!("{own}."), &fields, notes);
-            for field in chosen.fields() {
-                if field.secret && settings.contains_key(field.key) {
-                    let why = format!(
-                        "{own}.{} may not be in this file, which others may come to have. Take \
-                         it out, and give it in the wizard, or as {} when you build",
-                        field.key,
-                        env_var(chosen, field)
-                    );
-                    return Err(self.error(self.value_line(settings, field.key), &why));
-                }
-                let how = format!("{} = \"{}\"", field.key, field.hint);
-                let given = self.string(settings, &own, field.key, &how)?;
-                let Some(given) = given.filter(|given| !given.is_empty()) else {
-                    continue;
-                };
-                if let Err(why) = (field.check)(&given) {
-                    let why = format!("{own}.{} {why}", field.key);
-                    return Err(self.error(self.value_line(settings, field.key), &why));
-                }
-                purchases.settings.insert(field.key.to_owned(), given);
-            }
+        let chosen = self.chosen(table)?;
+        purchases.choose(&chosen);
+        for paid in &mut purchases.through {
+            self.told(table, paid, notes)?;
         }
         let sales = &mut purchases.sales;
         let how = "a currency's code, as currency = \"USD\"";
         if let Some(currency) = self.string(table, within, "currency", how)? {
-            check_currency(chosen, &currency)
-                .map_err(|why| self.error(self.value_line(table, "currency"), &why))?;
+            for paid in &purchases.through {
+                check_currency(paid.provider(), &currency)
+                    .map_err(|why| self.error(self.value_line(table, "currency"), &why))?;
+            }
             sales.currency = currency;
         }
         if let Some(item) = table.get("robux") {
@@ -300,6 +382,92 @@ impl Checker<'_> {
         purchases.sells_alone = self.boolean(table, within, "standalone")?.unwrap_or(true);
         purchases.relay = self.relay(table, notes)?;
         Ok(purchases)
+    }
+
+    /// The providers `provider` or `providers` names; none for a game that names none.
+    fn chosen(&self, table: &dyn TableLike) -> Result<Vec<&'static dyn Provider>, ProjectError> {
+        let within = "purchases";
+        let names: Vec<_> = self.providers.iter().map(|one| one.name()).collect();
+        let names = names.join(", ");
+        let find = |name: &str, field: &str, line: Option<usize>, how: &str| {
+            let mut all = self.providers.iter().copied();
+            all.find(|one| one.name() == name).ok_or_else(|| {
+                let planned = NOT_BUILT.iter().find(|(planned, _)| *planned == name);
+                let why = match planned {
+                    Some((_, title)) => format!(
+                        "{within}.{field} names {title}, which is not built yet: no game can sell \
+                         through it. Leave it out"
+                    ),
+                    None => format!("{within}.{field} must be {how}"),
+                };
+                self.error(line, &why)
+            })
+        };
+        let Some(list) = table.get("providers") else {
+            let how = format!("one of these: {names}, as provider = \"{DEFAULT_PROVIDER}\"");
+            let Some(name) = self.string(table, within, "provider", &how)? else {
+                return Ok(Vec::new());
+            };
+            let line = self.value_line(table, "provider");
+            return Ok(vec![find(&name, "provider", line, &how)?]);
+        };
+        let line = self.value_line(table, "providers");
+        if table.contains_key("provider") {
+            let why = "purchases has both provider and providers. Keep providers, with all of them";
+            return Err(self.error(line, why));
+        }
+        let how = format!("a list of these: {names}, as providers = [\"{DEFAULT_PROVIDER}\"]");
+        let wrong = || self.error(line, &format!("{within}.providers must be {how}"));
+        let list = list.as_array().filter(|list| !list.is_empty());
+        let mut chosen: Vec<&'static dyn Provider> = Vec::new();
+        for name in list.ok_or_else(wrong)? {
+            let name = name.as_str().ok_or_else(wrong)?;
+            let one = find(name, "providers", line, &how)?;
+            if chosen.iter().any(|other| other.name() == name) {
+                let why = format!("{within}.providers names {name} twice. Keep one of them");
+                return Err(self.error(line, &why));
+            }
+            chosen.push(one);
+        }
+        Ok(chosen)
+    }
+
+    /// What a provider's own table tells it.
+    fn told(
+        &self,
+        purchases: &dyn TableLike,
+        paid: &mut Paid,
+        notes: &mut Vec<Note>,
+    ) -> Result<(), ProjectError> {
+        let chosen = paid.provider();
+        let own = format!("purchases.{}", chosen.name());
+        let Some(settings) = self.table(purchases, chosen.name(), false)? else {
+            return Ok(());
+        };
+        let fields: Vec<_> = chosen.fields().iter().map(|one| (one.key, true)).collect();
+        self.note_fields(settings, &format!("{own}."), &fields, notes);
+        for field in chosen.fields() {
+            if field.secret && settings.contains_key(field.key) {
+                let why = format!(
+                    "{own}.{} may not be in this file, which others may come to have. Take it \
+                     out, and give it in the wizard, or as {} when you build",
+                    field.key,
+                    env_var(chosen, field)
+                );
+                return Err(self.error(self.value_line(settings, field.key), &why));
+            }
+            let how = format!("{} = \"{}\"", field.key, field.hint);
+            let given = self.string(settings, &own, field.key, &how)?;
+            let Some(given) = given.filter(|given| !given.is_empty()) else {
+                continue;
+            };
+            if let Err(why) = (field.check)(&given) {
+                let why = format!("{own}.{} {why}", field.key);
+                return Err(self.error(self.value_line(settings, field.key), &why));
+            }
+            paid.settings.insert(field.key.to_owned(), given);
+        }
+        Ok(())
     }
 
     /// The `[[purchases.products]]` or `[[purchases.passes]]` entries.
@@ -364,11 +532,11 @@ pub(super) fn write(root: &mut Table, purchases: &Purchases) {
         let mut fields = fields.iter();
         fields.any(|field| field.secret && field.key == key)
     };
-    let (own, host) = (
-        purchases.provider().fields(),
-        purchases.relay.host().fields(),
-    );
-    open.settings.retain(|key, _| !secret(own, key));
+    for paid in &mut open.through {
+        let own = paid.provider().fields();
+        paid.settings.retain(|key, _| !secret(own, key));
+    }
+    let host = purchases.relay.host().fields();
     open.relay.told.retain(|key, _| !secret(host, key));
     if !root.contains_key("purchases") && open == usual {
         return;
@@ -377,9 +545,8 @@ pub(super) fn write(root: &mut Table, purchases: &Purchases) {
     let Some(table) = table.as_table_like_mut() else {
         return;
     };
-    let name = purchases.provider().name();
     // Always said, so that the file reads by itself.
-    put(table, "provider", false, name.into());
+    write_chosen(table, &purchases.through);
     let sales = &purchases.sales;
     put(table, "currency", false, sales.currency.as_str().into());
     put(table, "robux", false, sales.robux.into());
@@ -393,12 +560,16 @@ pub(super) fn write(root: &mut Table, purchases: &Purchases) {
     }
     put_ids(table, "skipped-products", &purchases.skipped_products);
     put_ids(table, "skipped-passes", &purchases.skipped_passes);
-    let fields = || purchases.provider().fields().iter().filter(|f| !f.secret);
-    if table.contains_key(name) || fields().any(|f| purchases.settings.contains_key(f.key)) {
+    for paid in &purchases.through {
+        let name = paid.provider().name();
+        let fields = || paid.provider().fields().iter().filter(|f| !f.secret);
+        if !table.contains_key(name) && !fields().any(|f| paid.settings.contains_key(f.key)) {
+            continue;
+        }
         let own = table.entry(name).or_insert_with(toml_edit::table);
         if let Some(own) = own.as_table_like_mut() {
             for field in fields() {
-                let given = purchases.settings.get(field.key);
+                let given = paid.settings.get(field.key);
                 put_text(own, field.key, given.map(String::as_str));
             }
         }
@@ -406,6 +577,25 @@ pub(super) fn write(root: &mut Table, purchases: &Purchases) {
     relay::write(table, &purchases.relay);
     write_sales(table, "products", &sales.products);
     write_sales(table, "passes", &sales.passes);
+}
+
+/// Names the providers as the file did: one alone as `provider`, unless it has a list.
+fn write_chosen(table: &mut dyn TableLike, through: &[Paid]) {
+    if let ([one], false) = (through, table.contains_key("providers")) {
+        return put(table, "provider", false, one.provider().name().into());
+    }
+    table.remove("provider");
+    let names: Vec<_> = through.iter().map(|paid| paid.provider().name()).collect();
+    let old = table.get("providers").and_then(Item::as_array);
+    let is_so = old.is_some_and(|old| {
+        let old = old.iter().map(|name| name.as_str().unwrap_or_default());
+        old.eq(names.iter().copied())
+    });
+    // One that has not changed is left as it is laid out.
+    if !is_so {
+        let list: Array = names.into_iter().collect();
+        put(table, "providers", false, list.into());
+    }
 }
 
 fn write_sales(table: &mut dyn TableLike, list: &str, sales: &[Sale]) {

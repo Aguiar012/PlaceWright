@@ -15,8 +15,11 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 pub use placewright_pack::{GameOptions, Logins, Saves};
-use placewright_payments::Use;
-pub use purchases::{check_currency, check_worth, Purchases, Told, MOST_ROBUX, MOST_SALE_NAME};
+use placewright_payments::{Provider, Use};
+use placewright_roles::Platform;
+pub use purchases::{
+    check_currency, check_worth, Paid, Purchases, Told, MOST_ROBUX, MOST_SALE_NAME,
+};
 pub use relay::{Deployed, Deployment, Relay, Standing};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike};
 
@@ -252,6 +255,19 @@ impl Outputs {
         let ways = [(hosted, Use::Hosted), (self.standalone, Use::Alone)];
         ways.into_iter()
             .filter_map(|(on, way)| on.then_some(way))
+            .collect()
+    }
+
+    /// What the players of these play on. Those of a server alone are not known: their
+    /// client is made elsewhere.
+    pub fn platforms(&self) -> Vec<Platform> {
+        let desktop = self.standalone || self.client;
+        let all = [
+            (desktop, Platform::Desktop),
+            (self.browser, Platform::Browser),
+        ];
+        all.into_iter()
+            .filter_map(|(on, platform)| on.then_some(platform))
             .collect()
     }
 }
@@ -527,7 +543,8 @@ fn read_with(path: &Path, needs_ids: bool) -> Result<Project, ProjectError> {
             "cannot read the project file: {error}. Give the path of a {FILE_NAME} file"
         ),
     })?;
-    let project = parse_with(path, &text, needs_ids)?;
+    let providers = placewright_payments::providers();
+    let project = parse_with(path, &text, needs_ids, providers)?;
     let there = |what: &str, given: &Path, file: &Path, line: Option<usize>| {
         if file.is_file() {
             return Ok(());
@@ -562,7 +579,13 @@ fn game_line(text: &str, field: &str) -> Option<usize> {
     let document = toml_edit::Document::parse(text).ok()?;
     let game = document.as_table().get("game")?.as_table_like()?;
     let path = Path::new("");
-    Checker { path, text }.value_line(game, field)
+    let providers = placewright_payments::providers();
+    let checker = Checker {
+        path,
+        text,
+        providers,
+    };
+    checker.value_line(game, field)
 }
 
 /// The line of each `[[places]]` entry, for the errors of [`read`].
@@ -590,11 +613,30 @@ fn place_lines(text: &str) -> Vec<Option<usize>> {
 /// Checks a project file's text. `path` is where it was read from: the errors name
 /// it, and the places' files are found from its folder.
 pub fn parse(path: &Path, text: &str) -> Result<Project, ProjectError> {
-    parse_with(path, text, true)
+    parse_with(path, text, true, placewright_payments::providers())
 }
 
-fn parse_with(path: &Path, text: &str, needs_ids: bool) -> Result<Project, ProjectError> {
-    let checker = Checker { path, text };
+/// As [`parse`], of a game that may choose among these payment providers. For checks of a
+/// project with several, and with one that no game can choose yet.
+pub fn parse_among(
+    path: &Path,
+    text: &str,
+    providers: &[&'static dyn Provider],
+) -> Result<Project, ProjectError> {
+    parse_with(path, text, true, providers)
+}
+
+fn parse_with(
+    path: &Path,
+    text: &str,
+    needs_ids: bool,
+    providers: &[&'static dyn Provider],
+) -> Result<Project, ProjectError> {
+    let checker = Checker {
+        path,
+        text,
+        providers,
+    };
     let spanned = toml_edit::Document::parse(text).map_err(|error| {
         let line = error.span().map(|span| line_of(text, span.start));
         ProjectError {
@@ -1514,6 +1556,8 @@ fn line_of(text: &str, offset: usize) -> usize {
 struct Checker<'a> {
     path: &'a Path,
     text: &'a str,
+    /// The payment providers a game may choose.
+    providers: &'a [&'static dyn Provider],
 }
 
 impl Checker<'_> {

@@ -340,7 +340,7 @@ fn a_secret_is_remembered_for_its_app_and_is_never_in_the_project_file() {
     let (mut wizard, _) = wizard_on(&folder, SHOP);
     let file = folder.join(project::FILE_NAME);
     let secret = |wizard: &Wizard| {
-        let settings = &wizard.project().purchases.settings;
+        let settings = wizard.project().purchases.settings();
         settings.get("secret").cloned().unwrap_or_default()
     };
     // Typed before the client id it is of.
@@ -413,7 +413,7 @@ fn a_slow_fetch_shows_how_far_it_is_and_the_window_goes_on() {
     }
     let (wizard, _) = harness.state_mut();
     assert_eq!(wizard.looking_up(), Some((0, 3)));
-    let settings = &wizard.project().purchases.settings;
+    let settings = wizard.project().purchases.settings();
     assert_eq!(settings["client-id"], "our-app");
 
     fake.hold(false);

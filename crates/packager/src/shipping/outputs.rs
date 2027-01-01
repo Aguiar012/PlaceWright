@@ -54,7 +54,7 @@ use placewright_payments::{Till, Use};
 
 use crate::bake::Baked;
 use crate::build::Built;
-use crate::project::{Hosting, Project, AGENTS_NEED_COORDINATOR, CLIENT_NEEDS_COORDINATOR};
+use crate::project::{Hosting, Paid, Project, AGENTS_NEED_COORDINATOR, CLIENT_NEEDS_COORDINATOR};
 use crate::shipping::icon;
 use crate::shipping::version;
 use crate::shipping::zip;
@@ -922,21 +922,32 @@ pub fn server_config(project: &Project, server: &Pack, browser: bool) -> String 
     text
 }
 
-/// The provider that takes the players' money, with its settings, for a game played on
-/// servers: `None` until the project says all of it that is no secret.
+/// The providers of a game played on servers of which the project says all that is no secret.
+fn hosted(project: &Project) -> Vec<&Paid> {
+    let ready = |paid: &&Paid| {
+        let missing = paid.missing_fields(&[Use::Hosted]);
+        missing.iter().all(|field| field.secret)
+    };
+    let all = project.purchases.through().iter();
+    all.filter(ready).collect()
+}
+
+/// Those providers with their settings; `None` while there is none.
 fn till(project: &Project) -> Option<Till> {
-    let purchases = &project.purchases;
-    let missing = purchases.missing_fields(&[Use::Hosted]);
-    let ready = missing.iter().all(|field| field.secret);
-    let settings = purchases.settings.0.clone();
-    ready.then(|| Till::new(purchases.provider(), settings))
+    let each = hosted(project).into_iter();
+    let each: Vec<_> = each
+        .map(|paid| (paid.provider(), paid.settings.0.clone()))
+        .collect();
+    (!each.is_empty()).then(|| Till::new(each))
 }
 
 /// The line that names the file of how players pay, which is one to turn on while a secret
 /// is still to be given.
 fn payments_setting(text: &mut String, project: &Project) {
-    let missing = project.purchases.missing_fields(&[Use::Hosted]);
-    let off = if missing.is_empty() { "" } else { "# " };
+    let each = hosted(project);
+    let is_whole = |paid: &&Paid| paid.missing_fields(&[Use::Hosted]).is_empty();
+    let is_on = !each.is_empty() && each.iter().all(is_whole);
+    let off = if is_on { "" } else { "# " };
     let _ = writeln!(
         text,
         "{off}payments = \"{PAYMENTS_FILE}\"   # how players pay for what the game sells"
@@ -950,7 +961,7 @@ fn payments_file(project: &Project, folder: &Path) -> Result<(), String> {
         return Ok(());
     };
     let text = format!(
-        "# How players pay: the provider and its settings. server.toml's `payments` names it.\n\
+        "# How players pay: the providers and their settings. server.toml's `payments` names it.\n\
          # A secret in it is for this machine alone: keep it private.\n\n{}",
         till.write()
     );
@@ -968,8 +979,8 @@ fn payments_words(project: &Project) -> String {
     format!(
         "\n{PAYMENTS_FILE} holds your {} settings, with their secret: keep it private too. The\n\
          game servers reach {} themselves, so no port is opened for it.\n",
-        till.provider().title(),
-        till.provider().title()
+        till.titles(),
+        till.titles()
     )
 }
 

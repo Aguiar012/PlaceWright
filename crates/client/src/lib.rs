@@ -22,7 +22,7 @@ use placewright_pack::{Fetches, GameOptions};
 use placewright_replication::{
     Change, Interpolator, Mirror, Movement, NetId, ToServer, TrackReport,
 };
-use placewright_roles::Ticket;
+use placewright_roles::{DeviceStore, Platform, Ticket};
 use placewright_script::{OutputLevel, OutputSink, Runtime, DEFAULT_SCRIPT_TIMEOUT};
 use placewright_starter::defaults::{self, Wanted};
 use placewright_starter::interface::attach_interface;
@@ -157,6 +157,7 @@ pub struct Client {
     shop: Option<shop::Panel>,
     /// What the machine's language and country are set to; empty if nothing said.
     locale: String,
+    platform: Platform,
 }
 
 /// Gives the tree the client's own camera, as `Workspace.CurrentCamera`. A server
@@ -278,6 +279,7 @@ impl Client {
             looks: looks::Looks::default(),
             shop: None,
             locale: String::new(),
+            platform: Platform::here(),
         })
     }
 
@@ -303,6 +305,19 @@ impl Client {
         self.runtime.set_locale(&self.locale);
     }
 
+    /// Says that the client runs on another platform than the one it was built for, before it
+    /// joins. For checks of how players on each may pay.
+    pub fn set_platform(&mut self, platform: Platform) {
+        self.platform = platform;
+    }
+
+    /// Gives the client the store of its device, which its player buys through where the
+    /// game's server says so. A client with none sells nothing there. The host does it before
+    /// the client joins, and again for the client of each server the player goes on to.
+    pub fn set_device_store(&mut self, store: Box<dyn DeviceStore>) {
+        self.runtime.set_device_store(store);
+    }
+
     /// Asks the server to let in whoever the coordinator's ticket names. The answer
     /// arrives with a later [`receive`](Self::receive): the place, and then the local
     /// player; or, for a ticket the server refuses, the connection's close.
@@ -321,6 +336,7 @@ impl Client {
                 .as_ref()
                 .map_or_else(Vec::new, |luggage| luggage.data.clone()),
             locale: self.locale.clone(),
+            platform: self.platform.code(),
         };
         self.join_sent = Some((self.clock)());
         self.connection

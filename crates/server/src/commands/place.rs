@@ -379,7 +379,7 @@ pub fn run(options: &Options) -> Result<(), String> {
         failed.set(true)
     })?;
     if let Some(till) = till {
-        let cashier = till.open(Box::<placewright_payments::Internet>::default())?;
+        let cashier = till.open(|_| Box::<placewright_payments::Internet>::default())?;
         served.server.runtime().set_checkout(Box::new(cashier));
     }
     let cuts = placewright_native::work::runner("collision hulls");

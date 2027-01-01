@@ -76,9 +76,11 @@ pub use outside::filter::{FilterRequest, TextContext, TextFilter, WordFilter};
 pub use outside::web::{
     may_reach, Web, WebAnswer, WebError, WebHeader, WebMethod, WebRequest, WebSecret,
 };
-pub use purchases::checkout::{Begun, Bill, Checkout, Heard, Looked};
+pub use purchases::checkout::{Begun, Bill, Checkout, Heard, Looked, Offer};
+pub use purchases::device::{DeviceStore, StoreSaid, StoreSale};
 pub use purchases::ledger::{orders_of, pass_key, Goods, Order, OrderId, LEDGER, UNPAID_MS};
 pub use purchases::money::{Money, DEFAULT_CURRENCY, DEFAULT_ROBUX};
+pub use purchases::platform::Platform;
 pub use sign_in::{
     EnterAs, HostSettings, LoginAsk, LoginReply, Secret, SessionToken, SignIn, SignedIn, TOKEN_LEN,
 };
