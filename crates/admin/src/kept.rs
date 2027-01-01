@@ -250,11 +250,17 @@ mod tests {
             let (go, wait) = mpsc::channel::<()>();
             let line = Line::<u32>::start("test", Arc::new(|| Ok(Box::new(7))));
             let short = Duration::from_millis(30);
-            let held = line.ask_within(short, move |_| {
+            // The thread is at a question, however late it starts, before any is given up.
+            let (at_it, is_at_it) = mpsc::channel();
+            let hold = move |_: &mut u32| {
+                let _ = at_it.send(());
                 let _ = wait.recv();
                 Ok(())
-            });
-            assert!(words(held.await).contains("did not answer"));
+            };
+            let _held = line.hand(WAIT, hold).unwrap();
+            is_at_it.recv().unwrap();
+            let waiting = line.ask_within(short, |_| Ok(()));
+            assert!(words(waiting.await).contains("did not answer"));
             let begun = Arc::new(AtomicUsize::new(0));
             let count = || {
                 let begun = Arc::clone(&begun);
@@ -264,7 +270,7 @@ mod tests {
                 }
             };
             // As many as may wait, each given up; and no room for another.
-            for _ in 0..MOST_WAITING {
+            for _ in 1..MOST_WAITING {
                 drop(line.hand(short, count()).unwrap());
             }
             assert!(words(line.ask(count()).await).contains("Too much"));
