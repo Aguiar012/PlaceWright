@@ -13,6 +13,8 @@ publish.workspace = true
 placewright-native.workspace = true
 # What an origin is.
 placewright-http.workspace = true
+# The game's data store and user records, as their traits.
+placewright-roles.workspace = true
 axum.workspace = true
 tokio = { workspace = true, features = ["rt", "net", "sync", "time"] }
 tokio-rustls.workspace = true

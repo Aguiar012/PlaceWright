@@ -25,6 +25,8 @@
 //! - `Query` is what was asked for after the path's `?`.
 //! - `samples::players_over` is a chart of the players, and `store/samples.rs` what the other
 //!   charts are made of. `web/chart.js` draws them.
+//! - `Shared::desk` has the threads that ask the game's data store and its user records, and
+//!   may wait for them. `screens::sales_since` adds up sales.
 //! - `Shared::store` is the panel's own file. A table more is a step more in
 //!   `store/mod.rs`, and what reads and writes it a file more beside it.
 //! - `Refusal` is every answer but a good one: a status, and words the page shows.
@@ -40,6 +42,9 @@ mod address;
 mod ask;
 mod attempts;
 mod guard;
+mod json;
+mod kept;
+mod kick;
 pub mod log;
 mod own;
 mod page;
@@ -55,6 +60,7 @@ mod sign_in;
 mod store;
 
 pub use ask::{Ask, Game, Reply};
+pub use kept::{Kept, Opens};
 pub use own::own_origin;
 pub use panel::{Front, Options, Panel};
 pub use set::{allow_any_address, name_now, set_password};

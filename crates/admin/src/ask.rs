@@ -1,5 +1,6 @@
 //! What the panel asks of the thread that holds the coordinator.
 
+use placewright_roles::{ServerId, UserId};
 use serde::Serialize;
 use tokio::sync::oneshot;
 
@@ -15,6 +16,11 @@ pub enum Ask {
     Game(Reply<Game>),
     /// How each machine, and each game server after the machine it is on, is doing.
     Performance(Reply<Vec<Now>>),
+    /// Which of these users play now, and on which game server.
+    Playing {
+        users: Vec<UserId>,
+        reply: Reply<Vec<(UserId, ServerId)>>,
+    },
 }
 
 /// How the game is doing.

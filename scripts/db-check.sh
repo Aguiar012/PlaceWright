@@ -41,3 +41,5 @@ export PLACEWRIGHT_TEST_REDIS="redis://:$password@127.0.0.1:$redis_port"
 cargo nextest run -p placewright-netstore "$@"
 # Two game servers, each a process, through the Redis server.
 cargo nextest run -p placewright-server --test place through_redis
+# The admin panel of a coordinator, on the database its hosts share.
+cargo nextest run -p placewright-server --test admin through_postgres

@@ -54,6 +54,14 @@ impl Answering {
             Ask::Performance(reply) => {
                 let _ = reply.send(samples::now(coordinator.inner(), self.game));
             }
+            Ask::Playing { users, reply } => {
+                let servers = coordinator.servers(self.game);
+                let here = servers.iter().flat_map(|server| {
+                    let players = server.players.iter().copied();
+                    players.map(|user| (user, server.server))
+                });
+                let _ = reply.send(here.filter(|(user, _)| users.contains(user)).collect());
+            }
             _ => eprintln!("warning: the admin panel asked what this server does not know"),
         });
     }

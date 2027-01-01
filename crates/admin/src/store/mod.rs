@@ -2,6 +2,7 @@
 //! from another process while the game runs, so what it holds is read at each request and
 //! nothing of it is kept in memory.
 
+mod edits;
 mod login;
 mod record;
 mod samples;
@@ -79,6 +80,13 @@ CREATE TABLE actions (
     action TEXT NOT NULL
 );
 CREATE INDEX actions_by_time ON actions (ms);
+",
+    "
+CREATE TABLE edits (
+    entry TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    PRIMARY KEY (entry, version)
+) WITHOUT ROWID;
 ",
     "
 CREATE TABLE sources (

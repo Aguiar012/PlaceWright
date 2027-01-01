@@ -76,6 +76,12 @@ const STARTUP: &[Allow] = &[
               whose servers are child processes, the ticket signer and how the API is served",
     },
     Allow {
+        path: "crates/server/src/commands/panel_data.rs",
+        item: None,
+        why: "chooses the data store and the user records that the admin panel reads, as `run` \
+              chooses what its game servers are started with",
+    },
+    Allow {
         path: "crates/server/src/main.rs",
         item: Some("fn main"),
         why: "startup: reads the server executable's command line and picks the command",

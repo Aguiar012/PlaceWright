@@ -44,6 +44,7 @@ use crate::commands::agent::Capacity;
 use crate::commands::log::{self, Capture};
 use crate::commands::pack::Places;
 use crate::commands::panel::Answering;
+use crate::commands::panel_data::{self, Sources};
 use crate::commands::place::{from_env, read_till, DATA_URL_VAR, PAYMENTS_VAR, REDIS_URL_VAR};
 use crate::commands::stop::Stop;
 use crate::commands::{flags, pack};
@@ -118,7 +119,6 @@ impl Command {
             "--server-bind"
             | "--server-ports"
             | "--server-host"
-            | "--data-url"
             | "--redis-url"
             | "--payments"
             | "--server-script"
@@ -128,7 +128,8 @@ impl Command {
             "--agent-secret" => self != Command::Run,
             "--agent-timeout" => self == Command::Coordinator,
             "--coordinator" | "--max-servers" | "--locked-down" => self == Command::Agent,
-            "--config" | "--save" | "--game-key" => true,
+            // A coordinator's admin panel reads it.
+            "--config" | "--save" | "--game-key" | "--data-url" => true,
             _ => false,
         }
     }
@@ -834,6 +835,14 @@ fn admin_panel(
             icon: pack.and_then(pack::icon_of),
         },
         log: None,
+        kept: panel_data::kept(Sources {
+            game: places.game,
+            place: pack,
+            save,
+            users_url: options.users_url.clone(),
+            data_url: options.data_url.clone(),
+            servers_save_here: options.command == Command::Run,
+        }),
     })
 }
 

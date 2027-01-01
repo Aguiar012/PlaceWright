@@ -12,6 +12,7 @@ use tokio::sync::{oneshot, Mutex};
 
 use crate::ask::{Ask, Reply};
 use crate::guard::Admin;
+use crate::kept::{Desk, Kept};
 use crate::log::{Level, Line, Log, Writer};
 use crate::own::Own;
 use crate::refusal::Refusal;
@@ -41,6 +42,8 @@ pub struct Options {
     pub front: Front,
     /// The log that it shows and writes what the admin did to.
     pub log: Option<Log>,
+    /// The game's own records.
+    pub kept: Kept,
 }
 
 /// What the page shows before anyone signs in, which players know too.
@@ -214,6 +217,7 @@ struct Inner {
     own: Own,
     listen: SocketAddr,
     front: Front,
+    desk: Desk,
     door: Mutex<()>,
     log: Option<Log>,
 }
@@ -232,6 +236,7 @@ impl Shared {
             own: Own::new(listen.ip(), https, options.origin.clone()),
             listen,
             front: options.front.clone(),
+            desk: Desk::new(options.kept.clone()),
             door: Mutex::new(()),
             log: options.log.clone(),
         }))
@@ -253,6 +258,11 @@ impl Shared {
     /// The log, if one is kept.
     pub(crate) fn log(&self) -> Option<&Log> {
         self.0.log.as_ref()
+    }
+
+    /// The threads that ask the game's own records.
+    pub(crate) fn desk(&self) -> &Desk {
+        &self.0.desk
     }
 
     /// Where the panel listens.
