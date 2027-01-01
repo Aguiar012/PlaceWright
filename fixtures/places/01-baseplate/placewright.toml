@@ -1,0 +1,7 @@
+[game]
+name = "Baseplate"
+icon = "icon.png"
+
+[[places]]
+id = 1
+file = "Baseplate.rbxlx"

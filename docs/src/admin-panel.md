@@ -136,6 +136,8 @@ After=network-online.target
 User=mygame
 WorkingDirectory=/opt/mygame
 ExecStart=/opt/mygame/placewright-server-linux
+# The addresses it starts with are in colour: journalctl -o cat shows it.
+Environment=CLICOLOR_FORCE=1
 Restart=on-failure
 NoNewPrivileges=yes
 ProtectHome=yes
