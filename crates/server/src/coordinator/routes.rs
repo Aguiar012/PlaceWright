@@ -35,6 +35,30 @@ struct Seen {
     warned: Option<Instant>,
 }
 
+impl Seen {
+    /// How many of the last players came by WebSocket, and of how many.
+    fn by_socket(&self) -> (usize, usize) {
+        let by_socket = |(_, route): &&(UserId, Route)| *route == Route::WebSocket;
+        (self.last.iter().filter(by_socket).count(), self.last.len())
+    }
+}
+
+/// Whether that is most of them: three of every four.
+fn is_most(sockets: usize, of: usize) -> bool {
+    sockets >= FEWEST && sockets * 4 >= of * 3
+}
+
+/// How the last players to a machine came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LastCame {
+    /// The machine's agent; `None` for the coordinator's own.
+    pub agent: Option<u64>,
+    pub by_websocket: usize,
+    pub of: usize,
+    /// Whether the host is to be told that QUIC does not get through.
+    pub warns: bool,
+}
+
 /// Watches the routes players take.
 pub struct RouteWatch {
     machines: HashMap<Option<u64>, Seen>,
@@ -50,6 +74,20 @@ impl RouteWatch {
         }
     }
 
+    /// How the last players came to each machine that any came to.
+    pub fn last_came(&self) -> Vec<LastCame> {
+        let machines = self.machines.iter().map(|(agent, seen)| {
+            let (by_websocket, of) = seen.by_socket();
+            LastCame {
+                agent: *agent,
+                by_websocket,
+                of,
+                warns: self.warns && is_most(by_websocket, of),
+            }
+        });
+        machines.collect()
+    }
+
     /// A player was let into a game server on `host`, having come by `route`. Gives the
     /// warning to show the host now, if there is one.
     pub fn joined(
@@ -59,20 +97,14 @@ impl RouteWatch {
         route: Route,
         now: Instant,
     ) -> Option<String> {
-        if !self.warns {
-            return None;
-        }
         let seen = self.machines.entry(host.agent).or_default();
         seen.last.retain(|(known, _)| *known != user);
         seen.last.push_back((user, route));
         if seen.last.len() > LOOKED_AT {
             seen.last.pop_front();
         }
-        let of = seen.last.len();
-        let by_socket = |(_, route): &&(UserId, Route)| *route == Route::WebSocket;
-        let sockets = seen.last.iter().filter(by_socket).count();
-        // Most of them: three of every four.
-        if sockets < FEWEST || sockets * 4 < of * 3 {
+        let (sockets, of) = seen.by_socket();
+        if !self.warns || !is_most(sockets, of) {
             return None;
         }
         if (seen.warned).is_some_and(|at| now.duration_since(at) < WARN_EVERY) {
@@ -215,5 +247,9 @@ mod tests {
         for user in 1..40 {
             assert_eq!(w.comes(user, Route::WebSocket), None);
         }
+        // How they came is known all the same.
+        let came = w.watch.last_came();
+        assert_eq!((came[0].by_websocket, came[0].of), (20, 20));
+        assert!(!came[0].warns);
     }
 }

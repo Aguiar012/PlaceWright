@@ -86,6 +86,8 @@ pub struct HostedMachine {
     pub ports: Option<String>,
     /// Where the agent was seen to be.
     pub seen_at: Option<String>,
+    /// How long ago the agent was last heard from, in milliseconds.
+    pub unheard_ms: Option<u64>,
     /// The most servers it runs at once, if there is a limit.
     pub most_servers: Option<usize>,
     /// How many of the game's servers run on it.

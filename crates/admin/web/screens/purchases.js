@@ -41,7 +41,7 @@ export default {
     const waiting = tile("Waiting for payment");
     const summary = el("section", { class: "card tiles" }, [sold, average, owed, waiting].map((one) => one.made));
 
-    const find = el("input", { id: "find", type: "search", "aria-label": "Find an order", placeholder: "Player, item or reference", autocapitalize: "none", autocomplete: "off", spellcheck: "false" });
+    const find = el("input", { id: "find", type: "search", "aria-label": "Find an order", placeholder: "Player, item or reference", autocapitalize: "none", autocomplete: "off", spellcheck: "false", value: page.at || null });
     const date = el("input", { id: "day", type: "date", "aria-label": "Of one day" });
     const lines = table([
       { name: "When", width: 17 }, { name: "Player", width: 16 }, { name: "Item", width: 17 },

@@ -1233,6 +1233,11 @@ pub fn coordinator_config(project: &Project, server: &Pack, browser: bool) -> St
     for line in lines {
         let _ = writeln!(text, "{line}");
     }
+    let _ = writeln!(
+        text,
+        "# data-url = \"postgres://...\"  # the database every host is given, for the admin panel \
+         to show saved data and purchases; or PLACEWRIGHT_DATA_URL"
+    );
     joining_settings(&mut text, project, plain, browser);
     text
 }
@@ -1350,15 +1355,20 @@ fn admin_words(project: &Project, programs: &Programs) -> String {
     }
     let first = if project.admin_panel {
         "The admin panel is a web page to watch and run the game, behind a password. It\n\
-         opens once you have set one, in a terminal in this folder:\n"
+         opens once you have set one, in a terminal in this folder, as the user the\n\
+         server runs as:\n"
     } else {
         "The admin panel, a web page to watch and run the game, is off. To turn it on, set\n\
          admin-panel = true in server.toml, start the server again, and set its password\n\
-         in a terminal in this folder:\n"
+         in a terminal in this folder, as the user the server runs as:\n"
     };
+    let port = project.admin_port();
     format!(
-        "\n{first}\n{commands}\nThen open http://localhost:{} on this machine.\n",
-        project.admin_port()
+        "\n{first}\n{commands}\n\
+         Then open http://localhost:{port} on this machine. To open it from your own, run\n\
+         this there first, with the name you reach this machine by, and keep it running:\n\
+         \n\
+         \x20   ssh -L {port}:127.0.0.1:{port} <this machine>\n"
     )
 }
 

@@ -11,7 +11,7 @@ use std::fmt;
 use std::net::IpAddr;
 
 use crate::{
-    Ban, Barred, FindPeople, GameId, ListBans, Logins, Network, NewBan, Person, RequestId,
+    Ban, Barred, Counted, FindPeople, GameId, ListBans, Logins, Network, NewBan, Person, RequestId,
     SessionToken, SignIn, SignedIn, UserId,
 };
 
@@ -366,6 +366,8 @@ pub enum UserAsk {
     Person(UserId),
     /// Lists users.
     People(FindPeople),
+    /// How many users there are, and how many of them were here since a time.
+    Count { since_ms: u64 },
 }
 
 /// The answer to a [`UserAsk`].
@@ -380,6 +382,7 @@ pub enum UserReply {
     /// Bans, each with its user.
     Bans(Vec<(UserRecord, Ban)>),
     People(Vec<Person>),
+    Counted(Counted),
     Done,
 }
 
@@ -461,6 +464,14 @@ pub trait UserRecords {
     fn people(&mut self, find: FindPeople) -> Result<Vec<Person>, String> {
         match self.ask(UserAsk::People(find))? {
             UserReply::People(people) => Ok(people),
+            _ => Err(ANOTHER.to_owned()),
+        }
+    }
+
+    /// How many users there are, and how many of them were here since a time.
+    fn count(&mut self, since_ms: u64) -> Result<Counted, String> {
+        match self.ask(UserAsk::Count { since_ms })? {
+            UserReply::Counted(counted) => Ok(counted),
             _ => Err(ANOTHER.to_owned()),
         }
     }
@@ -671,6 +682,15 @@ impl UserRecords for MemoryUserRecords {
                 UserReply::People(found.into_iter().collect())
             }
             UserAsk::People(find) => UserReply::People(self.found(&find)),
+            UserAsk::Count { since_ms } => {
+                let since = |at: Option<u64>| at.is_some_and(|at| at >= since_ms);
+                let seen = self.seen.values();
+                UserReply::Counted(Counted {
+                    all: self.users.len() as u64,
+                    here: seen.clone().filter(|seen| since(seen.last_ms)).count() as u64,
+                    new: seen.filter(|seen| since(seen.first_ms)).count() as u64,
+                })
+            }
         })
     }
 }

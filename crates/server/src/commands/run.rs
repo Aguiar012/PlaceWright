@@ -16,7 +16,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{mpsc, Arc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 mod restart;
 mod settings;
@@ -36,7 +36,7 @@ use placewright_roles::{
 use placewright_server::agents::{Agents, Machine};
 use placewright_server::hearing::Hearing;
 use placewright_server::relays::Relays;
-use placewright_server::routes::{Host, RouteWatch};
+use placewright_server::routes::Host;
 use placewright_store::{place_save_folder, SqliteUserRecords};
 use placewright_ticket::{wall_clock, TicketSigner};
 use placewright_transport::routes::Route;
@@ -47,6 +47,7 @@ use crate::commands::agent::Capacity;
 use crate::commands::pack::Places;
 use crate::commands::panel::Answering;
 use crate::commands::panel_data::{self, Sources};
+use crate::commands::panel_seen::Seen;
 use crate::commands::place::{from_env, read_till, DATA_URL_VAR, PAYMENTS_VAR, REDIS_URL_VAR};
 use crate::commands::stop::Stop;
 use crate::commands::{flags, pack};
@@ -692,6 +693,8 @@ struct CoordinatorSide {
     relays: Arc<Relays>,
     /// The admin panel, unless it is turned off.
     admin: Option<placewright_admin::Options>,
+    /// What happens in the game, for the panel, and how long each player plays.
+    seen: Seen,
     /// Whether the host is not to be warned that players do not come over QUIC, which the
     /// panel may change.
     no_quic_warning: Rc<Cell<bool>>,
@@ -768,10 +771,9 @@ fn coordinator_side(
     }
     // Players log in beside the coordinator, their records in the save folder,
     // or in a database shared with coordinators on other machines.
-    let records: Box<dyn UserRecords> = match &options.users_url {
-        Some(url) => Box::new(PostgresUserRecords::connect(url)?),
-        None => Box::new(SqliteUserRecords::open_in(save)?),
-    };
+    let records = user_records(options, save)?;
+    // A handle of its own, so that no login waits for how long somebody played.
+    let seen = Seen::new(user_records(options, save)?);
     let web_root = web_root(options)?;
     let listener = before
         .listen(listen)
@@ -825,9 +827,18 @@ fn coordinator_side(
         places,
         relays,
         admin,
+        seen,
         no_quic_warning: Rc::new(Cell::new(options.no_quic_warning)),
     };
     Ok((side, coordinator))
+}
+
+/// The user records the options name, opened anew.
+fn user_records(options: &Options, save: &Path) -> Result<Box<dyn UserRecords>, String> {
+    Ok(match &options.users_url {
+        Some(url) => Box::new(PostgresUserRecords::connect(url)?),
+        None => Box::new(SqliteUserRecords::open_in(save)?),
+    })
 }
 
 /// Tells the coordinator of the game's places and the most players a server of each takes:
@@ -1011,10 +1022,11 @@ fn answer_until_stopped(
         places,
         relays,
         admin,
+        seen,
         no_quic_warning,
     } = side;
     let admin = admin.map(Panel::start).transpose()?.flatten();
-    let mut admin = Answering::new(admin, places.game);
+    let mut admin = Answering::new(admin, &places, seen.clone());
     let (ask, asks) = mpsc::channel();
     let mut face = Face::serve(
         listener,
@@ -1065,16 +1077,10 @@ fn answer_until_stopped(
         }
         each_turn(coordinator);
         coordinator.poll();
-        admin.answer(
-            coordinator,
-            |coordinator, live| {
-                add_places(coordinator.inner(), &places, live.max_players);
-                no_quic_warning.set(live.no_quic_warning);
-            },
-            |coordinator, text| {
-                coordinator.inner().announce(places.game, None, text);
-            },
-        );
+        admin.answer(coordinator, |coordinator, live| {
+            add_places(coordinator, &places, live.max_players);
+            no_quic_warning.set(live.no_quic_warning);
+        });
     }
     let end = match stop.asked() {
         true => End::Stopped,
@@ -1082,6 +1088,7 @@ fn answer_until_stopped(
     };
     eprintln!("placewright-server: stopping{}", end.words());
     drop(admin);
+    seen.all_ended();
     stopping();
     // No more requests.
     face.stop();
@@ -1132,26 +1139,28 @@ fn offer_relays(
     }));
 }
 
-/// Says which way each player came, and warns when hardly any come over QUIC to a
-/// machine; `host` is the machine of a game server.
+/// Has `seen` told of each player who comes and goes. Says which way each came, and warns
+/// when hardly any come over QUIC to a machine, unless `no_quic_warning`; `host` is the
+/// machine of a game server.
 fn watch_routes(
+    seen: &Seen,
     no_quic_warning: Rc<Cell<bool>>,
     coordinator: &mut Hearing<InProcessCoordinator>,
     relays: &Arc<Relays>,
     host: impl Fn(ServerId) -> Host + 'static,
 ) {
     let relays = Arc::clone(relays);
-    let mut watch = RouteWatch::new(true);
+    let left = seen.clone();
+    coordinator.on_left(move |_, server, user| left.left(server, user));
+    let seen = seen.clone();
     coordinator.on_joined(move |game, server, user| {
         let (route, by) = match relays.carried(game, server, user) {
             true => (Route::WebSocket, "WebSocket"),
             false => (Route::Quic, "QUIC"),
         };
         eprintln!("placewright-server: user {user} joined game server {server} over {by}");
-        if no_quic_warning.get() {
-            return;
-        }
-        if let Some(why) = watch.joined(&host(server), user, route, Instant::now()) {
+        let why = seen.joined(server, &host(server), user, route);
+        if let Some(why) = why.filter(|_| !no_quic_warning.get()) {
             eprintln!("warning: {why}");
         }
     });
@@ -1245,8 +1254,13 @@ fn run(options: &Options, before: &mut Before) -> Result<End, String> {
         ports: options.server_ports.map(|range| range.to_string()),
         ..Host::default()
     };
+    let range = options.server_ports;
+    let room = range.map(|range| usize::from(range.last - range.first) + 1);
+    side.seen.hosts_here(host.ports.clone(), room);
     let quiet = Rc::clone(&side.no_quic_warning);
-    watch_routes(quiet, &mut coordinator, &relays, move |_| host.clone());
+    watch_routes(&side.seen, quiet, &mut coordinator, &relays, move |_| {
+        host.clone()
+    });
     let mut first = true;
     let ready = |coordinator: &mut Hearing<InProcessCoordinator>| {
         // Started once the API listens; joins asked meanwhile wait on the channel.
@@ -1293,16 +1307,20 @@ fn coordinator(options: &Options, before: &mut Before) -> Result<End, String> {
     let mut coordinator = Hearing::new(coordinator, notices);
     let on = Arc::clone(&agents);
     let quiet = Rc::clone(&side.no_quic_warning);
-    watch_routes(quiet, &mut coordinator, &relays, move |server| {
-        match on.machine_of(server) {
+    watch_routes(
+        &side.seen,
+        quiet,
+        &mut coordinator,
+        &relays,
+        move |server| match on.machine_of(server) {
             Some(machine) => Host {
                 agent: Some(machine.agent),
                 ports: machine.ports,
                 name: machine.host,
             },
             None => Host::default(),
-        }
-    });
+        },
+    );
     // Whether a server is still to be made ready, once a machine can host it.
     let mut to_ready = options.ready_server;
     let each_turn = |coordinator: &mut Hearing<InProcessCoordinator>| {
