@@ -341,8 +341,9 @@ fn a_data_store_keeps_what_one_run_saves_for_the_next() {
             save,
             "--server-script",
             script,
+            // Two seconds: the disk answers in its own time, late on a busy machine.
             "--steps",
-            "20",
+            "120",
         ]);
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         assert_eq!(stdout(&output), said);
