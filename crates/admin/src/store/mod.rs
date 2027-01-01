@@ -5,6 +5,7 @@
 mod edits;
 mod login;
 mod record;
+mod samples;
 mod sessions;
 
 use std::io::ErrorKind;
@@ -18,6 +19,7 @@ use tokio::sync::{Mutex, MutexGuard};
 
 pub(crate) use login::Limits;
 pub(crate) use record::Outcome;
+pub(crate) use samples::{Known, SourceKind};
 pub(crate) use sessions::token_hash;
 
 /// The file's name in the save folder.
@@ -84,6 +86,27 @@ CREATE TABLE edits (
     entry TEXT NOT NULL,
     version INTEGER NOT NULL,
     PRIMARY KEY (entry, version)
+) WITHOUT ROWID;
+",
+    "
+CREATE TABLE sources (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    started_ms INTEGER NOT NULL,
+    UNIQUE (kind, name, started_ms)
+);
+CREATE TABLE samples (
+    source INTEGER NOT NULL,
+    ms INTEGER NOT NULL,
+    players REAL,
+    processor REAL,
+    memory REAL,
+    received REAL,
+    sent REAL,
+    steps REAL,
+    slowest REAL,
+    PRIMARY KEY (source, ms)
 ) WITHOUT ROWID;
 ",
 ];

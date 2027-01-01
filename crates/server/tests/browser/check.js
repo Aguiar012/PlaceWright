@@ -375,7 +375,8 @@ class View {
 }
 
 function joinMessage(ticket) {
-  return frame(1, new Writer().str(BUILD).bytes(ticket).bytes(new Uint8Array(0)).str("en-us").done());
+  // The last says that it plays in a browser.
+  return frame(1, new Writer().str(BUILD).bytes(ticket).bytes(new Uint8Array(0)).str("en-us").u8(1).done());
 }
 
 // A client: joined through the coordinator, connected with its ticket, and told the

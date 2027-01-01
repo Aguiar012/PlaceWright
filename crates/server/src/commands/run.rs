@@ -44,6 +44,7 @@ use placewright_transport::QuicAddress;
 use placewright_web::Settings;
 
 use crate::commands::agent::Capacity;
+use crate::commands::log::{self, Capture};
 use crate::commands::pack::Places;
 use crate::commands::panel::Answering;
 use crate::commands::panel_data::{self, Sources};
@@ -734,6 +735,7 @@ fn coordinator_side(
     options: &Options,
     save: &Path,
     before: &mut Before,
+    log: Option<&Capture>,
 ) -> Result<(CoordinatorSide, InProcessCoordinator), String> {
     let listen = listen_at(options)?;
     let tls = if options.plain_http {
@@ -815,7 +817,10 @@ fn coordinator_side(
         true => None,
         false => {
             let config = settings::config(options, &places, before.restarted())?;
-            Some(admin_panel(options, save, &places, bound, &tls, config)?)
+            Some(placewright_admin::Options {
+                log: log.and_then(Capture::log),
+                ..admin_panel(options, save, &places, bound, &tls, config)?
+            })
         }
     };
     let side = CoordinatorSide {
@@ -908,6 +913,7 @@ fn admin_panel(
             address,
             icon: pack.and_then(pack::icon_of),
         },
+        log: None,
         config,
         kept: panel_data::kept(Sources {
             game: places.game,
@@ -1167,7 +1173,12 @@ fn watch_routes(
 }
 
 /// What a launcher starts each game server with.
-fn child_setup(options: &Options, place: String, save: PathBuf) -> Result<ChildSetup, String> {
+fn child_setup(
+    options: &Options,
+    place: String,
+    save: PathBuf,
+    log: Option<&Capture>,
+) -> Result<ChildSetup, String> {
     // Read now, so that a file that is wrong is told of before a player waits.
     options.outside.open(|file| read_text(file))?;
     let program = std::env::current_exe()
@@ -1183,6 +1194,7 @@ fn child_setup(options: &Options, place: String, save: PathBuf) -> Result<ChildS
         redis_url: options.redis_url.clone(),
         payments: payments(options)?,
         outside: options.outside.clone(),
+        tap: log.map(Capture::tap),
     })
 }
 
@@ -1240,11 +1252,12 @@ pub fn start(options: Options) -> Result<(), String> {
 fn run(options: &Options, before: &mut Before) -> Result<End, String> {
     let place = take_place(options.place.as_deref().unwrap_or_default())?;
     let save = save_of(options)?;
-    let (side, mut coordinator) = coordinator_side(options, &save, before)?;
+    let log = before.log(options, &save);
+    let (side, mut coordinator) = coordinator_side(options, &save, before, log.as_deref())?;
     let places = side.places.clone();
     let stop = Stop::listen(false)?;
     let (tell, notices) = mpsc::channel();
-    let setup = child_setup(options, place, save)?;
+    let setup = child_setup(options, place, save, log.as_deref())?;
     coordinator.add_launcher(Box::new(child_launcher(options, setup, tell)));
     let relays = Arc::clone(&side.relays);
     let here = local_host(options.server_bind);
@@ -1284,6 +1297,7 @@ fn coordinator(options: &Options, before: &mut Before) -> Result<End, String> {
         take_place(place)?;
     }
     let save = save_of(options)?;
+    let log = before.log(options, &save);
     let secret = options
         .agent_secret
         .as_ref()
@@ -1294,11 +1308,14 @@ fn coordinator(options: &Options, before: &mut Before) -> Result<End, String> {
         "placewright-server: the agents' secret is {how} in `{}`; each agent is given a copy",
         secret.display()
     );
-    let (side, mut coordinator) = coordinator_side(options, &save, before)?;
+    let (side, mut coordinator) = coordinator_side(options, &save, before, log.as_deref())?;
     let places = side.places.clone();
     let stop = Stop::listen(false)?;
     let (tell, notices) = mpsc::channel();
     let agents = Agents::new(secret_key, tell, options.agent_timeout);
+    if let Some(log) = log.as_deref().and_then(Capture::log) {
+        agents.on_written(log::from_agents(log));
+    }
     let relays = Arc::clone(&side.relays);
     let on = Arc::clone(&agents);
     offer_relays(&mut coordinator, &relays, move |server, address| {
@@ -1356,6 +1373,7 @@ fn agent(options: &Options) -> Result<(), String> {
     host_named(options)?;
     let place = take_place(options.place.as_deref().unwrap_or_default())?;
     let save = save_of(options)?;
+    let log = Capture::for_news();
     let address = options.coordinator.as_ref().ok_or_else(|| {
         "`agent` needs the coordinator's address: `--coordinator https://<host>:<port>`".to_owned()
     })?;
@@ -1383,7 +1401,7 @@ fn agent(options: &Options) -> Result<(), String> {
     let secret = AgentSecret::read(Path::new(secret))?;
     let stop = Stop::listen(false)?;
     let (tell, notices) = mpsc::channel();
-    let setup = child_setup(options, place, save.clone())?;
+    let setup = child_setup(options, place, save.clone(), log.as_ref())?;
     let launcher = child_launcher(options, setup, tell);
     let ports = options
         .server_ports
@@ -1394,7 +1412,16 @@ fn agent(options: &Options) -> Result<(), String> {
         host: options.server_host.clone(),
         save,
     };
-    crate::commands::agent::serve(Box::new(launcher), notices, client, secret, capacity, &stop)?;
+    let written = log.as_ref().and_then(Capture::news);
+    crate::commands::agent::serve(
+        Box::new(launcher),
+        notices,
+        client,
+        secret,
+        capacity,
+        written,
+        &stop,
+    )?;
     eprintln!("placewright-server: stopped");
     Ok(())
 }

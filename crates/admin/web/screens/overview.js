@@ -1,11 +1,12 @@
 // Overview. Its routes are in src/screens/overview.rs.
 import { button, bytes, brief, card, dialog, el, field, linked, midnight, number, plural, put, row, send, table, toast, when } from "../lib.js";
+import { chart } from "../chart.js";
 import { restartButton } from "../restart.js";
 
-/** Draws how many played over the last 24 hours in `into`, and what stands beside the card's
- * heading in `beside`. `chart` is the route's, and nothing keeps that yet, so it is `null`. */
-function playersChart(into, _beside, _chart) {
-  put(into, el("p", { class: "soft" }, "Nothing yet."));
+/** The most who played at once over the last 24 hours, and when that was last so. */
+function peakOf({ from, step, values }) {
+  const most = Math.max(...values.filter((value) => value !== null));
+  return most > 0 ? `Most at once: ${number(most)}, ${when(from + values.lastIndexOf(most) * step).replace(/^(To|Yester)day/, (day) => day.toLowerCase())}` : "";
 }
 
 /** What was sold today, as the words under it and the amount; `null` where the coordinator does
@@ -86,14 +87,14 @@ export default {
     page.head.append(button("Announce to players", () => announce().then(again)), restartButton(page));
     const wrongs = el("div", { class: "stack", role: "status", hidden: true });
     const peak = el("span", { class: "note" });
-    const chart = el("div");
+    const players = chart({ words: (n) => plural(n, "player"), axis: number, whole: true });
     const figures = el("div");
     const servers = table(
       [{ name: "Server", width: 28 }, { name: "Machine", width: 18 }, { name: "Players", width: 14 }, { name: "Steps a second", width: 14, right: true }, { name: "Memory", width: 12, right: true }, { name: "Up for", width: 14, right: true }],
       { least: 640, none: "No game server is running. One starts when a player joins." });
     const machines = el("div");
     const events = el("ul", { class: "events" });
-    const first = row(card("Players over the last 24 hours", peak, chart), card("Today", null, figures));
+    const first = row(card("Players over the last 24 hours", peak, players), card("Today", null, figures));
     first.firstChild.style.flex = "2.2 1 480px";
     first.lastChild.style.flex = "1 1 290px";
     const cards = [
@@ -109,7 +110,9 @@ export default {
       if (told !== before) put(wrongs, now.wrong.map(wrong));
       before = told;
       wrongs.hidden = !now.wrong.length;
-      playersChart(chart, peak, now.chart);
+      const { from, step, values } = now.chart;
+      players.draw({ from, step, lines: [{ name: "Players", values }] });
+      put(peak, peakOf(now.chart));
       put(figures, today(now.today));
       servers.fill(now.servers.map((s) => [
         el("a", { href: `#servers/${s.id}` }, `${s.id} ${s.place}`), s.machine, `${s.players.length} of ${s.most}`,

@@ -8,6 +8,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use placewright_admin::log::Writer;
 use placewright_roles::{
     hex, GameId, LaunchError, Ready, RunningServer, ServerAddress, ServerId, ServerNotice,
     ServerOrder, ServerReply, ServerSpec,
@@ -15,7 +16,9 @@ use placewright_roles::{
 use placewright_server::host::CLOSING_TIME;
 use placewright_server::lock;
 
+use crate::commands::log::{Reading, Tap};
 use crate::launcher::control::{self, Said};
+use crate::launcher::marked;
 use crate::launcher::ports::{self, Attempt, OnPort, SharedPool};
 
 /// How long a new server has to say where it listens: it loads its place first.
@@ -23,9 +26,11 @@ const START_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a server asked to stop is given before it is killed: what its scripts may
 /// take at the close, and as long again as it needs to put its data away.
 const STOP_TIMEOUT: Duration = CLOSING_TIME.saturating_add(Duration::from_secs(10));
+/// How long the last words of a server that has ended are waited for.
+const LAST_WORDS: Duration = Duration::from_secs(1);
 
 /// What every server a launcher starts shares.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ChildSetup {
     /// The server executable.
     pub program: PathBuf,
@@ -46,6 +51,8 @@ pub struct ChildSetup {
     pub payments: Option<String>,
     /// What the servers' scripts may reach outside the game, handed on the same way.
     pub outside: placewright_web::Settings,
+    /// Keeps what the servers write to standard error. Without it that is this process's.
+    pub tap: Option<Tap>,
 }
 
 /// [`start`] or [`begin`].
@@ -88,6 +95,8 @@ pub struct ChildServer {
     started: Instant,
     /// How it ended, once it has been seen to.
     ended: Option<Result<(), String>>,
+    /// The reader of its standard error, where that is kept.
+    words: Option<Reading>,
 }
 
 /// Starts a game server as [`begin`] does, and waits until it says where it listens. A
@@ -154,6 +163,9 @@ pub fn begin(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
+    if setup.tap.is_some() {
+        command.arg(marked::FLAG).stderr(Stdio::piped());
+    }
     // The server is stopped by its launcher alone: a Ctrl+C at the console is the
     // launcher's to hear, and it stops its servers in turn.
     #[cfg(windows)]
@@ -194,6 +206,15 @@ pub fn begin(
         .map_err(|error| {
             Attempt::Failed(format!("cannot start a thread to read the server: {error}"))
         })?;
+    let words = match (&setup.tap, child.stderr.take()) {
+        (Some(tap), Some(from)) => {
+            let reading = tap.read(Writer::Server(server.0), from);
+            Some(reading.map_err(|error| {
+                Attempt::Failed(format!("cannot start a thread to read the server: {error}"))
+            })?)
+        }
+        _ => None,
+    };
 
     Ok(ChildServer {
         server,
@@ -203,6 +224,7 @@ pub fn begin(
         first: address,
         started: Instant::now(),
         ended: None,
+        words,
     })
 }
 
@@ -360,10 +382,10 @@ impl RunningServer for ChildServer {
     }
 }
 
-impl Drop for ChildServer {
+impl ChildServer {
     /// Asks the server to stop and waits for it, so that what it was writing to the
     /// game's data is written; one that does not stop in time is killed.
-    fn drop(&mut self) {
+    fn end(&mut self) {
         if self.exited().is_some() {
             return;
         }
@@ -384,5 +406,14 @@ impl Drop for ChildServer {
         );
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+impl Drop for ChildServer {
+    fn drop(&mut self) {
+        self.end();
+        if let Some(words) = &self.words {
+            words.wait(LAST_WORDS);
+        }
     }
 }

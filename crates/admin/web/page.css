@@ -29,9 +29,11 @@
   --bad: #b3261e;
   --bad-tint: #fdeeed;
   --bad-line: #e8bcb9;
-  /* The two lines of a chart. */
+  /* The lines of a chart, which are told apart by those who do not see all colours too. */
   --first: #00806a;
   --second: #e0670b;
+  --third: #3b6fd4;
+  --fourth: #a3348f;
   --side: clamp(16px, 2.6vw, 36px);
 }
 
@@ -324,3 +326,59 @@ textarea.value { padding: 14px; resize: vertical; }
 .tiles { display: flex; flex-wrap: wrap; gap: 0 36px; }
 .tile { flex: 1 1 180px; min-width: 0; padding: 4px 0; overflow-wrap: anywhere; }
 .tile-number { color: var(--ink); font-size: 28px; font-weight: 700; line-height: 1.25; }
+
+/* A chart of web/chart.js. */
+.chart { position: relative; }
+.chart .drawn { padding-left: 48px; }
+.plot { position: relative; margin-top: 10px; touch-action: pan-y; }
+.plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.plot .line, .plot .alone { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.plot .alone { stroke-width: 6; }
+.plot .area { fill: currentColor; opacity: 0.1; }
+.c0 { color: var(--first); }
+.c1 { color: var(--second); }
+.c2 { color: var(--third); }
+.c3 { color: var(--fourth); }
+.levels > div { position: absolute; right: 0; left: 0; border-top: 1px solid var(--line); }
+.levels span { position: absolute; top: -10px; right: 100%; padding-right: 8px; color: var(--soft); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.plot .limit { position: absolute; right: 0; left: 0; border-top: 1px dashed var(--soft); }
+.plot .limit span { position: absolute; right: 0; bottom: 1px; padding: 0 2px; border-radius: 4px; background: rgba(255, 255, 255, 0.8); color: var(--soft); font-size: 13px; line-height: 1.3; text-align: right; }
+.cross { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px solid var(--edge); pointer-events: none; }
+.dot { position: absolute; left: -5px; width: 9px; height: 9px; margin-top: -4.5px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 2px #fff; }
+.tip { position: absolute; top: 0; z-index: 2; max-width: 220px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; box-shadow: 0 4px 14px rgba(24, 24, 27, 0.12); font-size: 14px; pointer-events: none; }
+.tip > div { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.tip strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.tip span { overflow: hidden; text-overflow: ellipsis; }
+.key { flex: none; width: 14px; height: 3px; border-radius: 2px; background: currentColor; }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 16px; color: var(--soft); font-size: 13px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.times { display: flex; justify-content: space-between; margin-top: 4px; color: var(--soft); font-size: 13px; }
+.as-table { max-height: 260px; overflow: auto; }
+.as-table table { table-layout: auto; }
+.as-table tbody tr > * { white-space: nowrap; }
+.as-table thead th { position: sticky; top: 0; background: #fff; }
+.as-what { font-size: 14px; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* A game server under the machine it is on. */
+.under { padding-left: 16px; font-weight: 400; }
+
+/* The log. */
+.finder.level > select { flex: 0 1 auto; max-width: 100%; }
+.finder.level > #find { flex: 1 1 200px; max-width: none; }
+.log { min-width: 760px; }
+.log td.mono { white-space: pre-wrap; }
+.log time { font-size: 13px; font-weight: 600; }
+.log-note { padding: 12px 10px 0; }
+.chip.print { color: var(--ink); }
+/* On a phone what was written is under when, how bad and by whom. */
+@media (max-width: 760px) {
+  .log { display: block; min-width: 0; }
+  .log tbody { display: block; }
+  .log thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .log tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .log tbody tr:first-child { padding-top: 0; border-top: 0; }
+  .log tbody tr > * { padding: 0; border: 0; }
+  .log-note { padding-inline: 0; }
+  .log td.mono { flex: 1 0 100%; max-width: 100%; }
+}
