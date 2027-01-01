@@ -1,5 +1,6 @@
 [game]
 name = "Car Driving"
+icon = "icon.png"
 
 [[places]]
 id = 1

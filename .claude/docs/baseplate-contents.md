@@ -17,7 +17,7 @@ This is the version 1 scope: anything not listed here waits for the place ladder
 
 | | |
 |---|---|
-| Files | `Baseplate.rbxl` and `Baseplate.rbxlx` as Studio saved them. The XML file is in the repo as the fixture `fixtures/places/01-baseplate/Baseplate.rbxlx`, with the baseplate made 100 studs wide so that its edge is a short walk; the binary file is not kept |
+| Files | `Baseplate.rbxl` and `Baseplate.rbxlx` as Studio saved them. The XML file is in the repo as the fixture `fixtures/places/01-baseplate/Baseplate.rbxlx`, with the baseplate made 100 studs wide so that its edge is a short walk; the binary file is not kept. `placewright.toml` beside it makes the folder a project, with `icon.png`, our own drawing, as its icon |
 | Saved from | Studio 0.751.0.7511587, the "Baseplate" template, nothing added |
 | Read with | The XML file directly, checked against the open place in Studio and against both files loaded with `rbx-dom` |
 
