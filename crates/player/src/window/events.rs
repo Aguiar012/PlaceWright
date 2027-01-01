@@ -330,7 +330,10 @@ impl ApplicationHandler for App {
         let shortest = match (self.setup.hidden, self.shown_game().is_some()) {
             // With no device there is no display to wait for either.
             (false, _) if self.restoring.is_making() => HIDDEN_FRAME,
-            (false, _) => SHORTEST_FRAME,
+            (false, true) => {
+                (self.automatic.shortest()).map_or(SHORTEST_FRAME, Duration::from_secs_f64)
+            }
+            (false, false) => SHORTEST_FRAME,
             (true, true) if self.setup.unpaced => Duration::ZERO,
             (true, true) => HIDDEN_FRAME,
             (true, false) => Duration::ZERO,

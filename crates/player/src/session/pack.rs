@@ -32,11 +32,14 @@ pub enum Found {
     /// `http://` URL of either.
     Given(String),
     /// Attached to this executable.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     Attached(PathBuf),
     /// Beside this executable, under its name: `MyGame.pwpack` for `MyGame.exe`.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     Beside(PathBuf),
     /// Stored as it is in part of another file, as in an Android app's: where it starts
     /// there and how long it is, in bytes.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     Within { file: PathBuf, start: u64, len: u64 },
 }
 
@@ -88,6 +91,7 @@ impl Found {
 
 /// Finds the pack of the executable `program`: one attached to it, else one beside it under
 /// its name. `None` if there is none.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn find(program: &Path) -> Option<Found> {
     if FileFetch::attached(program).is_ok() {
         return Some(Found::Attached(program.to_owned()));
@@ -111,6 +115,7 @@ pub struct JoinFile {
 }
 
 /// The join file beside `program`. `None` if there is no such file.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn join_file(program: &Path) -> Result<Option<JoinFile>, String> {
     let path = program.with_file_name(JOIN_FILE);
     let text = match std::fs::read_to_string(&path) {
@@ -199,6 +204,7 @@ pub fn save_folder(saves: Option<&Saves>, game: &str, program: &Path) -> Result<
 }
 
 /// The words a player is shown when the game's pack is not there.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn missing(program: &Path) -> String {
     let name = program
         .file_name()

@@ -1,6 +1,6 @@
 # Android
 
-How a game is built for Android phones and tablets: the single-player game and the client, as an APK and for Google Play. Nothing of it is built; the slices are in [the roadmap](roadmap.md#m11-android-xl).
+How a game is built for Android phones and tablets: the single-player game and the client, as an APK and for Google Play. The player runs on a phone in [an app built by a script](#building-the-app); the rest is not built. The slices are in [the roadmap](roadmap.md#m11-android-xl).
 
 **Proposed:** everything in this doc but these, which are decided:
 
@@ -16,11 +16,14 @@ How a game is built for Android phones and tablets: the single-player game and t
 
 1. [Devices](#devices)
 2. [The outputs](#the-outputs)
-3. [The player](#the-player)
-4. [Login](#login)
-5. [Purchases](#purchases)
-6. [Risks](#risks)
-7. [What the owner does](#what-the-owner-does)
+3. [The app](#the-app): what is in it, by name
+4. [Building the app](#building-the-app)
+5. [The player](#the-player)
+6. [Measured on a phone](#measured-on-a-phone)
+7. [Login](#login)
+8. [Purchases](#purchases)
+9. [Risks](#risks)
+10. [What the owner does](#what-the-owner-does)
 
 ## Devices
 
@@ -42,17 +45,89 @@ Left out: 32-bit devices and Chromebooks with x86 processors. A device without G
 
 Google is extending [developer verification](https://android-developers.googleblog.com/2026/03/android-developer-verification-rolling-out-to-all-developers.html?m=1) to all countries in 2027: an app installed from outside Play must then be registered by a verified developer, or its player goes through extra steps. The documentation site has to say so.
 
+## The app
+
+The sources are in `crates/player/android`. A game's app is the template with the game's own things put in:
+
+| Entry | What | For a game |
+|---|---|---|
+| `AndroidManifest.xml` | Binary XML. Package `dev.placewright.template`, label `Game`, `versionCode` 1, `versionName` 0.0.0.0. Every class is named in full, so the package can change alone | The app id, name, build number, version and orientation |
+| `res/mipmap-xxxhdpi-v4/icon.png` | The icon, `@mipmap/icon`, a placeholder of our own | The game's icon |
+| `resources.arsc` | Stored and aligned to 4 bytes, as Android 11 and newer ask | Left as it is, unless an icon is added |
+| `classes.dex` | `dev.placewright.player.PlayerActivity`, Google's `GameActivity` and what that needs of AndroidX | Left as it is |
+| `lib/arm64-v8a/libplacewright_player.so` | The player, stored and aligned to 16 KB, as Android reads it where it lies | Left as it is |
+| `assets/game.pwpack` | The game's pack. It has to be stored: a compressed one is refused | Put in |
+| `assets/join.toml` | Where a client joins. The single-player game has none | Put in for the client |
+
+- **The pack is read where it lies.** The player opens the asset, and Android says which file it is in, where it starts and how long it is. It is asked of Android and not looked for in the app's own file, so a pack in a split APK is expected to be found as well.
+- **With no pack** the player says that the game's files are missing, and ends.
+- **Saves, the log and the player's look** are in the app's internal `files` folder: `data.sqlite`, `log.txt` and `look.txt`.
+- **Command line.** There is none, so the player reads one argument a line from `files/arguments.txt`, which only the app, or a developer through `run-as` in an app open to a debugger, can write.
+- **A process for each start.** The event loop can be made once in a process, so `PlayerActivity` ends the process when it closes.
+- **Backups** of the app's data by Android are off (`allowBackup`), as a store copied while it is open may be damaged.
+- **AndroidX.** `GameActivity` 4.4.0, the version `android-activity` 0.6.2 is made for, extends `AppCompatActivity`. Ours is a class of that name which is a plain `Activity`, in place of the whole AppCompat library. AndroidX's `core` is in whole or in part, as R8 leaves it. Both libraries are under Apache 2.0, which the [notices](release.md#the-notices) have to name once the runtime ships.
+
+## Building the app
+
+`bash scripts/android-build.sh` makes `target/android/template.apk`. With `--pack <game.pwpack>` it also makes `target/android/development.apk`, which has the game in it, is open to a debugger and is signed with a key made on the machine; `--start` puts it on the phone that is connected and starts it. The head of the script has the other options. `scripts/android-env.sh` finds the SDK, the NDK and the JDK. There is no Gradle: the script runs `cargo`, `javac`, R8, `aapt2`, `zipalign` and `apksigner`.
+
+What a build needs:
+
+- **A shared library.** The player is a library with a small `main.rs`. Android loads `libplacewright_player.so`, built with `cargo rustc --lib --crate-type cdylib`.
+- **`mimalloc` with `local_dynamic_tls`.** Without it the library does not load: its thread storage is of a kind that only a program's own file may use.
+- **Clang's `compiler-rt` builtins**, linked by name, for the `__clear_cache` that Luau's machine code calls.
+- **`-z defs`**, so a missing symbol fails the build and not the start.
+- **Pages of 16 KB**: the library's segments are aligned to them, as Play asks.
+- **R8's keep rules** in `keep.pro`. `GameActivity`'s native half finds classes by name, `WindowInsetsCompat` and `Insets` among them, and R8 removes what only it uses.
+- **Every resource id of AndroidX `core`**, made from its `R.txt`: its code reads ids of resources that the app leaves out.
+
+The template is 73 MB, nearly all of it the library, which is as large as the Windows player. Half of the library is data.
+
 ## The player
 
-`placewright-player` built for Android, with `winit`'s game activity, which has the on-screen keyboard that the plain native activity lacks. What is there already: touch controls and the phone's quality levels, made for the [browser client](design/browser-client.md); finger input in the native player; the server on a thread of the single-player game; [making the drawing again](design/rendering.md#a-lost-device) after a lost device.
+`placewright-player` built for Android, with `winit`'s game activity, which has the on-screen keyboard that the plain native activity lacks. It starts at `android_main` in `crates/player/src/startup/android.rs`, and what it asks of its machine is in `crates/player/src/machine/program.rs`. Luau runs as machine code and drawing is through Vulkan.
 
-What Android needs of it:
+- It is a device [held in the hand](design/browser-client.md), as a phone's browser is: it has touch controls, at most two pixels to one of the game's, a lower quality level to start from, and at most [60 pictures a second](design/rendering.md#quality-levels).
+- The screen stays on while the game is in front.
+- **Leaving the app ends the game**: the window is taken away, the store is closed and the process ends. Coming back starts the game anew with its saves. Back leaves it too.
 
-- **Leaving and coming back.** Android takes the window away whenever the player leaves the app, and may end the app then with no word. Saves are written before that, the single-player game and its sound pause, and the drawing is made again on return.
-- **Saves** go in the app's own folder, which goes with the app when it is removed.
-- **The screen.** Fullscreen, landscape as [`options.landscape`](packager.md#the-project-file) says, room for a notch, and the Back button as Escape.
+What Android still needs of it:
+
+- **Leaving and coming back.** Android takes the window away whenever the player leaves the app, and may end the app then with no word. `suspended` in `window/events.rs` is where the player hears of it; `winit` passes on neither `onStart` nor `onStop`. Saves are to be written before that, the single-player game and its sound pause, and the drawing is made again on return.
+- **The screen.** Fullscreen, landscape as [`options.landscape`](packager.md#the-project-file) says, room for a notch, and the Back button as Escape. The system's bar lies over the picture and covers part of the jump button. `winit` says nothing of the insets, so they are asked of `AndroidApp`.
 - **Gamepads.** `gilrs` has nothing for Android, so their input is read another way.
-- **The clipboard and the browser**, which `arboard` and a started process do not reach on Android.
+- **The clipboard and the browser**, which `arboard` and a started process do not reach on Android. Until then what is copied stays in the game.
+- **Failures in words.** What goes wrong before there is a window is only in the log and in `logcat`, under `RustStdoutStderr`.
+- **The display's rate.** `winit` does not tell it on Android. A display of 120 Hz stays at 120 while 60 pictures are drawn.
+
+## Measured on a phone
+
+A Galaxy A54 (Mali-G68, 8 cores, 120 Hz, Android 16), with a release build, the character walking by thumbstick, and the quality level picked by the player. Frames are from `--timings --frames`, memory from `dumpsys meminfo` while playing. Each run is of 20 to 50 seconds.
+
+| | Baseplate | Car Driving |
+|---|---|---|
+| Pictures a second | 60 | 59, or an even 30 |
+| Quality level reached | 3 at 60% of the size | 1 at 40%, or 7 at 60% at the even 30 |
+| Pictures a second with no limit | 110 | 74 |
+| The player's own work in a frame | 4 ms | 6 to 7 ms |
+| Start to the world shown | 1.6 to 2.1 s | 3.3 to 3.8 s |
+| Memory in all (PSS) | 388 MB | 695 to 722 MB |
+| Of it, graphics | 166 MB | 380 to 405 MB |
+
+Car Driving is at the edge of what the phone draws at 60: of five runs of one place, two stayed at 60 and three went to [an even 30](design/rendering.md#quality-levels). Hours of play, a phone that has grown hot and one with less memory are not measured.
+
+**Graphics memory** is taken in small blocks on Android (`MEMORY` in `crates/render/src/device/graphics.rs`). In the large ones `wgpu` takes otherwise, Baseplate has 244 MB and Car Driving 427 to 472, at the same speed.
+
+**What the textures take**, the picture's own left out:
+
+| Textures | Baseplate | Car Driving |
+|---|---|---|
+| The sun's and the lights' shadow maps | 40 MB | 40 MB |
+| Maps of what stands still, 4 MB each, let go of and made again as the camera moves | up to 16 MB | up to 16 MB |
+| Images | 9 MB | 25 MB |
+| Terrain images and maps | none | 59 MB |
+
+Blocks of one byte a pixel would take the 84 MB of Car Driving's images and terrain to 21 MB.
 
 ## Login
 
@@ -101,9 +176,9 @@ A provider's stages of setting up are there only when an output uses it.
 
 | Risk | Response |
 |---|---|
-| Most phones do not read the [blocks images are packed in](packs.md#ready-forms), so images are held whole, in several times the memory | Measured in slice 1. Blocks that phones read, ASTC or ETC2, are in slice 10, and come after slice 4 if the measure is bad |
-| A phone's graphics driver draws wrongly or not at all | The spike runs on a real phone first |
-| Luau's own machine code, or a C library, does not build or run there | The spike; scripts can be interpreted, as in the browser |
+| Most phones do not read the [blocks images are packed in](packs.md#ready-forms), so images are held whole, in four times the memory | Blocks would save [63 MB of some 700](#measured-on-a-phone) in the largest place measured, so those that phones read, ASTC or ETC2, stay in slice 10. A game with many large images would gain more |
+| A phone's graphics driver draws wrongly or not at all | One phone, with a Mali, draws rightly. Adreno and others are not tried |
+| A game takes more memory than a small phone has | Not tried. The blocks above, and looking into what else a game like Car Driving holds |
 | Play changes its rules | They are read again at slices 4 and 7 |
 
 ## What the owner does
