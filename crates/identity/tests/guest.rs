@@ -13,8 +13,8 @@ use placewright_login::{
 };
 use placewright_roles::{
     Challenge, Coordinator, GameId, GuestProof, GuestPublicKey, Identity, InProcessCoordinator,
-    InProcessLauncher, Login, LoginError, LoginRefusal, MemoryUserRecords, PlaceId, RunningServer,
-    ServerAddress, ServerReply, UserId, UserRecords, BUILD_ID,
+    InProcessLauncher, Login, LoginError, LoginRefusal, MemoryUserRecords, Network, NewBan,
+    PlaceId, RunningServer, ServerAddress, ServerReply, UserId, UserRecords, BUILD_ID,
 };
 use placewright_store::SqliteUserRecords;
 use placewright_ticket::TicketSigner;
@@ -422,4 +422,97 @@ fn a_bad_login_is_refused_with_the_login_code() {
     let request = join_request(key(1).login(GAME, &challenge), GAME, PlaceId(99));
     refused(&mut identity, &mut coordinator, &request, refusal::JOIN);
     assert_eq!(started.load(Ordering::Relaxed), 0);
+}
+
+/// A machine's coordinator, whose users are in a file others share.
+struct Machine {
+    identity: GuestIdentity,
+    coordinator: InProcessCoordinator,
+    started: Arc<AtomicU64>,
+}
+
+impl Machine {
+    /// Joins as `key` from an address: the user, or the refusal's code and words.
+    fn join(&mut self, key: &GuestKey, from: &str) -> Result<UserId, (u32, String)> {
+        let mut ask = |request: &[u8]| {
+            let (identity, coordinator) = (&mut self.identity, &mut self.coordinator);
+            let from = Some(from.parse().unwrap());
+            let answer = Desk::default().take(identity, coordinator, request, from, ());
+            decode::<FromCoordinator>(&answer.expect("an answer at once").1).unwrap()
+        };
+        let FromCoordinator::Challenge(challenge) = ask(&challenge_request(GAME)) else {
+            panic!("no challenge");
+        };
+        match ask(&join_request(key.login(GAME, &challenge), GAME, PLACE)) {
+            FromCoordinator::Joined { user, .. } => Ok(user.user),
+            FromCoordinator::Refused { code, message } => Err((code, message)),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_banned_player_is_kept_out_by_every_coordinator_that_shares_the_records() {
+    let folder = folder("bans");
+    let (time, make) = clock();
+    let now = || time.load(Ordering::Relaxed);
+    let mut machines = [(), ()].map(|()| {
+        let records = SqliteUserRecords::open_in(&folder).unwrap();
+        let (coordinator, started) = coordinator();
+        Machine {
+            identity: GuestIdentity::new(Box::new(records), make()),
+            coordinator,
+            started,
+        }
+    });
+    let (ada, bob) = (key(1), key(2));
+    let (home, away) = ("2001:db8::1", "192.0.2.9");
+    let user = machines[0].join(&ada, home).unwrap();
+    // The panel has the records open for itself.
+    let mut panel = SqliteUserRecords::open_in(&folder).unwrap();
+    let ban = NewBan {
+        user,
+        until_ms: Some(now() + 3 * 3_600_000),
+        told: "Be kind".to_owned(),
+        note: "said things".to_owned(),
+        address: false,
+        now_ms: now(),
+    };
+    panel.ban(ban.clone()).unwrap().unwrap();
+    let words = "You are banned from this game. Be kind. The ban ends in 3 hours.";
+    let refused = Err((refusal::BARRED, words.to_owned()));
+    for machine in &mut machines {
+        let before = machine.started.load(Ordering::Relaxed);
+        assert_eq!(machine.join(&ada, away), refused);
+        assert_eq!(machine.started.load(Ordering::Relaxed), before);
+        machine.join(&bob, away).unwrap();
+    }
+    // Until it is over, or lifted.
+    time.fetch_add(3 * 3_600_000, Ordering::Relaxed);
+    for machine in &mut machines {
+        assert_eq!(machine.join(&ada, home), Ok(user));
+    }
+    let for_good = NewBan {
+        until_ms: None,
+        address: true,
+        now_ms: now(),
+        ..ban
+    };
+    // It was noted before the next was asked, so the ban knows where they came from.
+    let for_good = panel.ban(for_good).unwrap().unwrap();
+    assert_eq!(for_good.address, Network::parse("2001:db8::/64"));
+    for machine in &mut machines {
+        let (_, why) = machine.join(&ada, away).unwrap_err();
+        assert!(why.ends_with("The ban has no end."), "{why}");
+        // A new key from the same home is no way around it.
+        let (code, why) = machine.join(&key(3), "2001:db8::2").unwrap_err();
+        assert_eq!(code, refusal::BARRED);
+        assert!(why.ends_with("The ban ends in 30 days."), "{why}");
+        machine.join(&key(3), away).unwrap();
+    }
+    panel.lift(user, now()).unwrap().unwrap();
+    for machine in &mut machines {
+        assert_eq!(machine.join(&ada, home), Ok(user));
+        machine.join(&key(3), "2001:db8::2").unwrap();
+    }
 }

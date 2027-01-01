@@ -4,7 +4,10 @@
 mod support;
 
 use placewright_pack::image::Effort;
-use placewright_roles::{EnterAs, GameId, LoginAsk, LoginReply, PlaceId, Secret, SignIn, BUILD_ID};
+use placewright_roles::{
+    EnterAs, GameId, LoginAsk, LoginReply, NewBan, PlaceId, Secret, SignIn, UserRecords, BUILD_ID,
+};
+use placewright_store::SqliteUserRecords;
 use placewright_testkit::places;
 use support::{folder, Coordinator};
 
@@ -105,6 +108,30 @@ fn a_player_registers_joins_and_logs_off_over_https() {
         .map_err(|no| no.why)
         .unwrap();
     assert!(guest.name.starts_with("Guest"), "{}", guest.name);
+
+    // A ban made in the records while the game runs keeps the player out at once.
+    let mut records = SqliteUserRecords::open_in(&run.save).unwrap();
+    let ban = NewBan {
+        user: guest.user,
+        until_ms: None,
+        told: "Be kind.".to_owned(),
+        note: String::new(),
+        address: false,
+        now_ms: 1,
+    };
+    records.ban(ban).unwrap().unwrap();
+    let enter = || client.join(&key, &EnterAs::Guest, game, PlaceId(4));
+    let no = enter().unwrap_err();
+    assert_eq!(
+        no.why,
+        "You are banned from this game. Be kind. The ban has no end."
+    );
+    assert!(!no.session_ended);
+    records.lift(guest.user, 1).unwrap().unwrap();
+    assert!(enter().is_ok());
+    let person = records.person(guest.user).unwrap().unwrap();
+    assert_eq!(person.address.unwrap().to_string(), "127.0.0.1");
+    assert_eq!(person.ways, ["guest-key"]);
     let refused = client.ask_login(LoginAsk::SignIn(
         game,
         SignIn::Email {

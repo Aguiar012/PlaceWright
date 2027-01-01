@@ -200,7 +200,17 @@ pub fn missing(project: &Project, found: &Evidence) -> Vec<String> {
             ));
         }
     }
-    if uses.contains(&Use::Alone) && purchases.relayed().is_some() {
+    // The relay serves the game played alone where the provider it is of sells.
+    let alone = Outputs {
+        client: false,
+        browser: false,
+        ..selling
+    };
+    let relayed = purchases.relayed().is_some_and(|paid| {
+        let mut on = alone.platforms().into_iter();
+        on.any(|platform| paid.provider().platforms().contains(&platform))
+    });
+    if relayed {
         missing.extend(match purchases.relay_stands(project.game_id) {
             Standing::None => Some(
                 "nothing can be bought in the single-player game: its relay is not deployed. \

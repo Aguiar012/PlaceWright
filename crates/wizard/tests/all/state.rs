@@ -155,6 +155,36 @@ fn a_project_saved_from_the_wizard_reads_back_the_same() {
     assert_eq!(back.to_toml(), text, "it reads back the same");
 }
 
+/// The wizard has no screen for Android yet, and a project that is made for it stays so.
+#[test]
+fn a_projects_android_fields_are_kept() {
+    let folder = common::folder("android");
+    common::small_place(&folder, "Lobby.rbxlx");
+    let path = folder.join(project::FILE_NAME);
+    let text = "[game]\nname = \"Lobby\"\n\n[[places]]\nfile = \"Lobby.rbxlx\"\n\n\
+                [outputs]\nstandalone-android = true # phones too\n\n\
+                [android]\nstandalone-app-id = \"com.studio.lobby\" # for good\n\
+                build-number = 4\nkey = \"keys\"\n";
+    std::fs::write(&path, text).unwrap();
+    let mut wizard = Wizard::new();
+    wizard.open(&path).unwrap();
+    wizard.set_name("Two Rooms");
+    wizard.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(saved, text.replace("Lobby\"\n\n", "Two Rooms\"\n\n"));
+
+    // Made for no computer, the game is still made for Android.
+    wizard.set_standalone_platforms(false, false);
+    assert!(wizard.project().outputs.standalone);
+    assert_eq!(wizard.standalone_platforms(), (false, false));
+    assert_eq!(wizard.problem(Step::Outputs), None);
+    wizard.save().unwrap();
+    assert_eq!(
+        project::read(&path).unwrap().outputs.for_android(),
+        (true, false)
+    );
+}
+
 #[test]
 fn a_field_the_wizard_does_not_know_is_kept_when_it_saves() {
     let folder = common::folder("edit");

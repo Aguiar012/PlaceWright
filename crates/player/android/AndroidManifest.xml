@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app every game is made from. `package`, the version, the label and the icon stand in
+     for the game's own, which the packager puts in. Every class is named in full, as the
+     package is not what ours are in. The API levels are in scripts/android-env.sh. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.placewright.template"
+    android:versionCode="1"
+    android:versionName="0.0.0.0">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Vulkan 1.1 draws the game. -->
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <!-- The library is loaded from where it lies in the app's file. What a player saves holds
+         who they are, so no copy of it goes to another device. -->
+    <application
+        android:label="Game"
+        android:icon="@mipmap/icon"
+        android:appCategory="game"
+        android:extractNativeLibs="false"
+        android:allowBackup="false"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+
+        <!-- It is never made again for a change of the screen or the keyboard, as its game
+             would be over. -->
+        <activity
+            android:name="dev.placewright.player.PlayerActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="colorMode|density|fontScale|fontWeightAdjustment|grammaticalGender|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode">
+            <meta-data android:name="android.app.lib_name" android:value="placewright_player" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

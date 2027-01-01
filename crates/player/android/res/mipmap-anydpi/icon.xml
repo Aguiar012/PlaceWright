@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The icon a phone shows, cut to its maker's shape. A game's own picture takes the place of
+     the front layer; see .claude/docs/design/android-outputs.md. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/icon_background" />
+    <foreground android:drawable="@drawable/icon_foreground" />
+</adaptive-icon>

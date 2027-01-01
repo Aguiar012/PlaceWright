@@ -70,6 +70,8 @@ pub struct Built {
     pub baked: Baked,
     /// The game's icon as the packs hold it, a PNG, if the project gives one.
     pub icon: Option<Vec<u8>>,
+    /// That icon as the project's file has it, which may be larger: for Android.
+    pub whole_icon: Option<Vec<u8>>,
     /// How hard the packs are compressed, and the outputs' zips are to be.
     pub effort: Effort,
 }
@@ -154,14 +156,14 @@ pub fn build_for(
     say("the engine's own images, rig and animations");
     let mut builder = content::engine_with(effort)?;
 
-    let icon = match &icon_path {
+    let (icon, whole_icon) = match &icon_path {
         Some(path) => {
             say("the game's icon");
-            let png = icon::read(path)?;
+            let (png, whole) = icon::read_both(path)?;
             builder.add(icon::ICON_ID, Kind::Image, png.clone());
-            Some(png)
+            (Some(png), Some(whole))
         }
-        None => None,
+        None => (None, None),
     };
 
     let translations = match &translations {
@@ -293,6 +295,7 @@ pub fn build_for(
         boxes,
         baked,
         icon,
+        whole_icon,
         effort,
     })
 }

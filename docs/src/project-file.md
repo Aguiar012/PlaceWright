@@ -19,7 +19,7 @@ file = "My Game.rbxl"
 | `name` | Required | Names the game and its files, where each space becomes a hyphen |
 | `id` | `0` | The game id that saved data is kept under |
 | `version` | `"1.0"` | One to four numbers with dots, shown on the exe |
-| `icon` | None | A square PNG, best at 256 by 256 |
+| `icon` | None | A square PNG, best at 256 by 256, or 512 by 512 for Android |
 | `key` | `"game-key"` | The folder of the [game key](outputs.md#the-game-key) |
 | `translations` | None | A CSV file of translations, as Roblox's localisation page exports it |
 | `player-saves` | The game's name | Where the single-player game and the client keep saves: a folder in the player's application data, or, starting `./`, beside the exe |
@@ -45,6 +45,7 @@ One for each place.
 | `server` | `false` | The server |
 | `browser` | `false` | The browser client. Needs `server` |
 | `standalone-windows`, `standalone-linux`, `client-windows`, `client-linux`, `server-windows`, `server-linux` | `true` | Which systems each is made for |
+| `standalone-android`, `client-android` | `false` | Makes it for Android too. Needs [`[android]`](#android) |
 | `coordinator` | None | Where players join, as `https://host:port` |
 | `hosting` | `"run"` | `"agents"` for [several machines](hosting.md#several-machines) |
 | `coordinator-for-hosts` | `coordinator` | Where the host machines join, if that is another address |
@@ -53,6 +54,17 @@ One for each place.
 | `sign` | None | With `attach`, a command that signs that exe, as `["signtool", "sign", "/a", "{file}"]` |
 | `compression` | `"minimal"` | `"none"`, `"minimal"`, `"medium"` or `"high"`: smaller games at a loss of quality |
 | `image-compression`, `sound-compression`, `mesh-compression` | `compression` | The same, for one kind |
+
+## `[android]`
+
+For a game made for Android, which is [not ready for players yet](outputs.md#android).
+
+| Field | Default | What it is |
+|---|---|---|
+| `standalone-app-id` | None | What Android and Google Play know the single-player game by, as `"com.studio.mygame"`. Needed with `standalone-android`. It can never change once published |
+| `client-app-id` | None | The same for the client, as `"com.studio.mygame.online"`. Needed with `client-android`, and different from the other, so that both fit on one phone |
+| `build-number` | `1` | Raise it with each release: Google Play takes each number once. Up to 2100000000 |
+| `key` | `"android-key"` | The folder of the [signing key](outputs.md#the-android-signing-key) |
 
 ## `[assets]`
 

@@ -147,7 +147,7 @@ fn parse(more: &str) -> Result<Project, String> {
     project::parse(path, &format!("{PLACE}{more}")).map_err(|error| error.to_string())
 }
 
-const FULL: &str = r#"
+pub(crate) const FULL: &str = r#"
 [purchases]
 provider = "paypal"
 currency = "EUR"   # where we are
@@ -480,18 +480,34 @@ fn google_plays_settings_go_to_the_server_or_into_the_game_played_alone() {
     let kept = document["google-play"]["service-account"].as_str();
     assert!(kept == Some(key_file.as_str()), "the key is not whole");
 
+    // What the single-player game needs is asked for where it is made for Android alone.
+    let report = inspect(&project.place_path(&project.places[0])).unwrap().1;
+    let found = purchases::of_project(&[report]);
+    let key = "licence-key".to_owned();
+    project.purchases.through_mut()[1].settings.remove(&key);
+    let asks = |project: &Project| {
+        let missing = purchases::missing(project, &found);
+        missing.iter().any(|one| one.contains(&key))
+    };
+    assert!(!asks(&project));
+    project.outputs.client = true;
+    project.outputs.client_android = true;
+    assert!(!asks(&project));
+    project.outputs.standalone_android = true;
+    assert!(asks(&project));
     project.purchases.sells_alone = false;
+    assert!(!asks(&project));
     assert!(project.purchases.stores_used().is_empty());
 }
 
-const SECRET: &str = "a-secret-no-player-may-have";
+pub(crate) const SECRET: &str = "a-secret-no-player-may-have";
 
-fn secret(name: &str) -> Option<String> {
+pub(crate) fn secret(name: &str) -> Option<String> {
     (name == "PLACEWRIGHT_PAYPAL_SECRET").then(|| SECRET.to_owned())
 }
 
 /// A project whose one script sells product 71.
-fn selling(folder: &Path, outputs: &str, more: &str) -> Project {
+pub(crate) fn selling(folder: &Path, outputs: &str, more: &str) -> Project {
     let source = "game:GetService(\"MarketplaceService\"):PromptProductPurchase(who, 71)";
     let main = script("Script", "Main", source);
     let services = [item(
@@ -662,7 +678,7 @@ fn the_relay_is_written_back_without_its_token() {
 }
 
 /// Every file under a folder.
-fn files(folder: &Path) -> Vec<PathBuf> {
+pub(crate) fn files(folder: &Path) -> Vec<PathBuf> {
     let mut all = Vec::new();
     for entry in std::fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();

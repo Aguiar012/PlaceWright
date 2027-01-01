@@ -8,39 +8,7 @@ use winit::event::{ElementState, Ime, KeyEvent};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::Window;
 
-/// The system's clipboard, and one of our own while the system gives none.
-#[derive(Default)]
-pub struct SystemClipboard {
-    /// Opened when it is first used. A connection to the system that fails once is not
-    /// tried again.
-    system: Option<Option<arboard::Clipboard>>,
-    kept: String,
-}
-
-impl SystemClipboard {
-    fn system(&mut self) -> Option<&mut arboard::Clipboard> {
-        self.system
-            .get_or_insert_with(|| arboard::Clipboard::new().ok())
-            .as_mut()
-    }
-}
-
-impl Clipboard for SystemClipboard {
-    fn put(&mut self, text: &str) {
-        let put = self.system().map(|system| system.set_text(text));
-        if !matches!(put, Some(Ok(()))) {
-            text.clone_into(&mut self.kept);
-        }
-    }
-
-    fn text(&mut self) -> Option<String> {
-        match self.system() {
-            // One that holds a picture has no text to give.
-            Some(system) => system.get_text().ok(),
-            None => Some(self.kept.clone()),
-        }
-    }
-}
+use super::clipboard::SystemClipboard;
 
 /// What is to be asked of the window and the system.
 #[derive(Clone, Copy, Debug, PartialEq)]

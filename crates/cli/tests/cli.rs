@@ -637,3 +637,28 @@ fn build_warns_at_its_end_of_what_cannot_be_bought() {
     assert_eq!(output.status.code(), Some(0), "{said}");
     assert!(!said.contains("warning"), "{said}");
 }
+
+/// `check` says what a game for Android is made with, and where its key is.
+#[test]
+fn check_says_what_android_is_given() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("check-android");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Small.rbxlx"), SMALL_PLACE).unwrap();
+    let project = dir.join("placewright.toml");
+    let text = "[game]\nname = \"Small\"\n\n[[places]]\nfile = \"Small.rbxlx\"\n\n\
+                [outputs]\nstandalone-linux = false\nstandalone-android = true\n\n\
+                [android]\nstandalone-app-id = \"com.studio.small\"\nbuild-number = 12\n";
+    std::fs::write(&project, text).unwrap();
+    let output = run(&["check", project.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let text = stdout(&output);
+    for line in [
+        "outputs: single player for Windows and Android\n",
+        "Android app id, single player: com.studio.small\n",
+        "Android build number: 12\n",
+        "android-key (not made yet: the first build for Android makes it)\n",
+    ] {
+        assert!(text.contains(line), "`{line}` missing from:\n{text}");
+    }
+    assert!(!text.contains("app id, client"), "{text}");
+}

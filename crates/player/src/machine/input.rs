@@ -8,6 +8,8 @@ use placewright_script::{Key, MouseButton};
 use winit::event::{MouseButton as WindowButton, TouchPhase as WindowPhase};
 use winit::keyboard::KeyCode;
 
+use super::program::IN_HAND;
+
 /// The engine's key for a physical key, if it has one.
 pub fn key(code: KeyCode) -> Option<Key> {
     // A key code's debug form is its name in the `code` table.
@@ -35,11 +37,14 @@ pub fn phase(phase: WindowPhase) -> TouchPhase {
     }
 }
 
-/// What the computer has to play with. One whose screen feels fingers is still played
-/// with a keyboard and a mouse.
+/// What the machine has to play with. A computer whose screen feels fingers is still played
+/// with a keyboard and a mouse; what is held in the hand is played with fingers.
 pub fn devices() -> Devices {
     Devices {
-        touch_screen: has_touch_screen(),
+        keyboard: !IN_HAND,
+        mouse: !IN_HAND,
+        touch: IN_HAND,
+        touch_screen: IN_HAND || has_touch_screen(),
         ..Devices::default()
     }
 }

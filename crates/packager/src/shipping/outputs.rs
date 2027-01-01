@@ -14,6 +14,8 @@
 //! <out>/client/<Game>-linux      the Linux player, the client pack attached
 //! <out>/client/join.toml         where to join, and the game key's public half
 //! <out>/<Game>-client.zip        that folder, zipped, as <Game>/
+//! <out>/android/<Game>-single-player.apk, .aab   the Android player with both sides' pack
+//! <out>/android/<Game>-client.apk, .aab          with the client pack and join.toml
 //! <out>/server/placewright-server.exe, placewright-server-linux   (server, per platform)
 //! <out>/server/server.toml       the `run` command's settings, and the command
 //! <out>/server/payments.toml     how players pay, for a game that takes payments
@@ -42,6 +44,8 @@
 //! <out>/<Game>-host.zip          the second, zipped, as <Game>-host/
 //! ```
 
+mod android;
+
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -63,6 +67,10 @@ use crate::shipping::zip;
 pub const WINDOWS: &str = "windows-x86_64";
 /// The runtimes for Linux on x86-64.
 pub const LINUX: &str = "linux-x86_64";
+/// The runtime for Android, and the folder of the outputs for it. The file in the first is
+/// the template that `scripts/android-template.py` makes.
+pub const ANDROID: &str = "android";
+pub const ANDROID_PLAYER: &str = "placewright-player.zip";
 /// The browser client's files: what `scripts/build-web.sh` writes.
 pub const WEB: &str = "web";
 /// The file in the runtimes folder that holds the build id they were built as.
@@ -119,8 +127,8 @@ pub struct Written {
 }
 
 /// The prebuilt runtimes: a folder holding `windows-x86_64` and `linux-x86_64`, each
-/// with `placewright-player` and `placewright-server`, `web` with the browser
-/// client's files, and `build`, the build id they are.
+/// with `placewright-player` and `placewright-server`, `android` with the player's template,
+/// `web` with the browser client's files, and `build`, the build id they are.
 pub struct Runtimes {
     pub folder: PathBuf,
 }
@@ -159,7 +167,15 @@ impl Runtimes {
                 }
             }
         }
+        if self.android().is_file() {
+            found.push(format!("{ANDROID}/{ANDROID_PLAYER}"));
+        }
         (found, self.web().is_some())
+    }
+
+    /// Where the template of the Android player is, if it is there.
+    fn android(&self) -> PathBuf {
+        self.folder.join(ANDROID).join(ANDROID_PLAYER)
     }
 
     /// A runtime's program for a platform, if it is there.
@@ -244,29 +260,31 @@ impl Runtimes {
 pub struct Writing<'a> {
     /// The output begun or the file being zipped, in words.
     pub what: &'a str,
-    /// How much of the outputs is made, from 0 to 1: the zips, which take nearly all of
-    /// the time, each counted as much and by its bytes.
+    /// How much of the outputs is made, from 0 to 1: the zips and the files for Android,
+    /// which take nearly all of the time, each counted as much, and a zip by its bytes.
     pub done: f32,
 }
 
-/// Says what writing the outputs is doing, with how many zips are made.
+/// Says what writing the outputs is doing, with how many of its files that take long, the
+/// zips and those for Android, are made.
 struct Teller<'a> {
     say: &'a mut dyn FnMut(Writing<'_>),
-    zips: usize,
-    zipped: usize,
+    files: usize,
+    made: usize,
 }
 
 impl Teller<'_> {
-    /// `of_zip` is how much of the zip being made is done.
-    fn say(&mut self, what: &str, of_zip: f32) {
-        let done = (self.zipped as f32 + of_zip) / self.zips.max(1) as f32;
+    /// `of_file` is how much of the file being made is done.
+    fn say(&mut self, what: &str, of_file: f32) {
+        let done = (self.made as f32 + of_file) / self.files.max(1) as f32;
         let done = done.min(1.0);
         (self.say)(Writing { what, done });
     }
 }
 
-/// How many zips the outputs a project asks for have, if none is skipped.
-fn zips(project: &Project) -> usize {
+/// How many zips and files for Android the outputs a project asks for have, if none is
+/// skipped.
+fn long_files(project: &Project) -> usize {
     let outputs = project.outputs;
     let games = [outputs.standalone_windows, outputs.standalone_linux];
     let games = games.into_iter().filter(|made| *made).count();
@@ -275,8 +293,9 @@ fn zips(project: &Project) -> usize {
         Hosting::Agents => 2,
     };
     usize::from(outputs.standalone && !outputs.attach) * games
-        + usize::from(outputs.client)
+        + usize::from(outputs.for_computers().1)
         + usize::from(outputs.server) * server
+        + android::files(&outputs)
 }
 
 /// Writes every output the project asks for under `out`, from the packs `built`
@@ -325,14 +344,16 @@ fn write_outputs(
     let outputs = project.outputs;
     let say = &mut Teller {
         say,
-        zips: zips(project),
-        zipped: 0,
+        files: long_files(project),
+        made: 0,
     };
     let name = &project.file_name();
     let players = runtimes.programs(PLAYER);
     disk::make_folder(out)?;
 
-    if outputs.standalone {
+    let (alone, client) = outputs.for_computers();
+
+    if alone {
         let what = "the single-player game";
         let players = asked(
             &players,
@@ -360,11 +381,21 @@ fn write_outputs(
         None
     };
 
-    if outputs.client {
-        let coordinator = project
-            .coordinator
-            .as_deref()
-            .ok_or_else(|| format!("{}: {CLIENT_NEEDS_COORDINATOR}", project.path.display()))?;
+    let join = match (&project.coordinator, &key) {
+        (Some(coordinator), Some((key, _))) => {
+            let public = key.public().to_string();
+            join_file(coordinator, &public, project.locked_down)
+        }
+        (None, _) if outputs.client => {
+            return Err(format!(
+                "{}: {CLIENT_NEEDS_COORDINATOR}",
+                project.path.display()
+            ))
+        }
+        _ => String::new(),
+    };
+
+    if client {
         let players = asked(&players, outputs.client_windows, outputs.client_linux);
         if runtimes.any(&players, PLAYER, "the client", &mut written.skipped) {
             say.say("making the client", 0.0);
@@ -384,12 +415,6 @@ fn write_outputs(
                     )?;
                 }
             }
-            let public = key.as_ref().map(|(key, _)| key.public().to_string());
-            let join = join_file(
-                coordinator,
-                public.as_deref().unwrap_or_default(),
-                project.locked_down,
-            );
             disk::write(folder.join(JOIN_FILE), join.as_bytes())?;
             written.made.push((
                 folder.clone(),
@@ -400,6 +425,8 @@ fn write_outputs(
             zip_folder(&folder, name, zip, what, built.effort, &mut written, say)?;
         }
     }
+
+    android::write(project, built, runtimes, &join, out, &mut written, say)?;
 
     if outputs.server {
         let programs = runtimes.programs(SERVER);
@@ -1397,7 +1424,7 @@ fn zip_folder(
         before += entry.len;
     })?;
     say.say(&format!("zipped {file}"), 1.0);
-    say.zipped += 1;
+    say.made += 1;
     written.made.push((zip, what.into()));
     Ok(())
 }

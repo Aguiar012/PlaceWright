@@ -298,6 +298,14 @@ impl Automatic {
         self.in_hand && (0.0..close).contains(&since)
     }
 
+    /// How long a picture is to be shown for at the least, in seconds, on a device that is
+    /// better off without more: for a host that chooses when it draws, where
+    /// [`too_soon`](Self::too_soon) is for one that is called.
+    pub fn shortest(&self) -> Option<f64> {
+        self.in_hand
+            .then_some(if self.even { EVEN } else { BUDGET })
+    }
+
     /// Whether 30 pictures a second are drawn, as 60 are too many for the device.
     pub fn is_even(&self) -> bool {
         self.even
@@ -1032,6 +1040,8 @@ mod tests {
         assert!(!hand.too_soon(1.0 / 90.0));
         assert!(!hand.too_soon(1.0 / 60.0));
         assert!(!Automatic::new().too_soon(1.0 / 240.0));
+        assert_eq!(hand.shortest(), Some(1.0 / 60.0));
+        assert_eq!(Automatic::new().shortest(), None);
     }
 
     /// A phone whose display shows 60 a second, or more, whose host takes `work` milliseconds

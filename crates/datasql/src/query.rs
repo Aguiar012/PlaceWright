@@ -6,6 +6,10 @@ pub enum Bound {
     Number(i64),
     Flag(bool),
     Text(String),
+    /// A number or null.
+    MaybeNumber(Option<i64>),
+    /// A text or null.
+    MaybeText(Option<String>),
 }
 
 impl From<i64> for Bound {
@@ -23,6 +27,18 @@ impl From<bool> for Bound {
 impl From<&str> for Bound {
     fn from(value: &str) -> Bound {
         Bound::Text(value.to_owned())
+    }
+}
+
+impl From<Option<i64>> for Bound {
+    fn from(value: Option<i64>) -> Bound {
+        Bound::MaybeNumber(value)
+    }
+}
+
+impl From<Option<String>> for Bound {
+    fn from(value: Option<String>) -> Bound {
+        Bound::MaybeText(value)
     }
 }
 

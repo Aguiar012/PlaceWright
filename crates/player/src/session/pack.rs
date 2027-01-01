@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use placewright_assets::{disk, FileFetch, BUNDLE_EXTENSION};
+use placewright_assets::{disk, FileFetch, Piece, BUNDLE_EXTENSION};
 use placewright_native::loose;
 use placewright_pack::ids::{self, GAME_ICON, START_PLACE};
 use placewright_pack::{Fetch, Index, Loaded, Loader, Location, MemoryFetch, Saves, Side};
@@ -32,9 +32,15 @@ pub enum Found {
     /// `http://` URL of either.
     Given(String),
     /// Attached to this executable.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     Attached(PathBuf),
     /// Beside this executable, under its name: `MyGame.pwpack` for `MyGame.exe`.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     Beside(PathBuf),
+    /// Stored as it is in parts of other files, as in an Android app's: one piece at least,
+    /// in order.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    Within(Vec<Piece>),
 }
 
 impl Found {
@@ -45,6 +51,7 @@ impl Found {
             Found::Given(address) => Path::new(address.trim_end_matches(['/', '\\'])),
             Found::Attached(program) => program.as_path(),
             Found::Beside(pack) => pack.as_path(),
+            Found::Within(pieces) => pieces.first().map_or(Path::new(""), |one| &one.file),
         };
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         if name.is_empty() {
@@ -66,6 +73,10 @@ impl Found {
                 Box::new(FileFetch::new()),
                 Location::Bundle(pack.display().to_string()),
             )),
+            Found::Within(pieces) => Ok((
+                Box::new(FileFetch::within(pieces.clone())),
+                Location::Bundle("the app's pack".to_owned()),
+            )),
         }
     }
 
@@ -78,17 +89,44 @@ impl Found {
     }
 }
 
-/// Finds the game's pack: the one `given` names, else one attached to the executable
-/// `program`, else one beside it under its name. `None` if there is none.
-pub fn find(given: Option<&str>, program: &Path) -> Option<Found> {
-    if let Some(given) = given {
-        return Some(Found::Given(given.to_owned()));
-    }
+/// Finds the pack of the executable `program`: one attached to it, else one beside it under
+/// its name. `None` if there is none.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+pub fn find(program: &Path) -> Option<Found> {
     if FileFetch::attached(program).is_ok() {
         return Some(Found::Attached(program.to_owned()));
     }
     let beside = program.with_extension(BUNDLE_EXTENSION);
     beside.is_file().then_some(Found::Beside(beside))
+}
+
+/// The asset of an Android app that is the game's pack, where it is one piece. In several,
+/// each has its number after this, from 1, and [`PIECES`] has the length of each, one to a
+/// line. `placewright-apk` writes them.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub const PACK: &str = "game.pwpack";
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub const PIECES: &str = "game.pwpack.pieces";
+
+/// Finds the pack among an app's assets: `lengths` is the text of [`PIECES`], if that is
+/// there, and `open` says where the asset of a name lies. `None` if there is none.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn find_within(
+    lengths: Option<&str>,
+    mut open: impl FnMut(&str) -> Result<Option<Piece>, String>,
+) -> Result<Option<Found>, String> {
+    let Some(lengths) = lengths else {
+        return Ok(open(PACK)?.map(|piece| Found::Within(vec![piece])));
+    };
+    let mut pieces = Vec::new();
+    for (n, len) in (1..).zip(lengths.lines()) {
+        let name = format!("{PACK}.{n}");
+        let piece = open(&name)?.filter(|piece| len.parse() == Ok(piece.len));
+        pieces.push(piece.ok_or_else(|| {
+            format!("a part of the game's files, `{name}`, is missing or damaged. Install it again")
+        })?);
+    }
+    Ok((!pieces.is_empty()).then_some(Found::Within(pieces)))
 }
 
 /// The client's file of where to join, beside its executable: a client made for a
@@ -106,6 +144,7 @@ pub struct JoinFile {
 }
 
 /// The join file beside `program`. `None` if there is no such file.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn join_file(program: &Path) -> Result<Option<JoinFile>, String> {
     let path = program.with_file_name(JOIN_FILE);
     let text = match std::fs::read_to_string(&path) {
@@ -113,12 +152,13 @@ pub fn join_file(program: &Path) -> Result<Option<JoinFile>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(disk::cannot_read(&path, &error)),
     };
-    let wrong = |what: &str| {
-        format!(
-            "`{}` is damaged: {what}. Unpack the whole game again",
-            path.display()
-        )
-    };
+    read_join_file(&text).map(Some)
+}
+
+/// What a join file's text says.
+pub fn read_join_file(text: &str) -> Result<JoinFile, String> {
+    let wrong =
+        |what: &str| format!("`{JOIN_FILE}` is damaged: {what}. Unpack the whole game again");
     let document: toml_edit::DocumentMut = text
         .parse()
         .map_err(|error: toml_edit::TomlError| wrong(error.message()))?;
@@ -136,11 +176,11 @@ pub fn join_file(program: &Path) -> Result<Option<JoinFile>, String> {
             .as_bool()
             .ok_or_else(|| wrong("`locked-down` is not true or false"))?,
     };
-    Ok(Some(JoinFile {
+    Ok(JoinFile {
         coordinator: field("coordinator")?,
         game_key: field("game-key")?,
         locked_down,
-    }))
+    })
 }
 
 /// Polls `loader` until `take` makes something of what came, for at most `limit` from
@@ -193,6 +233,7 @@ pub fn save_folder(saves: Option<&Saves>, game: &str, program: &Path) -> Result<
 }
 
 /// The words a player is shown when the game's pack is not there.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn missing(program: &Path) -> String {
     let name = program
         .file_name()

@@ -31,6 +31,8 @@ pub mod refusal {
     pub const JOIN: u32 = 3;
     /// The session the join was made with has ended: the player logs in again.
     pub const SESSION: u32 = 4;
+    /// The user is banned. The message says why and for how long.
+    pub const BARRED: u32 = 5;
 }
 
 /// From a client to its coordinator.
@@ -497,7 +499,7 @@ impl<T> Desk<T> {
                 Err(error) => refused(refusal::LOGIN, error.sentence()),
             },
             Ok(ToCoordinator::Ways { .. }) => FromCoordinator::Ways(identity.ways(), self.settings),
-            Ok(request) => answer(identity, coordinator, request),
+            Ok(request) => answer(identity, coordinator, request, from),
         };
         Some((to, frame(&answer)))
     }
@@ -539,6 +541,7 @@ fn answer(
     identity: &mut dyn Identity,
     coordinator: &mut dyn Coordinator,
     request: ToCoordinator,
+    from: Option<IpAddr>,
 ) -> FromCoordinator {
     let challenge = |given: Result<Challenge, LoginError>| match given {
         Ok(challenge) => FromCoordinator::Challenge(challenge),
@@ -567,7 +570,7 @@ fn answer(
                 place,
                 login,
             };
-            match admit(identity, coordinator, &request) {
+            match admit(identity, coordinator, &request, from) {
                 Ok((answer, user)) => FromCoordinator::Joined { answer, user },
                 Err(error) => refused(
                     match error {
@@ -576,6 +579,7 @@ fn answer(
                             refusal::SESSION
                         }
                         AdmitError::Login(_) => refusal::LOGIN,
+                        AdmitError::Barred(_) => refusal::BARRED,
                         _ => refusal::JOIN,
                     },
                     error,

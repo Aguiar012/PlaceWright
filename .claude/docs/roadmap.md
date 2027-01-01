@@ -211,7 +211,7 @@ Slices. Slice 6 needs nothing of Android and can run beside 2 to 5.
 8. **Wizard.** The Android outputs, the signing key, both providers and the warnings. **Check:** every combination of outputs and providers shows its warning and builds.
 9. **Release.** The runtime in the release, CI, the command's reports, the notices and the documentation site. **Check:** a clean machine makes both Android outputs from a release.
 10. **The rest.** Gamepads, the clipboard, Steam Login, and images in blocks that phones read. **Check:** each is tried on a real phone.
-- **Progress:** slice 6 is built. Of slice 7, [all but the app's half](design/google-play.md) is built, and has not been tried with Google. Of slice 4, the crate that [makes and signs the APK and the AAB](design/android-outputs.md) from a template is built; the packager does not call it yet, and Play has taken none.
+- **Progress:** slices 1 and 6 are built: [an app made by a script](android.md#building-the-app) runs the Baseplate on a phone, walked by touch, and [its frames and memory](android.md#measured-on-a-phone) are written down. Of slice 7, [all but the app's half](design/google-play.md) is built, and has not been tried with Google. Slice 4 is built but for Play, which has taken no AAB: [the packager makes the APK and the AAB](packager.md#the-outputs).
 - **Exit test:** the wizard builds one game for every platform with both providers; it sells through PayPal on a computer and through Google Play on a phone.
 
 ### M12: Server admin panel (L)
@@ -228,7 +228,7 @@ Slices. Slices 4 to 7 need only 1 to 3, and can be built in any order.
 6. **Settings and restart.** **Check:** a saved field keeps the file's comments; a file the server cannot start with is undone by itself, and the panel says why.
 7. **Saved data and purchases.** Finding a player's entries, edits, older versions, and the history of sales. **Check:** an edit never writes over a newer save; a product bought and given is in the history.
 8. **Release.** The packager's `server.toml` and `README.txt`, hosting, and the documentation site. **Check:** the exit test below.
-- **Progress:** nothing is built.
+- **Progress:** the storage of slices 4 and 7 is built: bans, which the coordinator refuses players by, who has come, finding and editing a player's entries, and the history of sales. None of it has a page yet, and the time played waits for the coordinator to say who left.
 - **Exit test:** on a public demo, with the panel opened over SSH and then through the proxy, every action of every screen is done once from a computer and once from a phone.
 
 ## Tracks that run alongside

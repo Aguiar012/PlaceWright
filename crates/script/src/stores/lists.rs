@@ -6,7 +6,7 @@ use std::rc::Rc;
 use mlua::{Lua, Thread, Value as LuaValue};
 use placewright_core::{InstanceId, Value};
 use placewright_roles::{
-    DataReply, DataRequest, DataResult, ListKeys, ListStores, ListVersions, Sorted, LEDGER,
+    DataReply, DataRequest, DataResult, ListKeys, ListStores, ListVersions, Sorted,
 };
 
 use super::budget;
@@ -106,8 +106,7 @@ fn stores_page(
             };
             let more = more(&mut stores, size);
             let items = lua.create_table()?;
-            // The engine's own, which no script can open, is not told of.
-            for store in stores.iter().filter(|store| store.name != LEDGER) {
+            for store in &stores {
                 let properties = [
                     ("DataStoreName", Value::string(&*store.name)),
                     ("CreatedTime", Value::Number(store.created_ms as f64)),
@@ -143,6 +142,7 @@ fn list_stores(
     reachable(shared, SERVICE)?;
     let list = ListStores {
         game: shared.stores.game(),
+        ordered: false,
         prefix: optional_text(args, 1)?,
         // The store with no name is not one a script made.
         after: Some(optional_text(args, 3)?),
@@ -201,6 +201,7 @@ fn list_keys(
     let store = opened(shared, id)?;
     let list = ListKeys {
         game: shared.stores.game(),
+        ordered: false,
         store: store.name,
         scope: store.scope,
         prefix: optional_text(args, 1)?,
@@ -368,6 +369,7 @@ fn get_sorted(
         game: shared.stores.game(),
         store: store.name,
         scope: store.scope.unwrap_or_default(),
+        prefix: String::new(),
         ascending,
         min,
         max,
