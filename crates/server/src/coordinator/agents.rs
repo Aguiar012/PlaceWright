@@ -21,8 +21,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use placewright_http::agent::{
-    self, AgentJoin, AgentJoined, AgentSecret, AgentServer, Challenge, Do, Event, News, Order,
-    Orders, OrdersAsk,
+    self, AgentJoin, AgentJoined, AgentSecret, AgentServer, Challenge, Do, Event, LogLine, News,
+    Order, Orders, OrdersAsk,
 };
 use placewright_login::servers;
 use placewright_roles::{
@@ -92,6 +92,9 @@ pub struct Machine {
     pub seen_at: IpAddr,
 }
 
+/// Takes what a machine, by its name, and its game servers wrote. It waits for nothing.
+pub type Wrote = Box<dyn FnMut(&str, Vec<LogLine>) + Send>;
+
 /// The agents of one coordinator, shared by the API's thread and the coordinator's.
 pub struct Agents {
     secret: AgentSecret,
@@ -99,6 +102,7 @@ pub struct Agents {
     /// Told whenever an agent's word arrives, for a start waiting on it.
     heard: Condvar,
     notices: Mutex<mpsc::Sender<ServerNotice>>,
+    wrote: Mutex<Option<Wrote>>,
     /// How long an agent may go unheard before it is taken to be gone.
     limit: Duration,
 }
@@ -117,8 +121,15 @@ impl Agents {
             hub: Mutex::new(Hub::default()),
             heard: Condvar::new(),
             notices: Mutex::new(notices),
+            wrote: Mutex::new(None),
             limit,
         })
+    }
+
+    /// Hands `wrote` what the agents and their game servers write, which is dropped
+    /// otherwise.
+    pub fn on_written(&self, wrote: Wrote) {
+        *lock(&self.wrote) = Some(wrote);
     }
 
     fn hub(&self) -> MutexGuard<'_, Hub> {
@@ -374,10 +385,15 @@ async fn news(State(agents): State<Arc<Agents>>, body: Bytes) -> Response {
         Err(error) => return unreadable(&error),
     };
     let mut told = Vec::new();
+    let machine;
     {
         let mut hub = agents.hub();
         let Some((number, joined)) = heard_from(&mut hub, &news.token) else {
             return forgotten();
+        };
+        machine = match &joined.host {
+            Some(host) => host.clone(),
+            None => joined.seen_at.to_string(),
         };
         joined.servers = news.servers;
         joined.machine = news.machine.map(MachineLoad::from).or(joined.machine);
@@ -460,6 +476,9 @@ async fn news(State(agents): State<Arc<Agents>>, body: Bytes) -> Response {
         }
     }
     agents.heard.notify_all();
+    if let Some(wrote) = &mut *lock(&agents.wrote) {
+        wrote(&machine, news.log);
+    }
     let notices = lock(&agents.notices);
     for notice in told {
         // A coordinator that is gone has nobody left to tell.

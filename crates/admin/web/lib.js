@@ -357,10 +357,6 @@ export function askPassword(about, act) {
   });
 }
 
-/** What a screen shows until it is built. */
-export const notBuilt = (root) =>
-  root.append(el("section", { class: "card" }, el("p", { class: "soft" }, "This screen is not built yet.")));
-
 // ---- Words
 
 const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });

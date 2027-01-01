@@ -3,12 +3,15 @@
 //! cannot start with it goes back to the one before.
 
 use std::net::{SocketAddr, TcpListener};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use placewright_admin::Restarted;
 use placewright_native::files::read_text;
 
 use super::{parse, parse_with, save_of, ConfigText, Options};
+use crate::commands::log::Capture;
 
 /// How long the port of the coordinator before is waited for, and how often it is tried.
 const LET_GO: Duration = Duration::from_secs(5);
@@ -39,9 +42,26 @@ pub(super) struct Before {
     listened: Option<(SocketAddr, SocketAddr)>,
     /// How the restart went, if this is one.
     restarted: Option<Restarted>,
+    /// The log and the save folder it is in. It goes on over a restart, so that why a start
+    /// failed is in it too.
+    log: Option<(PathBuf, Rc<Capture>)>,
 }
 
 impl Before {
+    /// Keeps what this process and its game servers write, unless the panel that shows it is
+    /// turned off. It is held until all else of the command is gone.
+    pub(super) fn log(&mut self, options: &Options, save: &Path) -> Option<Rc<Capture>> {
+        let wanted = !options.no_admin_panel;
+        if !wanted || self.log.as_ref().is_some_and(|(at, _)| at != save) {
+            // Ended before another begins: standard error is taken by one at a time.
+            self.log = None;
+        }
+        if wanted && self.log.is_none() {
+            self.log = Capture::keeping(save).map(|log| (save.to_owned(), Rc::new(log)));
+        }
+        self.log.as_ref().map(|(_, log)| Rc::clone(log))
+    }
+
     /// How the restart went, if this start is one.
     pub(super) fn restarted(&self) -> Option<Restarted> {
         self.restarted.clone()

@@ -18,6 +18,9 @@ pub struct Hosted {
     pub orders: mpsc::Receiver<(u64, ServerOrder)>,
     /// The bytes of memory the server's process holds.
     pub memory: Box<dyn Fn() -> u64>,
+    /// The share of its machine's processors that the process used since this was last
+    /// asked, from 0 to 1.
+    pub processor: Box<dyn FnMut() -> f32>,
 }
 
 /// What a server measures between two reports.
@@ -68,14 +71,19 @@ impl GameServer {
         if passed < REPORT_EVERY {
             return;
         }
-        let Some(memory) = self.hosted.as_ref().map(|hosted| (hosted.memory)()) else {
+        let Some(hosted) = self.hosted.as_mut() else {
             return;
         };
+        let (memory, processor) = ((hosted.memory)(), (hosted.processor)());
+        let (received, sent) = self.carried();
         let steps = self.runtime.step_count();
         let load = ServerLoad {
             steps_per_second: ((steps - self.measured.steps) as f64 / passed) as f32,
             slowest_step_ms: (self.measured.slowest * 1000.0) as f32,
             memory,
+            processor,
+            received_per_second: (received as f64 / passed) as u64,
+            sent_per_second: (sent as f64 / passed) as u64,
             players: self.player_loads(now),
         };
         self.measured = Measured {
@@ -89,6 +97,18 @@ impl GameServer {
             load,
         };
         (self.door.notices)(&notice);
+    }
+
+    /// The bytes that came and went over every connection since the last report.
+    fn carried(&mut self) -> (u64, u64) {
+        let (mut received, mut sent) = (0, 0);
+        for client in &mut self.clients {
+            let now = client.connection.carried().unwrap_or(client.carried);
+            received += now.received.saturating_sub(client.carried.received);
+            sent += now.sent.saturating_sub(client.carried.sent);
+            client.carried = now;
+        }
+        (received, sent)
     }
 
     fn player_loads(&self, now: f64) -> Vec<PlayerLoad> {
@@ -144,6 +164,11 @@ impl GameServer {
         let connection = &mut self.clients[index].connection;
         connection.close(close::KICKED, message);
         self.leave(index, ExitReason::CreatorKick);
+        // Given back now and not once the connection has closed: they may be back before that,
+        // and it would be their new seat that is taken.
+        if let Some(user) = self.clients[index].user.take() {
+            self.give_back(self.door.gate.server(), user);
+        }
     }
 
     /// Whether a user who holds a ticket is let in: everybody, until the server drains.

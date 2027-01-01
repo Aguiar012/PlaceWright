@@ -36,6 +36,11 @@ pub struct ServerLoad {
     pub slowest_step_ms: f32,
     /// The bytes of memory its process holds; 0 where that cannot be told.
     pub memory: u64,
+    /// The share of all its machine's processors that its process uses, from 0 to 1.
+    pub processor: f32,
+    /// Bytes a second to and from its players, over the network.
+    pub received_per_second: u64,
+    pub sent_per_second: u64,
     pub players: Vec<PlayerLoad>,
 }
 

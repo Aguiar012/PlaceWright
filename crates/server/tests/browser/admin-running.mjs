@@ -70,6 +70,7 @@ async function play({ page, evaluate, say, result, errors }) {
 
     await until("the servers of the game", `${shows("Memory")} && ${shows(" of 4")}`);
     await until("how busy the machine is", shows("CPU"));
+    await until("who played over a day", `document.querySelector("main .plot path.area")?.getAttribute("d") && ${shows("Most at once: 40, ")}`);
     await until("today's sales", `${shows("1 order")} && ${shows("$3.00")}`);
     await until("steps a second", `[...document.querySelectorAll("main td.right")].some((c) => Number(c.textContent) > 1)`);
     await fits("the overview");

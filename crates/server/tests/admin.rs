@@ -12,6 +12,8 @@ mod support;
 
 #[path = "admin/data.rs"]
 mod data;
+#[path = "admin/log.rs"]
+mod log;
 
 #[cfg(target_os = "linux")]
 use std::io::Read;

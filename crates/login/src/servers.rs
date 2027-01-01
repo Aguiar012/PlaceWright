@@ -418,6 +418,9 @@ impl Message for Load {
         out.f32(load.steps_per_second);
         out.f32(load.slowest_step_ms);
         out.u64(load.memory);
+        out.f32(load.processor);
+        out.u64(load.received_per_second);
+        out.u64(load.sent_per_second);
         out.u32(load.players.len() as u32);
         for player in &load.players {
             out.u64(player.user.0 as u64);
@@ -435,6 +438,9 @@ impl Message for Load {
             steps_per_second: input.f32()?,
             slowest_step_ms: input.f32()?,
             memory: input.u64()?,
+            processor: input.f32()?,
+            received_per_second: input.u64()?,
+            sent_per_second: input.u64()?,
             players: read_list(input, read_player)?,
         }))
     }
@@ -482,6 +488,9 @@ mod tests {
             steps_per_second: 59.5,
             slowest_step_ms: 3.25,
             memory: 5_000_000_000,
+            processor: 0.25,
+            received_per_second: 1,
+            sent_per_second: 6_000_000_000,
             players: vec![
                 PlayerLoad {
                     ping_ms: Some(31),
