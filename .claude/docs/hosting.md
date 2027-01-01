@@ -95,7 +95,7 @@ A game with [more ways to log in](design/login-screen.md) than Guest Key needs l
 
 - **Ports:** TCP 50443 on `127.0.0.1`, which `--admin-listen` changes. Reach it with `ssh -L 50443:127.0.0.1:50443 <server>`, and open nothing.
 - **Behind a proxy** on the same machine, `--admin-origin` names the public origin, and the proxy sends it `/admin/` and `/v1/admin/` with the request's `Host` and `X-Forwarded-For`.
-- **What the server must write:** the save folder; `server.toml`, for Settings to save; and the `--game-key` folder, as `game-key.pub` is written again at each start and a start fails where it cannot be. Under systemd with `ProtectSystem=strict` all three go in `ReadWritePaths=`.
+- **What the server must write:** the save folder, and `server.toml` for Settings to save. Under systemd with `ProtectSystem=strict` both go in `ReadWritePaths=`. The `--game-key` folder need only be readable once it holds both halves.
 - **With many machines** it is the coordinator's alone. Give that the hosts' `--data-url`, or it shows no saved data and no purchases.
 
 ## Taking payments
