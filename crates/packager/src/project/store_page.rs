@@ -1,6 +1,7 @@
 //! The table `[store-page]`: what the game's page in a store says, and what its privacy
 //! policy has to be told.
 
+use placewright_payments::google_play::upload::page::MOST_TITLE;
 use toml_edit::{Table, TableLike};
 
 use super::{put_text, Checker, Note, Project, ProjectError};
@@ -63,9 +64,27 @@ impl StorePage {
 }
 
 impl Project {
-    /// The game's name in a store.
+    /// The game's name in a store, never longer than one takes.
     pub fn store_title(&self) -> &str {
-        self.store_page.title.as_deref().unwrap_or(&self.name)
+        shortened(self.store_page.title.as_deref().unwrap_or(&self.name))
+    }
+}
+
+/// As much of a name as a store takes: whole words, unless the first alone is too long.
+pub fn shortened(name: &str) -> &str {
+    let Some((end, next)) = name.trim_end().char_indices().nth(MOST_TITLE) else {
+        return name;
+    };
+    let cut = &name[..end];
+    let whole = match cut.rfind(char::is_whitespace) {
+        Some(space) if !next.is_whitespace() => &cut[..space],
+        _ => cut,
+    };
+    // Nor does it end in what led on to the rest.
+    let is_loose = |one: char| one.is_whitespace() || "-–—:,;&|/([".contains(one);
+    match whole.trim_end_matches(is_loose) {
+        "" => cut,
+        whole => whole,
     }
 }
 

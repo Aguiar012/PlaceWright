@@ -1,6 +1,7 @@
 //! What a store asks of a game, from its project file to what is in its server's folder.
 
 use placewright_packager::outputs;
+use placewright_packager::project::shortened;
 use placewright_packager::store_page::{self, policy, Uses};
 use placewright_packager::{inspect, Project};
 
@@ -51,6 +52,32 @@ fn the_table_is_read_and_written_as_it_was() {
     let has = |words: &str| wrongs.iter().any(|one| one.contains(words));
     assert!(has("full description is empty") && has("no icon") && has("0 screenshots"));
     assert!(!has("mail") && !has("name"), "{wrongs:?}");
+}
+
+#[test]
+fn a_name_is_never_longer_than_a_store_takes() {
+    for (name, wanted) in [
+        (
+            "Baseplate - PlaceWright Demo",
+            "Baseplate - PlaceWright Demo",
+        ),
+        (
+            "Car Driving - PlaceWright Demo",
+            "Car Driving - PlaceWright Demo",
+        ),
+        (
+            "Car Driving - PlaceWright Demo 2",
+            "Car Driving - PlaceWright Demo",
+        ),
+        (
+            "The Great Coastal Driving - Online",
+            "The Great Coastal Driving",
+        ),
+        (&"W".repeat(40), &"W".repeat(30)),
+        (&"車".repeat(40), &"車".repeat(30)),
+    ] {
+        assert_eq!(shortened(name), wanted);
+    }
 }
 
 #[test]

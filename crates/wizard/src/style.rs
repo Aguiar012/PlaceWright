@@ -387,16 +387,21 @@ pub fn copy_line(ui: &mut Ui, name: &str, name_width: f32, value: &str) {
         let left = ui.cursor().left();
         ui.label(name);
         ui.add_space((left + name_width - ui.cursor().left()).max(0.0));
-        let copy = ghost_button(ui, "Copy");
-        copy.widget_info(|| {
-            let says = format!("Copy {name}");
-            egui::WidgetInfo::labeled(egui::Role::Button, true, says)
-        });
-        if copy.clicked() {
-            ui.copy_text(value.to_owned());
-        }
+        copy_button(ui, name, value);
         text(ui, &format!("`{value}`"));
     });
+}
+
+/// A button that copies a value, and says to who hears it which.
+pub fn copy_button(ui: &mut Ui, name: &str, value: &str) {
+    let copy = ghost_button(ui, "Copy");
+    copy.widget_info(|| {
+        let says = format!("Copy {name}");
+        egui::WidgetInfo::labeled(egui::Role::Button, true, says)
+    });
+    if copy.clicked() {
+        ui.copy_text(value.to_owned());
+    }
 }
 
 /// A small question mark on a grey disc that shows `help` while the pointer is over it,

@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use placewright_download::Fetching;
 use placewright_pack::Hash;
 use placewright_packager::outputs::Runtimes;
-use placewright_packager::project::StorePage;
+use placewright_packager::project::{shortened, StorePage};
 use placewright_packager::store_page::answers::{self, Answer, Of};
 use placewright_packager::store_page::pictures::{self, Kind as Picture};
 use placewright_packager::store_page::{self as made, policy, Uses};
@@ -155,8 +155,9 @@ impl Wizard {
                 *text = None;
             }
         }
-        // The game's own name needs no second one.
-        if page.title.as_ref() == Some(&self.project.name) {
+        // The game's own name, or as much of it as a store takes, needs no second one.
+        let own = shortened(&self.project.name);
+        if page.title.as_deref().is_some_and(|title| title == own) {
             page.title = None;
         }
         if page != self.project.store_page {

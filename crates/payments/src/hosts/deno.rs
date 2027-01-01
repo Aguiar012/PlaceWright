@@ -84,8 +84,8 @@ impl Host for Deno {
                 "https://console.deno.com",
             ),
             Step::plain(
-                "In the organization's own Settings, and not your account's, find its access tokens \
-                 and make a new one.",
+                "In the organization's own `Settings`, and not your account's, find its access \
+                 tokens and make a new one.",
             ),
             Step::plain("Copy the token, which starts with `ddo_`, into the box below."),
         ];
