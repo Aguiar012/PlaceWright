@@ -113,6 +113,6 @@ A provider's stages of setting up are there only when an output uses it.
 | Before | What |
 |---|---|
 | Slice 1 | A phone to test on. The Android SDK, its NDK and a JDK are installed on the development machine |
-| Slice 4 | A Play Console account in good standing; an app made there for testing, whose id is chosen first |
+| Slice 4 | A Play Console account in good standing; an app made there for testing, with the id `baseplate.placewright.test` |
 | Slice 5 | The app's fingerprints registered for Google Login |
 | Slice 7 | A payments profile, a licence tester, and a service account's key, kept outside the repo |
