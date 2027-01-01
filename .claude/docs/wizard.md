@@ -210,6 +210,10 @@ The system's own store is used where one is always there; on Linux a secret serv
 
 All styling is in one module, `style`: the colours for light and dark (the system's choice), spacing, titles, cards, settings and buttons (`page_title`, `card`, `card_pair`, `setting`, `primary_button` and the rest). No screen calls a styling library. Inside it the theme and widgets are [`modern-egui`](https://crates.io/crates/modern-egui) 0.3 (MIT or Apache-2.0), with the accent the logo's blue; it is young, has one author and follows one `egui` version, so it is kept behind `style`, and dropping it changes that module alone.
 
+The letters are the documentation site's: Wix Madefor Text, and Roboto Mono for code, paths and the log, both from `assets/fonts` and built into the program. Body text is 15 points and nothing is under 13. `egui` has no weights, and its `strong` is only a colour, so `style` makes a family of each weight in use: regular, semibold for buttons, card titles and the step shown, and bold for page titles. `egui`'s own fonts stand behind them for the pictures.
+
+The window opens at 1000 by 660, where the Outputs, Game and Build steps fit with no scrolling, and goes down to 720 by 480, where cards side by side stand one under the other.
+
 ## Dependencies
 
 | Crate | Version | Licence | For |
@@ -218,6 +222,7 @@ All styling is in one module, `style`: the colours for light and dark (the syste
 | `rfd` | 0.18 | MIT | The system's file dialogs |
 | `modern-egui` | 0.3 | MIT or Apache-2.0 | The look, inside `style` |
 | Noto Emoji and `emoji-icon-font`, with `egui`'s `monochrome_emoji_fonts` | | OFL 1.1; MIT | The pictures on buttons, which `style` chooses by a button's words |
+| Wix Madefor Text and Roboto Mono, from `assets/fonts` | | OFL 1.1 | The letters |
 | `keyring` | 4.2 | MIT or Apache-2.0 | The system's credential store; Windows and macOS alone |
 | `egui_kittest` | 0.38 | MIT or Apache-2.0 | Tests only: the screens with no window |
 

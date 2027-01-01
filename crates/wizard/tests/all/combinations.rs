@@ -660,7 +660,7 @@ fn both_providers_are_set_up_on_the_step() {
     let (wizard, _) = harness.state_mut();
     wizard.offer(&common::both()[..1]);
     choose(wizard, true, false);
-    harness.set_size([900.0, 640.0].into());
+    harness.set_size([1000.0, 660.0].into());
     harness.run();
     labelled(&harness, Role::CheckBox, "Google Play (not available yet)").click();
     harness.run();

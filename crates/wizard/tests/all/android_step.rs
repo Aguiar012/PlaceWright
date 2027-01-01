@@ -520,7 +520,7 @@ fn draw_stages(wizard: Wizard, when: &str) -> Wizard {
     let mut harness = harness((wizard, TestDialogs::default()), Theme::Dark);
     harness.run();
     picture(&mut harness, &format!("7-android-{when}"));
-    harness.set_size([900.0, 2400.0].into());
+    harness.set_size([1000.0, 2400.0].into());
     harness.run();
     let words = |harness: &Harness<'_, State>| harness.query_all_by_label_contains(" ").count();
     let titles: Vec<_> = stages
@@ -646,7 +646,7 @@ fn a_developer_goes_through_the_step_by_hand() {
     wizard.set_sells_alone(false);
     wizard.go(Step::Android);
     let mut harness = harness((wizard, TestDialogs::default()), Theme::Dark);
-    harness.set_size([900.0, 1600.0].into());
+    harness.set_size([1000.0, 1600.0].into());
     harness.run();
     assert!(!has(&harness, "The app at Google Play"));
     picture(&mut harness, "7-android-apk");
@@ -782,7 +782,7 @@ fn google_login_is_set_up_in_one_place() {
     // The Game step has no box for what this step has.
     wizard.go(Step::Game);
     let mut harness = harness((wizard, TestDialogs::default()), Theme::Dark);
-    harness.set_size([900.0, 1400.0].into());
+    harness.set_size([1000.0, 1400.0].into());
     harness.run();
     let fields = |harness: &Harness<'_, State>| {
         let all = harness.query_all_by_role_and_label(Role::TextInput, "Google client id");
