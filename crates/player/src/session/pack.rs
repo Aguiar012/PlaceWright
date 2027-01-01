@@ -35,6 +35,9 @@ pub enum Found {
     Attached(PathBuf),
     /// Beside this executable, under its name: `MyGame.pwpack` for `MyGame.exe`.
     Beside(PathBuf),
+    /// Stored as it is in part of another file, as in an Android app's: where it starts
+    /// there and how long it is, in bytes.
+    Within { file: PathBuf, start: u64, len: u64 },
 }
 
 impl Found {
@@ -45,6 +48,7 @@ impl Found {
             Found::Given(address) => Path::new(address.trim_end_matches(['/', '\\'])),
             Found::Attached(program) => program.as_path(),
             Found::Beside(pack) => pack.as_path(),
+            Found::Within { file, .. } => file.as_path(),
         };
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         if name.is_empty() {
@@ -66,6 +70,10 @@ impl Found {
                 Box::new(FileFetch::new()),
                 Location::Bundle(pack.display().to_string()),
             )),
+            Found::Within { file, start, len } => Ok((
+                Box::new(FileFetch::within(*start, *len)),
+                Location::Bundle(file.display().to_string()),
+            )),
         }
     }
 
@@ -78,12 +86,9 @@ impl Found {
     }
 }
 
-/// Finds the game's pack: the one `given` names, else one attached to the executable
-/// `program`, else one beside it under its name. `None` if there is none.
-pub fn find(given: Option<&str>, program: &Path) -> Option<Found> {
-    if let Some(given) = given {
-        return Some(Found::Given(given.to_owned()));
-    }
+/// Finds the pack of the executable `program`: one attached to it, else one beside it under
+/// its name. `None` if there is none.
+pub fn find(program: &Path) -> Option<Found> {
     if FileFetch::attached(program).is_ok() {
         return Some(Found::Attached(program.to_owned()));
     }
@@ -113,12 +118,13 @@ pub fn join_file(program: &Path) -> Result<Option<JoinFile>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(disk::cannot_read(&path, &error)),
     };
-    let wrong = |what: &str| {
-        format!(
-            "`{}` is damaged: {what}. Unpack the whole game again",
-            path.display()
-        )
-    };
+    read_join_file(&text).map(Some)
+}
+
+/// What a join file's text says.
+pub fn read_join_file(text: &str) -> Result<JoinFile, String> {
+    let wrong =
+        |what: &str| format!("`{JOIN_FILE}` is damaged: {what}. Unpack the whole game again");
     let document: toml_edit::DocumentMut = text
         .parse()
         .map_err(|error: toml_edit::TomlError| wrong(error.message()))?;
@@ -136,11 +142,11 @@ pub fn join_file(program: &Path) -> Result<Option<JoinFile>, String> {
             .as_bool()
             .ok_or_else(|| wrong("`locked-down` is not true or false"))?,
     };
-    Ok(Some(JoinFile {
+    Ok(JoinFile {
         coordinator: field("coordinator")?,
         game_key: field("game-key")?,
         locked_down,
-    }))
+    })
 }
 
 /// Polls `loader` until `take` makes something of what came, for at most `limit` from

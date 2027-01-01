@@ -14,9 +14,10 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 use super::app::{App, Phase};
-use super::view::{Cursor, View};
+use super::view::{picture_size, Cursor, View};
 use crate::machine::graphics;
 use crate::machine::log;
+use crate::machine::program::IN_HAND;
 use crate::screens::screen::Choice;
 use crate::screens::ui::Ui;
 
@@ -54,7 +55,19 @@ impl App {
     /// same on any machine.
     fn display(&self, scale: f64) -> Display {
         let scale = if self.setup.hidden { 1.0 } else { scale };
-        Display::new(self.setup.scale.unwrap_or(scale))
+        let scale = self.setup.scale.unwrap_or(scale);
+        match IN_HAND {
+            true => Display::in_hand(scale),
+            false => Display::new(scale),
+        }
+    }
+
+    /// How many of the picture's pixels one of the window's is, whose scale the system says.
+    fn share(&self, scale: f64) -> f32 {
+        match IN_HAND {
+            true => (self.display(scale).scale() / scale as f32).min(1.0),
+            false => 1.0,
+        }
     }
 
     /// Tells the game the size of the window, if it has one.
@@ -76,10 +89,12 @@ impl App {
         let Some(window) = self.opening.as_ref() else {
             return;
         };
+        let share = self.share(window.scale_factor());
+        let size = picture_size(window, share);
         let Some(graphics) = self.graphics.as_mut() else {
             return;
         };
-        let attached = match graphics.take(window) {
+        let attached = match graphics.take(window, size) {
             Ok(graphics::Taken::Waiting) => return,
             Ok(graphics::Taken::Attached(attached, at)) => {
                 self.timings.mark_at("made the graphics device", at);
@@ -106,6 +121,7 @@ impl App {
             beside,
             window,
             display,
+            share,
             cursors,
             ui,
             hidden: self.setup.hidden,
@@ -143,6 +159,19 @@ impl App {
         });
         (renderer, beside)
     }
+}
+
+/// The event with where it happened in the picture's pixels, of which one of the window's is
+/// `share`.
+fn on_picture(mut event: WindowEvent, share: f32) -> WindowEvent {
+    let at = match &mut event {
+        WindowEvent::Touch(touch) => &mut touch.location,
+        WindowEvent::CursorMoved { position, .. } => position,
+        _ => return event,
+    };
+    at.x *= f64::from(share);
+    at.y *= f64::from(share);
+    event
 }
 
 impl ApplicationHandler for App {
@@ -185,8 +214,10 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = &event {
             let display = self.display(*scale_factor);
+            let share = self.share(*scale_factor);
             if let Some(view) = self.view.as_mut() {
                 view.display = display;
+                view.share = share;
                 view.cursors = Cursor::all(event_loop, display);
                 view.ui.set_scale(display.scale());
                 // The menu is laid out anew.
@@ -195,6 +226,7 @@ impl ApplicationHandler for App {
             self.tell_size();
             return;
         }
+        let event = on_picture(event, self.view.as_ref().map_or(1.0, |view| view.share));
         if let Some(view) = self.view.as_mut() {
             view.ui.window_event(&event);
         }
@@ -210,9 +242,10 @@ impl ApplicationHandler for App {
                 }
                 return;
             }
-            WindowEvent::Resized(size) => {
+            WindowEvent::Resized(_) => {
                 if let Some(view) = self.view.as_mut() {
-                    view.renderer.resize(size.width, size.height);
+                    let [width, height] = view.size();
+                    view.renderer.resize(width, height);
                     view.window.request_redraw();
                 }
                 self.tell_size();
@@ -329,6 +362,15 @@ impl ApplicationHandler for App {
                 game.motion = [game.motion[0] + x as f32, game.motion[1] + y as f32];
             }
         }
+    }
+
+    /// Android has taken the window away, as it does when the player leaves the app. Nothing
+    /// can be drawn from here on, so the run ends as it does when a window is closed.
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        log::note("the window was taken away");
+        self.view = None;
+        self.opening = None;
+        event_loop.exit();
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {

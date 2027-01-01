@@ -11,7 +11,7 @@ use std::time::Instant;
 use placewright_http::GamePublicKey;
 use placewright_pack::GameOptions;
 use placewright_render::{Automatic, Present};
-use winit::event_loop::{ControlFlow, EventLoop};
+use winit::event_loop::ControlFlow;
 
 use super::files;
 use super::options::Options;
@@ -19,6 +19,7 @@ use crate::dev::replay::Replay;
 use crate::dev::timings::Timings;
 use crate::machine::gamepads::Gamepads;
 use crate::machine::pages::{NoPages, Pages, SystemPages};
+use crate::machine::program::{self, Program};
 use crate::machine::typing::TextEntry;
 use crate::machine::{graphics, haste, log};
 use crate::screens::menu::Menu;
@@ -53,7 +54,7 @@ impl From<&str> for Failure {
     }
 }
 
-pub fn run(options: &Options) -> Result<(), Failure> {
+pub fn run(options: &Options, program: &Program) -> Result<(), Failure> {
     let timings = Timings::new(options.timings);
     haste::ask();
     // The graphics device is made while the rest starts and the window opens.
@@ -73,12 +74,11 @@ pub fn run(options: &Options) -> Result<(), Failure> {
     let sources = files::scripts(&options.scripts)?;
     // A game with no place file and no coordinator to join is the one in this
     // program's pack; one joining may still find its client pack there.
-    let program = std::env::current_exe()
-        .map_err(|error| format!("cannot find this program's own file: {error}"))?;
+    let file = program.file()?;
     // A client made for a hosted game joins the coordinator its join file names.
     let from_file;
     let options = match (&options.place, &options.join) {
-        (None, None) => match pack::join_file(&program)? {
+        (None, None) => match program.join_file()? {
             Some(file) => {
                 from_file = Options {
                     join: Some(file.coordinator),
@@ -94,10 +94,13 @@ pub fn run(options: &Options) -> Result<(), Failure> {
     };
     let found = match &options.place {
         Some(_) => options.pack.clone().map(pack::Found::Given),
-        None => pack::find(options.pack.as_deref(), &program),
+        None => match &options.pack {
+            Some(given) => Some(pack::Found::Given(given.clone())),
+            None => program.pack()?,
+        },
     };
     if options.place.is_none() && options.join.is_none() && found.is_none() {
-        return Err(pack::missing(&program).into());
+        return Err(program.without_pack().into());
     }
     // A game's pack gives the build it says and compares, so that a copy of another
     // build of the same game is refused.
@@ -171,10 +174,10 @@ pub fn run(options: &Options) -> Result<(), Failure> {
                             name: name.clone(),
                             found: found.clone(),
                         },
-                        pack::save_folder(saves, &name, &program),
+                        pack::save_folder(saves, &name, &file),
                     )
                 }
-                (None, None) => return Err(pack::missing(&program).into()),
+                (None, None) => return Err(program.without_pack().into()),
             };
             let save = match &options.save {
                 Some(folder) => PathBuf::from(folder),
@@ -223,7 +226,7 @@ pub fn run(options: &Options) -> Result<(), Failure> {
             // The guest's key is kept in the save folder.
             let save = match (&options.save, &game_name) {
                 (Some(folder), _) => PathBuf::from(folder),
-                (None, Some(name)) => pack::save_folder(saves, name, &program)?,
+                (None, Some(name)) => pack::save_folder(saves, name, &file)?,
                 (None, None) => saves::joined_folder(coordinator)?,
             };
             let code = (!coordinator.contains("://") && options.game_key.is_none())
@@ -280,9 +283,15 @@ pub fn run(options: &Options) -> Result<(), Failure> {
     };
 
     timings.mark("started the game's roles");
-    let event_loop = EventLoop::new().map_err(|error| format!("cannot start: {error}"))?;
+    let event_loop = program
+        .event_loop()
+        .map_err(|error| format!("cannot start: {error}"))?;
     event_loop.set_control_flow(ControlFlow::Poll);
-    let mut automatic = Automatic::of(options.quality);
+    let mut automatic = match program::IN_HAND {
+        true => Automatic::in_hand(),
+        false => Automatic::new(),
+    };
+    automatic.choose(options.quality);
     automatic.fix_resolution(options.resolution);
     let mut app = App {
         setup: Setup {

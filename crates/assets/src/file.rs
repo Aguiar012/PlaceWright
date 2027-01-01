@@ -61,6 +61,12 @@ impl FileFetch {
         Ok(FileFetch::window(end - trailer.pack_len, end))
     }
 
+    /// Reads a pack that is `len` bytes of a file from `start` on, as one stored as it is in
+    /// an Android app's file.
+    pub fn within(start: u64, len: u64) -> FileFetch {
+        FileFetch::window(start, start.saturating_add(len))
+    }
+
     fn with_base(base: u64) -> FileFetch {
         FileFetch::window(base, u64::MAX)
     }

@@ -39,7 +39,7 @@ const STARTUP: &[Allow] = &[
         why: "the one place that chooses the role implementations",
     },
     Allow {
-        path: "crates/player/src/main.rs",
+        path: "crates/player/src/lib.rs",
         item: Some("fn main"),
         why: "startup: reads the command line",
     },

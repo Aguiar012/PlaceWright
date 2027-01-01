@@ -31,12 +31,12 @@ fn bundle() -> Vec<u8> {
 }
 
 #[test]
-fn the_runtime_finds_its_pack_given_then_attached_then_beside() {
+fn the_runtime_finds_its_pack_attached_then_beside() {
     let folder = save("packaged", "game");
     let program = folder.join("MyGame.exe");
     std::fs::write(&program, b"MZ pretend this is the runtime".repeat(100)).unwrap();
     // None: the player is told what is missing, by name.
-    assert_eq!(pack::find(None, &program), None);
+    assert_eq!(pack::find(&program), None);
     let words = pack::missing(&program);
     assert!(
         words.contains("`MyGame.pwpack`") && words.contains("`MyGame.exe`"),
@@ -47,7 +47,7 @@ fn the_runtime_finds_its_pack_given_then_attached_then_beside() {
     let beside = folder.join("MyGame.pwpack");
     let bundle = bundle();
     std::fs::write(&beside, &bundle).unwrap();
-    let found = pack::find(None, &program).unwrap();
+    let found = pack::find(&program).unwrap();
     assert_eq!(found, Found::Beside(beside.clone()));
     assert_eq!(found.game_name(), "MyGame");
     assert_eq!(pack::place(&found, None).unwrap(), baked(PLACE));
@@ -56,7 +56,7 @@ fn the_runtime_finds_its_pack_given_then_attached_then_beside() {
     let mut attached = b"MZ pretend this is the runtime".repeat(100);
     attached.extend(bundle);
     std::fs::write(&program, attached).unwrap();
-    let found = pack::find(None, &program).unwrap();
+    let found = pack::find(&program).unwrap();
     assert_eq!(found, Found::Attached(program.clone()));
     assert_eq!(pack::place(&found, None).unwrap(), baked(PLACE));
     assert_eq!(pack::place(&found, Some(PlaceId(3))).unwrap(), baked(PLACE));
@@ -64,10 +64,14 @@ fn the_runtime_finds_its_pack_given_then_attached_then_beside() {
     let content = pack::Content::read(Some(&found), None).unwrap();
     assert!(content.open(Some(&found)).is_ok());
 
-    // And one given by name before either.
-    let given = beside.display().to_string();
-    assert_eq!(
-        pack::find(Some(&given), &program),
-        Some(Found::Given(given.clone()))
-    );
+    // And one that is part of a file, as it is in an Android app's.
+    let bundle = std::fs::read(&beside).unwrap();
+    let app = folder.join("base.apk");
+    std::fs::write(&app, [b"before".as_slice(), &bundle, b"after"].concat()).unwrap();
+    let found = Found::Within {
+        file: app,
+        start: 6,
+        len: bundle.len() as u64,
+    };
+    assert_eq!(pack::place(&found, None).unwrap(), baked(PLACE));
 }

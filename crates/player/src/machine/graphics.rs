@@ -98,8 +98,9 @@ impl Coming {
         })
     }
 
-    /// Takes what the thread has sent, making the surface of `window` once it can.
-    pub fn take(&mut self, window: &Arc<Window>) -> Result<Taken, String> {
+    /// Takes what the thread has sent, making the surface of `window`, for a picture of this
+    /// size, once it can.
+    pub fn take(&mut self, window: &Arc<Window>, size: [u32; 2]) -> Result<Taken, String> {
         loop {
             match self.sent.try_recv() {
                 Ok(Ok(Sent::Instance(instance))) => self.instance = Some(instance),
@@ -112,13 +113,12 @@ impl Coming {
             }
         }
         if let (Some(instance), Some(_)) = (&self.instance, &self.surface) {
-            let size = window.inner_size();
             let surface = instance
                 .surface(Arc::clone(window))
                 .map_err(|error| error.to_string())?;
             if let Some(sender) = self.surface.take() {
                 // A thread that has stopped has sent why.
-                let _ = sender.send((surface, [size.width, size.height]));
+                let _ = sender.send((surface, size));
             }
         }
         Ok(Taken::Waiting)

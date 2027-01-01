@@ -2,6 +2,7 @@
 //! and what it has for typing.
 
 pub(crate) mod audio;
+pub(crate) mod clipboard;
 pub(crate) mod gamepads;
 pub(crate) mod graphics;
 pub(crate) mod haste;
@@ -9,4 +10,5 @@ pub(crate) mod input;
 pub(crate) mod log;
 pub(crate) mod memory;
 pub(crate) mod pages;
+pub(crate) mod program;
 pub(crate) mod typing;

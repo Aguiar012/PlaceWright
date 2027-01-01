@@ -57,7 +57,8 @@ impl App {
     /// Makes a device again, and draws with it once it is there. Gives why the drawing is given
     /// up, if it is.
     fn remake(&mut self, now: f64) -> Option<String> {
-        let window = self.view.as_ref()?.window.clone();
+        let view = self.view.as_ref()?;
+        let (window, size) = (view.window.clone(), view.size());
         if self.graphics.is_none() {
             if !self.restoring.is_due(now) {
                 return None;
@@ -67,7 +68,7 @@ impl App {
                 Err(why) => return self.remake_failed(why, now),
             }
         }
-        let attached = match self.graphics.as_mut()?.take(&window) {
+        let attached = match self.graphics.as_mut()?.take(&window, size) {
             Ok(Taken::Waiting) => return None,
             Ok(Taken::Attached(attached, _)) => attached,
             Err(why) => return self.remake_failed(why, now),
@@ -75,8 +76,8 @@ impl App {
         self.graphics = None;
         let (mut renderer, beside) = self.renderer(*attached, &window);
         // The window may have come to another size meanwhile.
-        let size = window.inner_size();
-        renderer.resize(size.width, size.height);
+        let [width, height] = self.view.as_ref()?.size();
+        renderer.resize(width, height);
         if let Some(game) = self.game_mut() {
             game.world.renew(renderer.as_ref());
         }

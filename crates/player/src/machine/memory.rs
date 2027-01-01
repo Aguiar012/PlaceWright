@@ -22,7 +22,7 @@ fn free() -> Option<u64> {
     (read != 0).then_some(status.ullAvailPhys)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn free() -> Option<u64> {
     let all = std::fs::read_to_string("/proc/meminfo").ok()?;
     let line = all
@@ -33,7 +33,7 @@ fn free() -> Option<u64> {
 }
 
 /// Elsewhere the system is not asked.
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 fn free() -> Option<u64> {
     None
 }
@@ -58,7 +58,7 @@ pub fn used() -> Option<u64> {
     (read != 0).then_some(used.PrivateUsage as u64)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn used() -> Option<u64> {
     let all = std::fs::read_to_string("/proc/self/status").ok()?;
     let line = all.lines().find_map(|line| line.strip_prefix("RssAnon:"))?;
@@ -67,7 +67,7 @@ pub fn used() -> Option<u64> {
 }
 
 /// Elsewhere the system is not asked.
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 pub fn used() -> Option<u64> {
     None
 }
