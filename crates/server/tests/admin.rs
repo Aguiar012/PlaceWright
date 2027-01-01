@@ -6,6 +6,8 @@
 //! The last test drives the page in headless Chrome at a computer's and a phone's width,
 //! so it is ignored by default: `scripts/browser-check.sh` runs it.
 
+#[path = "admin/erasing.rs"]
+mod erasing;
 #[path = "admin/running.rs"]
 mod running;
 mod support;

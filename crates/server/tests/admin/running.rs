@@ -25,7 +25,7 @@ use super::support::{folder, place, server, Coordinator, Process};
 use super::{free_port, panel_of, set_password, Hosted, NAME, PASSWORD};
 
 /// Tries until `get` gives something.
-fn until<T>(what: &str, mut get: impl FnMut() -> Option<T>) -> T {
+pub(super) fn until<T>(what: &str, mut get: impl FnMut() -> Option<T>) -> T {
     let began = Instant::now();
     loop {
         if let Some(got) = get() {
@@ -37,11 +37,11 @@ fn until<T>(what: &str, mut get: impl FnMut() -> Option<T>) -> T {
 }
 
 /// A player's connection to a game server.
-struct Player(Box<dyn Connection>);
+pub(super) struct Player(Box<dyn Connection>);
 
 impl Player {
     /// Comes to the server of a ticket, and is let in or sees why not.
-    fn arrive(answer: JoinAnswer) -> Player {
+    pub(super) fn arrive(answer: JoinAnswer) -> Player {
         let mut connection = QuicConnector::new().connect(&answer.address.0).unwrap();
         let join = ToServer::Join {
             build_id: BUILD_ID.to_owned(),
@@ -69,7 +69,7 @@ impl Player {
     }
 
     /// What they read once they are disconnected.
-    fn closed(&mut self) -> CloseInfo {
+    pub(super) fn closed(&mut self) -> CloseInfo {
         until("disconnected", || {
             while self.0.recv(Channel::Reliable).is_some() {}
             match self.0.state() {
@@ -81,26 +81,26 @@ impl Player {
 }
 
 /// The host, signed in to the panel.
-struct Host<'h> {
-    hosted: &'h Hosted,
-    cookie: String,
+pub(super) struct Host<'h> {
+    pub(super) hosted: &'h Hosted,
+    pub(super) cookie: String,
 }
 
 impl Host<'_> {
-    fn read(&self, path: &str) -> Value {
+    pub(super) fn read(&self, path: &str) -> Value {
         let answer = self.hosted.get(&format!("/v1/admin/{path}"), &self.cookie);
         assert_eq!(answer.status, 200, "{path}: {}", answer.body);
         answer.json()
     }
 
-    fn done(&self, path: &str, body: &Value) -> Value {
+    pub(super) fn done(&self, path: &str, body: &Value) -> Value {
         let path = format!("/v1/admin/{path}");
         let answer = self.hosted.send(&path, &self.cookie, body);
         assert_eq!(answer.status, 200, "{path}: {}", answer.body);
         answer.json()
     }
 
-    fn refused(&self, path: &str, body: &Value) -> String {
+    pub(super) fn refused(&self, path: &str, body: &Value) -> String {
         let path = format!("/v1/admin/{path}");
         let answer = self.hosted.send(&path, &self.cookie, body);
         assert!(answer.status >= 400, "{path}: {}", answer.body);
@@ -109,7 +109,7 @@ impl Host<'_> {
 
     /// Guest `seed` joins. They come for the first time in that order, so it is their user
     /// id too.
-    fn joined(&self, seed: u8) -> (u64, Player) {
+    pub(super) fn joined(&self, seed: u8) -> (u64, Player) {
         let answer = self.hosted.game.join(seed).unwrap();
         (answer.server.0, Player::arrive(answer))
     }
@@ -120,7 +120,7 @@ impl Host<'_> {
         all.find(|one| one["id"] == id).cloned()
     }
 
-    fn last_action(&self) -> String {
+    pub(super) fn last_action(&self) -> String {
         let access = self.read("access");
         access["actions"][0]["action"].as_str().unwrap().to_owned()
     }
@@ -430,7 +430,7 @@ fn what_is_kept_of_the_game_ends_and_begins_again_over_a_restart() {
 }
 
 /// A place whose script saves what a player has as they come, and again as they leave.
-const SAVING: &str = r#"<roblox version="4">
+pub(super) const SAVING: &str = r#"<roblox version="4">
 <Item class="ServerScriptService" referent="RBXSSS"><Properties><string name="Name">ServerScriptService</string></Properties>
 <Item class="Script" referent="RBXS"><Properties><string name="Name">Saves</string><ProtectedString name="Source"><![CDATA[
 local store = game:GetService("DataStoreService"):GetDataStore("Save")
