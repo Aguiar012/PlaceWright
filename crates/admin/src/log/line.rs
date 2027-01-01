@@ -95,7 +95,7 @@ impl Line {
                 Writer::Machine(named) => Writer::Machine(name(&named)),
                 other => other,
             },
-            script: script.map(name),
+            script: script.map(script_name),
             text: cut(without_passwords(&clean(text)).trim_end()),
         }
     }
@@ -165,8 +165,19 @@ impl Line {
 
 /// A name of one short line.
 fn name(text: &str) -> String {
+    one_line(text).chars().take(LONGEST_NAME).collect()
+}
+
+/// A script's name, of which the end says more than the beginning.
+fn script_name(text: &str) -> String {
+    let text = one_line(text);
+    let more = text.chars().count().saturating_sub(LONGEST_NAME);
+    text.chars().skip(more).collect()
+}
+
+fn one_line(text: &str) -> String {
     let text = clean(text).replace(['\n', '\t'], " ");
-    text.trim().chars().take(LONGEST_NAME).collect()
+    text.trim().to_owned()
 }
 
 fn cut(text: &str) -> String {

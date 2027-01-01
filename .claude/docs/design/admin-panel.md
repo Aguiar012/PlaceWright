@@ -2,7 +2,7 @@
 
 Part of the [headless core design](../core-design.md): a web page, served by the coordinator, from which the person who hosts a game watches it and runs it.
 
-It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. **Built:** the login and [its guards](#keeping-others-out), the page's heading and tabs, Admin access, [Player data](#saved-data) but for kicking a player before an edit, and [Purchases](#purchases). The other screens say that they are not built yet. [Asking a game server](#asking-a-game-server), and what the panel keeps and asks of the [bans](#bans) and the [players](#players), are built too. These are decided, and everything else in this doc is **Proposed**:
+It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. **Built:** the login and [its guards](#keeping-others-out), the page's heading and tabs, Admin access, [Player data](#saved-data) but for kicking a player before an edit, [Purchases](#purchases), [Performance](#performance) and the [Log](#the-log). The other screens say that they are not built yet. [Asking a game server](#asking-a-game-server), and what the panel keeps and asks of the [bans](#bans) and the [players](#players), are built too. These are decided, and everything else in this doc is **Proposed**:
 
 - One panel is for one game: its coordinator, all its places and game servers, and every machine that hosts them.
 - It asks for a user name and a password. There is one admin.
@@ -19,7 +19,7 @@ It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. **Built:** t
 | Overview | What is wrong, players over 24 hours, today's joins, crashes and sales, the game servers, the machines, what happened last | Sends players an announcement; restarts the game |
 | Game servers | Each server's place, machine, port, players, steps a second and memory; each machine, and [which way its players come](websocket.md#telling-the-host) | Starts, drains and stops a server |
 | Players | Who plays now, everyone who has, and who is banned; for one player their server, ping, route, way to log in, time played and what they spent | Kicks, bans, lifts a ban |
-| Performance | Processor, memory, network and the slowest step, over an hour, a day or a week | |
+| Performance | Processor, memory, network, the slowest step and the steps a second, over an hour, a day or a week, by machine or by game server | |
 | Log | What the coordinator, the machines and the scripts write, by level, by writer and by words | Pauses |
 | Purchases | Orders and what became of each; those paid and not yet given | |
 | Player data | A player's entries in the data stores and the older versions of each | Edits an entry, puts back an older version |
@@ -129,6 +129,32 @@ An [order](purchases.md#orders) is removed once what it is for is given, and lea
 - What was sold is added up over at most 50,000 sales; with more the screen says "at least". `sales_since` in `src/screens/purchases.rs` gives the same for the Overview, and keeps its answer for 10 seconds.
 - With `coordinator` it needs `data-url`, as saved data does.
 
+### Performance
+
+The coordinator looks at every machine and game server once a second, by what [they report](#asking-a-game-server), and `samples` in `crates/server/src/commands/samples.rs` makes a minute of it: the mean of what was seen, but the most players and the slowest step. The whole game's steps are those of the server that did worst. The minutes go to `admin.sqlite` and are kept for 7 days. The first is written a few seconds after the start, so that a chart is never empty for long; the part of a minute before a stop is lost.
+
+- **With no password there are no samples**, since the panel makes no file before there is one. They begin when one is set.
+- A machine is known by its host name, or else by the address its agent comes from; the coordinator's own is "This machine", or "Coordinator" once there are others. A game server is known by its number and when it started, as the numbers start again with the coordinator.
+- `GET /v1/admin/performance` is what is true now. `GET /v1/admin/performance/charts?hours=&of=` takes `1`, `24` or `168` hours, and `machines`, `servers` or the id of one. A step of a chart is 1 minute, 10 minutes or an hour. Four lines are drawn at most, and the answer says how many were left out.
+- A time with no sample is a gap in the line, never 0.
+- `samples::players_over` gives the players of the whole game over some hours, for the Overview.
+
+`web/chart.js` draws every chart, as SVG: a line for each thing, or an area for one alone. The values at a moment are shown to a pointer, a finger and the arrow keys, and each chart can be read as a table. Its four colours are told apart without full colour vision, and each line is named beside its colour.
+
+### The log
+
+What the coordinator, its game servers, its agents and the scripts write on standard error is kept in `log` in the save folder, and still goes to standard error unchanged. `placewright_native::stderr` takes the process's standard error for as long as `run` or `coordinator` goes on, and a thread passes each line on and hands it to `placewright_admin::log::Log`.
+
+- **Kept whether or not there is a password**, so that what went wrong before the first one was set can be read. With `admin-panel = false` or `--no-admin-panel` no file is written.
+- **A line** has when, its level, who wrote it, the script if one printed it, and its text. A game server [marks its own](server-executable.md#the-launchers-control-lines), so a script's words are never taken for the server's. An agent sends its lines and its servers' with its [news](http-api.md#agents), and keeps none.
+- **A file** is a day in UTC, `2027-01-31.log`, and goes on in `2027-01-31.2.log` after 32 MB. Files go after 14 days, and the oldest first once all are over 500 MB. Only the user the server runs as can read them.
+- **A flood** holds up nobody: a line that finds no room is counted, and the log says how many were left out. Each writer has 256 KB at once and then 4 KB a second, and 2 MB may wait to be written. Standard error still gets every line.
+- **A line is at most 8 KB**, and has no terminal codes, control characters or marks that turn the direction of text, so a player's words cannot move a terminal's cursor or look like another line.
+- **Never a secret:** nothing is written that the log on standard error would not show, and the password in an address is masked as well.
+- **When it cannot be written**, a full disk say, the game goes on, the log is tried again, and the screen says why.
+
+`GET /v1/admin/log` takes `level`, `writer`, `scripts`, `words`, `before`, `after` and `most`, and answers with the newest first. All the words must be in a line, in any order and case. A search is made off the panel's thread, one at a time, and reads 64 MB or for 1.5 seconds at most; `older` is where the next goes on, so the page looks further back by itself. On a phone a line's text is under its time, level and writer.
+
 ### Settings
 
 `toml_edit` changes the one field and leaves the file's comments and order. The new file is read by the code that reads it at a start, and refused with that code's words if it is wrong. The file before is kept as `server.toml.before`.
@@ -145,7 +171,7 @@ An [order](purchases.md#orders) is removed once what it is for is given, and lea
 
 ### What is kept
 
-`admin.sqlite` in the save folder holds the user name and hash, sessions, attempts, what was done, which versions of saved data the admin wrote, and a sample a minute of each machine and server for 7 days. What goes to standard error and what scripts print also goes to files in `log` in the save folder, a file a day, 14 days or 500 MB at most; an agent sends its lines with its news and keeps none. The log never holds a secret, as now.
+`admin.sqlite` in the save folder holds the user name and hash, sessions, attempts, what was done, which versions of saved data the admin wrote, and a [sample](#performance) a minute of the game and of each machine and server for 7 days. [The log](#the-log) is files beside it.
 
 ## Checks
 

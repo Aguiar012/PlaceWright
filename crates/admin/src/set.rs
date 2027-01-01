@@ -52,7 +52,7 @@ pub fn allow_any_address(folder: &Path) -> Result<bool, String> {
 }
 
 /// Opens the file, has `act` use it and closes it.
-fn on_file<T>(
+pub(crate) fn on_file<T>(
     folder: &Path,
     act: impl AsyncFnOnce(&Store) -> Result<T, sqlx::Error>,
 ) -> Result<T, String> {

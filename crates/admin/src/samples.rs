@@ -3,10 +3,13 @@
 //! them, on the coordinator's thread, and hands each minute's to
 //! [`Panel::sample`](crate::Panel::sample), whose thread writes them.
 
+use std::path::Path;
+
 use serde::Serialize;
 
 use crate::panel::Shared;
 use crate::refusal::Refusal;
+use crate::set::on_file;
 use crate::store::SourceKind;
 use crate::wall_clock;
 
@@ -60,6 +63,17 @@ pub struct Now {
     /// In bytes, of a machine.
     pub memory_total: Option<u64>,
     pub disk_free: Option<u64>,
+}
+
+/// Writes minutes in the panel's file of a save folder, as if they had been: for tests.
+#[doc(hidden)]
+pub fn fill(save: &Path, minutes: &[Minute]) -> Result<(), String> {
+    on_file(save, async |store| {
+        for minute in minutes {
+            store.add_minute(minute).await?;
+        }
+        Ok(())
+    })
 }
 
 /// A time that is looked back over, and the steps it is drawn in.

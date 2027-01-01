@@ -31,6 +31,7 @@ commands:
         [--secrets <file>]
         [--text-filter <url | file | none>] [--http-allow-private]
         [--server-script <file.luau>]... [--steps N] [--seconds S] [--launched]
+        [--marked-output]
                        run one game server for a place file, with no client
                        needed, until stopped (Ctrl+C, or a line `stop` on its
                        input) or a limit is reached
@@ -140,6 +141,8 @@ place:
   --launched           started by a launcher: say where it listens and what it
                        has for the coordinator on standard output, print to
                        standard error, and stop when its input ends
+  --marked-output      with --launched, begin each line of standard error with its
+                       level and the script that wrote it, for the launcher's log
 
 run:
   <place>              a place file, .rbxl or .rbxlx, or a server pack's folder.

@@ -10,6 +10,8 @@ mod support;
 
 #[path = "admin/data.rs"]
 mod data;
+#[path = "admin/log.rs"]
+mod log;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
