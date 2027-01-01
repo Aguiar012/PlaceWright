@@ -16,4 +16,8 @@ The browser and the client join the same server, so you can play together. Choos
 
 **Car Driving** has a track on terrain, six cars and coins to collect: walk to a car, press E and drive with W, A, S and D. **Baseplate** is the empty place that Studio starts you with. Both place files are in the [repository](https://github.com/PlaceWright/PlaceWright/tree/main/fixtures/places), so you can build them yourself.
 
+## Try the admin panel
+
+[Open the admin panel's demo](https://placewright.dev/admin-demo/) to see how you would run a game of your own. The game in it is made up and is in your browser alone: kick players, stop servers and change settings as you like, and reload the page to start over. [More about the panel](admin-panel.md).
+
 Ready to make your own? [Install PlaceWright](install.md).

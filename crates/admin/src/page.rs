@@ -117,6 +117,35 @@ mod tests {
         }
     }
 
+    /// The demo of the page, in `demo/`, answers what the panel does: every route that its
+    /// sources name is there. That the answers are alike, `admin-demo.mjs` looks at.
+    #[test]
+    fn the_demo_has_every_route_of_the_panel() {
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let demo = std::fs::read_to_string(here.join("demo/server.js")).unwrap();
+        let mut routes = 0;
+        for (path, _) in placewright_native::files::under(&here.join("src")) {
+            let source = std::fs::read_to_string(here.join("src").join(&path)).unwrap();
+            for line in source.lines() {
+                let Some((_, route)) = line.split_once(".route(\"/v1/admin/") else {
+                    continue;
+                };
+                let (name, how) = route.split_once('"').unwrap();
+                for (call, method) in [("get(", "GET"), ("post(", "POST")] {
+                    if how.contains(call) {
+                        routes += 1;
+                        let wanted = format!("\"{method} {name}\"");
+                        assert!(
+                            demo.contains(&wanted),
+                            "the demo has no {wanted}, of {path}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(routes > 40, "{routes}");
+    }
+
     #[test]
     fn every_file_of_the_page_is_compiled_in() {
         let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");

@@ -9,7 +9,7 @@ It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. **Built:** t
 - It listens on a port of its own, which only the server's machine can reach until the host opens it.
 - Its first version does everything below, and does not only show it: kicking and banning, starting and stopping servers, saving settings, editing saved data, changing the password.
 - Its first screen is the game's health and what is going on now.
-- Every screen is headed by the game's name and how it is doing. Beside the name is the project's `icon`, or the game's initials when it has none; nothing in the panel needs another picture.
+- Every screen is headed by the game's name and how it is doing. Beside the name is the project's `icon`, or the game's initials when it has none; the browser's tab shows that icon too, or PlaceWright's. Nothing else in the panel needs another picture.
 - PlaceWright's name and logo are in a slim bar above that, and above the sign-in card, smaller than the game's name. The logo is the one place its blue is used; the panel is otherwise white, grey and black, with colour for states and charts.
 
 ## The screens
@@ -207,6 +207,12 @@ The threads that read the game's records and the one that watches the machine en
 ### What is kept
 
 `admin.sqlite` in the save folder holds the user name and hash, sessions, attempts, what was done, which versions of saved data the admin wrote, and a [sample](#performance) a minute of the game and of each machine and server for 7 days. [The log](#the-log) is files beside it.
+
+### The demo
+
+**Proposed.** The documentation site has the panel to try, at `https://placewright.dev/admin-demo/`, with no server behind it. `scripts/admin-demo.sh` makes it: the page of `crates/admin/web` as it is, with `crates/admin/demo` loaded before it. That answers each request for `/v1/admin/` in the page itself, out of a made-up game: `game.js` is the game and how it goes on, `server.js` the routes, `fields.js` the settings, and `start.js` what stands in for `fetch` and fills in the password. Nothing is sent or kept, so a reload begins again.
+
+It may not drift from the panel. Tests of `placewright-admin` fail if a route or a settings field is missing from it, and `crates/server/tests/browser/admin-demo.mjs` compares the shape of its answers with a real panel's, then does on its page what an admin would. A new route needs an answer in `server.js`.
 
 ## Checks
 

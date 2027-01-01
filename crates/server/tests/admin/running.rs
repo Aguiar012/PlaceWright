@@ -504,7 +504,9 @@ fn a_kicked_players_last_save_is_not_written_over() {
 /// The Overview, Game servers and Players screens in headless Chrome at 1360 and 390 pixels
 /// wide, as `tests/browser/admin-running.mjs` drives them, with players whose names are markup:
 /// an announcement, a kick, a ban and its end, and a server started, drained and stopped. Its
-/// pictures are in `target/tmp/admin/running-page/page`.
+/// pictures are in `target/tmp/admin/running-page/page`. Before that, `admin-demo.mjs` holds
+/// the demo in `PLACEWRIGHT_ADMIN_DEMO` to this panel and drives it, with its pictures in
+/// `running-page/demo`.
 #[test]
 #[ignore = "needs Chrome and Node: scripts/browser-check.sh"]
 fn the_page_runs_servers_and_bans_players() {
@@ -562,7 +564,17 @@ fn the_page_runs_servers_and_bans_players() {
     ask_and_wait(&mut store, sale.request(None)).unwrap();
     drop(store);
     super::log::a_day(&save);
-    let hosted = Hosted::again(&dir, &["--keep-empty-servers", "--max-players", "4"]);
+    // A config file, so that the settings are shown as they are with one.
+    let config = dir.join("server.toml");
+    let text = format!(
+        "pack = '{}'\nkeep-empty-servers = true\nmax-players = 4\nplain-http = true\nadmin-listen = \"127.0.0.1:0\"\n",
+        place(&dir)
+    );
+    std::fs::write(&config, text).unwrap();
+    let args = ["run", "--config", config.to_str().unwrap()];
+    let game = Coordinator::start(&args, save);
+    let panel = panel_of(&game.process);
+    let hosted = Hosted { game, panel };
     let answers: Vec<_> = (1..=6u8)
         .map(|seed| hosted.game.join(seed).unwrap())
         .collect();
@@ -580,6 +592,10 @@ fn the_page_runs_servers_and_bans_players() {
         }
     });
     all_came.recv_timeout(PATIENCE).unwrap();
+    // What the panel answers now is also what its demo is held to.
+    let demo = std::env::var("PLACEWRIGHT_ADMIN_DEMO").expect("PLACEWRIGHT_ADMIN_DEMO is set");
+    let given = [NAME, PASSWORD, &demo];
+    super::drive(&hosted, Path::new("admin-demo.mjs"), &given);
     super::drive(&hosted, Path::new("admin-running.mjs"), &[NAME, PASSWORD]);
     drop(stop);
     playing.join().unwrap();

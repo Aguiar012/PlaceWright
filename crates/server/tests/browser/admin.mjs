@@ -38,6 +38,8 @@ async function play({ page, evaluate, say, result, errors }) {
   };
   // Its icon as a picture, or the initials of a game with none.
   const headed = () => until("the game's icon", `document.querySelector(".icon.initials, img.icon")?.matches(".initials") || document.querySelector("img.icon").naturalWidth > 0`);
+  // And in the browser's tab, where a game with none has PlaceWright's.
+  const inTab = () => until("the icon in the tab", `document.querySelector('link[rel="icon"]').getAttribute("href") === (document.querySelector("img.icon") ? "/v1/admin/icon" : "logo.svg")`);
   const fits = (what) => until(`${what} within the width`, "document.documentElement.scrollWidth <= innerWidth");
 
   let [user, now, next] = [name, password, other];
@@ -47,6 +49,7 @@ async function play({ page, evaluate, say, result, errors }) {
     await page("Page.navigate", { url: url + root });
     await until(`the sign-in at ${width}`, `${box("user")} && ${shows("Sign in to manage")}`);
     await headed();
+    await inTab();
     await fits("the sign-in");
     await until("its font", `document.fonts.check('16px "Wix Madefor Text"')`);
     await picture(`sign-in-${width}`);

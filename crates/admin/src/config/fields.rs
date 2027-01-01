@@ -273,3 +273,35 @@ pub(crate) fn field(name: &str, config: &Config) -> Option<&'static Field> {
     let mut all = GROUPS.iter().flat_map(|group| group.fields);
     all.find(|field| field.name == name && field.is_of(config))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Of, GROUPS};
+    use serde_json::{json, Value};
+
+    /// The demo of the page shows the settings of a coordinator, in the same words.
+    #[test]
+    fn the_demo_has_the_same_fields() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/demo/fields.js");
+        let demo = std::fs::read_to_string(path).unwrap();
+        let (_, demo) = demo.split_once("export default ").unwrap();
+        let demo: Value = serde_json::from_str(demo.trim().trim_end_matches(';')).unwrap();
+        for (group, shown) in GROUPS.iter().zip(demo.as_array().unwrap()) {
+            let fields = group.fields.iter().filter(|field| field.of != Of::Run);
+            let fields: Value = fields
+                .map(|field| {
+                    json!({
+                        "name": field.name,
+                        "title": field.title,
+                        "note": field.note,
+                        "kind": field.kind,
+                        "effect": field.effect,
+                        "guarded": field.guarded,
+                    })
+                })
+                .collect();
+            assert_eq!(*shown, json!({ "title": group.title, "fields": fields }));
+        }
+        assert_eq!(demo.as_array().unwrap().len(), GROUPS.len());
+    }
+}
