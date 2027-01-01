@@ -184,6 +184,9 @@ impl<'t> Follower<'t> {
         if references::is_reference(text) {
             return Seen::default();
         }
+        if self.tells_users {
+            return self.formatted_whole(text, args, env);
+        }
         match (references::format_mark(text), args.first()) {
             (Some(length), Some(&arg)) if length == text.len() => (*self.eval(arg, env)).clone(),
             _ => Seen::why(Why::Parts),
@@ -195,6 +198,11 @@ impl<'t> Follower<'t> {
             let arg = args.first().map(|&expr| this.eval(At { expr, ..on }, env));
             arg.and_then(|arg| arg.texts()).unwrap_or_default()
         };
+        if self.tells_users {
+            if let Some(seen) = self.store_or_user(name, args, on, env) {
+                return seen;
+            }
+        }
         match name {
             "format" => {
                 let args: Vec<_> = args.iter().map(|&expr| At { expr, ..on }).collect();

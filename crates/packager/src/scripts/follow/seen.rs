@@ -33,6 +33,11 @@ pub enum Val {
     Object(InstanceId),
     /// An object's children, or all under it.
     Children(InstanceId, bool),
+    /// A data store, by its name and scope, each if it is known. Only
+    /// [`Follower::tell_users`] makes these.
+    ///
+    /// [`Follower::tell_users`]: crate::scripts::follow::Follower::tell_users
+    Store(Option<Rc<str>>, Option<Rc<str>>),
 }
 
 /// Why something cannot be told without running the game.
@@ -159,7 +164,7 @@ impl Seen {
     }
 
     /// The texts it can be, numbers as written, when it can be nothing else.
-    pub(super) fn texts(&self) -> Option<Vec<Rc<str>>> {
+    pub fn texts(&self) -> Option<Vec<Rc<str>>> {
         let texts: Option<Vec<_>> = self
             .vals
             .iter()

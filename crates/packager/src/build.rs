@@ -275,6 +275,7 @@ pub fn build_for(
     if let Some(contact) = contact.filter(|text| !text.contains(char::is_control)) {
         builder.set_contact(contact);
     }
+    builder.set_player_keys(crate::player_keys::of_project(project, &places).0);
 
     tell("making the client's and the server's packs", (0, 1));
     let mut game = builder

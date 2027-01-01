@@ -141,7 +141,9 @@ impl PlayerKeys {
     /// Why it cannot be used, in words for the developer.
     pub fn check(&self) -> Result<(), String> {
         let key = self.key.as_deref();
-        if self.store.is_empty() || self.scope.is_empty() || key == Some("") {
+        // The global data store has no name, and a scope of its own.
+        let is_global = self.scope == "u";
+        if (self.store.is_empty() && !is_global) || self.scope.is_empty() || key == Some("") {
             return Err("the store, the scope and the key may not be empty".to_owned());
         }
         let has = |text: &str| text.contains(USER_ID);
@@ -387,7 +389,7 @@ mod tests {
             PlayerKeys::new("coins", "Player_{UserId}"),
             PlayerKeys::new("best", "{UserId}"),
         ];
-        let mut erase = |store: &mut Blocking<MemoryDataStore>, user| {
+        let erase = |store: &mut Blocking<MemoryDataStore>, user| {
             erase_user(|ask| store.ask(ask), game, UserId(user), &keys, now).unwrap()
         };
         // The note is not known to be theirs, and is left for the developer to look at.

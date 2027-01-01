@@ -3,7 +3,7 @@
 //! the project has what it says. It is a template for the developer to check.
 //!
 //! What the engine keeps, for how long, is in the design docs: `identity.md`, `data-store.md`,
-//! `purchases.md`, `chat.md`, `run-log.md` and `admin-panel.md`. When one of them changes, so
+//! `purchases.md`, `chat.md`, `run-log.md`, `admin-panel.md` and `account-deletion.md`. When one of them changes, so
 //! does this.
 
 use std::path::{Path, PathBuf};
@@ -407,13 +407,13 @@ fn never(page: &mut Page, uses: &Uses) {
 fn kept(page: &mut Page, uses: &Uses) {
     page.head("How long it is kept");
     let mut kept = vec![
-        "Your player number, name, logins and last address, until you have your account deleted."
+        "Your player number, name, logins and last address, until you delete your account."
             .to_owned(),
     ];
     if uses.saves {
         kept.push(
-            "What the game saved, until you have your account deleted. Older versions of it are \
-             deleted after 30 days."
+            "What the game saved, until you delete your account. Older versions of it are deleted \
+             after 30 days."
                 .to_owned(),
         );
     }
@@ -433,21 +433,7 @@ fn deletion(page: &mut Page, uses: &Uses, link: &str) {
     let game = escaped(&uses.game);
     page.0 += "<h2 id=\"delete\">Deleting your account and your data</h2>\n";
     if uses.online {
-        page.text(&format!(
-            "To have your account in {game} deleted, with what we keep about you, write to \
-             {link}. Say which game it is, and the name that you are shown by in it. We may ask \
-             you something by which we know that the account is yours. We delete your account, \
-             how you log in and what the game saved for you within 30 days, and tell you when it \
-             is done."
-        ));
-        let law = match uses.paid_online.is_empty() {
-            true => "We keep only what the law tells us to keep.",
-            false => {
-                "We keep only what the law tells us to keep, such as the records of payments, and \
-                 for no longer than it says."
-            }
-        };
-        page.text(law);
+        delete_online(page, uses, &game, link);
     }
     if uses.alone {
         let what = match uses.online {
@@ -461,8 +447,90 @@ fn deletion(page: &mut Page, uses: &Uses, link: &str) {
             }
             false => "Delete the folder of the game's saved data.",
         };
-        page.text(&format!("{what}, so you delete it yourself. {how}"));
+        // Without a login there is one player on the device, and no account.
+        let account = match uses.has_accounts() && uses.menu {
+            true => {
+                " To delete one account on it alone, open the game's menu and choose Delete \
+                 account."
+            }
+            false => "",
+        };
+        page.text(&format!(
+            "{what}, so you delete it yourself. {how}{account}"
+        ));
     }
+}
+
+/// How a player of a hosted game deletes their account, and what is then still kept.
+fn delete_online(page: &mut Page, uses: &Uses, game: &str, link: &str) {
+    let mut ways = Vec::new();
+    if uses.menu {
+        ways.push(format!(
+            "In {game}: open the game's menu, and choose Delete account beside your name."
+        ));
+    }
+    if let Some(address) = uses.deletion_page().filter(|_| uses.has_accounts()) {
+        let address = escaped(&address);
+        let guest = match uses.logins.guest {
+            true => " A guest has no login to give there.",
+            false => "",
+        };
+        ways.push(format!(
+            "Without the game: log in at <a href=\"{address}\">{address}</a>.{guest}"
+        ));
+    }
+    let saved = match uses.saves {
+        true => ", and what the game saved for you in the minutes after",
+        false => "",
+    };
+    if ways.is_empty() {
+        page.text(&format!(
+            "To have your account in {game} deleted, with what we keep about you, write to {link}."
+        ));
+    } else {
+        page.text(&format!(
+            "You can delete your account in {game} yourself, with what we keep about you:"
+        ));
+        page.list(&ways);
+        page.text(&format!(
+            "Your name, your logins and what you own in the game are deleted at once{saved}. It \
+             cannot be undone, and gives no money back."
+        ));
+        page.text(&format!("If neither works for you, write to {link}."));
+    }
+    page.text(
+        "When you write, say which game it is, and the name that you are shown by in it. We may \
+         ask you something by which we know that the account is yours. We then delete it within \
+         30 days, and tell you when it is done.",
+    );
+    page.text("This is kept after your account is deleted:");
+    let mut kept = vec![
+        "Your player number, for 35 days and with nothing else about you, so that we can look \
+         again for what is to be erased."
+            .to_owned(),
+    ];
+    if !uses.paid_online.is_empty() {
+        kept.push(
+            "If you bought something: the record of the sale, for 2 years from it, with your \
+             player number and without your name. We need it to give money back and for our \
+             accounts."
+                .to_owned(),
+        );
+    }
+    kept.push(
+        "If you are banned: that you are, with a scrambled form of how you logged in, until the \
+         ban ends, and the internet address that is banned with you, for at most 30 days. \
+         Otherwise a ban would end by deleting the account."
+            .to_owned(),
+    );
+    if uses.admin_panel {
+        kept.push(
+            "The servers' logs, for 14 days, and the record of what our staff did, for 90 days \
+             and without your name."
+                .to_owned(),
+        );
+    }
+    page.list(&kept);
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ Choose one or more ways, in the wizard's Game step or under [`[login]`](project-
 - Steam refuses a login in a browser that comes back to your own machine at the default port, with a page that says "Access Denied". To try Steam Login in the browser client on your own machine, give the game's address another port, such as `http://127.0.0.1:8080` in place of `http://127.0.0.1`. The build and the server warn you. The desktop client, and an address other machines reach, are not affected.
 - A guest who moves to another computer, or loses the key, is a new player.
 - No email is ever sent, so addresses are not checked and a forgotten password cannot be reset.
-- With Steam, Google or email, your server holds players' personal data. Look after it, and follow the laws on it where you and your players are.
+- With Steam, Google or email, your server holds players' personal data. Look after it, and follow the laws on it where you and your players are. Players can [delete their account](deleting-accounts.md) themselves.
 
 > [!WARNING]
 > Steam and Google Login have been tested only against stand-ins for their services. Try them yourself before you rely on them.
@@ -39,7 +39,7 @@ For a game made for Android, the wizard's **Android** step leads you through thi
 
 1. Make a project, and fill in the branding and audience of Google Auth Platform. While the app is in testing, only the test users you list can log in, so publish it when you are ready.
 2. Make a client of the type **Desktop app**. Its id is `google-client`, and its secret is `google-client-secret`.
-3. For the browser client and for Android, make a second one of the type **Web application**. Its id is `google-web-client`. For the browser client, give it your game's address, such as `https://play.example.com:50000/`, as an authorised redirect URI.
+3. For the browser client and for Android, make a second one of the type **Web application**. Its id is `google-web-client`. For the browser client, give it your game's address, such as `https://play.example.com:50000/`, as an authorised redirect URI. If you have a server, give it the same with `delete-account` after it too, as `https://play.example.com:50000/delete-account`: it is the page where players [delete their account](deleting-accounts.md).
 4. For Android, [register each app](#for-android) too.
 
 Make them all in one project of Google Cloud: then one Google account is the same player in the desktop client, the browser and on Android.

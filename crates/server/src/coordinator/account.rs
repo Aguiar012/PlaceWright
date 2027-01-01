@@ -43,6 +43,8 @@ pub struct AccountPage {
     pub logins: Logins,
     /// Where players write to, an address for mail or another, if its developer said.
     pub contact: Option<String>,
+    /// Whether the game has the menu, where a player deletes their account too.
+    pub menu: bool,
 }
 
 pub(super) fn routes() -> Router<Faced> {
@@ -137,15 +139,24 @@ fn written(about: &AccountPage, has_policy: bool) -> String {
         }
     }
     // Those whose login no page can make.
-    let in_game = "open the game where you play it, open its menu, and choose Delete account \
-                   beside your name";
+    let in_game = match about.menu {
+        true => {
+            "open the game where you play it, open its menu, and choose Delete account beside your \
+             name"
+        }
+        false => "write to the makers of the game, as it says below",
+    };
     if about.logins.google && !here.google {
         log_in += &format!("<h2>If you log in with Google</h2>\n<p>Then {in_game}.</p>\n");
     }
     if about.logins.guest {
         log_in += &format!(
             "<h2>If you play as a guest</h2>\n<p>Only the device or the browser you play with \
-             knows which guest you are. There, {in_game}.</p>\n"
+             knows which guest you are. {}</p>\n",
+            match about.menu {
+                true => format!("There, {in_game}."),
+                false => "So write to the makers of the game, as it says below.".to_owned(),
+            }
         );
     }
     let write = match about.contact.as_deref().map(str::trim) {
@@ -386,6 +397,7 @@ mod tests {
             name: "Ada & <b>Co</b>".to_owned(),
             logins,
             contact: contact.map(str::to_owned),
+            menu: true,
         }
     }
 
@@ -397,7 +409,12 @@ mod tests {
             !guests.contains("<b>") && !guests.contains("{{"),
             "{guests}"
         );
-        assert!(guests.contains("If you play as a guest"));
+        assert!(guests.contains("If you play as a guest") && guests.contains("its menu"));
+        let without = AccountPage {
+            menu: false,
+            ..about(Logins::default(), None)
+        };
+        assert!(!written(&without, false).contains("menu"));
         assert!(!guests.contains("id=\"log-in\"") && !guests.contains("privacy policy"));
         let every = Logins {
             guest: false,

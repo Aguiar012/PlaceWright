@@ -540,6 +540,16 @@ impl fmt::Display for PlaceReport {
                 writeln!(f, "  an id that cannot be told: {at}")?;
             }
         }
+        for keys in &self.keeps.player_keys {
+            let keys = crate::player_keys::in_words(keys);
+            writeln!(f, "erased with a player's account: {keys}")?;
+        }
+        for at in &self.keeps.untold_keys {
+            writeln!(f, "saves under a key that cannot be told: {at}")?;
+        }
+        if !self.keeps.untold_keys.is_empty() {
+            writeln!(f, "  {}", crate::player_keys::WHAT_TO_DO)?;
+        }
         for at in &self.made {
             writeln!(f, "asset id made as the script runs: {at}")?;
         }

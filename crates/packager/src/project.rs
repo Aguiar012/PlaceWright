@@ -7,6 +7,7 @@
 //! way.
 
 mod android;
+mod player_data;
 mod purchases;
 mod relay;
 mod store_page;
@@ -121,6 +122,9 @@ pub struct Project {
     pub android: Android,
     /// What the game's page in a store says.
     pub store_page: StorePage,
+    /// The keys of the data stores that are about one player, beside those found in the
+    /// scripts.
+    pub player_data: Vec<placewright_roles::PlayerKeys>,
     /// The address players' clients join the hosted game at, `https://host:port`:
     /// written into the client output's join file. The client output needs it.
     pub coordinator: Option<String>,
@@ -583,7 +587,7 @@ const AVATAR_FIELDS: [(&str, bool); 10] = [
     ("pants", true),
     ("accessories", true),
 ];
-const TABLES: [(&str, bool); 10] = [
+const TABLES: [(&str, bool); 11] = [
     ("game", true),
     ("places", true),
     ("outputs", true),
@@ -594,6 +598,7 @@ const TABLES: [(&str, bool); 10] = [
     ("login", true),
     ("avatar", true),
     ("purchases", true),
+    ("player-data", true),
 ];
 
 /// Reads and checks a project file. A place file it names must be there; whether it
@@ -949,6 +954,7 @@ fn parse_with(
 
     let android = checker.android(root, &outputs, lacks == Lacks::Nothing, &mut notes)?;
     let store_page = checker.store_page(root, &mut notes)?;
+    let player_data = checker.player_data(root, &mut notes)?;
 
     let mut assets = None;
     let mut ffmpeg = None;
@@ -1062,6 +1068,7 @@ fn parse_with(
         outputs,
         android,
         store_page,
+        player_data,
         coordinator,
         hosting,
         compression,
@@ -1358,6 +1365,7 @@ impl Project {
             outputs: Outputs::default(),
             android: Android::default(),
             store_page: StorePage::default(),
+            player_data: Vec::new(),
             coordinator: None,
             hosting: Hosting::Run,
             compression: Compress::default(),

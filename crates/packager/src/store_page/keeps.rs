@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 
+use placewright_roles::PlayerKeys;
+
 use crate::purchases::is_service;
 use crate::scripts::follow::{At, Follower};
 use crate::scripts::luau::Node;
@@ -17,6 +19,11 @@ pub struct Keeps {
     pub asks: Vec<String>,
     /// The hosts of the addresses written in a game that does.
     pub hosts: BTreeSet<String>,
+    /// The keys of the data stores that are about one player.
+    pub player_keys: BTreeSet<PlayerKeys>,
+    /// Where they use a data store with a key that cannot be told, which may be about one
+    /// player, as `Full.Name:line: SetAsync`.
+    pub untold_keys: Vec<String>,
 }
 
 impl Keeps {
@@ -28,6 +35,8 @@ impl Keeps {
             sum.memory |= one.memory;
             sum.asks.extend(one.asks.iter().cloned());
             sum.hosts.extend(one.hosts.iter().cloned());
+            sum.player_keys.extend(one.player_keys.iter().cloned());
+            sum.untold_keys.extend(one.untold_keys.iter().cloned());
         }
         sum
     }

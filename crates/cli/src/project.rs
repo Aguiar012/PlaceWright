@@ -408,5 +408,15 @@ pub(crate) fn build(args: &[String]) -> Result<(), CliError> {
             eprintln!("  - {why}");
         }
     }
+    // Once some are written down, the developer has looked at them; `check` still lists them.
+    let (_, untold) = placewright_packager::player_keys::of_project(&project, &built.places);
+    let uses = placewright_packager::store_page::Uses::of(&project, &built.places);
+    if uses.can_delete() && project.player_data.is_empty() && !untold.is_empty() {
+        eprintln!("\nplacewright: warning: some saved data has a key that cannot be told:");
+        for at in untold {
+            eprintln!("  - {at}");
+        }
+        eprintln!("  {}", placewright_packager::player_keys::WHAT_TO_DO);
+    }
     Ok(())
 }

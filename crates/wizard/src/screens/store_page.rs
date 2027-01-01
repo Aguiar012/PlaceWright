@@ -27,6 +27,9 @@ const BANNER: [f32; 2] = [213.0, 104.0];
 const SHOT: [f32; 2] = [184.0, 104.0];
 const KEPT: usize = 400;
 
+/// How many lines are listed that save under a key that cannot be told.
+const MOST_UNTOLD: usize = 8;
+
 /// The policy: written from what the game does, read by the developer, and put where everybody
 /// can read it.
 pub(super) fn policy(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
@@ -84,12 +87,80 @@ pub(super) fn policy(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs
              address somewhere in your own.",
         )),
     }
+    deletion(ui, wizard, &looked);
+}
+
+/// How players have their accounts deleted, which Google wants in the game and on a page, and
+/// what of it only the developer can see to.
+fn deletion(ui: &mut Ui, wizard: &mut Wizard, looked: &Looked) {
+    if !looked.uses.can_delete() {
+        return;
+    }
+    ui.separator();
+    let page = looked.uses.deletion_page();
+    let page = page.filter(|_| looked.uses.has_accounts());
+    let ways = match (looked.uses.menu, page.is_some()) {
+        (true, true) => "in the game's menu, and on a page of your server",
+        (true, false) => "in the game's menu",
+        (false, _) => "on a page of your server",
+    };
+    if looked.uses.menu || page.is_some() {
+        style::text(
+            ui,
+            &format!(
+                "Players can delete their account themselves, as the policy says: {ways}. There is \
+                 nothing for you to do for it."
+            ),
+        );
+    }
+    if let Some(page) = &page {
+        style::copy_line(ui, "Delete account", NAMES, page);
+    }
+    if !looked.uses.menu {
+        style::warning_text(
+            ui,
+            "Google wants a way in the game to delete the account, and your game has no menu to \
+             choose it from. Show the engine's menu, or say in your own where players delete it.",
+        );
+    }
     if looked.uses.online {
         style::muted(
             ui,
-            "The page promises that you delete a player's account when they write to you. There is \
-             no button for that yet: it is done by hand in your server's database.",
+            "If a player writes to you because they cannot log in, open the admin panel of your \
+             server, find them under Players and choose Delete account.",
         );
+    }
+    if looked.uses.logins.google && wizard.project().logins.google_web_client.is_some() {
+        style::muted(
+            ui,
+            "For Google Login on that page, its address also has to be among the Authorised \
+             redirect URIs of your client of the type Web application, in Google Cloud.",
+        );
+    }
+    let (keys, untold) = (&looked.uses.player_keys, &looked.uses.untold_keys);
+    if !keys.is_empty() {
+        style::fold(ui, "What your scripts saved that is erased with it", |ui| {
+            for keys in keys {
+                style::muted(ui, &placewright_packager::player_keys::in_words(keys));
+            }
+        });
+    }
+    if !untold.is_empty() {
+        style::warning_text(
+            ui,
+            "These lines of your scripts save something under a name that is only known as the \
+             game runs. If it is about one player, it is not erased with their account until you \
+             say so in the project file: see Saved data about players in the documentation.",
+        );
+        for at in untold.iter().take(MOST_UNTOLD) {
+            style::muted(ui, at);
+        }
+        if let more @ 1.. = untold.len().saturating_sub(MOST_UNTOLD) {
+            style::muted(
+                ui,
+                &format!("and {more} more, which the command `check` lists"),
+            );
+        }
     }
 }
 

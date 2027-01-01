@@ -84,6 +84,16 @@ What your game's [page in Google Play](android.md#your-games-page) says. Its pic
 | `privacy-policy` | None | The address where everybody can read your privacy policy |
 | `sends` | None | What your scripts send to other services with `HttpService`, in your own words, for the privacy policy |
 
+## `[[player-data]]`
+
+Which [saved data is about one player](deleting-accounts.md#saved-data-about-players), so that it is erased when they delete their account. Only for what PlaceWright does not find in your scripts by itself. Write one for each, with `{UserId}` where the player's number is, in one of the three at least.
+
+| Field | Default | What it is |
+|---|---|---|
+| `store` | | The data store's name, as given to `GetDataStore` or `GetOrderedDataStore` |
+| `scope` | `"global"` | Its scope, if your scripts give one |
+| `key` | Every key | The entry's name |
+
 ## `[assets]`
 
 See [Images, sounds and other assets](assets.md).

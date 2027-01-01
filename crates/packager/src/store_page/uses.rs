@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use placewright_pack::Logins;
 use placewright_payments::Use;
+use placewright_roles::PlayerKeys;
 
 use super::Keeps;
 use crate::project::Project;
@@ -20,6 +21,10 @@ pub struct Uses {
     /// Whether it is played alone, and on a server.
     pub alone: bool,
     pub online: bool,
+    /// Where a hosted game's players join, which is where its pages are.
+    pub server: Option<String>,
+    /// Whether the game has the menu, where a player deletes their account.
+    pub menu: bool,
     /// Whether each of those is an app for Android.
     pub app_alone: bool,
     pub app_online: bool,
@@ -30,6 +35,10 @@ pub struct Uses {
     pub plain: bool,
     /// Whether the scripts save anything.
     pub saves: bool,
+    /// Which saved data is erased with a player's account, and the lines that save under a key
+    /// that cannot be told.
+    pub player_keys: Vec<PlayerKeys>,
+    pub untold_keys: Vec<String>,
     /// How players pay where the game is played alone and on a server: each provider's name
     /// and what it is called. Nobody, for a game that sells nothing.
     pub paid_alone: Vec<Seller>,
@@ -74,14 +83,18 @@ impl Uses {
             .collect()
         };
         let keeps = Keeps::of_all(reports.iter().map(|report| &report.keeps));
+        let (player_keys, untold_keys) = crate::player_keys::of_project(project, reports);
         let page = &project.store_page;
         let joins = project.coordinator.as_deref().unwrap_or_default();
+        let online = outputs.client || outputs.server || outputs.browser;
         Uses {
             game: project.store_title().trim().to_owned(),
             developer: page.developer.as_ref().map(|name| name.trim().to_owned()),
             contact: page.contact.as_ref().map(|mail| mail.trim().to_owned()),
             alone: outputs.standalone,
-            online: outputs.client || outputs.server || outputs.browser,
+            online,
+            server: (online && !joins.is_empty()).then(|| joins.trim_end_matches('/').to_owned()),
+            menu: !project.options.hide_core_menu,
             app_alone,
             app_online,
             logins: project.logins.clone(),
@@ -89,12 +102,25 @@ impl Uses {
             admin_panel: project.admin_panel,
             plain: joins.starts_with("http://"),
             saves: keeps.saves || keeps.memory,
+            player_keys,
+            untold_keys,
             paid_alone: sellers(Use::Alone),
             paid_online: sellers(Use::Hosted),
             asks: !keeps.asks.is_empty(),
             hosts: keeps.hosts,
             sends: page.sends.as_ref().map(|text| text.trim().to_owned()),
         }
+    }
+
+    /// The page on the game's server where a player deletes their account.
+    pub fn deletion_page(&self) -> Option<String> {
+        let server = self.server.as_deref()?;
+        Some(format!("{server}/delete-account"))
+    }
+
+    /// Whether a player has an account, or a guest's number on a server, that can be deleted.
+    pub fn can_delete(&self) -> bool {
+        self.online || self.has_accounts()
     }
 
     /// Whether players make themselves known by more than a key of their device.

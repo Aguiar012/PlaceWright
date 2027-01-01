@@ -86,6 +86,11 @@ website = "https://example.com"
 privacy-policy = "https://example.com/privacy-policy" # where everybody can read the policy
 sends = "..."          # what the scripts send to other services, for the policy
 
+[[player-data]]        # saved data about one player that no script names in a way that can be read; no default
+store = "Coins"        # the data store; one of the three has {UserId} in it, the player's number
+scope = "global"       # default global
+key = "player-{UserId}" # left out: every key of the store in the scope
+
 [assets]
 folder = "assets"      # the files of the game's own assets, each named for its id; default assets
 ffmpeg = "C:/ffmpeg/bin/ffmpeg.exe"  # what converts videos; default the one on the PATH
@@ -665,7 +670,16 @@ The files are in `store-page/` beside the project file, for the developer to loo
 - **The game opens it.** An address that begins with `https://` goes in the pack, and the [core menu](design/core-menu.md) has a row for it. One that will not do stops no build.
 - **Answers** (`store_page::answers`) are what to choose in Play Console on data safety, content rating, audience and the short questions, for each of the two apps, from the same `Uses`. They are shown and not sent.
 
-There is **no way to delete a player's account** but by hand in the database, and the policy promises that it is done when a player writes: see [known gaps](design/known-gaps.md).
+**Deleting an account** is in the policy as the engine [does it](design/account-deletion.md): the menu, the page on the server, and the developer's address for who can use neither, with what is kept after and why. The answer for Google's **Delete account URL** is the server's `/delete-account` where players log in and the server is reached by `https`, and else the part of the policy about it.
+
+### Which saved data is about a player
+
+`player_keys` finds the keys of data stores that scripts make of a player's number, by [following](#the-games-own-assets) the store and the key of each call of a data store back to where they are written, as asset ids are. `player.UserId`, and a variable or field named `userId`, `playerId` or the like that cannot be followed, stand for the number: so `store:SetAsync("player-" .. player.UserId, ...)` gives the key `player-{UserId}` of that store. Joins, `tostring`, `string.format`, tables, modules and functions are followed. A store or scope with the number in it is the player's own, with every key. They go in the server's pack and the single-player game's as [`player-keys`](packs.md#the-index), with those of `[[player-data]]`.
+
+- **A key that cannot be told,** where a script writes, is given with its line by `check`, by the wizard's stage Privacy policy, and by `build` as a warning while the project has no `[[player-data]]`. A key that is known and holds no number is the game's own, and nothing is said of it.
+- Only what fits whole is ever erased, so a key that is found wrongly erases nothing of anybody else.
+
+**Proposed:** the table and its fields, and the names that are taken for a player's number.
 
 ## Not built yet
 

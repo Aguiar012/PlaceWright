@@ -139,8 +139,12 @@ pub fn scan(model: &DataModel) -> Said {
     scanner.objects(&all);
     let places = crate::place_ids::scan(&mut scanner.follow, &all);
     let purchases = crate::purchases::scan(&mut scanner.follow, &all);
-    let keeps = crate::store_page::scan(&mut scanner.follow);
+    let mut keeps = crate::store_page::scan(&mut scanner.follow);
     scanner.long_as_ids(&places, &purchases);
+    if keeps.saves {
+        // Last, as it follows what the others take for unknown.
+        crate::player_keys::scan(&mut scanner.follow, &mut keeps);
+    }
     let mut scan = scanner.scan;
     // One way of using a number may refuse it and another take it.
     let taken: HashSet<_> = scan.found.iter().map(|found| found.spot.clone()).collect();

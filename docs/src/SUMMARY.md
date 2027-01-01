@@ -15,6 +15,7 @@
 - [Android and Google Play](android.md)
 - [Images, sounds and other assets](assets.md)
 - [How players log in](login.md)
+- [Deleting a player's account](deleting-accounts.md)
 - [Selling things](purchases.md)
 - [Hosting a server](hosting.md)
 - [The admin panel](admin-panel.md)

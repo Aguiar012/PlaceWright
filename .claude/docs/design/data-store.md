@@ -61,6 +61,7 @@ The store is asked and polled, as a connection is sent on and received from: `re
 **Proposed.**
 
 - `ListKeysOf` gives the keys of a game that are about a user, over every store and scope, ordered ones too, in pages: those whose `user_ids` hold the user, and those whose text holds the id as a whole number, so `Player_1042` is of 1042 and not of 104. A `FoundKey` is the key, when it was last written, and whether it was removed and has older versions alone. It reads every key of the game, which no index helps, so it takes longer the more there is; in Postgres it has the 5 seconds of any request.
+- `Forget` takes away a key, or every key of a store and scope, with its older versions and no mark left, and `ForgetUser` every entry whose `user_ids` hold that user alone. They are for a [user who was deleted](account-deletion.md#saved-data) and the panel's **Erase**.
 - `ListVersions` and `GetVersion` give a key's older versions and what one held.
 - `Write::edit(&entry, value, rank, now_ms)` makes a write that keeps the entry's user ids and metadata and, with `keep`, leaves what it replaces as an older version within the same hour too. Sent as a `WriteIf` at the entry's version, it never writes over a newer save. An ordered store keeps none all the same.
 - `ListEntries` and `SortedEntries` are `ListKeys` and `Sorted` with each whole entry.

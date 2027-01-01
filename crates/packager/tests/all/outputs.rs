@@ -722,7 +722,11 @@ fn the_games_options_go_in_the_packs_and_its_window_not_in_the_servers() {
     let built = bake(&project);
     assert_eq!(built.game.index.options, project.options);
     assert_eq!(built.client.index.options, project.options);
-    assert_eq!(built.server.index.options, default);
+    let of_server = placewright_pack::GameOptions {
+        hide_core_menu: true,
+        ..default
+    };
+    assert_eq!(built.server.index.options, of_server);
     project.options.chat = false;
     project.options.player_list = false;
     let built = bake(&project);

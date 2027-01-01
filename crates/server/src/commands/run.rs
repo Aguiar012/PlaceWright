@@ -832,6 +832,7 @@ fn coordinator_side(
         name: name_of(path, &places),
         logins: logins.told(),
         contact: path.and_then(pack::contact_of),
+        menu: path.is_none_or(pack::has_menu),
     });
     let ways = logins.words().join(", ");
     say(format_args!("players log in by: {ways}"));

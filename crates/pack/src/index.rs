@@ -9,7 +9,7 @@
 //! id <game id>
 //! place <place id> <most players> [start]
 //! saves data|beside <folder>
-//! options [hide-core-menu] [windowed] [no-chat] [no-player-list]
+//! options [hide-core-menu] [windowed] [no-landscape] [no-chat] [no-player-list]
 //! privacy-policy <address>
 //! contact <address>
 //! login [guest] [steam] [google] [email]
@@ -351,6 +351,7 @@ impl GameOptions {
     /// Those a server is told: what the game has, and not how its window is.
     fn of_server(self) -> GameOptions {
         GameOptions {
+            hide_core_menu: self.hide_core_menu,
             chat: self.chat,
             player_list: self.player_list,
             ..GameOptions::default()

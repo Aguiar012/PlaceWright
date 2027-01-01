@@ -83,11 +83,11 @@ With no proxy and no SSH, set `admin-listen = "0.0.0.0:50443"`, start the server
 |---|---|
 | **Overview** | What is wrong, if anything; players over the last day; today's joins, crashes and sales; the servers and machines. Send everyone an announcement, or restart the game |
 | **Game servers** | Each server's players, speed and memory. Start one, stop one, or drain it: it takes nobody new and stops once it is empty |
-| **Players** | Who is playing, everyone who ever has, and who is banned. Kick a player, or ban them for an hour up to for good |
+| **Players** | Who is playing, everyone who ever has, and who is banned. Kick a player, or ban them for an hour up to for good. [Delete an account](deleting-accounts.md), and see who was deleted |
 | **Performance** | Processor, memory, network and server speed, over an hour, a day or a week |
 | **Log** | What the server and your scripts write, by level, by writer or by words |
 | **Purchases** | What was sold, and what was paid for and not yet given. Refunds are made with the payment provider |
-| **Player data** | What your data stores hold for a player. Edit an entry, or put back an older version |
+| **Player data** | What your data stores hold for a player. Edit an entry, put back an older version, or erase an entry for good |
 | **Settings** | The settings in `server.toml`, each with when a change takes effect |
 | **Admin access** | Who is signed in, who tried, and what was done. Change the user name, the password, the limits and the addresses allowed |
 
@@ -95,7 +95,7 @@ With no proxy and no SSH, set `admin-listen = "0.0.0.0:50443"`, start the server
 
 - **Edit saved data while the player is away.** If they are playing, the game may save over your edit. The panel warns you, and can kick them first.
 - **An edit never writes over a newer save.** If the game saved meanwhile, you are shown the new value.
-- The password is asked for again before a restart, an edit of saved data, and a change to who can sign in.
+- The password is asked for again before a restart, an edit of saved data, deleting an account, erasing an entry, and a change to who can sign in.
 
 ## When a change takes effect
 
@@ -173,7 +173,7 @@ All of it is in the save folder. Players, bans and sales are in your database in
 | The charts' figures | 7 days |
 | Sign-ins, and what was done in the panel | 90 days |
 | Sales | 2 years |
-| Players, and bans until they end or are lifted | For good |
+| Players, and bans until they end or are lifted | For good, or until [the account is deleted](deleting-accounts.md#what-is-kept-and-why) |
 
 The log holds what your scripts print, so print nothing there that should stay private. Older versions of saved data are your data stores' own.
 

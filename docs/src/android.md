@@ -113,7 +113,7 @@ From a script, use [`placewright-cli upload`](command-line.md#upload-to-google-p
 
 Without the key that uploads, the same stage shows you what to copy where. From a script, use [`placewright-cli store-page`](command-line.md#make-the-page-in-google-play).
 
-If a player asks you to delete their account, you have to do it by hand in your server's database: there is no button for it yet.
+**Players delete their account themselves,** in the game's menu or on a page of your server, as Google asks. See [what that needs of you](deleting-accounts.md#what-you-have-to-do).
 
 ### Before everybody can have it
 

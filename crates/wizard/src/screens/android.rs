@@ -801,12 +801,17 @@ fn google_clients(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     google_field(ui, wizard, NAMES, GoogleField::Client);
     google_field(ui, wizard, NAMES, GoogleField::Secret);
     let browser = wizard.project().outputs.browser;
+    let online = wizard.project().outputs.server && wizard.project().coordinator.is_some();
     steps.say(
         ui,
         match browser {
             true => {
-                "Choose Create client again, with the type Web application. Copy this into the box \
-                 under Authorised redirect URIs:"
+                "Choose Create client again, with the type Web application. Copy each of these \
+                 into a box under Authorised redirect URIs:"
+            }
+            false if online => {
+                "Choose Create client again, with the type Web application. Google wants this one \
+                 for Android. Copy this into the box under Authorised redirect URIs:"
             }
             false => {
                 "Choose Create client again, with the type Web application, and leave its boxes \
@@ -814,10 +819,19 @@ fn google_clients(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
             }
         },
     );
+    let server = wizard.project().coordinator.clone().unwrap_or_default();
+    let server = server.trim_end_matches('/');
     if browser {
-        let address = wizard.project().coordinator.clone().unwrap_or_default();
-        let address = format!("{}/", address.trim_end_matches('/'));
-        style::copy_line(ui, "Address", NAMES, &address);
+        style::copy_line(ui, "Address", NAMES, &format!("{server}/"));
+    }
+    if online {
+        let page = format!("{server}/delete-account");
+        style::copy_line(ui, "Delete account", NAMES, &page);
+        style::muted(
+            ui,
+            "The address that ends in delete-account is the page where a player deletes their \
+             account. Without it here, nobody can log in there with Google.",
+        );
     }
     steps.say(
         ui,
@@ -869,8 +883,9 @@ fn google_field(ui: &mut Ui, wizard: &mut Wizard, names: f32, which: GoogleField
             &mut logins.google_web_client,
             "Google web client id",
             "For the game in a browser and on Android: a second client, of the type Web \
-             application. For a browser, give it the address of the game's page as an authorised \
-             redirect URI. Without it neither has a Google button.",
+             application. Give it the address of the game's page, and the same with \
+             delete-account after it, as authorised redirect URIs. Without it neither has a \
+             Google button.",
         ),
     };
     style::setting(ui, name, names, help, |ui, label| {

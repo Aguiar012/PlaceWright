@@ -79,7 +79,7 @@ Servers on many machines must share the data store, so each host needs the same 
 
 ## The history of sales
 
-Each order that is given or declined leaves one line, a `Sale`, in a store of the game's data store that no script can reach: who, whether a product or a pass, its id and name, the price in Robux and the money, the provider and its name for the payment, the receipt, the place, when it was ordered, and when and how it ended. Lines are kept for 2 years.
+Each order that is given or declined leaves one line, a `Sale`, in a store of the game's data store that no script can reach: who, whether a product or a pass, its id and name, the price in Robux and the money, the provider and its name for the payment, the receipt, the place, when it was ordered, and when and how it ended. Lines are kept for 2 years, of a player who [deleted their account](account-deletion.md) too. They hold the player's number and no name.
 
 - **One line, whenever a server stops.** The line is written before the order is removed, under a key made from the order's own, and only if it is not there. A server that stops between the two leaves the order paid and given; the next writes no second line and removes it. If the line cannot be written, the order stays until it can.
 - **Declined** is what the provider refused, called off or took too little for, with the reason. An order nobody paid in time, a payment that never began and a device's store closed with nothing bought leave no line, and nor does a test purchase.

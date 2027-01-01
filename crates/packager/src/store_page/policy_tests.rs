@@ -20,6 +20,8 @@ fn uses(all: bool) -> Uses {
         contact: Some("help@example.com".to_owned()),
         alone: true,
         online: all,
+        server: all.then(|| "https://play.example.com:8443".to_owned()),
+        menu: true,
         app_alone: true,
         app_online: all,
         logins: Logins {
@@ -33,6 +35,8 @@ fn uses(all: bool) -> Uses {
         admin_panel: all,
         plain: false,
         saves: all,
+        player_keys: Vec::new(),
+        untold_keys: Vec::new(),
         paid_alone: if all { vec![PLAY] } else { Vec::new() },
         paid_online: if all { vec![PAYPAL, PLAY] } else { Vec::new() },
         asks: all,
@@ -62,6 +66,17 @@ fn a_policy_says_what_the_game_does_and_nothing_else() {
         ("list of sales, for 2 years", false),
         ("for 14 days", false),
         ("Older versions of it are deleted after 30 days", false),
+        ("choose Delete account beside your name", false),
+        (
+            "log in at <a href=\"https://play.example.com:8443/delete-account\">",
+            false,
+        ),
+        ("To delete one account on it alone", false),
+        ("record of the sale, for 2 years", false),
+        (
+            "scrambled form of how you logged in, until the ban ends",
+            false,
+        ),
         ("Scores go to &lt;scores&gt;.", false),
     ] {
         if words == "no advertising" {
@@ -137,7 +152,7 @@ fn the_answers_follow_from_what_the_game_does() {
     };
     assert_eq!(
         of("Delete account"),
-        "https://example.com/privacy-policy#delete"
+        "https://play.example.com:8443/delete-account"
     );
     assert_eq!(of("encrypted"), "Yes");
     for kind in ["Email address", "Purchase history", "in-app messages"] {
@@ -154,6 +169,10 @@ fn the_answers_follow_from_what_the_game_does() {
         found.unwrap().answer.clone()
     };
     assert_eq!(of("encrypted"), "No");
+    assert!(
+        of("Delete account").contains("#delete"),
+        "guests have no login to give"
+    );
     assert!(!of("Which data types").contains("Email"));
     assert!(!of("Which data types").contains("Purchase"));
     let rated = |uses: &Uses, of| answers::content_rating(uses, of)[2].answer.clone();

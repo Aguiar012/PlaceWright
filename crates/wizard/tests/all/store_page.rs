@@ -386,3 +386,38 @@ fn a_developer_makes_the_page_from_nothing() {
     assert!(has(&harness, ADDRESS));
     picture(&mut harness, "7-public-answers");
 }
+
+/// What the developer is told of deleting accounts: the page on their server, what the scripts
+/// saved that goes with an account, and what cannot be told.
+#[test]
+fn the_developer_reads_how_accounts_are_deleted() {
+    let (mut wizard, _) = ready("page-deletion", true);
+    let folder = folder_of(&wizard);
+    let saves = "local data = game:GetService('DataStoreService')\n\
+                 data:GetDataStore('Coins'):SetAsync('player-' .. player.UserId, 1)\n\
+                 data:GetDataStore('Names'):SetAsync(player.Name, 1)";
+    let place = common::place_with_script(&folder, "Saves.rbxlx", saves);
+    wizard.add_place(&place).unwrap();
+    let mut logins = wizard.project().logins.clone();
+    logins.email = true;
+    wizard.set_logins(logins);
+    save(&mut wizard, &folder);
+    build(&mut wizard);
+    wizard.go(Step::Android);
+    let mut harness = harness((wizard, TestDialogs::default()), Theme::Dark);
+    harness.set_size([900.0, 2000.0].into());
+    harness.run();
+    let policy = (1..9)
+        .map(|n| format!("{n}. Privacy policy"))
+        .find(|title| has(&harness, title));
+    open(&mut harness, &policy.unwrap(), "Write my privacy policy");
+    assert!(has(&harness, "Players can delete their account themselves"));
+    assert!(has(&harness, "/delete-account"));
+    assert!(has(&harness, "only known as the game runs"));
+    assert!(has(&harness, ":3: SetAsync"));
+    let fold = "What your scripts saved that is erased with it";
+    harness.get_by_label(fold).click();
+    harness.run();
+    picture(&mut harness, "7-policy-deletion");
+    assert!(has(&harness, "player-{UserId}"));
+}

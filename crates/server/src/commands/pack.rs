@@ -57,6 +57,11 @@ pub fn build_in(folder: &Path) -> Option<String> {
     Some(read_index(folder).ok()?.build)
 }
 
+/// Whether the game at `path` has the engine's menu, as one of no pack has.
+pub fn has_menu(path: &Path) -> bool {
+    !is_pack(path) || read_index(path).is_ok_and(|index| !index.options.hide_core_menu)
+}
+
 /// Whether the game at `path` was built with the engine's chat, as one of no pack is.
 pub fn has_chat(path: &Path) -> bool {
     !is_pack(path) || read_index(path).is_ok_and(|index| index.options.chat)

@@ -626,7 +626,12 @@ fn a_games_options_are_carried_to_the_client_and_its_window_not_to_the_server() 
         let read = Index::parse(text.as_bytes()).unwrap();
         assert_eq!(read.options, options);
         assert_eq!(read.subset(Side::Client).options, options);
-        assert_eq!(read.subset(Side::Server).options, default);
+        // The server says where a player deletes their account, which is in the menu.
+        let of_server = GameOptions {
+            hide_core_menu,
+            ..default
+        };
+        assert_eq!(read.subset(Side::Server).options, of_server);
     }
     // How a phone is held is of the window too.
     let turns = GameOptions {

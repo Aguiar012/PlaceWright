@@ -91,6 +91,12 @@ A kept login that cannot be read is no error: the player logs in again. One the 
 
 A game with a login screen has **Logoff** in the [core menu](core-menu.md), in the last of its rows, beside the player's name. It forgets the kept login, ends the session with the identity role, leaves the game server and shows the login screen. It leaves the guest key, so a guest who logs off and chooses guest again is the same guest. A game that hides the core menu has no way to log off.
 
+## Deleting the account
+
+**Delete account** is beside Logoff, and in its place in a hosted game with no login screen, where the row says **Playing as**. It leaves the game and shows this screen with what is lost, that it cannot be undone, and the ways to log in. Logging in there as the same player [deletes the account](account-deletion.md), and **Keep my account** goes back to the game. A guest has a button for it in place of a login, since the device's key is the proof. Another account's login is logged off again and refused with words. Afterwards the kept login is gone from the device. A guest's key stays, and is a new guest's if they play again.
+
+In a browser a guest does this over the page, and an account is sent to the [server's own page](account-deletion.md#the-page), as logging in with Steam or Google leaves the game's page in any case.
+
 ## What a developer sets up
 
 **Steam:** nothing. No app id and no key is needed. A server whose browser page is opened at another address than the coordinator's needs that address as [`page-origin`](server-executable.md#the-run-command), which the packager writes for every game with a browser client, so that Steam can be turned on later.
@@ -101,7 +107,7 @@ Steam's site answers "Access Denied" to a login that would come back to the play
 
 1. Make a project, and fill in Google Auth Platform's branding and audience. The scopes used are `openid` and `profile`. While the app is in testing only the test users listed can log in; publish it for everyone.
 2. Make a client of the type **Desktop app**. Its id is `google-client`, and its secret `google-client-secret`. Google asks a desktop app for its secret and does not count on it staying one. The hosted game keeps it in `server.toml` alone. The single-player game has to have it in its own files. Keep a project file that holds it out of a public repository.
-3. For the browser client and for Android, make a second client of the type **Web application**. For the browser client give it the address of the game's page, without its query, as an authorised redirect URI, as `https://play.example.com:50000/`. Its id is `google-web-client`. It needs no secret.
+3. For the browser client and for Android, make a second client of the type **Web application**. For the browser client give it the address of the game's page, without its query, as an authorised redirect URI, as `https://play.example.com:50000/`. For a hosted game give it the same with `delete-account` after it too, for the [page where an account is deleted](account-deletion.md#the-page). Its id is `google-web-client`. It needs no secret.
 4. For Android, make a client of the type **Android** for each app id with each key that signs it: the developer's own, and each that Google Play shows under Play app signing. It takes the app id as the package name, and the key's SHA-1. Its id goes nowhere, but Google gives a token for the web client only to an app that has one in the same project.
 
 `check`, and the wizard's [Android step](../wizard.md#android), which has the lines to copy and a tick for each client, say what is to be made for Android (`Project::google_login_on_android`): the web client first, and then the Android clients with the app ids and the key's SHA-1. Nothing can tell whether it was done. A project for Android with Google Login as its only way and no `google-web-client` is refused, as one for browsers is.

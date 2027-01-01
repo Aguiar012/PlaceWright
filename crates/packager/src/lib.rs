@@ -25,6 +25,7 @@ mod asset_refs;
 pub mod bake;
 pub mod build;
 pub mod place_ids;
+pub mod player_keys;
 pub mod project;
 pub mod purchases;
 pub mod report;

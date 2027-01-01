@@ -12,6 +12,7 @@ trait Identity {
     fn sign_in(&mut self, sign_in: SignIn, from: Option<IpAddr>) -> Result<RequestId, LoginError>;
     fn poll_sign_ins(&mut self) -> Vec<(RequestId, Result<SignedIn, LoginError>)>;
     fn sign_off(&mut self, token: &SessionToken) -> Result<(), LoginError>;
+    fn delete(&mut self, login: &Login) -> Result<(), LoginError>; // the user it proves
     // For bans; nobody is banned by default.
     fn barred(&mut self, user: UserId, from: Option<IpAddr>) -> Result<Option<Barred>, LoginError>;
     fn came(&mut self, user: UserId, from: Option<IpAddr>);
@@ -80,10 +81,14 @@ No password, code or token is logged: `Secret` and `SessionToken` print as `(..)
 | `passwords` | `email` text primary key, `hash` text | One row an email: its password's hash |
 | `sessions` | `hash` blob primary key, `user` integer, `expires_ms` integer | One row a session; those that have run out go when the next is made |
 | `bans` | The user, until when, what they are told, the note, when it was made, the address | One row a banned user |
+| `deletions`, `erasures` | The user's number and when they were deleted; how far each game's stores are [erased](account-deletion.md#how-it-goes) of them | One row a user deleted in the last 35 days, and one for each game |
+| `kept_bans` | A hash of a login, until when, what they are told, the address | One row a login of a [banned user who was deleted](account-deletion.md#a-ban) |
 
-A new user is made in one `BEGIN IMMEDIATE` transaction: the row in `users`, its names from its id, and the credential. The schema's version is `user_version` 3; an older file is brought up to it as it is opened, and a newer one is refused. A Postgres database is treated the same, so coordinators that share one are updated together. The records have no time of their own: it comes with the ask. The file has the data store's settings: WAL, full sync, a 5-second busy wait.
+A new user is made in one `BEGIN IMMEDIATE` transaction: the row in `users`, its names from its id, and the credential. The schema's version is `user_version` 4; an older file is brought up to it as it is opened, and a newer one is refused. A Postgres database is treated the same, so coordinators that share one are updated together. The records have no time of their own: it comes with the ask. The file has the data store's settings: WAL, full sync, a 5-second busy wait.
 
 `PostgresUserRecords` in `placewright-netstore` keeps them in Postgres, so a coordinator on one machine and agents on others share one set of users; `connect(url)`, as the [Postgres data store's](data-store.md#the-postgres-store), whose thread, timeouts and migrations it shares, as the `users` part. Its tables are `users` (`id` bigint primary key, `name`, `display_name`) and `credentials` (`kind`, `id` bytea, `user_id`), and ids come from the sequence `user_ids`, which never gives a number twice. It has `passwords`, `sessions` and `bans` too. Finding or making a credential's user is one transaction that first takes an advisory lock named by the credential, so two logins with the same new key, on any machines, take turns and the second finds the user the first made. `run --users-url <url>`, or `PLACEWRIGHT_USERS_URL`, opens it instead of `users.sqlite`. **Proposed**, as the Postgres store is.
+
+**A user is deleted** in one transaction that leaves the deletion noted: see [deleting an account](account-deletion.md).
 
 ## Bans
 
@@ -127,12 +132,14 @@ A `JoinRequest` names its user and is trusted: in-process wiring and a game serv
 | `ToCoordinator::SignIn` | 4 | The build id, the game, and an email with its password, a registration, Steam's fields, Google's code or Google's token |
 | `ToCoordinator::SignOff` | 5 | The build id, the token |
 | `ToCoordinator::Ways` | 6 | The build id |
+| `ToCoordinator::Delete` | 7 | The build id, the game, and a login as a join's has it: [it deletes the account](account-deletion.md) |
 | `FromCoordinator::Challenge` | 1 | The 32 bytes |
 | `FromCoordinator::Joined` | 2 | The server id, its address, the ticket, and the user: id, `Name`, `DisplayName` |
 | `FromCoordinator::Refused` | 3 | A code and words for the player |
 | `FromCoordinator::SignedIn` | 4 | The session's token and the user |
 | `FromCoordinator::SignedOff` | 5 | |
 | `FromCoordinator::Ways` | 6 | A flag each for guest, Steam, Google and email, and Google's client ids for the programs and the page, each empty for none |
+| `FromCoordinator::Deleted` | 7 | |
 
 Every request starts with the build id, a string, and keeps it there. A local login has no form on the wire, so only a guest's proof, a session or a sign-in reaches a coordinator from outside.
 

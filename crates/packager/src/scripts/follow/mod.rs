@@ -12,6 +12,7 @@ mod calls;
 mod objects;
 mod seen;
 mod tables;
+mod users;
 mod uses;
 
 use std::cell::OnceCell;
@@ -118,6 +119,8 @@ pub struct Follower<'t> {
     /// The fields each script sets on any `self`.
     own: Vec<OnceCell<HashMap<&'t str, Vec<At>>>>,
     named: OnceCell<HashMap<Rc<str>, Vec<InstanceId>>>,
+    /// Whether the number of a player is given as a text that stands for it.
+    tells_users: bool,
     /// Each attribute, by its name.
     pub attributes: BTreeMap<String, Vec<(InstanceId, Value)>>,
     known: HashMap<At, Rc<Seen>>,
@@ -205,6 +208,7 @@ impl<'t> Follower<'t> {
             sets: scripts.iter().map(|_| OnceCell::new()).collect(),
             own: scripts.iter().map(|_| OnceCell::new()).collect(),
             named: OnceCell::new(),
+            tells_users: false,
             attributes,
             known: HashMap::new(),
             known_near: HashMap::new(),
@@ -289,7 +293,11 @@ impl<'t> Follower<'t> {
         }
         let (cuts, turns) = (self.cuts, self.turns);
         self.depth += 1;
-        let seen = Rc::new(self.eval_node(at, env));
+        let mut seen = self.eval_node(at, env);
+        if self.tells_users {
+            self.tell_user(at, &mut seen);
+        }
+        let seen = Rc::new(seen);
         self.depth -= 1;
         self.doing.remove(&doing);
         if env.is_none() && self.cuts == cuts {

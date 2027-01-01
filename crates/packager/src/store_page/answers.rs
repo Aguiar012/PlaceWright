@@ -124,19 +124,25 @@ pub fn data_safety(uses: &Uses, of: Of, address: Option<&str>) -> Vec<Answer> {
             false => "A guest makes no account: the phone is known by a key.",
         },
     ));
-    let deletes = address.map(|address| format!("{}{}", address.trim(), policy::DELETION));
-    let deletes = deletes.unwrap_or_else(|| {
-        format!(
+    // Google opens it, so it is an address that a browser opens safely.
+    let page = uses.deletion_page().filter(|_| uses.has_accounts());
+    let page = page.filter(|page| page.starts_with("https://"));
+    let why = match page.is_some() {
+        true => {
+            "Players log in there and delete their account themselves. Google opens the page, so \
+             your server has to run with the newest build of the game."
+        }
+        false => "The policy says there how a player deletes their account.",
+    };
+    let in_policy = || match address {
+        Some(address) => format!("{}{}", address.trim(), policy::DELETION),
+        None => format!(
             "The address of your privacy policy, with {} after it",
             policy::DELETION
-        )
-    });
-    all.push(answer(
-        "Delete account URL",
-        deletes,
-        "The policy says there how a player has an account deleted. Players will write to you, \
-         and you have to do it.",
-    ));
+        ),
+    };
+    let deletes = page.unwrap_or_else(in_policy);
+    all.push(answer("Delete account URL", deletes, why));
     all.push(answer(
         "Is there a way for users to request that their data is deleted?",
         "Yes",

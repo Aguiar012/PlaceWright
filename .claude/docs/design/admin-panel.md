@@ -122,6 +122,8 @@ Everyone who has come is in the [user records](identity.md#who-has-come), with w
 
 The coordinator tells `Attendance` who joined and left, so the time played is added as a player leaves, and the panel adds the time of one who is in.
 
+**Delete account** on a player [deletes them](account-deletion.md), once the password is asked again: `POST players/delete`. What was done is logged as `Deleted the account of user <id>`, with no name. The list **Deleted** has who was deleted in the last 35 days, whichever way, by number alone, with how far erasing is and how many entries are left that may be about them. It leads to those entries, which **Erase** takes away with their older versions, the password asked again. The names of users who were deleted are taken out of the record of what was done, and the notes on edited entries that name them are dropped, in the same moment or within the day for one who did it themselves.
+
 ### Saved data
 
 - With `run` the panel opens the game's [data store](data-store.md) itself, as one more server would. With `coordinator` it needs `data-url`, the database the hosts share; without it each host has data of its own, and the screen says so and shows none.

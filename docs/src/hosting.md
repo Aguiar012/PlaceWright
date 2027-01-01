@@ -37,7 +37,9 @@ To update the game, build again, replace the server's folder but keep `save`, ma
 
 If you [made a privacy policy](android.md#your-games-page), the build puts it in the server's folder, and everybody can read it at `https://<your host>:<port>/privacy-policy`. Google Play takes that address only if your server has [a certificate from a public authority](#browser-players) or is [behind a proxy](#behind-cloudflare) that has one. To change the policy, change `privacy-policy.html` there: you need not start the server again.
 
-**When a player asks you to delete their account, you have to do it.** There is no button for it yet: their record is in the database in the `save` folder.
+## Players who want to be deleted
+
+Players [delete their account](deleting-accounts.md) in the game's menu or at `https://<your host>:<port>/delete-account`. For one who cannot log in, you do it in the admin panel.
 
 ## Browser players
 
