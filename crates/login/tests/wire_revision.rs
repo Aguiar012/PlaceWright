@@ -30,7 +30,7 @@ use placewright_ticket::TicketSigner;
 use placewright_transport::{encode, Control, Message};
 
 /// The revision and the sum of the samples at that revision.
-const RECORDED: (&str, u32) = ("21", 2_886_919_142);
+const RECORDED: (&str, u32) = ("22", 2_030_435_681);
 
 /// The gist of a chunk of flat ground, as a server sends it.
 fn far_chunks() -> Vec<u8> {
@@ -394,6 +394,16 @@ fn frames() -> Vec<Vec<u8>> {
             place: PlaceId(2),
             login: Login::Session(SessionToken([7; 32])),
         },
+        ToCoordinator::Delete {
+            build: "build".to_owned(),
+            game: GameId(1),
+            login: key.delete(GameId(1), &challenge),
+        },
+        ToCoordinator::Delete {
+            build: "build".to_owned(),
+            game: GameId(1),
+            login: Login::Session(SessionToken([7; 32])),
+        },
         ToCoordinator::PageChallenge {
             build: "build".to_owned(),
         },
@@ -425,6 +435,7 @@ fn frames() -> Vec<Vec<u8>> {
             },
         }),
         FromCoordinator::SignedOff,
+        FromCoordinator::Deleted,
         FromCoordinator::Ways(
             Logins {
                 email: true,

@@ -2,7 +2,7 @@
 //! `placewright-datasql`, which the Postgres store shares.
 
 use placewright_datasql::{
-    carry_out, expired_ms, sales_expired_ms, written_key, Bound, Query, Sweep, Tables,
+    carry_out, erases, expired_ms, sales_expired_ms, written_key, Bound, Query, Sweep, Tables,
 };
 use placewright_roles::{
     DataError, DataKey, DataRequest, DataResult, GameId, Info, SALES, SALES_SCOPE,
@@ -99,7 +99,7 @@ impl Records {
             self.sweeps.swept(now_ms);
             sweep(connection, now_ms, game).await;
         }
-        let result = if written_key(&request).is_some() {
+        let result = if written_key(&request).is_some() || erases(&request).is_some() {
             in_transaction(connection, request).await
         } else {
             carry_out(&mut InFile(connection), request).await
@@ -225,6 +225,11 @@ impl Tables for InFile<'_> {
     fn holds_user(query: &mut Query, user: i64) {
         query.push("instr(',' || user_ids || ',', ");
         query.bind(format!(",{user},").as_str()).push(") > 0");
+    }
+
+    fn only_user(query: &mut Query, user: i64) {
+        query.push("user_ids = ");
+        query.bind(user.to_string().as_str());
     }
 
     fn has_number(query: &mut Query, number: i64) {

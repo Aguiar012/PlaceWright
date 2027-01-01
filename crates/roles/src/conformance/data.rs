@@ -3,10 +3,10 @@
 
 use super::{Blocking, START_MS};
 use crate::{
-    DataError, DataKey, DataReply, DataRequest, DataStore, Entry, FoundKey, GameId, Goods, Info,
-    ListKeys, ListKeysOf, ListOrders, ListSales, ListStores, ListVersions, Money, Order, OrderId,
-    Outcome, Sale, Sorted, Stage, StoreInfo, Version, VersionInfo, Write, KEPT_MS, LEDGER, SALES,
-    SALES_KEPT_MS,
+    DataError, DataKey, DataReply, DataRequest, DataStore, Entry, Forget, FoundKey, GameId, Goods,
+    Info, ListKeys, ListKeysOf, ListOrders, ListSales, ListStores, ListVersions, Money, Order,
+    OrderId, Outcome, Sale, Sorted, Stage, StoreInfo, Version, VersionInfo, Write, KEPT_MS, LEDGER,
+    SALES, SALES_KEPT_MS,
 };
 
 const MINUTE: u64 = 60_000;
@@ -607,6 +607,93 @@ pub fn what_is_about_a_user_is_found(store: impl DataStore) {
     store.remove(&expected[1]).unwrap();
     let found = store.keys_of(list(Some(&expected[0]), 1));
     assert_eq!((&found[0].key, found[0].deleted), (&expected[1], true));
+}
+
+fn erased(store: &mut Blocking<impl DataStore>, request: DataRequest) -> u64 {
+    match store.ask(request).unwrap() {
+        DataReply::Forgotten(count) => count,
+        other => panic!("something was to be erased: {other:?}"),
+    }
+}
+
+pub fn what_is_about_a_user_alone_is_erased(store: impl DataStore) {
+    let mut store = Blocking::new(store);
+    let at = |game, store: &str, key: &str| DataKey::new(GameId(game), store, "global", key);
+    let write = |user_ids: &[i64], now_ms| Write {
+        user_ids: user_ids.to_vec(),
+        ..Write::ranked("1", 1, now_ms)
+    };
+    let later = START_MS + 5 * HOUR;
+    let (own, removed) = (at(1, "coins", "a"), at(1, "coins", "b"));
+    let ranked = at(1, "best", "a").ordered();
+    let (shared, once) = (at(1, "coins", "both"), at(1, "coins", "once"));
+    for key in [&own, &removed, &ranked, &once] {
+        store.write(key, write(&[12], START_MS)).unwrap();
+    }
+    // An older version goes with its key, whomever it names.
+    store.write(&own, write(&[12, 7], later)).unwrap();
+    store.write(&own, write(&[12], later + 2 * HOUR)).unwrap();
+    store.write(&shared, write(&[12, 7], START_MS)).unwrap();
+    store.write(&once, write(&[7], later)).unwrap();
+    store.remove_at(&removed, later).unwrap();
+    // Kept: what is about others, by text alone, another game's, and the engine's own.
+    let kept = [
+        (at(1, "coins", "12"), vec![]),
+        (at(1, "coins", "c"), vec![120]),
+        (at(1, "coins", "d"), vec![1]),
+        (at(2, "coins", "a"), vec![12]),
+        (at(1, LEDGER, "12/a"), vec![12]),
+    ];
+    for (key, user_ids) in &kept {
+        store.write(key, write(user_ids, START_MS)).unwrap();
+    }
+    let forget = |user| DataRequest::ForgetUser {
+        game: GameId(1),
+        user,
+    };
+    assert_eq!(erased(&mut store, forget(12)), 3);
+    for key in [&own, &removed, &ranked] {
+        assert_eq!(store.get(key).unwrap(), None);
+        assert_eq!(store.versions(all_versions(key, later)), []);
+    }
+    assert!(store.get(&shared).unwrap().is_some());
+    assert!(store.get(&once).unwrap().is_some());
+    assert_eq!(store.versions(all_versions(&once, later)).len(), 1);
+    for (key, _) in &kept {
+        assert!(store.get(key).unwrap().is_some(), "{key:?}");
+    }
+    assert_eq!(erased(&mut store, forget(12)), 0);
+}
+
+pub fn a_key_is_erased_with_every_version(store: impl DataStore) {
+    let mut store = Blocking::new(store);
+    let at = |scope: &str, key: &str| DataKey::new(GameId(1), "coins", scope, key);
+    let later = START_MS + 5 * HOUR;
+    let (one, other) = (at("a", "1"), at("a", "2"));
+    for (key, now_ms) in [(&one, START_MS), (&one, later), (&other, later)] {
+        store.put(key, "1", now_ms);
+    }
+    store.remove_at(&other, later).unwrap();
+    store.put(&at("b", "1"), "1", later);
+    let best = at("a", "1").ordered();
+    store.write(&best, Write::ranked("1", 1, later)).unwrap();
+    assert_eq!(erased(&mut store, Forget::key(one.clone())), 1);
+    assert_eq!(store.get(&one).unwrap(), None);
+    assert_eq!(store.versions(all_versions(&one, later)), []);
+    assert_eq!(erased(&mut store, Forget::key(one.clone())), 0);
+    // Every key of a scope, and the marks of those removed.
+    store.put(&one, "2", later);
+    let scope = Forget {
+        game: GameId(1),
+        ordered: false,
+        store: "coins".to_owned(),
+        scope: "a".to_owned(),
+        key: None,
+    };
+    assert_eq!(erased(&mut store, DataRequest::Forget(scope)), 2);
+    assert_eq!(store.versions(all_versions(&other, later)), []);
+    assert!(store.get(&at("b", "1")).unwrap().is_some());
+    assert!(store.get(&best).unwrap().is_some());
 }
 
 pub fn an_edit_keeps_what_it_replaces(store: impl DataStore) {

@@ -400,6 +400,8 @@ macro_rules! data_store_conformance {
             an_ordered_store_sorts_its_keys,
             an_ordered_store_keeps_no_older_version,
             what_is_about_a_user_is_found,
+            what_is_about_a_user_alone_is_erased,
+            a_key_is_erased_with_every_version,
             an_edit_keeps_what_it_replaces,
             sales_are_listed_and_kept_for_two_years,
         );

@@ -16,7 +16,7 @@ use crate::attempts::Attempts;
 use crate::crew::Crew;
 use crate::outside::Outside;
 use crate::password::{self, SALT_LEN};
-use crate::{google, steam, Clock, GuestIdentity, MAX_WAITING};
+use crate::{google, steam, Clock, GuestIdentity, FRESH_LOGIN_MS, MAX_WAITING};
 
 /// How long a sign-in on a provider's page may take, from its challenge on, in
 /// milliseconds. **Proposed.**
@@ -356,6 +356,25 @@ impl Identity for AccountIdentity {
     fn sign_off(&mut self, token: &SessionToken) -> Result<(), LoginError> {
         let session = hash_of(&token.0);
         self.ask(UserAsk::End { session }).map(|_| ())
+    }
+
+    fn delete(&mut self, login: &Login) -> Result<(), LoginError> {
+        match login {
+            Login::Guest(_) if self.logins.guest => self.guests.delete(login),
+            Login::Session(token) => {
+                let now_ms = self.now();
+                let fresh = self.ask(UserAsk::Fresh {
+                    session: hash_of(&token.0),
+                    since_ms: now_ms.saturating_sub(FRESH_LOGIN_MS),
+                    now_ms,
+                })?;
+                match fresh {
+                    UserReply::User(Some(user)) => self.guests.delete_user(user.user),
+                    _ => Err(LoginError::Refused(LoginRefusal::NotFresh)),
+                }
+            }
+            _ => Err(LoginError::Unsupported),
+        }
     }
 
     fn barred(&mut self, user: UserId, from: Option<IpAddr>) -> Result<Option<Barred>, LoginError> {

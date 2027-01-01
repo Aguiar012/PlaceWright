@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use placewright_datasql::{only_reads, people, People, Query};
+use placewright_datasql::{come_back, only_reads, people, People, Query};
 use placewright_native::worker::UserWorker;
 use placewright_roles::{hex, Credential, UserAsk, UserId, UserRecord, UserRecords, UserReply};
 use sqlx::postgres::{PgPool, PgRow};
@@ -66,6 +66,31 @@ CREATE TABLE bans (
     address_until_ms bigint
 );
 CREATE INDEX bans_by_address ON bans (address) WHERE address IS NOT NULL;
+",
+    // When a session from before times were kept was begun is not known, which is 0.
+    "
+ALTER TABLE sessions ADD COLUMN begun_ms bigint NOT NULL DEFAULT 0;
+CREATE INDEX sessions_by_user ON sessions (user_id);
+CREATE TABLE kept_bans (
+    login text NOT NULL PRIMARY KEY,
+    until_ms bigint,
+    told text NOT NULL,
+    made_ms bigint NOT NULL,
+    address text,
+    address_until_ms bigint
+);
+CREATE TABLE deletions (
+    user_id bigint NOT NULL PRIMARY KEY,
+    asked_ms bigint NOT NULL
+);
+CREATE TABLE erasures (
+    user_id bigint NOT NULL,
+    game bigint NOT NULL,
+    passes bigint NOT NULL,
+    next_ms bigint,
+    entries_left bigint NOT NULL,
+    PRIMARY KEY (user_id, game)
+);
 ",
 ];
 
@@ -217,12 +242,16 @@ async fn carry_out(pool: &PgPool, ask: UserAsk) -> Result<UserReply, sqlx::Error
                 .bind(now_ms as i64)
                 .execute(&mut *transaction)
                 .await?;
-            sqlx::query("INSERT INTO sessions (hash, user_id, expires_ms) VALUES ($1, $2, $3)")
-                .bind(&session[..])
-                .bind(user.0)
-                .bind(expires_ms as i64)
-                .execute(&mut *transaction)
-                .await?;
+            sqlx::query(
+                "INSERT INTO sessions (hash, user_id, expires_ms, begun_ms)
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(&session[..])
+            .bind(user.0)
+            .bind(expires_ms as i64)
+            .bind(now_ms as i64)
+            .execute(&mut *transaction)
+            .await?;
             UserReply::Done
         }
         UserAsk::Renew {
@@ -243,6 +272,25 @@ async fn carry_out(pool: &PgPool, ask: UserAsk) -> Result<UserReply, sqlx::Error
             )
             .bind(&session[..])
             .bind(now_ms as i64)
+            .fetch_optional(&mut *transaction)
+            .await?;
+            UserReply::User(row.as_ref().map(record).transpose()?)
+        }
+        UserAsk::Holder(credential) => UserReply::User(find(&mut transaction, &credential).await?),
+        UserAsk::Fresh {
+            session,
+            since_ms,
+            now_ms,
+        } => {
+            let row = sqlx::query(
+                "SELECT users.id, users.name, users.display_name FROM sessions
+                 JOIN users ON users.id = sessions.user_id
+                 WHERE sessions.hash = $1 AND sessions.expires_ms > $2
+                   AND sessions.begun_ms >= $3",
+            )
+            .bind(&session[..])
+            .bind(now_ms as i64)
+            .bind(since_ms as i64)
             .fetch_optional(&mut *transaction)
             .await?;
             UserReply::User(row.as_ref().map(record).transpose()?)
@@ -302,8 +350,9 @@ async fn add(
         .bind(credential.kind())
         .bind(credential.id())
         .bind(id)
-        .execute(connection)
+        .execute(&mut *connection)
         .await?;
+    come_back(&mut Users(connection), credential, user).await?;
     Ok(UserRecord {
         user,
         name,
@@ -336,6 +385,10 @@ impl People for Users<'_> {
     const PLACE_OF: &'static str = "strpos";
     const WAYS: &'static str =
         "(SELECT string_agg(kind, ',') FROM credentials WHERE user_id = users.id)";
+    const USER: &'static str = "user_id";
+    const ID_IN_HEX: &'static str = "encode(id, 'hex')";
+    // A session begun meanwhile waits for it, and then finds no user.
+    const HOLD: &'static str = " FOR UPDATE";
 
     async fn rows(&mut self, query: Query) -> Result<Vec<PgRow>, sqlx::Error> {
         ready(query).fetch_all(&mut *self.0).await

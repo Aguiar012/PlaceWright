@@ -43,6 +43,18 @@ impl DeskLink {
     }
 }
 
+/// The answer to a request that is answered at once.
+fn at_once(
+    desk: &mut Desk<()>,
+    identity: &mut Box<dyn Identity>,
+    coordinator: &mut Box<dyn Coordinator>,
+    request: &[u8],
+) -> Result<Vec<u8>, String> {
+    let answer = desk.take(&mut **identity, &mut **coordinator, request, None, ());
+    let unanswered = || "the request was not answered".to_owned();
+    answer.map(|(_, bytes)| bytes).ok_or_else(unanswered)
+}
+
 impl CoordinatorLink for DeskLink {
     fn ask_join(&mut self, game: GameId, place: PlaceId) {
         let DeskLink {
@@ -51,13 +63,7 @@ impl CoordinatorLink for DeskLink {
             desk,
             ..
         } = self;
-        let exchange = |request: &[u8]| {
-            let answer = desk.take(&mut **identity, &mut **coordinator, request, None, ());
-            answer.map_or_else(
-                || Err("a join was not answered".to_owned()),
-                |(_, bytes)| Ok(bytes),
-            )
-        };
+        let exchange = |request: &[u8]| at_once(desk, identity, coordinator, request);
         let joined = wire::join(exchange, &self.key, &self.entry, game, place);
         self.session_ended = joined.as_ref().is_err_and(|no| no.session_ended);
         self.joins.push_back(joined.map_err(|no| no.why));
@@ -81,6 +87,18 @@ impl CoordinatorLink for DeskLink {
     }
 
     fn ask_login(&mut self, ask: LoginAsk) {
+        if let LoginAsk::Delete(..) = ask {
+            let DeskLink {
+                coordinator,
+                identity,
+                desk,
+                ..
+            } = self;
+            let exchange = |request: &[u8]| at_once(desk, identity, coordinator, request);
+            self.logins
+                .push_back(wire::ask_login(exchange, &self.key, ask));
+            return;
+        }
         let request = wire::login_request(ask);
         let (identity, coordinator) = (&mut *self.identity, &mut *self.coordinator);
         let answer = self.desk.take(identity, coordinator, &request, None, ());

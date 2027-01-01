@@ -1,6 +1,6 @@
 //! The user records in a SQLite file.
 
-use placewright_roles::{conformance, Credential, GuestPublicKey, NewBan, UserRecords};
+use placewright_roles::{conformance, Credential, NewBan, UserRecords};
 use placewright_store::{SqliteUserRecords, USERS_FILE_NAME};
 use sqlx::{ConnectOptions, Executor};
 
@@ -16,8 +16,8 @@ fn sqlite_user_records_pass_the_checks_of_every_store() {
     conformance::user_records(&mut SqliteUserRecords::open_in(&folder).unwrap());
     // They are in the file, for the next run.
     let mut again = SqliteUserRecords::open_in(&folder).unwrap();
-    let guest = Credential::GuestKey(GuestPublicKey([7; 32]));
-    assert_eq!(again.user_for(&guest).unwrap().name, "Guest1");
+    let google = Credential::Google("76561190000000001".to_owned());
+    assert_eq!(again.user_for(&google).unwrap().name, "Ada ✦");
     drop(again);
     let _ = std::fs::remove_dir_all(&folder);
 }

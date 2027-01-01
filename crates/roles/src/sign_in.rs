@@ -89,6 +89,10 @@ pub enum LoginAsk {
     SignIn(GameId, SignIn),
     /// Ends a session.
     SignOff(SessionToken),
+    /// Deletes the user that the link's guest or a session proves, with all that is kept of
+    /// them. The session is of a login made for it: see
+    /// [`Identity::delete`](crate::Identity::delete).
+    Delete(GameId, EnterAs),
 }
 
 /// What the host of a game has set for its players, which stands in place of what the game
@@ -107,4 +111,5 @@ pub enum LoginReply {
     Challenge(Challenge),
     SignedIn(SignedIn),
     SignedOff,
+    Deleted,
 }

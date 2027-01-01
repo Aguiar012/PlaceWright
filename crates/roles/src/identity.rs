@@ -6,13 +6,15 @@
 //! Saved data is keyed on the user id, never on a credential, so another credential
 //! can be attached to the same user later without moving any data.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::net::IpAddr;
 
+use sha2::{Digest, Sha256};
+
 use crate::{
-    Ban, Barred, Counted, FindPeople, GameId, ListBans, Logins, Network, NewBan, Person, RequestId,
-    SessionToken, SignIn, SignedIn, UserId,
+    Ban, Barred, Counted, Erased, Erasure, FindPeople, GameId, KeptBan, ListBans, Logins, Network,
+    NewBan, Person, RequestId, SessionToken, SignIn, SignedIn, UserId, DELETION_KEPT_MS, MOST_DUE,
 };
 
 /// The bytes of a [`Challenge`].
@@ -100,6 +102,18 @@ impl Credential {
         }
     }
 
+    /// What is kept of the credential when its user is deleted while a ban of them holds: a
+    /// hash, which tells it again and does not say what it was.
+    pub fn trace(&self) -> String {
+        Credential::trace_of(self.kind(), self.id())
+    }
+
+    /// The [`trace`](Self::trace) of a credential by its kind and its id.
+    pub fn trace_of(kind: &str, id: &[u8]) -> String {
+        let hash = Sha256::new().chain_update(kind).chain_update([0]);
+        crate::hex::encode(&hash.chain_update(id).finalize())
+    }
+
     /// `Name` and `DisplayName` of a new user first seen with this credential, whose
     /// provider calls it `given`, if it said. As on Roblox, `DisplayName` is the `Name`
     /// until the user sets one.
@@ -147,6 +161,8 @@ pub enum LoginRefusal {
     Unproven,
     /// The session has run out or was logged off.
     SessionEnded,
+    /// The login was made too long ago for what is asked, which needs a fresh one.
+    NotFresh,
 }
 
 impl fmt::Display for LoginRefusal {
@@ -169,6 +185,7 @@ impl fmt::Display for LoginRefusal {
             LoginRefusal::BadName => "a user name is 3 to 20 letters, digits and underscores",
             LoginRefusal::Unproven => "the sign-in page's answer could not be verified",
             LoginRefusal::SessionEnded => "the login has ended",
+            LoginRefusal::NotFresh => "log in again first, to show that the account is yours",
         })
     }
 }
@@ -250,6 +267,14 @@ pub trait Identity {
     /// Ends a session. One that is not there is ended already.
     fn sign_off(&mut self, token: &SessionToken) -> Result<(), LoginError> {
         let _ = token;
+        Err(LoginError::Unsupported)
+    }
+
+    /// Deletes the user a login proves, with all that is kept of them. The login is made for
+    /// this: a guest's proof is one for deleting, and a session's sign-in was made in the
+    /// last minutes. A guest no user is kept of is deleted already.
+    fn delete(&mut self, login: &Login) -> Result<(), LoginError> {
+        let _ = login;
         Err(LoginError::Unsupported)
     }
 
@@ -368,6 +393,28 @@ pub enum UserAsk {
     People(FindPeople),
     /// How many users there are, and how many of them were here since a time.
     Count { since_ms: u64 },
+    /// The user a credential is attached to, if it is to one.
+    Holder(Credential),
+    /// The user of a session that has not run out by `now_ms` and was begun at `since_ms` or
+    /// later.
+    Fresh {
+        session: SessionHash,
+        since_ms: u64,
+        now_ms: u64,
+    },
+    /// Deletes a user with what they log in with, their sessions and their ban, and notes that
+    /// every game's stores are to be [erased](Erasure) of them. A ban that holds is kept apart,
+    /// by the [`trace`](Credential::trace) of each credential, and is the ban of whoever next
+    /// becomes a new user with it. Answered with the user there was.
+    Delete { user: UserId, now_ms: u64 },
+    /// The deleted users a game's stores are to be erased of now, the first asked first, some
+    /// at a time.
+    Due { game: GameId, now_ms: u64 },
+    /// Notes that a game's stores were erased of a deleted user. What is kept of deletions
+    /// done with is dropped after [`DELETION_KEPT_MS`](crate::DELETION_KEPT_MS).
+    Erased(Erased),
+    /// The deleted users still known of and how far a game is with each, the last first.
+    Deleted { game: GameId, limit: u32 },
 }
 
 /// The answer to a [`UserAsk`].
@@ -383,6 +430,7 @@ pub enum UserReply {
     Bans(Vec<(UserRecord, Ban)>),
     People(Vec<Person>),
     Counted(Counted),
+    Erasures(Vec<Erasure>),
     Done,
 }
 
@@ -468,6 +516,28 @@ pub trait UserRecords {
         }
     }
 
+    /// Deletes a user: see [`UserAsk::Delete`]. Gives who it was, or none if there is no such
+    /// user.
+    fn delete(&mut self, user: UserId, now_ms: u64) -> Result<Option<UserRecord>, String> {
+        self.ask(UserAsk::Delete { user, now_ms }).and_then(a_user)
+    }
+
+    /// The deleted users a game's stores are to be erased of now.
+    fn due(&mut self, game: GameId, now_ms: u64) -> Result<Vec<Erasure>, String> {
+        self.ask(UserAsk::Due { game, now_ms }).and_then(erasures)
+    }
+
+    /// Notes that a game's stores were erased of a deleted user.
+    fn erased(&mut self, erased: Erased) -> Result<(), String> {
+        self.ask(UserAsk::Erased(erased)).map(|_| ())
+    }
+
+    /// The deleted users still known of, the last first.
+    fn deleted(&mut self, game: GameId, limit: u32) -> Result<Vec<Erasure>, String> {
+        self.ask(UserAsk::Deleted { game, limit })
+            .and_then(erasures)
+    }
+
     /// How many users there are, and how many of them were here since a time.
     fn count(&mut self, since_ms: u64) -> Result<Counted, String> {
         match self.ask(UserAsk::Count { since_ms })? {
@@ -486,6 +556,20 @@ fn a_ban(reply: UserReply) -> Result<Option<Ban>, String> {
     }
 }
 
+fn a_user(reply: UserReply) -> Result<Option<UserRecord>, String> {
+    match reply {
+        UserReply::User(user) => Ok(user),
+        _ => Err(ANOTHER.to_owned()),
+    }
+}
+
+fn erasures(reply: UserReply) -> Result<Vec<Erasure>, String> {
+    match reply {
+        UserReply::Erasures(erasures) => Ok(erasures),
+        _ => Err(ANOTHER.to_owned()),
+    }
+}
+
 /// What is kept of a user beside their name.
 #[derive(Clone, Copy, Debug, Default)]
 struct Seen {
@@ -499,11 +583,25 @@ struct Seen {
 #[derive(Debug, Default)]
 pub struct MemoryUserRecords {
     users: Vec<UserRecord>,
+    /// The last id given to a user, who may be deleted.
+    last: i64,
     credentials: HashMap<Credential, UserId>,
     passwords: HashMap<String, String>,
-    sessions: HashMap<SessionHash, (UserId, u64)>,
+    sessions: HashMap<SessionHash, Session>,
     seen: HashMap<UserId, Seen>,
     bans: HashMap<UserId, Ban>,
+    /// The bans of deleted users, by the trace of what they logged in with.
+    kept_bans: HashMap<String, KeptBan>,
+    /// When each deleted user was deleted.
+    deletions: BTreeMap<UserId, u64>,
+    erasures: HashMap<(UserId, GameId), Erased>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Session {
+    user: UserId,
+    begun_ms: u64,
+    until_ms: u64,
 }
 
 impl MemoryUserRecords {
@@ -512,11 +610,17 @@ impl MemoryUserRecords {
     }
 
     fn user(&mut self, user: UserId) -> &mut UserRecord {
-        &mut self.users[(user.0 - 1) as usize]
+        let mut users = self.users.iter_mut();
+        let found = users.find(|record| record.user == user);
+        found.expect("what is attached to a user goes with them")
     }
 
     fn add(&mut self, credential: Credential, given: Option<&str>) -> UserRecord {
-        let user = UserId(self.users.len() as i64 + 1);
+        self.last += 1;
+        let user = UserId(self.last);
+        if let Some(ban) = self.kept_bans.remove(&credential.trace()) {
+            self.bans.insert(user, ban.of(user));
+        }
         let (name, display_name) = credential.new_user_names(user, given);
         let record = UserRecord {
             user,
@@ -558,6 +662,40 @@ impl MemoryUserRecords {
         found.sort_by_key(|one| std::cmp::Reverse(one.place()));
         found.truncate(find.limit as usize);
         found
+    }
+
+    fn delete(&mut self, user: UserId, now_ms: u64) -> Option<UserRecord> {
+        let at = self.users.iter().position(|one| one.user == user)?;
+        let ban = self.bans.remove(&user).filter(|ban| ban.holds(now_ms));
+        self.kept_bans.retain(|_, ban| ban.holds(now_ms));
+        for credential in self.credentials.iter().filter(|(_, of)| **of == user) {
+            if let Credential::Email(email) = credential.0 {
+                self.passwords.remove(email);
+            }
+            if let Some(ban) = &ban {
+                self.kept_bans
+                    .insert(credential.0.trace(), KeptBan::of_ban(ban));
+            }
+        }
+        self.credentials.retain(|_, of| *of != user);
+        self.sessions.retain(|_, session| session.user != user);
+        self.seen.remove(&user);
+        self.deletions.insert(user, now_ms);
+        Some(self.users.remove(at))
+    }
+
+    /// How far a game is with each deleted user.
+    fn erasures(&self, game: GameId) -> impl DoubleEndedIterator<Item = Erasure> + '_ {
+        self.deletions.iter().map(move |(user, asked_ms)| {
+            let done = self.erasures.get(&(*user, game));
+            Erasure {
+                user: *user,
+                asked_ms: *asked_ms,
+                passes: done.map_or(0, |done| done.passes),
+                next_ms: done.map_or(Some(0), |done| done.next_ms),
+                left: done.map_or(0, |done| done.left),
+            }
+        })
     }
 
     fn held(&self, list: &ListBans) -> Vec<(UserRecord, Ban)> {
@@ -612,8 +750,16 @@ impl UserRecords for MemoryUserRecords {
                 now_ms,
                 expires_ms,
             } => {
-                self.sessions.retain(|_, (_, until)| *until > now_ms);
-                self.sessions.insert(session, (user, expires_ms));
+                self.sessions.retain(|_, kept| kept.until_ms > now_ms);
+                if self.known(user).is_none() {
+                    return Err("there is no such user".to_owned());
+                }
+                let kept = Session {
+                    user,
+                    begun_ms: now_ms,
+                    until_ms: expires_ms,
+                };
+                self.sessions.insert(session, kept);
                 UserReply::Done
             }
             UserAsk::Renew {
@@ -621,9 +767,9 @@ impl UserRecords for MemoryUserRecords {
                 now_ms,
                 expires_ms,
             } => match self.sessions.get_mut(&session) {
-                Some((user, until)) if *until > now_ms => {
-                    *until = expires_ms;
-                    let user = *user;
+                Some(kept) if kept.until_ms > now_ms => {
+                    kept.until_ms = expires_ms;
+                    let user = kept.user;
                     UserReply::User(Some(self.user(user).clone()))
                 }
                 _ => UserReply::User(None),
@@ -650,9 +796,15 @@ impl UserRecords for MemoryUserRecords {
                 let own = self.bans.get(&user).filter(|ban| ban.holds(now_ms));
                 let at = |from| {
                     let held = self.bans.values().filter(|ban| ban.holds_at(from, now_ms));
-                    held.max_by_key(|ban| ban.address_until_ms())
+                    held.max_by_key(|ban| ban.address_until_ms()).cloned()
                 };
-                UserReply::Ban(own.or_else(|| from.and_then(at)).cloned())
+                let kept = |from| {
+                    let kept = self.kept_bans.values().map(|ban| ban.clone().of(UserId(0)));
+                    let held = kept.filter(|ban| ban.holds_at(from, now_ms));
+                    held.max_by_key(Ban::address_until_ms)
+                };
+                let own = own.cloned().or_else(|| from.and_then(at));
+                UserReply::Ban(own.or_else(|| from.and_then(kept)))
             }
             UserAsk::Bans(list) => UserReply::Bans(self.held(&list)),
             UserAsk::Came { user, from, now_ms } => {
@@ -690,6 +842,53 @@ impl UserRecords for MemoryUserRecords {
                     here: seen.clone().filter(|seen| since(seen.last_ms)).count() as u64,
                     new: seen.filter(|seen| since(seen.first_ms)).count() as u64,
                 })
+            }
+            UserAsk::Holder(credential) => {
+                let user = self.credentials.get(&credential).copied();
+                UserReply::User(user.map(|user| self.user(user).clone()))
+            }
+            UserAsk::Fresh {
+                session,
+                since_ms,
+                now_ms,
+            } => {
+                let kept = self.sessions.get(&session).copied();
+                let fresh = kept.filter(|kept| kept.until_ms > now_ms && kept.begun_ms >= since_ms);
+                UserReply::User(fresh.map(|kept| self.user(kept.user).clone()))
+            }
+            UserAsk::Delete { user, now_ms } => UserReply::User(self.delete(user, now_ms)),
+            UserAsk::Due { game, now_ms } => {
+                let mut due: Vec<_> = self.erasures(game).collect();
+                due.retain(|one| one.next_ms.is_some_and(|next| next <= now_ms));
+                due.sort_by_key(|one| (one.asked_ms, one.user));
+                due.truncate(MOST_DUE as usize);
+                UserReply::Erasures(due)
+            }
+            UserAsk::Erased(erased) => {
+                let (game, since) = (erased.game, erased.now_ms);
+                if self.deletions.contains_key(&erased.user) {
+                    self.erasures.insert((erased.user, game), erased);
+                }
+                for ban in self.kept_bans.values_mut() {
+                    ban.forget_address(since);
+                }
+                self.kept_bans.retain(|_, ban| ban.holds(since));
+                let erasures = &self.erasures;
+                self.deletions.retain(|user, asked_ms| {
+                    let done = erasures.get(&(*user, game));
+                    asked_ms.saturating_add(DELETION_KEPT_MS) > since
+                        || done.is_none_or(|done| done.next_ms.is_some())
+                });
+                let deletions = &self.deletions;
+                self.erasures
+                    .retain(|(user, _), _| deletions.contains_key(user));
+                UserReply::Done
+            }
+            UserAsk::Deleted { game, limit } => {
+                let mut all: Vec<_> = self.erasures(game).collect();
+                all.sort_by_key(|one| std::cmp::Reverse((one.asked_ms, one.user)));
+                all.truncate(limit as usize);
+                UserReply::Erasures(all)
             }
         })
     }

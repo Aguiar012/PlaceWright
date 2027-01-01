@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use placewright_identity::{
-    AccountIdentity, Outside, MOST_BY_EMAIL, PAGE_CHALLENGE_LIFETIME_MS, SESSION_LIFETIME_MS,
+    AccountIdentity, Outside, FRESH_LOGIN_MS, MOST_BY_EMAIL, PAGE_CHALLENGE_LIFETIME_MS,
+    SESSION_LIFETIME_MS,
 };
 use placewright_login::pages::{field, read_query, Provider, Trip};
 use placewright_login::{DeskLink, GuestKey};
@@ -268,6 +269,69 @@ fn a_session_lasts_while_it_is_used_and_ends_when_logged_off() {
     assert_eq!(refused(s.user_of(&again.token)), LoginRefusal::SessionEnded);
     let guessed = SessionToken([0; 32]);
     assert_eq!(refused(s.user_of(&guessed)), LoginRefusal::SessionEnded);
+}
+
+#[test]
+fn an_account_is_deleted_by_a_login_made_just_before_and_by_no_other() {
+    let mut s = setup(every_way());
+    let made = s
+        .sign_in(register("ada@example.com", "Ada", "correct horse"))
+        .unwrap();
+    let session = |token: &SessionToken| Login::Session(token.clone());
+    s.pass(FRESH_LOGIN_MS + 1);
+    // Used a moment ago, and made too long ago.
+    assert_eq!(s.user_of(&made.token), Ok(made.user.user));
+    let stale = s.identity.delete(&session(&made.token));
+    assert_eq!(refused(stale), LoginRefusal::NotFresh);
+    let guessed = s.identity.delete(&session(&SessionToken([0; 32])));
+    assert_eq!(refused(guessed), LoginRefusal::NotFresh);
+    assert_eq!(
+        s.identity.delete(&Login::Local),
+        Err(LoginError::Unsupported)
+    );
+    assert!(s.user_of(&made.token).is_ok());
+
+    let fresh = s
+        .sign_in(email("ada@example.com", "correct horse"))
+        .unwrap();
+    s.pass(FRESH_LOGIN_MS);
+    s.identity.delete(&session(&fresh.token)).unwrap();
+    // Every session is ended and the login is no more, as if it had never been.
+    for token in [&made.token, &fresh.token] {
+        assert_eq!(refused(s.user_of(token)), LoginRefusal::SessionEnded);
+    }
+    let gone = s.sign_in(email("ada@example.com", "correct horse"));
+    assert_eq!(refused(gone), LoginRefusal::WrongPassword);
+    let again = s
+        .sign_in(register("ada@example.com", "Ada", "correct horse"))
+        .unwrap();
+    assert_ne!(again.user.user, made.user.user);
+}
+
+#[test]
+fn a_guest_is_deleted_by_a_proof_made_for_that_once() {
+    let mut s = setup(every_way());
+    let key = GuestKey::from_seed(&[1; 32]);
+    let challenge = s.identity.challenge(GAME).unwrap();
+    let ada = s.identity.login(&key.login(GAME, &challenge)).unwrap();
+    // A proof made to log in, which another may have seen, deletes nobody.
+    let challenge = s.identity.challenge(GAME).unwrap();
+    let login = s.identity.delete(&key.login(GAME, &challenge));
+    assert_eq!(refused(login), LoginRefusal::BadSignature);
+    let challenge = s.identity.challenge(GAME).unwrap();
+    let proof = key.delete(GAME, &challenge);
+    s.identity.delete(&proof).unwrap();
+    let again = s.identity.delete(&proof);
+    assert_eq!(refused(again), LoginRefusal::UnknownChallenge);
+    // One who is no user is deleted already, and is made none by asking.
+    for byte in [1, 2] {
+        let key = GuestKey::from_seed(&[byte; 32]);
+        let challenge = s.identity.challenge(GAME).unwrap();
+        s.identity.delete(&key.delete(GAME, &challenge)).unwrap();
+    }
+    let challenge = s.identity.challenge(GAME).unwrap();
+    let back = s.identity.login(&key.login(GAME, &challenge)).unwrap();
+    assert_eq!(back.user.0, ada.user.0 + 1);
 }
 
 type Fields = Vec<(String, String)>;
@@ -558,4 +622,9 @@ fn a_client_signs_in_joins_logs_off_and_is_told_its_login_has_ended() {
     link.enter_as(EnterAs::Guest);
     assert!(join(&mut link).contains("no servers here"));
     assert!(!link.session_ended());
+    let deleted = ask(&mut link, LoginAsk::Delete(GAME, EnterAs::Guest));
+    assert_eq!(deleted, Ok(LoginReply::Deleted));
+    let other = EnterAs::Session(SessionToken([0; 32]));
+    let why = ask(&mut link, LoginAsk::Delete(GAME, other)).unwrap_err();
+    assert!(why.starts_with("Log in again first"), "{why}");
 }

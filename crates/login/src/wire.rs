@@ -59,6 +59,13 @@ pub enum ToCoordinator {
     SignOff { build: String, token: SessionToken },
     /// Asks which ways the game's players may log in.
     Ways { build: String },
+    /// Asks to delete the user a login proves: a guest's proof made for that, or a session
+    /// of a login made just before.
+    Delete {
+        build: String,
+        game: GameId,
+        login: Login,
+    },
 }
 
 /// From a coordinator to a client: the answer to one [`ToCoordinator`].
@@ -75,6 +82,8 @@ pub enum FromCoordinator {
     SignedOff,
     /// The ways players may log in, with no secret, and what else the host has set.
     Ways(Logins, HostSettings),
+    /// The user is deleted.
+    Deleted,
     /// No. `message` is for the player, as it is.
     Refused {
         code: u32,
@@ -88,6 +97,7 @@ const PAGE_CHALLENGE: u8 = 3;
 const SIGN_IN: u8 = 4;
 const SIGN_OFF: u8 = 5;
 const WAYS: u8 = 6;
+const DELETE: u8 = 7;
 
 const BY_GUEST: u8 = 1;
 const BY_SESSION: u8 = 2;
@@ -112,6 +122,7 @@ const REFUSED: u8 = 3;
 const SIGNED_IN: u8 = 4;
 const SIGNED_OFF: u8 = 5;
 const ANSWER_WAYS: u8 = 6;
+const DELETED: u8 = 7;
 
 fn write_fixed(out: &mut Writer, bytes: &[u8]) {
     for &byte in bytes {
@@ -167,6 +178,37 @@ fn read_ways(payload: &mut Reader<'_>) -> Result<Logins, FrameError> {
         google_client: id()?,
         google_secret: None,
         google_web_client: id()?,
+    })
+}
+
+fn write_login(out: &mut Writer, login: &Login) {
+    match login {
+        Login::Guest(proof) => {
+            out.u8(BY_GUEST);
+            out.u64(proof.game.0);
+            write_fixed(out, &proof.key.0);
+            write_fixed(out, &proof.challenge.0);
+            write_fixed(out, &proof.signature);
+        }
+        Login::Session(token) => {
+            out.u8(BY_SESSION);
+            write_fixed(out, &token.0);
+        }
+        // No other login crosses: the other end refuses it.
+        _ => out.u8(0),
+    }
+}
+
+fn read_a_login(payload: &mut Reader<'_>) -> Result<Login, FrameError> {
+    Ok(match payload.u8()? {
+        BY_GUEST => Login::Guest(GuestProof {
+            game: GameId(payload.u64()?),
+            key: GuestPublicKey(payload.fixed()?),
+            challenge: read_challenge_bytes(payload)?,
+            signature: payload.fixed()?,
+        }),
+        BY_SESSION => Login::Session(SessionToken(payload.fixed()?)),
+        other => return Err(FrameError::UnknownKind(other)),
     })
 }
 
@@ -264,6 +306,7 @@ impl Message for ToCoordinator {
             ToCoordinator::SignIn { .. } => SIGN_IN,
             ToCoordinator::SignOff { .. } => SIGN_OFF,
             ToCoordinator::Ways { .. } => WAYS,
+            ToCoordinator::Delete { .. } => DELETE,
         }
     }
 
@@ -282,21 +325,12 @@ impl Message for ToCoordinator {
                 out.str(build);
                 out.u64(game.0);
                 out.u64(place.0);
-                match login {
-                    Login::Guest(proof) => {
-                        out.u8(BY_GUEST);
-                        out.u64(proof.game.0);
-                        write_fixed(out, &proof.key.0);
-                        write_fixed(out, &proof.challenge.0);
-                        write_fixed(out, &proof.signature);
-                    }
-                    Login::Session(token) => {
-                        out.u8(BY_SESSION);
-                        write_fixed(out, &token.0);
-                    }
-                    // No other login crosses: the other end refuses it.
-                    _ => out.u8(0),
-                }
+                write_login(out, login);
+            }
+            ToCoordinator::Delete { build, game, login } => {
+                out.str(build);
+                out.u64(game.0);
+                write_login(out, login);
             }
             ToCoordinator::PageChallenge { build } | ToCoordinator::Ways { build } => {
                 out.str(build);
@@ -328,16 +362,12 @@ impl Message for ToCoordinator {
                 build,
                 game: GameId(payload.u64()?),
                 place: PlaceId(payload.u64()?),
-                login: match payload.u8()? {
-                    BY_GUEST => Login::Guest(GuestProof {
-                        game: GameId(payload.u64()?),
-                        key: GuestPublicKey(payload.fixed()?),
-                        challenge: read_challenge_bytes(payload)?,
-                        signature: payload.fixed()?,
-                    }),
-                    BY_SESSION => Login::Session(SessionToken(payload.fixed()?)),
-                    other => return Err(FrameError::UnknownKind(other)),
-                },
+                login: read_a_login(payload)?,
+            },
+            DELETE => ToCoordinator::Delete {
+                build,
+                game: GameId(payload.u64()?),
+                login: read_a_login(payload)?,
             },
             PAGE_CHALLENGE => ToCoordinator::PageChallenge { build },
             WAYS => ToCoordinator::Ways { build },
@@ -364,6 +394,7 @@ impl Message for FromCoordinator {
             FromCoordinator::SignedIn(_) => SIGNED_IN,
             FromCoordinator::SignedOff => SIGNED_OFF,
             FromCoordinator::Ways(..) => ANSWER_WAYS,
+            FromCoordinator::Deleted => DELETED,
         }
     }
 
@@ -380,7 +411,7 @@ impl Message for FromCoordinator {
                 write_fixed(out, &token.0);
                 write_user(out, user);
             }
-            FromCoordinator::SignedOff => {}
+            FromCoordinator::SignedOff | FromCoordinator::Deleted => {}
             FromCoordinator::Ways(ways, host) => {
                 write_ways(out, ways);
                 out.u8(match host.chat {
@@ -412,6 +443,7 @@ impl Message for FromCoordinator {
                 user: read_user(payload)?,
             }),
             SIGNED_OFF => FromCoordinator::SignedOff,
+            DELETED => FromCoordinator::Deleted,
             ANSWER_WAYS => {
                 let ways = read_ways(payload)?;
                 let chat = match payload.u8()? {
@@ -531,7 +563,8 @@ impl ToCoordinator {
             | ToCoordinator::PageChallenge { build }
             | ToCoordinator::Ways { build }
             | ToCoordinator::SignIn { build, .. }
-            | ToCoordinator::SignOff { build, .. } => build,
+            | ToCoordinator::SignOff { build, .. }
+            | ToCoordinator::Delete { build, .. } => build,
         }
     }
 }
@@ -553,6 +586,10 @@ fn answer(
         ToCoordinator::SignOff { token, .. } => match identity.sign_off(&token) {
             Ok(()) => FromCoordinator::SignedOff,
             Err(error) => refused(refusal::LOGIN, error),
+        },
+        ToCoordinator::Delete { login, .. } => match identity.delete(&login) {
+            Ok(()) => FromCoordinator::Deleted,
+            Err(error) => refused(refusal::LOGIN, error.sentence()),
         },
         // Both are answered at the desk.
         ToCoordinator::Ways { .. } | ToCoordinator::SignIn { .. } => {
@@ -619,7 +656,42 @@ pub fn login_request(ask: LoginAsk) -> Vec<u8> {
             sign_in,
         },
         LoginAsk::SignOff(token) => ToCoordinator::SignOff { build, token },
+        LoginAsk::Delete(game, entry) => ToCoordinator::Delete {
+            build,
+            game,
+            login: match entry {
+                EnterAs::Session(token) => Login::Session(token),
+                // A guest's needs a challenge first: see `ask_login`.
+                EnterAs::Guest => Login::Local,
+            },
+        },
     })
+}
+
+/// A client's request to delete the user `login` proves.
+pub fn delete_request(login: Login, game: GameId) -> Vec<u8> {
+    frame(&ToCoordinator::Delete {
+        build: build::id().to_owned(),
+        game,
+        login,
+    })
+}
+
+/// Asks what a login screen asks and reads the answer, sending each request with `exchange`,
+/// which waits for its answer. `key` is the client's own.
+pub fn ask_login(
+    mut exchange: impl FnMut(&[u8]) -> Result<Vec<u8>, String>,
+    key: &GuestKey,
+    ask: LoginAsk,
+) -> Result<LoginReply, String> {
+    let request = match ask {
+        LoginAsk::Delete(game, EnterAs::Guest) => {
+            let challenge = read_challenge(&exchange(&challenge_request(game))?)?;
+            delete_request(key.delete(game, &challenge), game)
+        }
+        ask => login_request(ask),
+    };
+    read_login(&exchange(&request)?)
 }
 
 /// The coordinator's answer to a [`login_request`].
@@ -628,6 +700,7 @@ pub fn read_login(answer: &[u8]) -> Result<LoginReply, String> {
         FromCoordinator::Challenge(challenge) => Ok(LoginReply::Challenge(challenge)),
         FromCoordinator::SignedIn(signed_in) => Ok(LoginReply::SignedIn(signed_in)),
         FromCoordinator::SignedOff => Ok(LoginReply::SignedOff),
+        FromCoordinator::Deleted => Ok(LoginReply::Deleted),
         FromCoordinator::Ways(ways, host) => Ok(LoginReply::Ways(ways, host)),
         _ => Err("the coordinator answered a login with something else".to_owned()),
     }

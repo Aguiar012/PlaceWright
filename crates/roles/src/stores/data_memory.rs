@@ -356,6 +356,28 @@ impl MemoryDataStore {
                 DataReply::Entries(entries.collect())
             }
             DataRequest::ListKeysOf(list) => DataReply::Found(self.keys_of(&list)),
+            DataRequest::Forget(forget) => {
+                let before = self.records.len();
+                self.records.retain(|key, _| !forget.takes(key));
+                DataReply::Forgotten((before - self.records.len()) as u64)
+            }
+            DataRequest::ForgetUser { game, user } => {
+                let only = |kept: &Kept| kept.info.user_ids == [user];
+                let before = self.records.len();
+                self.records.retain(|key, record| {
+                    if key.game != game || is_engines(&key.store) {
+                        return true;
+                    }
+                    let had = record.older.len();
+                    record.older.retain(|old| !only(old));
+                    match &record.latest {
+                        Some(latest) if latest.value.is_none() => record.older.len() == had,
+                        Some(latest) => !only(latest),
+                        None => !record.older.is_empty(),
+                    }
+                });
+                DataReply::Forgotten((before - self.records.len()) as u64)
+            }
         })
     }
 }

@@ -29,8 +29,11 @@ pub mod wire;
 
 pub use desk::DeskLink;
 pub use kept::{from_text, to_text, LoginStore, MemoryLoginStore};
-pub use key::{proof_message, verify, GuestKey, KeyStore, MemoryKeyStore, LOGIN_PURPOSE, SEED_LEN};
+pub use key::{
+    proof_message, verify, verify_for, GuestKey, KeyStore, MemoryKeyStore, DELETE_PURPOSE,
+    LOGIN_PURPOSE, SEED_LEN,
+};
 pub use wire::{
-    challenge_request, join, join_request, login_request, read_challenge, read_joined, read_login,
-    Desk, FromCoordinator, NotJoined, ToCoordinator,
+    ask_login, challenge_request, delete_request, join, join_request, login_request,
+    read_challenge, read_joined, read_login, Desk, FromCoordinator, NotJoined, ToCoordinator,
 };

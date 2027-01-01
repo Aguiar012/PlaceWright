@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use placewright_datasql::{only_reads, people, People, Query};
+use placewright_datasql::{come_back, only_reads, people, People, Query};
 use placewright_native::files::make_folder;
 use placewright_native::worker::UserWorker;
 use placewright_roles::{Credential, UserAsk, UserId, UserRecord, UserRecords, UserReply};
@@ -22,7 +22,8 @@ use crate::sqlite::{not_opened, run_on_file, Schema};
 pub const USERS_FILE_NAME: &str = "users.sqlite";
 
 /// Every user, with when they were here, every credential attached to one, the hash of each
-/// email's password, the hash of each session's token, and the bans. `AUTOINCREMENT` makes SQLite
+/// email's password, the hash of each session's token, the bans, and what is left of the users
+/// who were deleted. `AUTOINCREMENT` makes SQLite
 /// never give an id twice, even after the user with the highest is removed.
 const SCHEMA: Schema = Schema {
     steps: &[
@@ -71,6 +72,32 @@ CREATE TABLE bans (
 );
 CREATE INDEX bans_by_address ON bans (address) WHERE address IS NOT NULL;
 PRAGMA user_version = 3;
+",
+        // When a session from before times were kept was begun is not known, which is 0.
+        "
+ALTER TABLE sessions ADD COLUMN begun_ms INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX sessions_by_user ON sessions (user);
+CREATE TABLE kept_bans (
+    login TEXT NOT NULL PRIMARY KEY,
+    until_ms INTEGER,
+    told TEXT NOT NULL,
+    made_ms INTEGER NOT NULL,
+    address TEXT,
+    address_until_ms INTEGER
+);
+CREATE TABLE deletions (
+    user_id INTEGER NOT NULL PRIMARY KEY,
+    asked_ms INTEGER NOT NULL
+);
+CREATE TABLE erasures (
+    user_id INTEGER NOT NULL,
+    game INTEGER NOT NULL,
+    passes INTEGER NOT NULL,
+    next_ms INTEGER,
+    entries_left INTEGER NOT NULL,
+    PRIMARY KEY (user_id, game)
+);
+PRAGMA user_version = 4;
 ",
     ],
 };
@@ -195,12 +222,15 @@ async fn carry_out(
                 .bind(now_ms as i64)
                 .execute(&mut *transaction)
                 .await?;
-            sqlx::query("INSERT INTO sessions (hash, user, expires_ms) VALUES (?, ?, ?)")
-                .bind(&session[..])
-                .bind(user.0)
-                .bind(expires_ms as i64)
-                .execute(&mut *transaction)
-                .await?;
+            sqlx::query(
+                "INSERT INTO sessions (hash, user, expires_ms, begun_ms) VALUES (?, ?, ?, ?)",
+            )
+            .bind(&session[..])
+            .bind(user.0)
+            .bind(expires_ms as i64)
+            .bind(now_ms as i64)
+            .execute(&mut *transaction)
+            .await?;
             UserReply::Done
         }
         UserAsk::Renew {
@@ -221,6 +251,25 @@ async fn carry_out(
             )
             .bind(&session[..])
             .bind(now_ms as i64)
+            .fetch_optional(&mut *transaction)
+            .await?;
+            UserReply::User(row.as_ref().map(record).transpose()?)
+        }
+        UserAsk::Holder(credential) => UserReply::User(find(&mut transaction, &credential).await?),
+        UserAsk::Fresh {
+            session,
+            since_ms,
+            now_ms,
+        } => {
+            let row = sqlx::query(
+                "SELECT users.id, users.name, users.display_name FROM sessions
+                 JOIN users ON users.id = sessions.user
+                 WHERE sessions.hash = $1 AND sessions.expires_ms > $2
+                   AND sessions.begun_ms >= $3",
+            )
+            .bind(&session[..])
+            .bind(now_ms as i64)
+            .bind(since_ms as i64)
             .fetch_optional(&mut *transaction)
             .await?;
             UserReply::User(row.as_ref().map(record).transpose()?)
@@ -277,8 +326,9 @@ async fn add(
         .bind(credential.kind())
         .bind(credential.id())
         .bind(id)
-        .execute(connection)
+        .execute(&mut *connection)
         .await?;
+    come_back(&mut Users(connection), credential, user).await?;
     Ok(UserRecord {
         user,
         name,
@@ -311,6 +361,10 @@ impl People for Users<'_> {
     const PLACE_OF: &'static str = "instr";
     const WAYS: &'static str =
         "(SELECT group_concat(kind, ',') FROM credentials WHERE user = users.id)";
+    const USER: &'static str = "user";
+    const ID_IN_HEX: &'static str = "hex(id)";
+    // A write transaction has the whole file.
+    const HOLD: &'static str = "";
 
     async fn rows(&mut self, query: Query) -> Result<Vec<SqliteRow>, sqlx::Error> {
         ready(query).fetch_all(&mut *self.0).await

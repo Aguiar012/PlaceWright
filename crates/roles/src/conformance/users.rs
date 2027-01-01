@@ -1,8 +1,9 @@
 //! What every store of user records must do.
 
 use crate::{
-    Ban, Counted, Credential, FindPeople, GuestPublicKey, ListBans, Network, NewBan, Person,
-    UserAsk, UserId, UserRecord, UserRecords, UserReply, ADDRESS_BAN_MS,
+    Ban, Counted, Credential, Erased, FindPeople, GameId, GuestPublicKey, ListBans, Network,
+    NewBan, Person, UserAsk, UserId, UserRecord, UserRecords, UserReply, ADDRESS_BAN_MS,
+    DELETION_KEPT_MS, KEPT_BAN_NOTE,
 };
 
 fn user(records: &mut dyn UserRecords, ask: UserAsk) -> Option<UserRecord> {
@@ -80,6 +81,7 @@ pub fn user_records(records: &mut dyn UserRecords) {
     assert_eq!(user(records, renew(3, 200, 300)), Some(ada.clone()));
     people(records, &guest, &named, &ada);
     bans(records, &guest, &named, &ada);
+    deletion(records, &guest, &named, &ada);
 }
 
 const NOW: u64 = 1_000_000;
@@ -264,4 +266,144 @@ fn bans(records: &mut dyn UserRecords, guest: &UserRecord, steam: &UserRecord, a
     assert_eq!(listed(None, 1, NOW + 2), all[..1]);
     assert_eq!(listed(Some(&all[0].1), 9, NOW + 2), all[1..]);
     assert_eq!(listed(None, 9, NOW + 9).len(), 2);
+}
+
+/// Users who are deleted, what is left of them, and their coming back. The guest and the
+/// Steam user are banned for ever with their addresses, and the one with the email was.
+fn deletion(
+    records: &mut dyn UserRecords,
+    guest: &UserRecord,
+    steam: &UserRecord,
+    ada: &UserRecord,
+) {
+    let (one, other) = (GameId(1), GameId(u64::MAX));
+    let session = |since_ms| UserAsk::Fresh {
+        session: [9; 32],
+        since_ms,
+        now_ms: NOW + 50,
+    };
+    let keep = |user: &UserRecord, session: u8| UserAsk::Keep {
+        session: [session; 32],
+        user: user.user,
+        now_ms: NOW + 20,
+        expires_ms: NOW + 1000,
+    };
+    // A login is fresh by when it was made, not by when it was used.
+    assert!(records.ask(keep(ada, 9)) == Ok(UserReply::Done));
+    let renew = UserAsk::Renew {
+        session: [9; 32],
+        now_ms: NOW + 40,
+        expires_ms: NOW + 2000,
+    };
+    assert_eq!(user(records, renew.clone()), Some(ada.clone()));
+    assert_eq!(user(records, session(NOW + 20)), Some(ada.clone()));
+    assert_eq!(user(records, session(NOW + 21)), None);
+    // Who has a credential is told without making anyone.
+    let key = |byte| Credential::GuestKey(GuestPublicKey([byte; 32]));
+    assert_eq!(user(records, UserAsk::Holder(key(7))), Some(guest.clone()));
+    assert_eq!(user(records, UserAsk::Holder(key(8))), None);
+    assert_eq!(user(records, UserAsk::Holder(key(8))), None);
+
+    let before = records.count(0).unwrap().all;
+    assert_eq!(records.due(one, NOW).unwrap(), []);
+    assert_eq!(records.delete(UserId(1 << 40), NOW).unwrap(), None);
+    assert_eq!(records.delete(ada.user, NOW + 50), Ok(Some(ada.clone())));
+    assert_eq!(records.delete(ada.user, NOW + 51).unwrap(), None);
+    assert_eq!(records.count(0).unwrap().all, before - 1);
+    assert_eq!(records.person(ada.user).unwrap(), None);
+    assert_eq!(user(records, renew), None);
+    assert!(records.ask(keep(ada, 10)).is_err());
+    let email = "ada@example.com".to_owned();
+    let password = UserAsk::Password {
+        email: email.clone(),
+    };
+    assert_eq!(user(records, password), None);
+    // What is noted late of them makes them no one again.
+    records.note(UserAsk::Came {
+        user: ada.user,
+        from: None,
+        now_ms: NOW + 52,
+    });
+    assert_eq!(records.person(ada.user).unwrap(), None);
+    // They may come back, as another, whom nothing is known of.
+    let register = UserAsk::Register {
+        email,
+        hash: "new".to_owned(),
+        name: "Ada".to_owned(),
+    };
+    let again = user(records, register).unwrap();
+    assert!(again.user > steam.user && again.user > ada.user && again.user > guest.user);
+    assert_eq!(records.barred(again.user, None, NOW + 60).unwrap(), None);
+
+    // A ban outlives the account: for its network, and for who logs in the same way.
+    let home = Network::parse("192.0.2.1");
+    records.delete(guest.user, NOW + 60).unwrap().unwrap();
+    assert!(records
+        .bans(ListBans {
+            after: None,
+            limit: 9,
+            now_ms: NOW + 60
+        })
+        .unwrap()
+        .iter()
+        .all(|(user, _)| user.user != guest.user));
+    let there = records.barred(again.user, home, NOW + 60).unwrap().unwrap();
+    assert_eq!(there.told, format!("Goodbye ✦ {}", guest.name));
+    assert_eq!(records.barred(again.user, None, NOW + 60).unwrap(), None);
+    let back = records.user_for(&key(7)).unwrap();
+    assert_ne!(back.user, guest.user);
+    let ban = records.barred(back.user, None, NOW + 60).unwrap().unwrap();
+    assert_eq!((ban.user, ban.until_ms), (back.user, None));
+    assert_eq!((ban.told, ban.note.as_str()), (there.told, KEPT_BAN_NOTE));
+    // It is theirs alone now, and can be lifted.
+    assert!(records.lift(back.user, NOW + 60).unwrap().is_some());
+    assert_eq!(records.barred(back.user, home, NOW + 60).unwrap(), None);
+    records.delete(back.user, NOW + 61).unwrap().unwrap();
+    let back = records.user_for(&key(7)).unwrap();
+    assert_eq!(records.barred(back.user, None, NOW + 62).unwrap(), None);
+
+    // Each game erases its own stores, a pass at a time, and the note goes in the end.
+    let due = |records: &mut dyn UserRecords, game, now_ms| {
+        let due = records.due(game, now_ms).unwrap();
+        due.iter().map(|one| one.user).collect::<Vec<_>>()
+    };
+    let all = due(records, one, NOW);
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[..2], [ada.user, guest.user]);
+    let first = records.due(one, NOW).unwrap()[0];
+    assert_eq!((first.asked_ms, first.passes), (NOW + 50, 0));
+    let done = first.done(one, 4, NOW + 100);
+    records.erased(done.clone()).unwrap();
+    assert_eq!(due(records, one, NOW + 100), all[1..]);
+    assert_eq!(due(records, other, NOW + 100), all);
+    assert_eq!(due(records, one, done.next_ms.unwrap()), all);
+    let known = records.deleted(one, 9).unwrap();
+    assert_eq!(known.len(), 3);
+    assert_eq!((known[2].user, known[2].passes), (ada.user, 1));
+    assert_eq!((known[2].left, known[2].next_ms), (4, done.next_ms));
+    assert_eq!(records.deleted(one, 1).unwrap(), known[..1]);
+    let last = |user, now_ms| Erased {
+        user,
+        passes: 4,
+        next_ms: None,
+        now_ms,
+        ..done.clone()
+    };
+    records.erased(last(ada.user, NOW + 200)).unwrap();
+    assert_eq!(due(records, one, u64::MAX >> 1), all[1..]);
+    assert_eq!(records.deleted(one, 9).unwrap().len(), 3);
+    let end = NOW + 50 + DELETION_KEPT_MS;
+    records.erased(last(guest.user, end)).unwrap();
+    let known = records.deleted(one, 9).unwrap();
+    assert_eq!(known.len(), 2);
+    assert!(known.iter().all(|one| one.user != ada.user));
+    // Of one who is not known to be deleted nothing is noted.
+    records.erased(last(ada.user, end)).unwrap();
+    assert_eq!(records.deleted(one, 9).unwrap().len(), 2);
+    // By then no ban holds for an address, and the one for ever still does for who it is of.
+    assert_eq!(records.barred(back.user, home, end).unwrap(), None);
+    records.delete(steam.user, end).unwrap().unwrap();
+    let same = Credential::Steam("76561190000000001".to_owned());
+    let back = records.user_for(&same).unwrap();
+    assert!(records.barred(back.user, None, end).unwrap().is_some());
 }

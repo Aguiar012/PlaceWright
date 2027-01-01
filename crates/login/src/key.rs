@@ -11,6 +11,9 @@ use placewright_transport::Writer;
 /// game, another challenge.
 pub const LOGIN_PURPOSE: &str = "placewright guest login 1";
 
+/// What a guest's signature is for that deletes its user.
+pub const DELETE_PURPOSE: &str = "placewright guest deletion 1";
+
 /// The bytes of a guest key's seed, which is all of its private half.
 pub const SEED_LEN: usize = 32;
 
@@ -30,11 +33,16 @@ pub fn proof_message(purpose: &str, game: GameId, challenge: &Challenge) -> Vec<
 /// proof's game and its challenge. Whether the challenge was given out, and is still
 /// good, is for whoever gave it out.
 pub fn verify(proof: &GuestProof) -> Result<(), LoginRefusal> {
+    verify_for(LOGIN_PURPOSE, proof)
+}
+
+/// [`verify`] of a proof made for another purpose than login.
+pub fn verify_for(purpose: &str, proof: &GuestProof) -> Result<(), LoginRefusal> {
     let key = VerifyingKey::from_bytes(&proof.key.0).map_err(|_| LoginRefusal::BadKey)?;
     if key.is_weak() {
         return Err(LoginRefusal::BadKey);
     }
-    let message = proof_message(LOGIN_PURPOSE, proof.game, &proof.challenge);
+    let message = proof_message(purpose, proof.game, &proof.challenge);
     key.verify_strict(&message, &Signature::from_bytes(&proof.signature))
         .map_err(|_| LoginRefusal::BadSignature)
 }
@@ -116,8 +124,13 @@ impl GuestKey {
         Login::Guest(self.prove(game, challenge))
     }
 
-    /// A signature of the challenge for another purpose than login. Only a check that
-    /// such a signature is refused needs it today.
+    /// The proof that this key's user is to be deleted, for
+    /// [`placewright_roles::Identity::delete`].
+    pub fn delete(&self, game: GameId, challenge: &Challenge) -> Login {
+        Login::Guest(self.prove_for(DELETE_PURPOSE, game, challenge))
+    }
+
+    /// A signature of the challenge for a purpose.
     pub fn prove_for(&self, purpose: &str, game: GameId, challenge: &Challenge) -> GuestProof {
         let signature = self.key.sign(&proof_message(purpose, game, challenge));
         GuestProof {
@@ -153,6 +166,16 @@ mod tests {
         assert_eq!(verify(&other_challenge), Err(LoginRefusal::BadSignature));
         let other_purpose = key.prove_for("something else", GAME, &CHALLENGE);
         assert_eq!(verify(&other_purpose), Err(LoginRefusal::BadSignature));
+        // A login deletes nothing, and a deletion logs nobody in.
+        assert_eq!(
+            verify_for(DELETE_PURPOSE, &proof),
+            Err(LoginRefusal::BadSignature)
+        );
+        let Login::Guest(deletion) = key.delete(GAME, &CHALLENGE) else {
+            panic!("a guest's proof was to be made");
+        };
+        assert_eq!(verify_for(DELETE_PURPOSE, &deletion), Ok(()));
+        assert_eq!(verify(&deletion), Err(LoginRefusal::BadSignature));
         let other_key = GuestProof {
             key: GuestKey::from_seed(&[2; SEED_LEN]).public(),
             ..proof.clone()

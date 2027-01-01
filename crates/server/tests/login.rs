@@ -35,9 +35,10 @@ fn a_player_registers_joins_and_logs_off_over_https() {
     let key = placewright_login::GuestKey::from_seed(&[1; 32]);
     let game = GameId(project.game_id);
     let join = |entry: &EnterAs| client.join(&key, entry, game, PlaceId(4));
-    let sign_in = |sign_in: SignIn| client.ask_login(LoginAsk::SignIn(game, sign_in));
+    let sign_in = |sign_in: SignIn| client.ask_login(&key, LoginAsk::SignIn(game, sign_in));
 
-    let ways = |client: &placewright_http::HttpsClient| match client.ask_login(LoginAsk::Ways) {
+    let ways = |client: &placewright_http::HttpsClient| match client.ask_login(&key, LoginAsk::Ways)
+    {
         Ok(LoginReply::Ways(ways, _)) => ways.words(),
         other => panic!("{other:?}"),
     };
@@ -74,7 +75,7 @@ fn a_player_registers_joins_and_logs_off_over_https() {
     let session = EnterAs::Session(ada.token.clone());
     let (_, user) = join(&session).map_err(|no| no.why).unwrap();
     assert_eq!((user.user, user.name.as_str()), (ada.user.user, "Ada"));
-    let off = client.ask_login(LoginAsk::SignOff(ada.token));
+    let off = client.ask_login(&key, LoginAsk::SignOff(ada.token));
     assert_eq!(off, Ok(LoginReply::SignedOff));
     assert!(join(&session).unwrap_err().session_ended);
     // The other login of the same user is its own.
@@ -98,7 +99,7 @@ fn a_player_registers_joins_and_logs_off_over_https() {
     let run = Coordinator::start(&args, dir.join("save"));
     let client = run.client();
     assert_eq!(ways(&client), ["guest", "steam"]);
-    let told = client.ask_login(LoginAsk::Ways);
+    let told = client.ask_login(&key, LoginAsk::Ways);
     let Ok(LoginReply::Ways(_, host)) = told else {
         panic!("{told:?}");
     };
@@ -132,12 +133,15 @@ fn a_player_registers_joins_and_logs_off_over_https() {
     let person = records.person(guest.user).unwrap().unwrap();
     assert_eq!(person.address.unwrap().to_string(), "127.0.0.1");
     assert_eq!(person.ways, ["guest-key"]);
-    let refused = client.ask_login(LoginAsk::SignIn(
-        game,
-        SignIn::Email {
-            email: email(),
-            password: password(),
-        },
-    ));
+    let refused = client.ask_login(
+        &key,
+        LoginAsk::SignIn(
+            game,
+            SignIn::Email {
+                email: email(),
+                password: password(),
+            },
+        ),
+    );
     assert!(refused.is_err());
 }

@@ -4699,6 +4699,9 @@ dependencies = [
 [[package]]
 name = "placewright-roles"
 version = "0.1.2"
+dependencies = [
+ "sha2",
+]
 
 [[package]]
 name = "placewright-scene"

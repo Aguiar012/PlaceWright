@@ -1,10 +1,10 @@
 //! How what is kept of a game's players is read and written on SQL tables: the columns
-//! `first_ms`, `last_ms`, `last_address` and `played_ms` of `users`, and the table `bans`.
-//! The SQLite records and the Postgres records share it, and each keeps its own schema.
+//! `first_ms`, `last_ms`, `last_address` and `played_ms` of `users`, the table `bans`, and what
+//! is left of users who were deleted: `deletions`, `erasures` and `kept_bans`. The SQLite records and the Postgres records share it, and each keeps its own schema.
 
 use placewright_roles::{
-    Ban, Counted, FindPeople, ListBans, Network, NewBan, Person, UserAsk, UserId, UserRecord,
-    UserReply,
+    Ban, Counted, Credential, Erased, Erasure, FindPeople, GameId, KeptBan, ListBans, Network,
+    NewBan, Person, UserAsk, UserId, UserRecord, UserReply, DELETION_KEPT_MS, MOST_DUE,
 };
 
 use crate::Query;
@@ -19,6 +19,13 @@ pub trait People {
     const PLACE_OF: &'static str;
     /// The kinds of a user's credentials with commas between, as a subquery of `users`.
     const WAYS: &'static str;
+    /// The column of a credential's or a session's user.
+    const USER: &'static str;
+    /// A credential's `id` as text in hex digits.
+    const ID_IN_HEX: &'static str;
+    /// What holds the rows a query reads until the transaction ends, where writing one row
+    /// does not hold them all.
+    const HOLD: &'static str;
 
     /// Every row a query gives.
     async fn rows(&mut self, query: Query) -> Result<Vec<Self::Row>, Self::Error>;
@@ -38,6 +45,8 @@ pub fn only_reads(ask: &UserAsk) -> bool {
             | UserAsk::Person(_)
             | UserAsk::People(_)
             | UserAsk::Count { .. }
+            | UserAsk::Due { .. }
+            | UserAsk::Deleted { .. }
     )
 }
 
@@ -86,6 +95,27 @@ pub async fn people<T: People>(
         }
         UserAsk::People(find) => UserReply::People(found(tables, find).await?),
         UserAsk::Count { since_ms } => UserReply::Counted(counted(tables, *since_ms as i64).await?),
+        UserAsk::Delete { user, now_ms } => {
+            UserReply::User(delete(tables, *user, *now_ms as i64).await?)
+        }
+        UserAsk::Due { game, now_ms } => {
+            let mut query = every_erasure(*game);
+            query.push(" WHERE passes IS NULL OR next_ms <= ");
+            query.bind(*now_ms as i64);
+            query.push(" ORDER BY asked_ms, deletions.user_id LIMIT ");
+            query.bind(i64::from(MOST_DUE));
+            UserReply::Erasures(erasures(tables, query).await?)
+        }
+        UserAsk::Deleted { game, limit } => {
+            let mut query = every_erasure(*game);
+            query.push(" ORDER BY asked_ms DESC, deletions.user_id DESC LIMIT ");
+            query.bind(i64::from(*limit));
+            UserReply::Erasures(erasures(tables, query).await?)
+        }
+        UserAsk::Erased(done) => {
+            erased(tables, done).await?;
+            UserReply::Done
+        }
         _ => return Ok(None),
     }))
 }
@@ -130,6 +160,12 @@ async fn make<T: People>(tables: &mut T, new: &NewBan) -> Result<Option<Ban>, T:
     let ban = new
         .clone()
         .made(address.and_then(|address| Network::parse(&address)));
+    write_ban(tables, &ban).await?;
+    Ok(Some(ban))
+}
+
+/// Writes a user's ban in place of any they have.
+async fn write_ban<T: People>(tables: &mut T, ban: &Ban) -> Result<(), T::Error> {
     let mut query = Query::new(
         "INSERT INTO bans (user_id, until_ms, told, note, made_ms, address, address_until_ms)
          VALUES (",
@@ -148,8 +184,7 @@ async fn make<T: People>(tables: &mut T, new: &NewBan) -> Result<Option<Ban>, T:
              made_ms = excluded.made_ms, address = excluded.address,
              address_until_ms = excluded.address_until_ms",
     );
-    tables.rows(query).await?;
-    Ok(Some(ban))
+    tables.rows(query).await.map(drop)
 }
 
 async fn barred<T: People>(
@@ -171,7 +206,185 @@ async fn barred<T: People>(
     // Their own first.
     query.push(" ORDER BY CASE WHEN user_id = ").bind(user.0);
     query.push(" THEN 0 ELSE 1 END, address_until_ms DESC LIMIT 1");
+    if let Some(ban) = one_ban(tables, query).await? {
+        return Ok(Some(ban));
+    }
+    let Some(from) = from else {
+        return Ok(None);
+    };
+    let mut query = kept_bans();
+    query.push(" WHERE address = ");
+    query.bind(from.to_string().as_str());
+    query.push(" AND address_until_ms > ").bind(now_ms);
+    query.push(" ORDER BY address_until_ms DESC LIMIT 1");
     one_ban(tables, query).await
+}
+
+/// Starts a query of the bans of deleted users, as bans of nobody.
+fn kept_bans() -> Query {
+    Query::new(
+        "SELECT CAST(0 AS bigint) AS user_id, until_ms, told, '' AS note, made_ms, address
+         FROM kept_bans",
+    )
+}
+
+/// Gives a user who is new with a credential the ban that was kept of it, if there is one.
+/// Must be in the transaction that adds the user.
+pub async fn come_back<T: People>(
+    tables: &mut T,
+    credential: &Credential,
+    user: UserId,
+) -> Result<(), T::Error> {
+    let login = credential.trace();
+    let mut query = kept_bans();
+    query.push(" WHERE login = ").bind(login.as_str());
+    let Some(ban) = one_ban(tables, query).await? else {
+        return Ok(());
+    };
+    write_ban(tables, &KeptBan::of_ban(&ban).of(user)).await?;
+    let mut query = Query::new("DELETE FROM kept_bans WHERE login = ");
+    query.bind(login.as_str());
+    tables.rows(query).await.map(drop)
+}
+
+async fn delete<T: People>(
+    tables: &mut T,
+    user: UserId,
+    now_ms: i64,
+) -> Result<Option<UserRecord>, T::Error> {
+    let about = |sql: &str| {
+        let mut query = Query::new(sql);
+        query.push(" = ").bind(user.0);
+        query
+    };
+    let mut held = about("SELECT name, display_name FROM users WHERE id");
+    held.push(T::HOLD);
+    let rows = tables.rows(held).await?;
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    let was = record::<T>(row, user)?;
+    let mut over = Query::new("DELETE FROM kept_bans WHERE until_ms <= ");
+    over.bind(now_ms);
+    tables.rows(over).await?;
+    let mut ban = about("DELETE FROM bans WHERE user_id");
+    ban.push(" RETURNING *");
+    let ban = one_ban(tables, ban).await?;
+    let mut removed = about(&format!("DELETE FROM credentials WHERE {}", T::USER));
+    removed.push(" RETURNING kind, ").push(T::ID_IN_HEX);
+    removed.push(" AS hex_id");
+    for row in tables.rows(removed).await? {
+        let kind = T::text(&row, "kind")?;
+        let id = placewright_roles::hex::decode(&T::text(&row, "hex_id")?).unwrap_or_default();
+        if kind == "email" {
+            let mut query = Query::new("DELETE FROM passwords WHERE email = ");
+            query.bind(&*String::from_utf8_lossy(&id));
+            tables.rows(query).await?;
+        }
+        if let Some(ban) = ban.as_ref().filter(|ban| ban.holds(now_ms as u64)) {
+            keep_ban(tables, &Credential::trace_of(&kind, &id), ban).await?;
+        }
+    }
+    for query in [
+        about(&format!("DELETE FROM sessions WHERE {}", T::USER)),
+        about("DELETE FROM users WHERE id"),
+    ] {
+        tables.rows(query).await?;
+    }
+    let mut query = Query::new("INSERT INTO deletions (user_id, asked_ms) VALUES (");
+    query.bind(user.0).push(", ").bind(now_ms).push(")");
+    tables.rows(query).await?;
+    Ok(Some(was))
+}
+
+async fn keep_ban<T: People>(tables: &mut T, login: &str, ban: &Ban) -> Result<(), T::Error> {
+    let mut query = Query::new(
+        "INSERT INTO kept_bans (login, until_ms, told, made_ms, address, address_until_ms)
+         VALUES (",
+    );
+    query.bind(login).push(", ");
+    query.bind(ban.until_ms.map(|until| until as i64));
+    query.push(", ").bind(ban.told.as_str());
+    query.push(", ").bind(ban.made_ms as i64).push(", ");
+    query.bind(ban.address.map(|address| address.to_string()));
+    query.push(", ");
+    query.bind(ban.address_until_ms().map(|until| until as i64));
+    // One is there only if this login was banned and came back unseen; the last ban counts.
+    query.push(
+        ") ON CONFLICT (login) DO UPDATE SET
+             until_ms = excluded.until_ms, told = excluded.told, made_ms = excluded.made_ms,
+             address = excluded.address, address_until_ms = excluded.address_until_ms",
+    );
+    tables.rows(query).await.map(drop)
+}
+
+/// Starts a query of how far a game is with each deleted user.
+fn every_erasure(game: GameId) -> Query {
+    let mut query = Query::new(
+        "SELECT deletions.user_id AS user_id, asked_ms, passes, next_ms, entries_left
+         FROM deletions LEFT JOIN erasures
+         ON erasures.user_id = deletions.user_id AND erasures.game = ",
+    );
+    query.bind(game.0 as i64);
+    query
+}
+
+async fn erasures<T: People>(tables: &mut T, query: Query) -> Result<Vec<Erasure>, T::Error> {
+    let rows = tables.rows(query).await?;
+    rows.iter()
+        .map(|row| {
+            let passes = T::maybe_number(row, "passes")?;
+            let next_ms = T::maybe_number(row, "next_ms")?;
+            Ok(Erasure {
+                user: UserId(T::number(row, "user_id")?),
+                asked_ms: T::number(row, "asked_ms")? as u64,
+                passes: passes.unwrap_or(0) as u32,
+                next_ms: match passes {
+                    Some(_) => next_ms.map(|next| next as u64),
+                    None => Some(0),
+                },
+                left: T::maybe_number(row, "entries_left")?.unwrap_or(0) as u64,
+            })
+        })
+        .collect()
+}
+
+async fn erased<T: People>(tables: &mut T, done: &Erased) -> Result<(), T::Error> {
+    let (game, now_ms) = (done.game.0 as i64, done.now_ms as i64);
+    // Only of a user that is known to be deleted: another may have dropped the note.
+    let mut query = Query::new(
+        "INSERT INTO erasures (user_id, game, passes, next_ms, entries_left) SELECT user_id, ",
+    );
+    query.bind(game).push(", ");
+    query.bind(i64::from(done.passes)).push(", ");
+    query.bind(done.next_ms.map(|next| next as i64)).push(", ");
+    query.bind(done.left as i64);
+    query
+        .push(" FROM deletions WHERE user_id = ")
+        .bind(done.user.0);
+    query.push(
+        " ON CONFLICT (user_id, game) DO UPDATE SET passes = excluded.passes,
+             next_ms = excluded.next_ms, entries_left = excluded.entries_left",
+    );
+    tables.rows(query).await?;
+    let mut old = Query::new("DELETE FROM deletions WHERE asked_ms <= ");
+    old.bind(done.now_ms.saturating_sub(DELETION_KEPT_MS) as i64);
+    old.push(" AND user_id IN (SELECT user_id FROM erasures WHERE next_ms IS NULL AND game = ");
+    old.bind(game).push(")");
+    tables.rows(old).await?;
+    tables
+        .rows(Query::new(
+            "DELETE FROM erasures WHERE user_id NOT IN (SELECT user_id FROM deletions)",
+        ))
+        .await?;
+    let mut over = Query::new("DELETE FROM kept_bans WHERE until_ms <= ");
+    over.bind(now_ms);
+    tables.rows(over).await?;
+    let mut elsewhere = Query::new(
+        "UPDATE kept_bans SET address = NULL, address_until_ms = NULL WHERE address_until_ms <= ",
+    );
+    elsewhere.bind(now_ms);
+    tables.rows(elsewhere).await.map(drop)
 }
 
 async fn bans<T: People>(

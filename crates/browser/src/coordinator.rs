@@ -107,10 +107,9 @@ impl CoordinatorLink for FetchCoordinator {
     fn ask_login(&mut self, ask: LoginAsk) {
         let url = self.url();
         let logins = Rc::clone(&self.logins);
+        let key = Rc::clone(&self.key);
         wasm_bindgen_futures::spawn_local(async move {
-            let answer = exchange(&url, &placewright_login::login_request(ask)).await;
-            let answer = answer.map_err(unreachable);
-            let answer = answer.and_then(|answer| placewright_login::read_login(&answer));
+            let answer = ask_login(&url, &key, ask).await;
             logins.borrow_mut().push_back(answer);
         });
     }
@@ -118,6 +117,21 @@ impl CoordinatorLink for FetchCoordinator {
     fn poll_login(&mut self) -> Option<Result<LoginReply, String>> {
         self.logins.borrow_mut().pop_front()
     }
+}
+
+/// Asks what a login screen asks. To delete a guest it asks for a challenge first.
+async fn ask_login(url: &str, key: &GuestKey, ask: LoginAsk) -> Result<LoginReply, String> {
+    let request = match ask {
+        LoginAsk::Delete(game, EnterAs::Guest) => {
+            let request = placewright_login::challenge_request(game);
+            let answer = exchange(url, &request).await.map_err(unreachable)?;
+            let challenge = placewright_login::read_challenge(&answer)?;
+            placewright_login::delete_request(key.delete(game, &challenge), game)
+        }
+        ask => placewright_login::login_request(ask),
+    };
+    let answer = exchange(url, &request).await.map_err(unreachable)?;
+    placewright_login::read_login(&answer)
 }
 
 fn unreachable(why: String) -> String {

@@ -43,6 +43,7 @@ pub mod build;
 #[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
 mod coordinator;
+mod erasure;
 pub mod hex;
 mod identity;
 mod ids;
@@ -76,6 +77,10 @@ pub use coordinator::{
     Coordinator, InProcessCoordinator, JoinAnswer, JoinError, JoinRequest, NoticeSink,
     ServerNotice, ServerRecord, WayIn, WhenEmpty,
 };
+pub use erasure::{
+    Erased, Erasure, KeptBan, PlayerKeys, DELETION_KEPT_MS, MOST_DUE, NOTE as KEPT_BAN_NOTE,
+    USER_ID,
+};
 pub use identity::{
     Challenge, Credential, GuestProof, GuestPublicKey, Identity, LocalIdentity, Login, LoginError,
     LoginRefusal, MemoryUserRecords, SessionHash, UserAsk, UserRecord, UserRecords, UserReply,
@@ -103,8 +108,8 @@ pub use sign_in::{
 };
 pub use stores::data::{
     is_engines, kept_until, Change, DataError, DataKey, DataReply, DataRequest, DataResult,
-    DataStore, Entry, FoundKey, Info, ListKeys, ListKeysOf, ListStores, ListVersions, RequestId,
-    Sorted, StoreInfo, Update, Version, VersionInfo, Write, KEPT_MS, LONGEST_NAME,
+    DataStore, Entry, Forget, FoundKey, Info, ListKeys, ListKeysOf, ListStores, ListVersions,
+    RequestId, Sorted, StoreInfo, Update, Version, VersionInfo, Write, KEPT_MS, LONGEST_NAME,
 };
 pub use stores::data_memory::MemoryDataStore;
 pub use stores::memory::{

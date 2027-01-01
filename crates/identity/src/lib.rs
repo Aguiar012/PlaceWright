@@ -32,14 +32,19 @@ pub use outside::{Https, Outside};
 use std::collections::HashMap;
 use std::net::IpAddr;
 
+use placewright_login::{DELETE_PURPOSE, LOGIN_PURPOSE};
 use placewright_roles::{
     Barred, Challenge, Credential, GameId, Identity, Login, LoginError, LoginRefusal, Network,
-    UserAsk, UserId, UserRecord, UserRecords, CHALLENGE_LEN,
+    UserAsk, UserId, UserRecord, UserRecords, UserReply, CHALLENGE_LEN,
 };
 
 /// How long a challenge may be answered, from the moment it is given out, in
 /// milliseconds.
 pub const CHALLENGE_LIFETIME_MS: u64 = 30_000;
+
+/// How long a login's session may delete the account, in milliseconds: ten minutes. Who
+/// finds a game open on another's screen has the session and not the login. **Proposed.**
+pub const FRESH_LOGIN_MS: u64 = 10 * 60 * 1000;
 
 /// The most challenges that wait to be answered at once. One more is refused as
 /// [`LoginRefusal::Busy`], so that asking for challenges cannot fill the memory.
@@ -125,6 +130,38 @@ impl Identity for GuestIdentity {
     }
 
     fn login(&mut self, login: &Login) -> Result<UserRecord, LoginError> {
+        let credential = self.proved(login, LOGIN_PURPOSE)?;
+        self.records
+            .user_for(&credential)
+            .map_err(LoginError::Failed)
+    }
+
+    fn delete(&mut self, login: &Login) -> Result<(), LoginError> {
+        let credential = self.proved(login, DELETE_PURPOSE)?;
+        let holder = self.records.ask(UserAsk::Holder(credential));
+        match holder.map_err(LoginError::Failed)? {
+            UserReply::User(Some(user)) => self.delete_user(user.user),
+            _ => Ok(()),
+        }
+    }
+
+    fn barred(&mut self, user: UserId, from: Option<IpAddr>) -> Result<Option<Barred>, LoginError> {
+        let now_ms = (self.clock)();
+        let ban = self.records.barred(user, from.map(Network::of), now_ms);
+        let ban = ban.map_err(LoginError::Failed)?;
+        Ok(ban.map(|ban| ban.barred(user, now_ms)))
+    }
+
+    fn came(&mut self, user: UserId, from: Option<IpAddr>) {
+        let now_ms = (self.clock)();
+        let from = from.map(Network::of);
+        self.records.note(UserAsk::Came { user, from, now_ms });
+    }
+}
+
+impl GuestIdentity {
+    /// The key a guest proved it has, for a purpose.
+    fn proved(&mut self, login: &Login, purpose: &str) -> Result<Credential, LoginError> {
         let Login::Guest(proof) = login else {
             return Err(LoginError::Unsupported);
         };
@@ -139,22 +176,14 @@ impl Identity for GuestIdentity {
         if proof.game != waiting.game {
             return refused(LoginRefusal::WrongGame);
         }
-        placewright_login::verify(proof).map_err(LoginError::Refused)?;
-        self.records
-            .user_for(&Credential::GuestKey(proof.key))
-            .map_err(LoginError::Failed)
+        placewright_login::verify_for(purpose, proof).map_err(LoginError::Refused)?;
+        Ok(Credential::GuestKey(proof.key))
     }
 
-    fn barred(&mut self, user: UserId, from: Option<IpAddr>) -> Result<Option<Barred>, LoginError> {
+    /// Deletes a user who proved who they are.
+    pub(crate) fn delete_user(&mut self, user: UserId) -> Result<(), LoginError> {
         let now_ms = (self.clock)();
-        let ban = self.records.barred(user, from.map(Network::of), now_ms);
-        let ban = ban.map_err(LoginError::Failed)?;
-        Ok(ban.map(|ban| ban.barred(user, now_ms)))
-    }
-
-    fn came(&mut self, user: UserId, from: Option<IpAddr>) {
-        let now_ms = (self.clock)();
-        let from = from.map(Network::of);
-        self.records.note(UserAsk::Came { user, from, now_ms });
+        let deleted = self.records.delete(user, now_ms);
+        deleted.map(|_| ()).map_err(LoginError::Failed)
     }
 }

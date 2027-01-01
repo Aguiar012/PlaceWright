@@ -17,12 +17,12 @@ mod people;
 mod query;
 
 use placewright_roles::{
-    kept_until, DataError, DataKey, DataReply, DataRequest, DataResult, Entry, FoundKey, GameId,
-    Info, ListKeys, ListKeysOf, ListStores, ListVersions, Sorted, StoreInfo, Version, VersionInfo,
-    Write, KEPT_MS, LONGEST_NAME, SALES_KEPT_MS,
+    kept_until, DataError, DataKey, DataReply, DataRequest, DataResult, Entry, Forget, FoundKey,
+    GameId, Info, ListKeys, ListKeysOf, ListStores, ListVersions, Sorted, StoreInfo, Version,
+    VersionInfo, Write, KEPT_MS, LONGEST_NAME, SALES_KEPT_MS,
 };
 
-pub use people::{only_reads, people, People};
+pub use people::{come_back, only_reads, people, People};
 pub use query::{Bound, Query};
 
 /// A database's tables, on one connection.
@@ -59,6 +59,9 @@ pub trait Tables {
 
     /// Adds the condition that the column `user_ids` holds a user.
     fn holds_user(query: &mut Query, user: i64);
+
+    /// Adds the condition that the column `user_ids` holds a user and no other.
+    fn only_user(query: &mut Query, user: i64);
 
     /// Adds the condition that the column `key` has a whole number in it, with no digit before
     /// it or after it.
@@ -127,7 +130,17 @@ pub fn written_key(request: &DataRequest) -> Option<&DataKey> {
     }
 }
 
-/// Carries out a request. One with a [`written_key`] must be in a transaction.
+/// The game a request erases keys of. Such a request must run in a transaction too.
+pub fn erases(request: &DataRequest) -> Option<GameId> {
+    match request {
+        DataRequest::Forget(forget) => Some(forget.game),
+        DataRequest::ForgetUser { game, .. } => Some(*game),
+        _ => None,
+    }
+}
+
+/// Carries out a request. One with a [`written_key`], or that [`erases`], must be in a
+/// transaction.
 pub async fn carry_out<T: Tables>(
     tables: &mut T,
     request: DataRequest,
@@ -193,6 +206,10 @@ pub async fn carry_out<T: Tables>(
             DataReply::Entries(entries_of::<T>(&rows, "key")?)
         }
         DataRequest::ListKeysOf(list) => DataReply::Found(keys_of(tables, list).await?),
+        DataRequest::Forget(forget) => DataReply::Forgotten(erase(tables, &forget).await?),
+        DataRequest::ForgetUser { game, user } => {
+            DataReply::Forgotten(erase_user(tables, game, user).await?)
+        }
     }))
 }
 
@@ -542,6 +559,66 @@ async fn keys_of<T: Tables>(tables: &mut T, list: ListKeysOf) -> Result<Vec<Foun
             })
         })
         .collect()
+}
+
+/// Erases keys and every version of them.
+async fn erase<T: Tables>(tables: &mut T, forget: &Forget) -> Result<u64, T::Error> {
+    let picked = |sql: &str| {
+        let mut query = Query::new(sql);
+        query.push(" WHERE game = ").bind(forget.game.0 as i64);
+        query.push(" AND ordered = ").bind(forget.ordered);
+        query.push(" AND store = ").bind(forget.store.as_str());
+        query.push(" AND scope = ").bind(forget.scope.as_str());
+        if let Some(key) = &forget.key {
+            query.push(" AND key = ").bind(key.as_str());
+        }
+        query
+    };
+    tables.run(picked("DELETE FROM old_versions")).await?;
+    let mut latest = picked("DELETE FROM records");
+    latest.push(" RETURNING version");
+    Ok(tables.rows(latest).await?.len() as u64)
+}
+
+/// Erases the keys that are about a user and no one else, with every version of them, and the
+/// older versions of others that are.
+async fn erase_user<T: Tables>(tables: &mut T, game: GameId, user: i64) -> Result<u64, T::Error> {
+    let picked = |sql: &str| {
+        let mut query = Query::new(sql);
+        query.push(" WHERE game = ").bind(game.0 as i64);
+        not_engines(&mut query);
+        query
+    };
+    let theirs = |query: &mut Query, table: &str| {
+        let key = "(ordered, store, scope, key)";
+        query.push(" AND ").push(key).push(" IN (SELECT ");
+        query.push("ordered, store, scope, key FROM ").push(table);
+        query.push(" WHERE game = ").bind(game.0 as i64);
+        query.push(" AND ");
+        T::only_user(query, user);
+        query.push(")");
+    };
+    // The mark of a removal says no longer whom the key was about; the version before it does.
+    let mut marks = picked("DELETE FROM records");
+    marks.push(" AND value IS NULL");
+    theirs(&mut marks, "old_versions");
+    marks.push(" RETURNING version");
+    let marks = tables.rows(marks).await?.len();
+    let mut versions = picked("DELETE FROM old_versions");
+    theirs(&mut versions, "records");
+    tables.run(versions).await?;
+    for (table, more) in [("old_versions", ""), ("records", " RETURNING version")] {
+        let mut query = picked(&format!("DELETE FROM {table}"));
+        query.push(" AND ");
+        T::only_user(&mut query, user);
+        query.push(more);
+        if more.is_empty() {
+            tables.run(query).await?;
+        } else {
+            return Ok((marks + tables.rows(query).await?.len()) as u64);
+        }
+    }
+    Ok(marks as u64)
 }
 
 async fn stores<T: Tables>(tables: &mut T, list: ListStores) -> Result<Vec<StoreInfo>, T::Error> {

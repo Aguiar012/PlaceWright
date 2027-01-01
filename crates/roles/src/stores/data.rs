@@ -229,6 +229,45 @@ pub enum DataRequest {
     /// Lists the keys that are about a user, over all of a game's stores. It looks at every
     /// key of the game. Answered with [`DataReply::Found`].
     ListKeysOf(ListKeysOf),
+    /// Erases keys with every version of them, and leaves no mark that they were there.
+    /// Answered with [`DataReply::Forgotten`].
+    Forget(Forget),
+    /// Erases what is about a user and no one else, by [`Info::user_ids`]: the keys whose
+    /// latest version is, with every version of them, and such older versions of others. The
+    /// [engine's own](is_engines) stores are left out. Answered with [`DataReply::Forgotten`].
+    ForgetUser { game: GameId, user: i64 },
+}
+
+/// Which keys to erase: one, or every one of a store in a scope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Forget {
+    pub game: GameId,
+    pub ordered: bool,
+    pub store: String,
+    pub scope: String,
+    pub key: Option<String>,
+}
+
+impl Forget {
+    /// One key.
+    pub fn key(key: DataKey) -> DataRequest {
+        DataRequest::Forget(Forget {
+            game: key.game,
+            ordered: key.ordered,
+            store: key.store,
+            scope: key.scope,
+            key: Some(key.key),
+        })
+    }
+
+    /// Whether a key is one of them.
+    pub fn takes(&self, key: &DataKey) -> bool {
+        self.game == key.game
+            && self.ordered == key.ordered
+            && self.store == key.store
+            && self.scope == key.scope
+            && self.key.as_ref().is_none_or(|one| *one == key.key)
+    }
 }
 
 /// Which versions of a key to list: those written from `from_ms` to `to_ms`, in the
@@ -371,6 +410,8 @@ pub enum DataReply {
     /// Keys, by their paths, and what they hold.
     Entries(Vec<(String, Entry)>),
     Found(Vec<FoundKey>),
+    /// How many keys were erased.
+    Forgotten(u64),
 }
 
 /// How a request ended.

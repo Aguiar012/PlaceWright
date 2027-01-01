@@ -12,7 +12,7 @@
 use std::time::Duration;
 
 use placewright_datasql::{
-    carry_out, expired_ms, sales_expired_ms, written_key, Bound, Query, Sweep, Tables,
+    carry_out, erases, expired_ms, sales_expired_ms, written_key, Bound, Query, Sweep, Tables,
 };
 use placewright_native::worker::StoreWorker;
 use placewright_roles::{
@@ -161,7 +161,9 @@ async fn answer(pool: &PgPool, request: DataRequest, sweeps: &mut Sweep) -> Data
     let wait = wait_of(pool);
     let due = sweeps.due(&request);
     let work = async {
-        let result = match written_key(&request).map(lock_name) {
+        let lock = written_key(&request).map(lock_name);
+        let erasing = erases(&request).map(|game| format!("{}\nerasing", game.0));
+        let result = match lock.or(erasing) {
             Some(lock) => in_transaction(pool, &lock, request).await,
             None => read(pool, request).await,
         };
@@ -316,6 +318,13 @@ impl Tables for InDatabase<'_> {
 
     fn holds_user(query: &mut Query, user: i64) {
         query.bind(user).push(" = ANY(user_ids)");
+    }
+
+    fn only_user(query: &mut Query, user: i64) {
+        query
+            .push("user_ids = ARRAY[")
+            .bind(user)
+            .push("]::bigint[]");
     }
 
     fn has_number(query: &mut Query, number: i64) {

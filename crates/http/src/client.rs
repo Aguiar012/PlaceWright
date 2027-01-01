@@ -226,11 +226,10 @@ impl HttpsClient {
     }
 
     /// Asks something of signing in and waits for the answer. An error is words for the
-    /// player.
-    pub fn ask_login(&self, ask: LoginAsk) -> Result<LoginReply, String> {
-        let request = placewright_login::login_request(ask);
-        let answer = self.exchange(&request).map_err(unreachable)?;
-        placewright_login::read_login(&answer)
+    /// player. `key` is the guest that is deleted, if one is.
+    pub fn ask_login(&self, key: &GuestKey, ask: LoginAsk) -> Result<LoginReply, String> {
+        let exchange = |request: &[u8]| self.exchange(request).map_err(unreachable);
+        placewright_login::ask_login(exchange, key, ask)
     }
 }
 
@@ -308,7 +307,7 @@ impl HttpsCoordinator {
                         Ask::Join(entry, game, place) => {
                             Answered::Join(Box::new(client.join(&key, &entry, game, place)))
                         }
-                        Ask::Login(ask) => Answered::Login(client.ask_login(ask)),
+                        Ask::Login(ask) => Answered::Login(client.ask_login(&key, ask)),
                     };
                     if answer.send(answered).is_err() {
                         return;

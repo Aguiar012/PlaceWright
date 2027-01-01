@@ -12,6 +12,8 @@ publish.workspace = true
 conformance = []
 
 [dependencies]
+# A ban outlives its user's account as the hash of what they log in with.
+sha2.workspace = true
 
 [lints]
 workspace = true
