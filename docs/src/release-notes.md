@@ -1,5 +1,50 @@
 # Release notes
 
+## 0.2.0
+
+**[Try a demo](https://placewright.dev/demos.html):** two games made with PlaceWright, to play in your browser or download.
+
+**New**
+
+- **Make your game an [Android app](https://placewright.dev/android.html),** for the single-player game and for the client of a hosted one. Hand out the APK, or publish on Google Play. You need no Android tools: the wizard has an **Android** step that leads you through all of it, makes the icon, screenshots and privacy policy, and uploads each new version for you.
+- **Sell through Google Play** in the Android app. PayPal stays for players on other devices, and one game can use both. See [Selling things](https://placewright.dev/purchases.html).
+- **Run your server from a web page.** The [admin panel](https://placewright.dev/admin-panel.html) shows who is playing, how the servers are doing, what was sold and the log. Kick and ban players, start and stop servers, edit saved data and change settings. [Try it with a made-up game](https://placewright.dev/admin-demo/).
+- **Players can [delete their account](https://placewright.dev/deleting-accounts.html)** in the game or on a page of your server, and what your game saved about them goes with it. See what your own scripts have to do for that.
+- **The server shows your [privacy policy](https://placewright.dev/hosting.html#your-privacy-policy),** and the game's menu opens it.
+
+**Better**
+
+- The wizard has a new font, is easier to read, and marks what you have to click.
+- A server says plainly, as it starts, where players join, where the admin panel is and which PlaceWright it runs.
+- A place with no `Sky` has a night, character limbs are drawn smooth as in Studio, and a `Head` with a `SpecialMesh` stays round.
+- Older places that bring their own `ControlScript` and `CameraScript` keep them in place of ours.
+- Instances that were never destroyed and have no parent are freed from memory too, once nothing can come to them.
+
+**Fixed**
+
+- A kicked player who came straight back could lose their seat.
+- A player sent away while their game was sending something was not told why.
+- On some Linux graphics drivers parts had no colour.
+
+Thanks again to [Aguiar012](https://github.com/Aguiar012), who sent the work on limbs, heads, the night sky, older scripts and Linux colours. [Contributions are welcome](https://placewright.dev/contributing.html).
+
+**When you update,** build your game again, then replace the server and hand out the new client together. Keep the server's `save` folder and your `game-key`, and copy the `save` folder first: once the new server has opened it, an older one cannot.
+
+**Known gaps**
+
+- The builds are not signed. Windows SmartScreen may warn on the first run: choose **More info**, then **Run anyway**.
+- Android has been tried on one phone. A purchase through Google Play has been tried in a single-player game, and not yet in a hosted one.
+- Payments have not been tried with PayPal's real service, nor Google Login with Google's. Steam Login has been tried on Android.
+- A game that a player hosts for friends still needs UDP.
+- A game spread over several server machines has been tested only with every part on one computer.
+- The browser client has been tested in Chrome only.
+- The built-in filter is a list of English words, which people find ways round. It is not moderation.
+- `IKControl`, voice chat, VR, iOS and macOS are not supported, and Roblox's platform services, such as friends, groups and badges, answer as if the player has none.
+- Physics, materials and the default character are close to Studio's, not the same.
+- Open only place files you trust.
+
+Not affiliated with Roblox Corporation.
+
 ## 0.1.2
 
 **[Try a demo](https://placewright.dev/demos.html):** two games made with PlaceWright, to play in your browser or download.
