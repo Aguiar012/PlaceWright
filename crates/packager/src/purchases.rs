@@ -6,11 +6,11 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use placewright_core::{InstanceId, Value};
 use placewright_payments::{env_var, Use, DEFAULT_PROVIDER};
-use placewright_roles::{Goods, Platform};
+use placewright_roles::Goods;
 
 use crate::asset_refs::ids;
 use crate::place_ids::check_id;
-use crate::project::{Outputs, Project, Purchases, Standing};
+use crate::project::{Project, Purchases, Standing};
 use crate::report::PlaceReport;
 use crate::scripts::follow::{At, Follower, Origin, Seen, Val, Why};
 use crate::scripts::luau::{Node, Source, Tree};
@@ -150,20 +150,12 @@ pub fn missing(project: &Project, found: &Evidence) -> Vec<String> {
     let uses = purchases.sells_in(project.outputs.uses());
     let mut selling = project.outputs;
     selling.standalone &= purchases.sells_alone;
-    let alone = Outputs {
-        client: false,
-        browser: false,
-        ..selling
-    };
-    let alone = alone.platforms();
     let each = purchases.through();
     let fields = each.iter().flat_map(|paid| {
         // What the game played alone needs otherwise is its relay, which had the rest when it
         // was made.
-        let sells = |platform: &Platform| alone.contains(platform);
-        let by_device = paid.sells_by_device() && paid.provider().platforms().iter().any(sells);
-        let mut needs = uses.clone();
-        needs.retain(|how| *how == Use::Hosted || by_device);
+        let mut needs = purchases.uses_of(paid.provider(), &project.outputs);
+        needs.retain(|how| *how == Use::Hosted || paid.sells_by_device());
         let fields = paid.missing_fields(&needs).into_iter();
         fields.map(|field| (paid.provider(), field))
     });
@@ -201,14 +193,9 @@ pub fn missing(project: &Project, found: &Evidence) -> Vec<String> {
         }
     }
     // The relay serves the game played alone where the provider it is of sells.
-    let alone = Outputs {
-        client: false,
-        browser: false,
-        ..selling
-    };
     let relayed = purchases.relayed().is_some_and(|paid| {
-        let mut on = alone.platforms().into_iter();
-        on.any(|platform| paid.provider().platforms().contains(&platform))
+        let uses = purchases.uses_of(paid.provider(), &project.outputs);
+        uses.contains(&Use::Alone)
     });
     if relayed {
         missing.extend(match purchases.relay_stands(project.game_id) {

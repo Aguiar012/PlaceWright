@@ -950,12 +950,17 @@ pub fn server_config(project: &Project, server: &Pack, browser: bool) -> String 
 }
 
 /// The providers of a game played on servers of which the project says all that is no secret.
+/// One that serves no output made, and is not told all it needs, is left out: the others sell
+/// without it.
 fn hosted(project: &Project) -> Vec<&Paid> {
+    let purchases = &project.purchases;
     let ready = |paid: &&Paid| {
         let missing = paid.missing_fields(&[Use::Hosted]);
-        missing.iter().all(|field| field.secret)
+        let uses = purchases.uses_of(paid.provider(), &project.outputs);
+        missing.is_empty()
+            || (uses.contains(&Use::Hosted) && missing.iter().all(|field| field.secret))
     };
-    let all = project.purchases.through().iter();
+    let all = purchases.through().iter();
     all.filter(ready).collect()
 }
 

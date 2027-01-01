@@ -175,7 +175,7 @@ description = "It shines."
 
 /// The fields a game played so still needs.
 fn keys(purchases: &project::Purchases, uses: &[Use]) -> Vec<&'static str> {
-    let missing = purchases.missing_fields(uses);
+    let missing = purchases.through()[0].missing_fields(uses);
     missing.iter().map(|field| field.key).collect()
 }
 
@@ -185,7 +185,7 @@ fn how_players_pay_is_read_and_written_back() {
     assert_eq!(usual.purchases, project::Purchases::default());
     assert_eq!(usual.purchases.sales.currency, "USD");
     assert_eq!(usual.purchases.sales.robux, 0.01);
-    assert_eq!(usual.purchases.provider().name(), "paypal");
+    assert_eq!(usual.purchases.through()[0].provider().name(), "paypal");
     assert_eq!(
         keys(&usual.purchases, &[Use::Hosted]),
         ["client-id", "secret"]
@@ -315,9 +315,10 @@ fn a_game_may_have_a_provider_for_each_platform() {
     assert_eq!(by(purchases, Platform::Android), Some("fake-store"));
     assert_eq!(by(purchases, Platform::Desktop), Some("paypal"));
     assert_eq!(by(purchases, Platform::Browser), Some("paypal"));
-    // The relay is of the one that has one, and so is what the wizard sets up.
-    assert_eq!(purchases.provider().name(), "paypal");
-    assert_eq!(purchases.settings()["client-id"], "our-app");
+    // The relay is of the one that has one.
+    let relayed = purchases.relayed().unwrap();
+    assert_eq!(relayed.provider().name(), "paypal");
+    assert_eq!(relayed.settings["client-id"], "our-app");
     assert!(purchases.relay_package(1, "a", None).is_some());
     // Each secret is asked for by its provider's name.
     purchases.take_secrets(|name| Some(name.to_ascii_lowercase()));
@@ -345,7 +346,10 @@ fn a_game_may_have_a_provider_for_each_platform() {
     assert_eq!(again.purchases, project.purchases);
     again.purchases.choose(&known()[..1]);
     assert!(again.to_toml().contains("providers = [\"paypal\"]"));
-    assert_eq!(again.purchases.settings()["client-id"], "our-app");
+    assert_eq!(
+        again.purchases.through()[0].settings["client-id"],
+        "our-app"
+    );
 
     for (wrong, says) in [
         ("providers = []", "must be a list of these: paypal"),
@@ -391,16 +395,29 @@ fn a_server_is_given_the_settings_of_every_provider() {
     let mut project = selling(&folder, outputs_of, FULL);
     project.purchases.choose(&known());
     assert_eq!(says(&project, "does not sell"), 0);
-    assert_eq!(says(&project, "PLACEWRIGHT_FAKE_STORE_KEY"), 1);
+    // No output is for the store's players, so nothing waits for its key.
+    assert_eq!(says(&project, "PLACEWRIGHT_FAKE_STORE_KEY"), 0);
     let built = common::bake(&project);
-    let config = outputs::server_config(&project, &built.server, false);
-    assert!(config.contains("\n# payments = "), "{config}");
+    let is_on = |project: &Project| {
+        let config = outputs::server_config(project, &built.server, false);
+        config.contains("\npayments = ")
+    };
+    assert!(!is_on(&project));
+    project.purchases.take_secrets(secret);
+    assert!(is_on(&project));
+    let without = project.outputs;
+    project.outputs.client = true;
+    project.outputs.client_android = true;
+    assert_eq!(says(&project, "PLACEWRIGHT_FAKE_STORE_KEY"), 1);
+    assert!(!is_on(&project));
 
     project.purchases.take_secrets(|name| match name {
         "PLACEWRIGHT_FAKE_STORE_KEY" => Some("a-store-key".to_owned()),
         _ => secret(name),
     });
     assert_eq!(says(&project, "is given, in the wizard"), 0);
+    // What is told all it needs goes along, for a client made before.
+    project.outputs = without;
     let runtimes = crate::outputs::runtimes(&folder, &crate::outputs::ALL, false);
     let out = folder.join("build");
     outputs::write(&project, &built, &runtimes, &out).unwrap();
