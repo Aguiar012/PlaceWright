@@ -151,6 +151,8 @@ pub struct BrowserClient {
     /// In a game with a login screen, where the login is kept and the coordinator it is
     /// with.
     login: Option<(storage::LocalLoginStore, FetchCoordinator)>,
+    /// The game and its coordinator, which keeps an account of the player, a guest's too.
+    account: Option<(placewright_roles::GameId, FetchCoordinator)>,
     /// The page's audio, started at the first key or button.
     audio: audio::PageAudio,
     helpers: helpers::PageHelpers,
@@ -415,7 +417,7 @@ pub async fn start(
         Box::new(placewright_transport::web::WebTransportConnector::new());
     let mut user_id = None;
     let mut options = menu::NO_GAME;
-    let mut login = None;
+    let (mut login, mut account) = (None, None);
     let (connection, ticket, far_end) = match coordinator {
         Some(coordinator) => {
             // The game's build is in its client pack: read it before asking to join,
@@ -497,6 +499,7 @@ pub async fn start(
                 (clock() - asked) * 1000.0
             ));
             user_id = Some(user.user.0);
+            account = Some((target.game, link.another()));
             login = ways.map(|ways| (ways.store(), link));
             let connection = connect(&mut *connector, &answer.address)?;
             (connection, Some(answer.ticket), None)
@@ -578,6 +581,7 @@ pub async fn start(
         devices: devices::PageDevices::default(),
         window,
         login,
+        account,
         audio,
         helpers,
     })

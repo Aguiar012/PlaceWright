@@ -51,15 +51,15 @@
   #loading.failed button, #loading.left button { display: block; }
   #loading.left .bar { display: none; }
   /* The login screen: over the loading screen while the player chooses. */
-  #login {
+  #login, #delete-account {
     position: fixed; inset: 0; overflow: auto; display: flex; background: #14171c; color: #e8eaee;
     font: 16px/1.4 system-ui, "Segoe UI", sans-serif; touch-action: pan-y; overscroll-behavior: contain;
   }
-  #login[hidden], #login [hidden] { display: none; }
-  #login .column { margin: auto; padding: 16px; width: min(300px, calc(100vw - 32px)); display: flex; flex-direction: column; align-items: center; gap: 10px; }
-  #login h1 { margin: 0 0 8px; font-size: 28px; font-weight: 600; letter-spacing: 0.02em; text-align: center; }
-  #login p { margin: 0; color: #f0b4b2; text-align: center; }
-  #login p:empty { display: none; }
+  #login[hidden], #login [hidden], #delete-account[hidden] { display: none; }
+  #login .column, #delete-account .column { margin: auto; padding: 16px; width: min(300px, calc(100vw - 32px)); display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  #login h1, #delete-account h1 { margin: 0 0 8px; font-size: 28px; font-weight: 600; letter-spacing: 0.02em; text-align: center; }
+  #login p, #delete-notice { margin: 0; color: #f0b4b2; text-align: center; }
+  #login p:empty, #delete-notice:empty { display: none; }
   #login form, #login-others { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; }
   #login input {
     width: 100%; height: 36px; box-sizing: border-box; padding: 0 10px; font: inherit; color: inherit;
@@ -67,14 +67,17 @@
   }
   #login input::placeholder { color: #7c8594; }
   #login .pair { width: 100%; display: flex; gap: 10px; }
-  #login .plain { flex: 1; height: 36px; font: inherit; color: #fff; background: #2a2f38; border: 0; border-radius: 4px; cursor: pointer; }
-  #login .plain:hover { background: #3a404b; }
+  #login .plain, #delete-account button { flex: 1; height: 36px; font: inherit; color: #fff; background: #2a2f38; border: 0; border-radius: 4px; cursor: pointer; }
+  #login .plain:hover, #delete-account button:hover { background: #3a404b; }
+  #delete-account button { flex: none; width: 180px; }
+  #delete-account .lost { margin: 0; color: #aab2bf; text-align: center; }
+  #delete-account #delete-sure { background: #d9534f; }
   #login #login-submit { background: #4d74ff; }
   #login #login-guest { flex: none; width: 180px; }
   /* Each provider's own button, in its own shape. */
   #login .provider { padding: 0; border: 0; background: none; cursor: pointer; line-height: 0; }
   #login .provider img { display: block; width: 180px; height: auto; }
-  #login :focus-visible { outline: 2px solid #94a9ff; outline-offset: 2px; }
+  #login :focus-visible, #delete-account :focus-visible { outline: 2px solid #94a9ff; outline-offset: 2px; }
   #login-or { width: 100%; display: flex; align-items: center; gap: 10px; color: #7c8594; font-size: 14px; }
   #login-or::before, #login-or::after { content: ""; flex: 1; height: 1px; background: #2a2f38; }
   #login a { color: #aab2bf; font-size: 14px; text-align: center; }
@@ -110,20 +113,21 @@
   #core-menu .row button:disabled { color: #555760; background: none; cursor: default; }
   /* Its middle is under those of the values above it. A long name ends in dots. */
   #core-menu-player { flex: 1; min-width: 0; margin-right: 16px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #core-menu #core-menu-logoff { flex: none; width: 160px; max-width: 40%; height: 40px; margin-right: 44px; padding: 0; color: #fff; border: 1px solid #555760; }
+  #core-menu #core-menu-logoff, #core-menu #core-menu-delete { flex: none; width: 160px; max-width: 32%; height: 40px; margin-right: 44px; padding: 0; color: #fff; border: 1px solid #555760; }
+  #core-menu #core-menu-delete:not(:has(+ [hidden])) { margin-right: 16px; }
   #core-menu .choices { display: flex; gap: 16px; margin-top: 24px; }
   #core-menu .choices button { flex: 1; min-width: 0; height: 60px; padding: 0 12px; font-size: 20px; white-space: nowrap; border: 1px solid #555760; }
   /* Where a key's name has no room beside the words of its button it is left out. */
   @media (max-width: 600px) {
     #core-menu .choices kbd { display: none; }
-    #core-menu #core-menu-logoff { margin-right: 8px; }
+    #core-menu #core-menu-logoff, #core-menu #core-menu-delete { margin-right: 8px; font-size: 14px; }
   }
   /* Every row stays within a low window, as that of a phone on its side. */
   @media (max-height: 420px) {
     #core-menu .tab { height: 36px; }
     #core-menu .row, #core-menu-fullscreen, #core-menu-look { height: 44px; margin-top: 6px; }
     #core-menu .row button { height: 36px; }
-    #core-menu #core-menu-logoff { height: 34px; }
+    #core-menu #core-menu-logoff, #core-menu #core-menu-delete { height: 34px; }
     #core-menu .choices { margin-top: 12px; }
     #core-menu .choices button { height: 44px; }
   }
@@ -151,7 +155,7 @@
       <button id="core-menu-quality-up" type="button" aria-label="Higher quality">&rsaquo;</button>
     </span></div>
     <button id="core-menu-look" type="button" hidden>Your look<span>Change</span></button>
-    <div id="core-menu-account" class="row" hidden><span id="core-menu-player">Account</span><button id="core-menu-logoff" type="button">Logoff</button></div>
+    <div id="core-menu-account" class="row" hidden><span id="core-menu-player">Account</span><button id="core-menu-delete" type="button">Delete account</button><button id="core-menu-logoff" type="button">Logoff</button></div>
     <div class="choices">
       <button id="core-menu-leave" type="button">Leave</button>
       <button id="core-menu-reset" type="button" hidden>Reset</button>
@@ -188,6 +192,15 @@
       <button id="login-guest" class="plain" type="button">Play as guest</button>
       <a id="login-tab" target="_blank" rel="noopener">Open the game in a tab of its own for more ways to log in</a>
     </div>
+  </div>
+</div>
+<div id="delete-account" role="dialog" aria-labelledby="delete-title" hidden>
+  <div class="column">
+    <h1 id="delete-title">Delete your account?</h1>
+    <p class="lost">This deletes your guest account in this game for good: your name and what the game saved of you, such as your progress and what you bought. No money is given back, and it cannot be undone.</p>
+    <p id="delete-notice" role="alert"></p>
+    <button id="delete-sure" type="button">Delete account</button>
+    <button id="delete-keep" type="button">Keep my account</button>
   </div>
 </div>
 <script type="module">
@@ -259,13 +272,13 @@
       if (!this.box.isConnected) document.body.append(this.box);
     },
     // The player left: nothing goes on until they ask to play again.
-    left() {
+    left(words = "You left the game.", back = "Rejoin") {
       status.loaded = false;
       this.back();
       this.box.classList.add("left");
-      this.text.textContent = "You left the game.";
+      this.text.textContent = words;
       const again = document.getElementById("loading-again");
-      again.textContent = "Rejoin";
+      again.textContent = back;
       again.focus();
     },
     failed(text, title) {
@@ -322,7 +335,7 @@
     const { bind } = await import("./wasi-shim.js");
     const { listen } = await import("./input.js");
     const { coreMenu, fillScreen } = await import("./menu.js");
-    const { loginScreen } = await import("./login.js");
+    const { deleteScreen, loginScreen } = await import("./login.js");
     // The browser leaves fullscreen for an Escape it does not tell the page of.
     const screen = fillScreen((is, asked) => {
       menu?.filled(is);
@@ -374,6 +387,20 @@
         loading.say("Logging off…");
         await ended;
         location.reload();
+      },
+      async deleteAccount() {
+        // One that is logged in to is deleted where the player logs in to it once more.
+        if (!client.is_guest()) {
+          window.open(client.account_page(), "_blank", "noopener");
+          return;
+        }
+        if (!(await deleteScreen(() => client.delete_guest()))) return;
+        left = true;
+        client.leave();
+        menu.gone();
+        screen.leave();
+        // Playing again makes a new guest, so that is the player's to choose.
+        loading.left("Your account was deleted.", "Play again");
       },
     });
     if (client.starts_fullscreen()) screen.atFirstPress();

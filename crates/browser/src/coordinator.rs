@@ -48,6 +48,24 @@ impl FetchCoordinator {
         }
     }
 
+    /// Another link to the same coordinator as the same guest, with answers of its own.
+    pub fn another(&self) -> FetchCoordinator {
+        FetchCoordinator {
+            base: self.base.clone(),
+            key: Rc::clone(&self.key),
+            entry: self.entry.clone(),
+            answers: Rc::default(),
+            logins: Rc::default(),
+            session_ended: Rc::default(),
+            reached: Rc::default(),
+        }
+    }
+
+    /// Whether the player joins as a guest.
+    pub fn is_guest(&self) -> bool {
+        self.entry == EnterAs::Guest
+    }
+
     /// Where its API is asked.
     fn url(&self) -> String {
         format!("{}{JOIN_PATH}", self.base)

@@ -1,6 +1,7 @@
 // The login screen in a page, driven over Chrome's DevTools protocol: an account made on
 // it, the login kept over a reload, Logoff in the core menu, a wrong password, a trip to
-// Steam's page and one to Google's that the player gives up, and a guest. The providers'
+// Steam's page and one to Google's that the player gives up, and a guest, who deletes the
+// account from the menu; and the account deleted on the page of the game's server. The providers'
 // pages are answered here, so nothing leaves the machine.
 //
 // Usage: node login.mjs <coordinator url> <chrome> <work folder>
@@ -110,6 +111,62 @@ async function play({ page, on, evaluate, waitFor, screenshot, say, result }) {
   result.google = asked[1].searchParams.get("client_id");
   await press("login-guest");
   result.guest = await joined();
+
+  await until("the guest's row in the menu", `!document.getElementById("core-menu-delete").hidden`);
+  await press("core-menu-button");
+  await sleep(300);
+  await press("core-menu-delete");
+  await until("what is lost", visible("delete-sure"));
+  await sleep(200);
+  await screenshot("delete-guest.png");
+  await press("delete-keep");
+  await until("the game again", `document.getElementById("delete-account").hidden && ${visible("core-menu-delete")}`);
+  await press("core-menu-delete");
+  await until("what is lost", visible("delete-sure"));
+  await press("delete-sure");
+  await until("the guest gone", `document.getElementById("loading-text").textContent.includes("account was deleted")`);
+  await screenshot("deleted-guest.png");
+  await press("loading-again");
+  await sleep(500);
+  result.newGuest = await joined();
+
+  // The page of the game's server. A page's own press of Delete account opens it.
+  await page("Page.navigate", { url: `${url}/delete-account` });
+  await until("the page to delete an account", visible("log-in"));
+  await until("its buttons' images", `[...document.querySelectorAll("img")].every((i) => i.naturalWidth > 0)`);
+  await screenshot("delete-page.png");
+  const told = (words) => `document.getElementById("notice").checkVisibility() && document.getElementById("notice").textContent.includes(${JSON.stringify(words)})`;
+  for (const way of ["steam", "google"]) {
+    const before = asked.length;
+    await press(way);
+    while (asked.length === before) await sleep(50);
+    await until(`back on the page from ${way}`, told("not finished"));
+    if ((await evaluate("location.search + location.hash")) !== "") throw new Error("the address was not put back");
+  }
+  await type("email", "ada@example.com");
+  await type("password", "something else");
+  await evaluate(`document.querySelector("#log-in button").click()`);
+  await until("a refusal on the page", told("password is wrong"));
+  await type("password", "correct horse battery");
+  await evaluate(`document.querySelector("#log-in button").click()`);
+  await until("whose account it is", `${visible("sure")} && document.getElementById("who").textContent === "Ada"`);
+  if (!(await evaluate(`document.getElementById("delete").disabled`))) throw new Error("it deletes with no yes");
+  await press("understood");
+  for (const [width, height] of [[1280, 720], [390, 800]]) {
+    await page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await sleep(200);
+    await screenshot(`delete-sure-${width}.png`);
+    if (await evaluate("document.documentElement.scrollWidth > innerWidth")) throw new Error("the page is too wide");
+  }
+  await page("Emulation.clearDeviceMetricsOverride");
+  await press("delete");
+  await until("the account gone", visible("done"));
+  await page("Page.reload");
+  await until("the page again", visible("log-in"));
+  await type("email", "ada@example.com");
+  await type("password", "correct horse battery");
+  await evaluate(`document.querySelector("#log-in button").click()`);
+  await until("nobody to log in to", told("password is wrong"));
 }
 
 await drive("LOGIN", chrome, workDir, play);

@@ -59,3 +59,32 @@ export function loginScreen(title) {
       };
     });
 }
+
+/** Asks a guest whether to delete their account, over the game. `erase` deletes it, and is
+ * refused with why it could not. The promise is of whether it was deleted. An account the
+ * player logs in to is deleted on the page of the game's server. */
+export function deleteScreen(erase) {
+  const box = document.getElementById("delete-account");
+  const at = (id) => document.getElementById(`delete-${id}`);
+  const say = (words) => { at("notice").textContent = words; };
+  say("");
+  box.hidden = false;
+  at("keep").focus();
+  return new Promise((resolve) => {
+    const done = (deleted) => {
+      box.hidden = true;
+      resolve(deleted);
+    };
+    at("keep").onclick = () => done(false);
+    at("sure").onclick = async () => {
+      at("sure").disabled = at("keep").disabled = true;
+      try {
+        await erase();
+        done(true);
+      } catch (why) {
+        say(String(why?.message ?? why));
+      }
+      at("sure").disabled = at("keep").disabled = false;
+    };
+  });
+}

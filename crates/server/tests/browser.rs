@@ -918,7 +918,7 @@ fn a_browsers_player_registers_stays_logged_in_and_logs_off() {
     let running = run_packaged(&dir, &bake(&placewright_packager::read(&project).unwrap()));
     let done = drive("login", &running.url, &dir.join("page"), &[]);
     let url = running.url.clone();
-    stop(running, 3);
+    stop(running, 4);
     assert!(done.contains(r#""ok":true"#), "the page failed: {done}");
     let field = |name: &str| {
         let (_, rest) = done.split_once(&format!("\"{name}\":")).unwrap();
@@ -926,6 +926,8 @@ fn a_browsers_player_registers_stays_logged_in_and_logs_off() {
     };
     assert_eq!(field("registered"), field("reloaded"), "{done}");
     assert_ne!(field("registered"), field("guest"), "{done}");
+    // Who deletes their account and plays again is somebody new.
+    assert_ne!(field("guest"), field("newGuest"), "{done}");
     assert_eq!(field("google"), "\"web.example\"");
     assert!(done.contains(&format!("\"steam\":\"{url}\"")), "{done}");
 }

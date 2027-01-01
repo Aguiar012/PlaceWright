@@ -12,6 +12,7 @@ use placewright_roles::{EnterAs, LoginAsk};
 use placewright_script::{InputEvent, Runtime};
 use wasm_bindgen::prelude::*;
 
+use crate::coordinator::FetchCoordinator;
 use crate::{login, BrowserClient};
 
 /// What stands for a developer's choices where a pack holds no game, as in development:
@@ -137,6 +138,41 @@ impl BrowserClient {
                 }
             }
             Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Whether there is an account of the player to delete: one who joined a game has one,
+    /// a guest too.
+    pub fn has_account(&self) -> bool {
+        self.account.is_some()
+    }
+
+    /// Whether the player is a guest, whom this page alone can prove.
+    pub fn is_guest(&self) -> bool {
+        let link = self.account.as_ref().map(|(_, link)| link);
+        link.is_some_and(FetchCoordinator::is_guest)
+    }
+
+    /// The page of the game's server where a player who logs in deletes their account.
+    pub fn account_page(&self) -> String {
+        let link = self.account.as_ref().map(|(_, link)| link);
+        link.map_or_else(String::new, |link| {
+            format!("{}/delete-account", link.address())
+        })
+    }
+
+    /// Deletes the guest's account. The promise is kept once it is deleted, and refused with
+    /// words for the player.
+    pub fn delete_guest(&self) -> js_sys::Promise {
+        let account = self.account.as_ref().filter(|(_, link)| link.is_guest());
+        let account = account.map(|(game, link)| (*game, link.another()));
+        wasm_bindgen_futures::future_to_promise(async move {
+            let (game, mut link) = account.ok_or("There is no guest to delete.")?;
+            let ask = LoginAsk::Delete(game, EnterAs::Guest);
+            match login::ask(&mut link, ask).await {
+                Ok(_) => Ok(JsValue::UNDEFINED),
+                Err(why) => Err(JsValue::from_str(&why)),
+            }
         })
     }
 

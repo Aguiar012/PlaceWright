@@ -107,9 +107,10 @@ export function fillScreen(heard) {
 }
 
 /** The core menu. `playing` is whether the game is in sight, `leave` leaves it, and
- * `logOff` leaves it and forgets the player's login, in a game that asks for one. Where
+ * `logOff` leaves it and forgets the player's login, in a game that asks for one, and
+ * `deleteAccount` leads to where the player deletes their account. Where
  * the developer hid the menu there is none, and the game has every key. */
-export function coreMenu(canvas, client, screen, { playing, leave, logOff }) {
+export function coreMenu(canvas, client, screen, { playing, leave, logOff, deleteAccount }) {
   const button = document.getElementById("core-menu-button");
   const box = document.getElementById("core-menu");
   if (!client.has_menu()) {
@@ -146,7 +147,8 @@ export function coreMenu(canvas, client, screen, { playing, leave, logOff }) {
     isOpen = open;
     if (open && !account.hidden) {
       const name = client.player_name();
-      player.textContent = name === undefined ? "Account" : `Logged in as ${name}`;
+      const says = client.has_logoff() ? "Logged in" : "Playing";
+      player.textContent = name === undefined ? "Account" : `${says} as ${name}`;
     }
     box.hidden = !open;
     client.menu(open);
@@ -165,8 +167,13 @@ export function coreMenu(canvas, client, screen, { playing, leave, logOff }) {
   row.addEventListener("click", () => screen.toggle());
   document.getElementById("core-menu-resume").addEventListener("click", () => set(false));
   document.getElementById("core-menu-leave").addEventListener("click", () => leave());
-  account.hidden = !client.has_logoff();
-  document.getElementById("core-menu-logoff").addEventListener("click", () => logOff());
+  const off = document.getElementById("core-menu-logoff");
+  const erase = document.getElementById("core-menu-delete");
+  off.hidden = !client.has_logoff();
+  erase.hidden = !client.has_account();
+  account.hidden = off.hidden && erase.hidden;
+  off.addEventListener("click", () => logOff());
+  erase.addEventListener("click", () => deleteAccount());
   const reset = document.getElementById("core-menu-reset");
   reset.addEventListener("click", () => {
     set(false);
