@@ -56,3 +56,21 @@ jobs:
         # Left to itself the display starts afresh whenever its last window closes, and
         # refuses a program that opens one just then.
         run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash scripts/check.sh --ci
+
+  # The Android player, linted and built into its app with the quick profile, beside the
+  # others so that a push waits no longer for it. scripts/ci-linux.sh --android runs it in a
+  # container.
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: rustup target add aarch64-linux-android
+      # The image has an SDK, several NDKs and JDKs. What it lacks of the versions
+      # scripts/android-env.sh names is downloaded, under Google's licence for its SDK.
+      - name: Install what the image lacks of the Android tools
+        run: bash scripts/android-tools.sh --accept-licence --sdk "$ANDROID_HOME"
+      - name: Install bundletool
+        run: bash scripts/android-tools.sh --bundletool
+      - name: Lint the player, build its app and check what is made of it
+        run: bash scripts/check-android.sh --app

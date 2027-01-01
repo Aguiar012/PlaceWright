@@ -40,6 +40,14 @@ if ! bash -c 'source scripts/wasm-env.sh' 2>/dev/null; then
 fi
 command -v node >/dev/null || { say "node is missing: the relay's tests and the browser checks need it"; missing=1; }
 command -v ffmpeg >/dev/null || { say "ffmpeg is missing: videos that are not WebM cannot be packed"; missing=1; }
+if ! android="$(bash scripts/android-tools.sh)"; then
+    say "for the Android app, which is optional:"
+    echo "$android"
+    missing=1
+elif [[ ! -d "$(rustc --print target-libdir --target aarch64-linux-android)" ]]; then
+    say "for the Android app, which is optional: rustup target add aarch64-linux-android"
+    missing=1
+fi
 
 count="${1:-2}"
 if [[ "$count" != 0 ]]; then

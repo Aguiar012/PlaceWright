@@ -65,11 +65,11 @@ The sources are in `crates/player/android`. A game's app is the template with th
 - **Command line.** There is none, so the player reads one argument a line from `files/arguments.txt`, which only the app, or a developer through `run-as` in an app open to a debugger, can write.
 - **A process for each start.** The event loop can be made once in a process, so `PlayerActivity` ends the process when it closes.
 - **Backups** of the app's data by Android are off (`allowBackup`), as a store copied while it is open may be damaged.
-- **AndroidX.** `GameActivity` 4.4.0, the version `android-activity` 0.6.2 is made for, extends `AppCompatActivity`. Ours is a class of that name which is a plain `Activity`, in place of the whole AppCompat library. AndroidX's `core` is in whole or in part, as R8 leaves it. Both libraries are under Apache 2.0, which the [notices](release.md#the-notices) have to name once the runtime ships.
+- **AndroidX.** `GameActivity` 4.4.0, the version `android-activity` 0.6.2 is made for, extends `AppCompatActivity`. Ours is a class of that name which is a plain `Activity`, in place of the whole AppCompat library. AndroidX's `core` is in whole or in part, as R8 leaves it. Both libraries are under Apache 2.0, which the [notices](release.md#the-notices) name.
 
 ## Building the app
 
-`bash scripts/android-build.sh` makes `target/android/template.apk`. With `--pack <game.pwpack>` it also makes `target/android/development.apk`, which has the game in it, is open to a debugger and is signed with a key made on the machine; `--start` puts it on the phone that is connected and starts it. The head of the script has the other options. `scripts/android-env.sh` finds the SDK, the NDK and the JDK. There is no Gradle: the script runs `cargo`, `javac`, R8, `aapt2`, `zipalign` and `apksigner`.
+`bash scripts/android-build.sh` makes `target/android/template.apk`. With `--pack <game.pwpack>` it also makes `target/android/development.apk`, which has the game in it, is open to a debugger and is signed with a key made on the machine; `--start` puts it on the phone that is connected and starts it. The head of the script has the other options. `scripts/android-env.sh` finds the SDK, the NDK and the JDK, in `tools/android` or, as on GitHub's runners, by `ANDROID_HOME` and `JAVA_HOME_21_X64`. `scripts/android-tools.sh` says what is missing and, given `--accept-licence`, downloads it at the versions we use. It runs on Windows and Linux. There is no Gradle: the script runs `cargo`, `javac`, R8, `aapt2`, `zipalign` and `apksigner`.
 
 What a build needs:
 
@@ -78,8 +78,23 @@ What a build needs:
 - **Clang's `compiler-rt` builtins**, linked by name, for the `__clear_cache` that Luau's machine code calls.
 - **`-z defs`**, so a missing symbol fails the build and not the start.
 - **Pages of 16 KB**: the library's segments are aligned to them, as Play asks.
+- **A build id** in the library, by which its [symbols](#reading-a-crash) are told from another build's.
 - **R8's keep rules** in `keep.pro`. `GameActivity`'s native half finds classes by name, `WindowInsetsCompat` and `Insets` among them, and R8 removes what only it uses.
 - **Every resource id of AndroidX `core`**, made from its `R.txt`: its code reads ids of resources that the app leaves out.
+
+Another of Google's libraries goes in the list `aars` in the script, which says what else it needs.
+
+`bash scripts/check-android.sh` lints the player for Android, and `scripts/check.sh` runs it where the tools are. With `--app` it also builds the app with the quick profile and has Google's tools check an APK and a bundle made of it, which CI does on every push. A release's library is built with [the `dist` profile](release.md#the-android-player).
+
+### Reading a crash
+
+The library in the app has no symbols. `android-build.sh` keeps them in `target/android/symbols.zip`, and a release has them [beside it](release.md#the-android-player); they fit the library of that one build. Those of a `dist` build have file and line too. To read a crash from `logcat`, unpack them and run the NDK's own tool:
+
+```sh
+adb logcat -d | ndk-stack -sym <unpacked>/arm64-v8a
+```
+
+The Play Console takes the same zip, for the crashes that it gathers.
 
 The template is 73 MB, nearly all of it the library, which is as large as the Windows player. Half of the library is data.
 

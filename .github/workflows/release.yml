@@ -2,8 +2,9 @@ name: Release
 
 # On a tag v*, or by hand: builds PlaceWright's release for Windows, its zip and its
 # installer, and attaches both to a draft GitHub release for the owner to look over
-# and publish. The Linux job builds the Linux server and player and the browser client
-# while the Windows job builds the rest; the package job puts them together.
+# and publish. The Linux job builds the Linux server and player and the browser client,
+# and the Android job the Android player's template, while the Windows job builds the
+# rest; the package job puts them together.
 
 on:
   push:
@@ -113,8 +114,33 @@ jobs:
           path: target/release/dist
           if-no-files-found: error
 
+  # The template is not signed: each game's own key signs what the packager makes of it.
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: rustup target add aarch64-linux-android
+      - name: Install what the image lacks of the Android tools
+        run: bash scripts/android-tools.sh --accept-licence --sdk "$ANDROID_HOME"
+      - name: Build the Android player's template
+        shell: bash
+        run: |
+          bash scripts/android-build.sh --profile dist
+          source scripts/android-env.sh
+          mkdir -p android-runtime
+          python3 scripts/android-template.py target/android/template.apk \
+            android-runtime/placewright-player.zip --aapt2 "$ANDROID_BUILD_TOOLS/aapt2"
+          cp target/android/symbols.zip android-runtime/symbols.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-runtime
+          path: android-runtime
+          if-no-files-found: error
+
   package:
-    needs: [linux, windows]
+    needs: [linux, windows, android]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -127,6 +153,10 @@ jobs:
           path: linux-runtimes
       - uses: actions/download-artifact@v4
         with:
+          name: android-runtime
+          path: android-runtime
+      - uses: actions/download-artifact@v4
+        with:
           name: windows-release
           path: target/release/dist
       # Inno Setup 6 is on the windows-latest image; release.sh finds its ISCC.
@@ -136,7 +166,9 @@ jobs:
         run: |
           bash scripts/release.sh --package-only --web-from linux-runtimes/web \
             --linux-server linux-runtimes/placewright-server \
-            --linux-player linux-runtimes/placewright-player
+            --linux-player linux-runtimes/placewright-player \
+            --android-player android-runtime/placewright-player.zip \
+            --android-symbols android-runtime/symbols.zip
           ls target/release/dist/*-setup.exe
           echo "folder=$(ls -d target/release/dist/PlaceWright-*-windows-x86_64)" >> "$GITHUB_OUTPUT"
       # Signing, through SignPath, once the repository's variables name its

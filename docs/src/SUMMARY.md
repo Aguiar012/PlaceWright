@@ -12,6 +12,7 @@
 # Your game
 
 - [What you get](outputs.md)
+- [Android and Google Play](android.md)
 - [Images, sounds and other assets](assets.md)
 - [How players log in](login.md)
 - [Selling things](purchases.md)

@@ -11,9 +11,13 @@
 #   --id <id>          the development app's id (default: dev.placewright.spike)
 #   --install          install the development app on the phone that is connected
 #   --start            install it and start it
-#   --profile <name>   the cargo profile (default: release)
+#   --profile <name>   the cargo profile (default: release). `dist` is what a release ships:
+#                      as fast as the compiler makes it, at many times the build time
 #   --x86_64           for an emulator, in place of a phone's processor
 #   --no-cargo         take the library that was built last
+#
+# The library in the app is stripped. What a crash is read with is kept apart, in
+# target/android/symbols.zip, and fits that build of the library alone.
 #
 # The app is described in .claude/docs/android.md.
 set -euo pipefail
@@ -53,35 +57,52 @@ for candidate in python3 python py; do
 done
 [[ -n "$PYTHON" ]] || { echo "android-build: needs Python 3" >&2 && exit 1; }
 
+if [[ "$cargo" == 1 ]] && ! rustc --print target-libdir --target "$target" | xargs -d '\n' test -d; then
+    echo "android-build: Rust cannot build for it yet: rustup target add $target" >&2
+    exit 1
+fi
+
 source=crates/player/android
 out=target/android
-libraries="$ANDROID_TOOLS/libraries"
+libraries="$ANDROID_LIBRARIES"
 java="$JAVA_HOME/bin/java"
 aapt2="$ANDROID_BUILD_TOOLS/aapt2"
 mkdir -p "$out" "$libraries"
 
-# The two libraries of Google's that are in the app, both Apache-2.0. GameActivity's version
-# is the one `android-activity` is made for, whose README names it: they change together.
-fetch() { # group, name, version, sum
-    local file="$libraries/$2-$3.aar"
+# Google's libraries that are in the app, each an AAR of their Maven repository: its group,
+# name, version and SHA-256. Another goes here; what its own manifest asks for goes in ours,
+# what its code is found by goes in keep.pro, and its licence in scripts/notices.py. Of its
+# resources only the ids are taken. GameActivity's version is the one `android-activity` is
+# made for, whose README names it: they change together.
+aars=(
+    "androidx/games games-activity 4.4.0 3a8b0887ac55a0a6ab56021ced7353a250539eac811278b74bccd8a5b678d9c9"
+    "androidx/core core 1.16.0 6bf03d39dbe3744acce227d3b697374c3625aae1025fbec8ad9fd7bd58bce431"
+)
+jars=() names=()
+for aar in "${aars[@]}"; do
+    read -r group name version sum <<<"$aar"
+    file="$libraries/$name-$version.aar"
     if [[ ! -f "$file" ]]; then
-        curl -fsSL -o "$file.part" \
-            "https://dl.google.com/dl/android/maven2/$1/$2/$3/$2-$3.aar"
+        curl -fsSL --retry 3 -o "$file.part" \
+            "https://dl.google.com/dl/android/maven2/$group/$name/$version/$name-$version.aar"
         mv "$file.part" "$file"
     fi
-    if ! echo "$4 *$file" | sha256sum --check --quiet; then
+    if ! echo "$sum *$file" | sha256sum --check --quiet; then
         echo "android-build: $file is not the file expected" >&2
         exit 1
     fi
-    rm -rf "${out:?}/$2" && mkdir -p "$out/$2"
-    (cd "$out/$2" && "$JAVA_HOME/bin/jar" xf "$file" classes.jar R.txt)
-}
-fetch androidx/games games-activity 4.4.0 \
-    3a8b0887ac55a0a6ab56021ced7353a250539eac811278b74bccd8a5b678d9c9
-fetch androidx/core core 1.16.0 \
-    6bf03d39dbe3744acce227d3b697374c3625aae1025fbec8ad9fd7bd58bce431
+    rm -rf "${out:?}/$name" && mkdir -p "$out/$name"
+    (cd "$out/$name" && "$JAVA_HOME/bin/jar" xf "$file" classes.jar R.txt AndroidManifest.xml)
+    jars+=("$out/$name/classes.jar")
+    # The package its code looks for the class of its ids in.
+    names+=("$(sed -n 's/.*package="\([^"]*\)".*/\1/p' "$out/$name/AndroidManifest.xml" | head -1)")
+done
 
 # The player, as the library the app loads.
+if [[ "$profile" == dist ]]; then
+    # File and line for each address, in the symbols alone.
+    export CARGO_PROFILE_DIST_DEBUG=line-tables-only
+fi
 if [[ "$cargo" == 1 ]]; then
     cargo rustc --locked -p placewright-player --lib --crate-type cdylib \
         --profile "$profile" --target "$target"
@@ -89,7 +110,12 @@ fi
 folder="$profile"
 [[ "$profile" == dev ]] && folder=debug
 library=libplacewright_player.so
-"$ANDROID_LLVM/llvm-strip" -o "$out/$library" "target/$target/$folder/$library"
+built="target/$target/$folder/$library"
+"$ANDROID_LLVM/llvm-strip" -o "$out/$library" "$built"
+# Laid out as ndk-stack and the Play Console want it: a folder for the processor.
+rm -rf "$out/symbols" "$out/symbols.zip" && mkdir -p "$out/symbols/$abi"
+"$ANDROID_LLVM/llvm-objcopy" --only-keep-debug "$built" "$out/symbols/$abi/$library"
+"$JAVA_HOME/bin/jar" cfM "$out/symbols.zip" -C "$out/symbols" .
 
 # The app without its game: the icon and the manifest, and the Java. AndroidX tags what it
 # has seen of a window with numbers of its own, which aapt2 writes as a class. They are all
@@ -104,20 +130,23 @@ link() { # out, more options
 rm -rf "$out/res" && cp -r "$source/res" "$out/res" && mkdir -p "$out/res/values"
 {
     echo "<resources>"
-    sed -n 's/^int id \([^ ]*\) .*/<item type="id" name="\1" \/>/p' "$out/core/R.txt"
+    for aar in "${aars[@]}"; do
+        read -r _ name _ <<<"$aar"
+        sed -n 's/^int id \([^ ]*\) .*/<item type="id" name="\1" \/>/p' "$out/$name/R.txt"
+    done | LC_ALL=C sort -u
     echo "</resources>"
 } >"$out/res/values/ids.xml"
 "$aapt2" compile --dir "$out/res" -o "$out/resources.zip"
 rm -rf "$out/java" "$out/classes" && mkdir -p "$out/java" "$out/classes"
-link "$out/template-base.apk" --java "$out/java" --extra-packages androidx.core
+link "$out/template-base.apk" --java "$out/java" --extra-packages "$(IFS=: && echo "${names[*]}")"
 between="$("$PYTHON" -c 'import os; print(os.pathsep, end="")')"
 "$JAVA_HOME/bin/javac" -nowarn -Xlint:-options --release 17 -d "$out/classes" \
-    -cp "$ANDROID_PLATFORM$between$out/games-activity/classes.jar$between$out/core/classes.jar" \
+    -cp "$ANDROID_PLATFORM$(printf "$between%s" "${jars[@]}")" \
     $(find "$source/java" "$out/java" -name '*.java')
 "$JAVA_HOME/bin/jar" cf "$out/own.jar" -C "$out/classes" .
 "$java" -cp "$ANDROID_BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.R8 --release \
     --min-api "$ANDROID_MIN" --lib "$ANDROID_PLATFORM" --pg-conf "$source/keep.pro" \
-    --output "$out" "$out/own.jar" "$out/games-activity/classes.jar" "$out/core/classes.jar"
+    --output "$out" "$out/own.jar" "${jars[@]}"
 
 # Puts the rest in an app made by aapt2, laid out as the system maps it: what is read where it
 # lies is stored as it is, the library from the start of a page of memory.

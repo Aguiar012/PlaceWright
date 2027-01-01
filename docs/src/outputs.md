@@ -39,24 +39,22 @@ With `hosting = "agents"` it is two folders instead, `server/coordinator` and `s
 
 ## Android
 
-**This is not ready for players yet.** A release comes without the Android player, so a build skips the Android outputs and says so. Only a PlaceWright [built from source](building.md) can have it. A game runs on a phone then, but leaving the app ends it, and Google Login and selling through Google Play do not work. Google Play has not been tried. A phone's browser plays a [hosted game](hosting.md) today.
+**This is not ready for players yet.** A game runs on a phone then, but leaving the app ends it, and Google Login and selling through Google Play do not work. Google Play has not been tried. A phone's browser plays a [hosted game](hosting.md) today.
 
-With `standalone-android` or `client-android` in the [project file](project-file.md#android), and the Android player among the runtimes, `android/` gets two files for each:
+With `standalone-android` or `client-android` in the [project file](project-file.md#android), `android/` gets two files for each:
 
 | File | What it is for |
 |---|---|
 | `<Game>-single-player.apk`, `<Game>-client.apk` | Installing directly on a phone |
 | `<Game>-single-player.aab`, `<Game>-client.aab` | Uploading to Google Play |
 
-You need no Android tools. Phones need Android 10 or newer.
-
-Google is bringing in a rule, country by country, for apps installed from outside Google Play: they must be registered by a developer Google has verified, or players go through extra steps.
+You need no Android tools. Phones need Android 10 or newer. [Android and Google Play](android.md) says how to put a game on a phone, upload it, and register it with Google.
 
 ### The Android signing key
 
 The first build for Android makes a key, in `android-key` beside your project, and every later build uses it. **Back this folder up.** Android takes an update only from the key that signed what is installed, so if you lose it, nobody who installed your APK can ever update it. Keep it private too, and never put it in a public repository: whoever has it can sign an update as you.
 
-`placewright-cli check` shows its fingerprints, which Google asks for. Google Play signs what it hands out with a key of its own, which has others.
+`placewright-cli check` shows its fingerprints, which Google asks for. Google Play signs what it hands out with a key of its own, which [has others](android.md#the-two-keys).
 
 ## The game key
 

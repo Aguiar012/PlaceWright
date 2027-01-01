@@ -89,6 +89,17 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 wasm cargo clippy "${WASM_CRATES[@]}" --target wasm32-unknown-unknown -- -D warnings
 
+# The Android player, where its tools are. Not with --ci: a job of its own there lints it and
+# builds its app, with scripts/check-android.sh --app.
+if [[ "$MODE" == --ci ]]; then
+    echo "check: the Android player is for scripts/check-android.sh --app"
+elif (source scripts/android-env.sh) 2>/dev/null &&
+    [[ -d "$(rustc --print target-libdir --target aarch64-linux-android)" ]]; then
+    bash scripts/check-android.sh
+else
+    echo "check: no Android tools, skipping the Android player's lint: see scripts/android-tools.sh" >&2
+fi
+
 # --ci adds what seldom finds more than the lints and the tests do, and takes minutes:
 # the programs with no test's features turned on, the browser's code generated and
 # linked, and the doc tests, which nextest does not run.

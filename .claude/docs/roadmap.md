@@ -211,7 +211,7 @@ Slices. Slice 6 needs nothing of Android and can run beside 2 to 5.
 8. **Wizard.** The Android outputs, the signing key, both providers and the warnings. **Check:** every combination of outputs and providers shows its warning and builds.
 9. **Release.** The runtime in the release, CI, the command's reports, the notices and the documentation site. **Check:** a clean machine makes both Android outputs from a release.
 10. **The rest.** Gamepads, the clipboard, Steam Login, and images in blocks that phones read. **Check:** each is tried on a real phone.
-- **Progress:** slices 1 and 6 are built: [an app made by a script](android.md#building-the-app) runs the Baseplate on a phone, walked by touch, and [its frames and memory](android.md#measured-on-a-phone) are written down. Slice 4 is built but for Play, which has taken no AAB: [the packager makes the APK and the AAB](packager.md#the-outputs).
+- **Progress:** slices 1 and 6 are built: [an app made by a script](android.md#building-the-app) runs the Baseplate on a phone, walked by touch, and [its frames and memory](android.md#measured-on-a-phone) are written down. Slice 4 is built but for Play, which has taken no AAB: [the packager makes the APK and the AAB](packager.md#the-outputs). Of slice 9 the release is built: [a release holds the Android runtime](release.md#the-android-player), CI builds it, and the notices and the site have it. The workflows have not run on GitHub with it, and a clean machine has not tried it.
 - **Exit test:** the wizard builds one game for every platform with both providers; it sells through PayPal on a computer and through Google Play on a phone.
 
 ### M12: Server admin panel (L)

@@ -605,7 +605,6 @@ A script that several places have, of the same name and source, says nothing of 
 
 ## Not built yet
 
-- **The Android template in a release**, and the licences of Google's libraries in it among the notices: see [M11](roadmap.md#m11-android-xl).
 - **`options.landscape` on Android**: the app is held in landscape whatever it says.
 - **The defaults library for a place played with no pack:** only a build puts its originals in.
 - **Places by id for joining:** clients ask for place 0 of game 0, so a game is served at place 0; the start place's own id names it within the packs.

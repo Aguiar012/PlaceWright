@@ -1,0 +1,80 @@
+# Android and Google Play
+
+**Games on Android are not ready for players yet.** A game runs on a phone, but:
+
+- leaving the app ends it;
+- Google Login and Steam Login do not work;
+- nothing can be sold in it;
+- Google Play has not been tried. What this page says of Play is from Google's own pages.
+
+Use this to try your game on a phone. A phone's browser plays a [hosted game](hosting.md) today.
+
+## Make the files
+
+Add this to your [project file](project-file.md#android), with app ids of your own, and build:
+
+```toml
+[outputs]
+standalone-android = true     # the single-player game
+
+[android]
+standalone-app-id = "com.studio.mygame"
+build-number = 1
+```
+
+An app id can never change once the game is published, so choose it with care. For the client of a hosted game, use `client-android` and `client-app-id`.
+
+The build makes an APK and an AAB in [`build/android`](outputs.md#android), already signed. You need no Android tools and no account.
+
+## Back up the key
+
+The first build makes your signing key in `android-key`, beside the project file. Copy that folder somewhere safe, such as a password manager or a drive you keep offline, before you give the game to anyone.
+
+- **Lose it,** and nobody who installed your APK can update. They must remove the game, and their saves with it, and install it anew.
+- **Leak it,** and others can sign an update as you. Never put it in a public repository.
+
+## Put the APK on a phone
+
+Copy the `.apk` to the phone and open it there. Android asks you to allow installs from the app you opened it with. To install from a computer, use Google's [`adb`](https://developer.android.com/tools/adb): `adb install <file>.apk`.
+
+### Google's developer verification
+
+Google is bringing in [developer verification](https://developer.android.com/developer-verification) for apps installed from outside Google Play. It starts with some stores in Brazil, Indonesia, Singapore and Thailand, and Google says it will cover all apps everywhere in 2027. An app must then be registered by a developer whose identity Google has checked. Otherwise a player has to go through [a one-time setup with a day's wait](https://developer.android.com/developer-verification/guides/faq) before they can install or update it.
+
+| You hand out | Register in |
+|---|---|
+| On Google Play, and elsewhere too | The [Play Console](https://developer.android.com/developer-verification/guides/google-play-console) |
+| Only outside Google Play | The [Android Developer Console](https://developer.android.com/developer-verification/guides/android-developer-console), for a fee of $25 |
+| To 50 devices at most | A free [limited distribution account](https://developer.android.com/developer-verification/guides/limited-distribution) |
+
+You register the app id and the key it is signed with, so a lost key cannot be registered. The console asks for the key's SHA-256 fingerprint, which `placewright-cli check` shows. For an app id that is already in use outside Play it may also ask for an APK with a text of its own inside, which PlaceWright cannot make yet. Installing with `adb` needs none of this.
+
+## Upload to Google Play
+
+You need a [Play Console account](https://support.google.com/googleplay/android-developer/answer/6112435), which costs $25 once. Start with [internal testing](https://support.google.com/googleplay/android-developer/answer/9845334), which gives the game to up to 100 people you name:
+
+1. In the [Play Console](https://play.google.com/console), choose [**Create app**](https://support.google.com/googleplay/android-developer/answer/9859152). Give the app id from your project file as the package name, and accept the terms of Play App Signing.
+2. Open **Test and release > Testing > Internal testing**. On **Testers**, make a list of email addresses and save it.
+3. Make a release there and upload the `.aab`, not the `.apk`.
+4. Publish it to internal testing, and send your testers the link that **Testers** shows. Each opens it with the Google account you listed.
+
+For each later upload, raise `build-number`: Play takes each number once.
+
+A personal account made after 13 November 2023 must also run [a closed test](https://support.google.com/googleplay/android-developer/answer/14151465) with at least 12 testers for 14 days before Google lets the game be public.
+
+### The two keys
+
+With [Play App Signing](https://support.google.com/googleplay/android-developer/answer/9842756), a game on Play has two keys:
+
+| Key | Who has it | What it signs |
+|---|---|---|
+| The upload key | You: it is the one in `android-key` | The AAB you upload, and your APK |
+| The app signing key | Google | What players install from Play |
+
+- **Each has its own fingerprints.** `placewright-cli check` shows those of yours. Play's are on the **Play app signing** page of the Play Console. Where a service asks for your app's fingerprint, give it both keys'.
+- **A copy from Play and one from your APK cannot update each other,** as their keys differ. A player who changes from one to the other loses the saves on the phone.
+- **If you lose the upload key,** Google can reset it for Play. Nothing can for the APKs you gave out.
+
+### Reading crash reports
+
+Play's crash reports show bare addresses until you give it the engine's symbols. Each PlaceWright release has them, as `PlaceWright-<version>-android-symbols.zip` on the [Releases](https://github.com/PlaceWright/PlaceWright/releases) page. Take the one of the version you built with, and [upload it](https://support.google.com/googleplay/android-developer/answer/9848633) for each version of your game.
