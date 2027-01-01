@@ -1,7 +1,8 @@
 //! What one place's scripts say of the ids of places. The scripts are read once, for
 //! this and for the assets, and values are followed by the same [`Follower`].
 
-use std::collections::{BTreeSet, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use placewright_core::{InstanceId, Value};
@@ -64,6 +65,7 @@ pub(crate) fn scan(follow: &mut Follower<'_>, all: &[InstanceId]) -> Evidence {
         },
         keys,
         used: HashSet::new(),
+        titles: RefCell::default(),
     };
     scanner.calls();
     if reads_place_id {
@@ -86,6 +88,9 @@ struct Scanner<'f, 't> {
     keys: Vec<u64>,
     /// Where the numbers taken are written.
     used: HashSet<Origin>,
+    /// The texts in a table that name what is in it, by the table: each number in a large
+    /// one asks for them.
+    titles: RefCell<HashMap<At, Vec<String>>>,
 }
 
 impl Scanner<'_, '_> {
@@ -410,6 +415,11 @@ impl Scanner<'_, '_> {
                 names.then(|| tree.text(*value).map(str::to_owned))?
             });
             items.collect()
+        };
+        let titles = |expr| -> Vec<String> {
+            let table = At { expr, ..at };
+            let mut known = self.titles.borrow_mut();
+            known.entry(table).or_insert_with(|| titles(expr)).clone()
         };
         let Goes::Into(table) = tree.exprs[at.expr].goes else {
             return Vec::new();
