@@ -33,7 +33,9 @@ use placewright_roles::{
     Coordinator, GameId, HostSettings, InProcessCoordinator, InProcessLauncher, Logins, PlaceId,
     ServerAddress, ServerId, ServerNotice, UserRecords, WhenEmpty,
 };
+use placewright_server::account::{AccountPage, DELETE_ACCOUNT};
 use placewright_server::agents::{Agents, Machine};
+use placewright_server::erasing::{Elsewhere, Erasing, HostEraser, Stores};
 use placewright_server::hearing::Hearing;
 use placewright_server::relays::Relays;
 use placewright_server::routes::Host;
@@ -705,6 +707,8 @@ struct CoordinatorSide {
     admin: Option<placewright_admin::Options>,
     /// What happens in the game, for the panel, and how long each player plays.
     seen: Seen,
+    /// What is kept of players who are deleted, and where.
+    stores: Stores,
     /// Whether the host is not to be warned that players do not come over QUIC, which the
     /// panel may change.
     no_quic_warning: Rc<Cell<bool>>,
@@ -745,6 +749,7 @@ fn files(options: &Options) -> Result<Files, String> {
     Ok(Files {
         web_root,
         privacy_policy,
+        account: None,
     })
 }
 
@@ -795,7 +800,7 @@ fn coordinator_side(
     let records = user_records(options, save)?;
     // A handle of its own, so that no login waits for how long somebody played.
     let seen = Seen::new(user_records(options, save)?);
-    let files = files(options)?;
+    let mut files = files(options)?;
     let listener = before
         .listen(listen)
         .map_err(|error| format!("cannot listen on {listen}: {error}"))?;
@@ -822,6 +827,12 @@ fn coordinator_side(
              player logs in from the game's own window"
         );
     }
+    files.account = Some(AccountPage {
+        game: places.game,
+        name: name_of(path, &places),
+        logins: logins.told(),
+        contact: path.and_then(pack::contact_of),
+    });
     let ways = logins.words().join(", ");
     say(format_args!("players log in by: {ways}"));
     if let Some(why) = steam_refuses(options, &logins, &url) {
@@ -840,6 +851,13 @@ fn coordinator_side(
             })
         }
     };
+    let here = options.data_url.is_some() || options.command == Command::Run;
+    let stores = Stores {
+        game: places.game,
+        people: panel_data::people(options.users_url.clone(), save),
+        data: here.then(|| panel_data::data(options.data_url.clone(), save)),
+        keys: places.player_keys.clone(),
+    };
     let side = CoordinatorSide {
         ways,
         listener,
@@ -851,6 +869,7 @@ fn coordinator_side(
         relays,
         admin,
         seen,
+        stores,
         no_quic_warning: Rc::new(Cell::new(options.no_quic_warning)),
     };
     Ok((side, coordinator))
@@ -908,10 +927,6 @@ fn admin_panel(
         }
     };
     let pack = options.place.as_deref().map(Path::new);
-    let name = pack.and_then(pack::game_of).or_else(|| {
-        let file = pack?.file_stem()?;
-        Some(file.to_string_lossy().into_owned())
-    });
     // Where players find the game, as its host names it.
     let page = options.page_origins.first();
     let page = page.and_then(|page| page.split_once("://"));
@@ -927,7 +942,7 @@ fn admin_panel(
         origin: options.admin_origin.clone(),
         tls,
         front: placewright_admin::Front {
-            name: name.unwrap_or_else(|| format!("Game {}", places.game)),
+            name: name_of(pack, places),
             address,
             icon: pack.and_then(pack::icon_of),
         },
@@ -943,6 +958,15 @@ fn admin_panel(
             servers_save_here: options.command == Command::Run,
         }),
     })
+}
+
+/// The game's name: what its pack says, or the place file's.
+fn name_of(pack: Option<&Path>, places: &Places) -> String {
+    let named = pack.and_then(pack::game_of).or_else(|| {
+        let file = pack?.file_stem()?;
+        Some(file.to_string_lossy().into_owned())
+    });
+    named.unwrap_or_else(|| format!("Game {}", places.game))
 }
 
 /// Why players could not log in with Steam from the page, with what to change. The page is
@@ -1056,8 +1080,16 @@ fn answer_until_stopped(
         relays,
         admin,
         seen,
+        stores,
         no_quic_warning,
     } = side;
+    let elsewhere = agents.as_ref().map(|agents| {
+        let (agents, game) = (Arc::clone(agents), places.game);
+        Box::new(move |user| agents.erase(game, user)) as Elsewhere
+    });
+    // Those of a shared database are erased from here.
+    let elsewhere = elsewhere.filter(|_| stores.data.is_none());
+    let mut erasing = Erasing::start(stores, elsewhere)?;
     let admin = admin.map(Panel::start).transpose()?.flatten();
     let panel = match &admin {
         _ if options.no_admin_panel => AdminPanel::Off,
@@ -1097,6 +1129,9 @@ fn answer_until_stopped(
             "the game's privacy policy is at {url}{PRIVACY_POLICY}"
         ));
     }
+    say(format_args!(
+        "players delete their accounts in the game's menu, or at {url}{DELETE_ACCOUNT}"
+    ));
     for origin in &options.allowed_origins {
         eprintln!("placewright-server: pages from {origin} may use the API");
     }
@@ -1130,6 +1165,7 @@ fn answer_until_stopped(
         }
         each_turn(coordinator);
         coordinator.poll();
+        erasing.turn(Some(coordinator.inner()));
         admin.answer(coordinator, |coordinator, live| {
             add_places(coordinator, &places, live.max_players);
             no_quic_warning.set(live.no_quic_warning);
@@ -1434,6 +1470,8 @@ fn agent(options: &Options) -> Result<(), String> {
         Some(given) => Some(GamePublicKey::from_argument(given)?),
         None => None,
     };
+    let pack = options.place.as_deref().map(Path::new);
+    let keys = pack::places(pack, None, None)?.player_keys;
     let client = AgentClient::new(match options.locked_down {
         true => HttpsClient::pinned(url, key.map(KeyPin::Key))?,
         false => HttpsClient::new(url, key)?,
@@ -1457,6 +1495,7 @@ fn agent(options: &Options) -> Result<(), String> {
         max_servers: options.max_servers.or(ports).unwrap_or(MAX_SERVERS),
         ports: options.server_ports.map(|range| range.to_string()),
         host: options.server_host.clone(),
+        eraser: HostEraser::start(panel_data::data(options.data_url.clone(), &save), keys)?,
         save,
     };
     let written = log.as_ref().and_then(Capture::news);

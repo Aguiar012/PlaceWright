@@ -217,6 +217,12 @@ pub enum Do {
         game: u64,
         server: u64,
     },
+    /// Erase a user who was deleted from the data store this machine keeps. It may be told
+    /// again of one that is erased.
+    Erase {
+        game: u64,
+        user: i64,
+    },
 }
 
 /// What an agent tells: every game server it runs now, and what has happened since

@@ -79,6 +79,11 @@ pub fn pass_key(game: GameId, user: i64, pass: i64) -> DataKey {
     DataKey::new(game, LEDGER, PASSES, format!("{user}/{pass}"))
 }
 
+/// The scope the passes are kept in that users own, and how the keys of one user's begin.
+pub(crate) fn passes_of(user: i64) -> (&'static str, String) {
+    (PASSES, format!("{user}/"))
+}
+
 /// What is sold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Goods {

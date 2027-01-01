@@ -2,7 +2,7 @@
 //! server's are: the save folder's files, or the databases that many machines share. Nothing
 //! is opened until the panel asks.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use placewright_admin::{Kept, Opens};
@@ -26,23 +26,31 @@ pub struct Sources<'a> {
     pub servers_save_here: bool,
 }
 
-pub fn kept(sources: Sources) -> Kept {
-    let save: PathBuf = sources.save.to_path_buf();
-    let folder = save.clone();
-    let people: Opens<dyn UserRecords> = match sources.users_url {
+/// How the user records are opened: the save folder's, or a database's.
+pub fn people(users_url: Option<String>, save: &Path) -> Opens<dyn UserRecords> {
+    let folder = save.to_path_buf();
+    match users_url {
         Some(url) => Arc::new(move || Ok(Box::new(PostgresUserRecords::connect(&url)?))),
         None => Arc::new(move || Ok(Box::new(SqliteUserRecords::open_in(&folder)?))),
-    };
+    }
+}
+
+/// How the data store that the game servers of this machine use is opened.
+pub fn data(data_url: Option<String>, save: &Path) -> Opens<dyn DataStore> {
+    let folder = save.to_path_buf();
     let words = |error: placewright_roles::DataError| error.to_string();
-    let data: Option<Opens<dyn DataStore>> = match sources.data_url {
-        Some(url) => Some(Arc::new(move || {
-            Ok(Box::new(PostgresDataStore::connect(&url).map_err(words)?))
-        })),
-        None if sources.servers_save_here => Some(Arc::new(move || {
-            Ok(Box::new(SqliteDataStore::open_in(&save).map_err(words)?))
-        })),
-        None => None,
-    };
+    match data_url {
+        Some(url) => {
+            Arc::new(move || Ok(Box::new(PostgresDataStore::connect(&url).map_err(words)?)))
+        }
+        None => Arc::new(move || Ok(Box::new(SqliteDataStore::open_in(&folder).map_err(words)?))),
+    }
+}
+
+pub fn kept(sources: Sources) -> Kept {
+    let people = people(sources.users_url, sources.save);
+    let reached = sources.data_url.is_some() || sources.servers_save_here;
+    let data = reached.then(|| data(sources.data_url, sources.save));
     let providers = placewright_payments::providers().iter();
     Kept {
         game: sources.game,

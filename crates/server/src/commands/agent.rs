@@ -24,8 +24,9 @@ use placewright_login::servers;
 use placewright_native::machine;
 use placewright_roles::{
     hex, Exit, GameId, LaunchError, Launcher, PlaceId, ServerId, ServerNotice, ServerReport,
-    ServerSpec, ServerState, Started, TicketKey,
+    ServerSpec, ServerState, Started, TicketKey, UserId,
 };
+use placewright_server::erasing::HostEraser;
 use placewright_server::lock;
 use placewright_ticket::unix_ms;
 
@@ -42,6 +43,8 @@ pub struct Capacity {
     pub host: Option<String>,
     /// The game's save folder, whose disk it tells of.
     pub save: PathBuf,
+    /// Erases deleted users from the store its game servers keep their data in.
+    pub eraser: HostEraser,
 }
 
 /// What the thread that asks for orders hands the main thread.
@@ -89,6 +92,7 @@ pub fn serve(
     );
     crate::commands::start::joining(&client.url());
     let watched = machine::watch(&capacity.save);
+    let eraser = capacity.eraser.clone();
     let session = Session::default();
     let quit = Arc::new(AtomicBool::new(false));
     let (hear, heard) = mpsc::channel();
@@ -127,6 +131,10 @@ pub fn serve(
                 // It is told every server anew.
                 told_servers = None;
             }
+            Ok(Heard::Order(Order {
+                order: Do::Erase { game, user },
+                ..
+            })) => eraser.erase(GameId(game), UserId(user)),
             Ok(Heard::Order(order)) => {
                 if let Some(event) = carry_out(&mut *launcher, order.order) {
                     events.push(event);
@@ -328,6 +336,8 @@ fn carry_out(launcher: &mut dyn Launcher, order: Do) -> Option<Event> {
             }
             None
         }
+        // The main thread's own.
+        Do::Erase { .. } => None,
         Do::Stop { game, server } => {
             // One already gone is reported as gone.
             let _ = launcher.stop(GameId(game), ServerId(server));

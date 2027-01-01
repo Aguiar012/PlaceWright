@@ -78,8 +78,8 @@ pub use coordinator::{
     ServerNotice, ServerRecord, WayIn, WhenEmpty,
 };
 pub use erasure::{
-    Erased, Erasure, KeptBan, PlayerKeys, DELETION_KEPT_MS, MOST_DUE, NOTE as KEPT_BAN_NOTE,
-    USER_ID,
+    erase_user, Erased, Erasure, KeptBan, PlayerKeys, DELETION_KEPT_MS, MOST_DUE,
+    NOTE as KEPT_BAN_NOTE, NOT_GIVEN, USER_ID,
 };
 pub use identity::{
     Challenge, Credential, GuestProof, GuestPublicKey, Identity, LocalIdentity, Login, LoginError,

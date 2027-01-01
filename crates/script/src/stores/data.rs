@@ -186,7 +186,9 @@ fn key_of(request: &DataRequest) -> Option<&DataKey> {
         | DataRequest::ListStores(_)
         | DataRequest::Sorted(_)
         | DataRequest::SortedEntries(_)
-        | DataRequest::ListKeysOf(_) => None,
+        | DataRequest::ListKeysOf(_)
+        | DataRequest::Forget(_)
+        | DataRequest::ForgetUser { .. } => None,
     }
 }
 

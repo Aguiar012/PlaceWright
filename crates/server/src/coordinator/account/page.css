@@ -1,0 +1,14 @@
+:root { color-scheme: light dark; }
+body { font: 17px/1.6 system-ui, sans-serif; max-width: 42rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+h1 { font-size: 1.9rem; line-height: 1.25; }
+h2 { font-size: 1.25rem; margin-top: 2.2rem; }
+[hidden] { display: none !important; }
+#notice { border: 1px solid #c33; border-radius: 6px; padding: .6rem .8rem; }
+form { display: grid; gap: .7rem; max-width: 22rem; }
+input[type="email"], input[type="password"], button { font: inherit; padding: .55rem .8rem; border-radius: 6px; border: 1px solid #8888; }
+button { cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+.danger { background: #b3261e; color: #fff; border-color: #b3261e; }
+.provider { background: none; border: 0; padding: 0; display: block; margin: .9rem 0; }
+.provider img { height: 44px; display: block; }
+.pair { display: flex; gap: .7rem; margin-top: 1.2rem; }

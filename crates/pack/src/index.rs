@@ -10,10 +10,13 @@
 //! place <place id> <most players> [start]
 //! saves data|beside <folder>
 //! options [hide-core-menu] [windowed] [no-chat] [no-player-list]
+//! privacy-policy <address>
+//! contact <address>
 //! login [guest] [steam] [google] [email]
 //! google-client <client id>
 //! google-client-secret <secret>
 //! google-web-client <client id>
+//! player-keys <store> <scope> [<key>], with tabs between
 //! relay <address> <public key>
 //! store <provider> <key> <value>
 //! piece <hash> <stored size> <encoding> <size> [at <offset>]
@@ -30,7 +33,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 
-use placewright_roles::Logins;
+use placewright_roles::{Logins, PlayerKeys};
 
 use crate::hash::Hash;
 use crate::ids::{Form, Thumbnail};
@@ -445,8 +448,14 @@ pub struct Index {
     /// Where everybody can read the game's privacy policy, if its developer said. A server
     /// pack says nothing of it.
     pub privacy_policy: Option<String>,
+    /// Where players write to, if the game's developer said. A client's pack says nothing of
+    /// it.
+    pub contact: Option<String>,
     /// The ways a player may log in. A pack for one side alone holds no secret.
     pub logins: Logins,
+    /// Which keys of the game's data stores are about one player, for when that player is
+    /// deleted. A client's pack says nothing of it.
+    pub player_keys: Vec<PlayerKeys>,
     /// The relay of the game played alone. A pack for one side alone has none: that game's
     /// servers are the ones who sell.
     pub relay: Option<RelayAt>,
@@ -642,6 +651,9 @@ impl Index {
         if let Some(address) = &self.privacy_policy {
             let _ = writeln!(out, "privacy-policy {address}");
         }
+        if let Some(contact) = &self.contact {
+            let _ = writeln!(out, "contact {contact}");
+        }
         if self.logins != Logins::default() {
             let _ = writeln!(out, "login {}", self.logins.words().join(" "));
             for (word, given) in google_lines(&self.logins) {
@@ -649,6 +661,9 @@ impl Index {
                     let _ = writeln!(out, "{word} {given}");
                 }
             }
+        }
+        for keys in &self.player_keys {
+            let _ = writeln!(out, "player-keys {}", keys.write());
         }
         if let Some(relay) = &self.relay {
             let _ = writeln!(out, "relay {} {}", relay.address, relay.key);
@@ -724,7 +739,9 @@ impl Index {
         let mut saves = None;
         let mut options = GameOptions::default();
         let mut privacy_policy = None;
+        let mut contact = None;
         let mut logins = Logins::default();
+        let mut player_keys = Vec::new();
         let mut relay = None;
         let mut stores: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
         let mut pieces = BTreeMap::new();
@@ -775,6 +792,7 @@ impl Index {
                     })?;
                 }
                 "privacy-policy" if !rest.is_empty() => privacy_policy = Some(rest.to_owned()),
+                "contact" if !rest.is_empty() => contact = Some(rest.to_owned()),
                 "login" => logins.set_ways(rest.split(' ')).map_err(|_| {
                     malformed(
                         number,
@@ -790,6 +808,12 @@ impl Index {
                 "google-web-client" if !rest.is_empty() => {
                     logins.google_web_client = Some(rest.to_owned());
                 }
+                "player-keys" => player_keys.push(PlayerKeys::read(rest).ok_or_else(|| {
+                    malformed(
+                        number,
+                        "player keys are `player-keys <store> <scope> [<key>]`",
+                    )
+                })?),
                 "relay" => {
                     let Some((address, key)) = rest.split_once(' ') else {
                         return Err(malformed(number, "a relay is `relay <address> <key>`"));
@@ -872,7 +896,9 @@ impl Index {
             saves,
             options,
             privacy_policy,
+            contact,
             logins,
+            player_keys,
             relay,
             stores,
             pieces,
@@ -914,10 +940,18 @@ impl Index {
                 Side::Client => self.privacy_policy.clone(),
                 Side::Server => None,
             },
+            contact: match side {
+                Side::Client => None,
+                Side::Server => self.contact.clone(),
+            },
             // A client is told by its coordinator, whose host may have changed them since.
             logins: match side {
                 Side::Client => Logins::default(),
                 Side::Server => self.logins.told(),
+            },
+            player_keys: match side {
+                Side::Client => Vec::new(),
+                Side::Server => self.player_keys.clone(),
             },
             relay: None,
             stores: BTreeMap::new(),

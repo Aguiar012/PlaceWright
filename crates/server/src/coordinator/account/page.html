@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Delete your account in {{game}}</title>
+<link rel="stylesheet" href="/delete-account/page.css">
+<script src="/delete-account/page.js" defer></script>
+</head>
+<body>
+<h1>Delete your account in {{game}}</h1>
+<p id="notice" role="alert" hidden></p>
+<section id="start">
+<p>Here you have your account in {{game}} deleted, with what the game keeps about you:</p>
+<ul>
+<li>your name, your player number and how you log in;</li>
+<li>what the game saved for you, such as your progress;</li>
+<li>what you own in the game, also what you paid for. Deleting gives no money back.</li>
+</ul>
+<p>It is done at once, and it cannot be undone. If you bought something, the record of the sale is kept for 2 years, with the number of your account and without your name, for refunds and for the accounts. If you are banned, the ban stays until it ends.{{policy}}</p>
+{{log-in}}
+</section>
+<section id="sure" hidden>
+<p>You are logged in as <strong id="who"></strong>.</p>
+<label><input type="checkbox" id="understood"> I want this account and all it has in {{game}} deleted for good.</label>
+<div class="pair">
+<button type="button" id="delete" class="danger" disabled>Delete my account</button>
+<button type="button" id="cancel">Cancel</button>
+</div>
+</section>
+<section id="done" hidden>
+<p>Your account was deleted. If you were in the game, you are put out of it. What the game saved for you is erased in the next minutes, and looked for again over the next 28 days.</p>
+</section>
+<section>
+<h2>If you cannot log in</h2>
+<p>{{write}}</p>
+</section>
+<noscript><p>This page needs JavaScript to log you in.</p></noscript>
+</body>
+</html>

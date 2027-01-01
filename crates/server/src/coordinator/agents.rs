@@ -103,6 +103,8 @@ pub struct Agents {
     heard: Condvar,
     notices: Mutex<mpsc::Sender<ServerNotice>>,
     wrote: Mutex<Option<Wrote>>,
+    /// The users who were deleted, whom each agent erases from the stores of its machine.
+    erased: Mutex<Vec<(GameId, UserId)>>,
     /// How long an agent may go unheard before it is taken to be gone.
     limit: Duration,
 }
@@ -122,6 +124,7 @@ impl Agents {
             heard: Condvar::new(),
             notices: Mutex::new(notices),
             wrote: Mutex::new(None),
+            erased: Mutex::default(),
             limit,
         })
     }
@@ -139,7 +142,17 @@ impl Agents {
     /// Each agent that has joined since the last call, as a launcher for the
     /// coordinator.
     pub fn joined(self: &Arc<Self>) -> Vec<Box<dyn Launcher>> {
-        let new = std::mem::take(&mut self.hub().new);
+        let mut hub = self.hub();
+        let new = std::mem::take(&mut hub.new);
+        // What they missed while they were away.
+        for (game, user) in lock(&self.erased).iter() {
+            for number in &new {
+                if let Some(joined) = hub.agents.get_mut(number) {
+                    AgentLauncher::give(joined, erase(*game, *user));
+                }
+            }
+        }
+        drop(hub);
         new.into_iter()
             .map(|number| {
                 Box::new(AgentLauncher {
@@ -166,6 +179,22 @@ impl Agents {
             host: joined.host.clone(),
             seen_at: joined.seen_at,
         })
+    }
+
+    /// Has every agent erase a user who was deleted, and each that joins from now on.
+    pub fn erase(&self, game: GameId, user: UserId) {
+        let mut hub = self.hub();
+        let known = hub.new.clone();
+        for (number, joined) in &mut hub.agents {
+            // One that is not taken yet is told with the others it missed.
+            if !joined.gone && !known.contains(number) {
+                AgentLauncher::give(joined, erase(game, user));
+            }
+        }
+        let mut erased = lock(&self.erased);
+        if !erased.contains(&(game, user)) {
+            erased.push((game, user));
+        }
     }
 
     /// Forgets every agent, as a coordinator does that is stopping: each is told so
@@ -485,6 +514,13 @@ async fn news(State(agents): State<Arc<Agents>>, body: Bytes) -> Response {
         let _ = notices.send(notice);
     }
     StatusCode::NO_CONTENT.into_response()
+}
+
+fn erase(game: GameId, user: UserId) -> Do {
+    Do::Erase {
+        game: game.0,
+        user: user.0,
+    }
 }
 
 /// One agent, as the coordinator holds it: a launcher whose servers run on the

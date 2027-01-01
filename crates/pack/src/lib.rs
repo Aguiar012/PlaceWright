@@ -41,7 +41,7 @@ pub use loader::{
     LoadError, Loaded, Loader, Location, ATTEMPT_TIMEOUT, MAX_ATTEMPTS, MAX_IN_FLIGHT, RETRY_DELAYS,
 };
 pub use memory::MemoryFetch;
-pub use placewright_roles::Logins;
+pub use placewright_roles::{Logins, PlayerKeys};
 pub use write::{Pack, PackBuilder, Stored, WriteError};
 
 /// What a game's build id carries after the runtime's, as `placewright_roles::build`

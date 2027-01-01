@@ -8,7 +8,7 @@ use placewright_core::{ClassDb, DataModel};
 use placewright_native::files;
 use placewright_pack::ids;
 use placewright_pack::{
-    Fetch, FetchError, Index, Loader, Location, Logins, Reply, Side, Span, INDEX_PATH,
+    Fetch, FetchError, Index, Loader, Location, Logins, PlayerKeys, Reply, Side, Span, INDEX_PATH,
 };
 use placewright_replication::snapshot;
 use placewright_roles::{GameId, PlaceId, BUILD_ID};
@@ -45,6 +45,11 @@ pub fn take_build(path: &Path) -> Result<bool, String> {
 /// The game's name the server pack in `folder` was made for, if it names one.
 pub fn game_of(folder: &Path) -> Option<String> {
     read_index(folder).ok()?.game
+}
+
+/// Where players of the game write to, if the server pack in `folder` says.
+pub fn contact_of(folder: &Path) -> Option<String> {
+    read_index(folder).ok()?.contact
 }
 
 /// The build of the server pack in `folder`, if there is one.
@@ -109,6 +114,8 @@ pub struct Places {
     pub player_list: bool,
     /// The ways its players may log in.
     pub logins: Logins,
+    /// Which keys of its data stores are about one player.
+    pub player_keys: Vec<PlayerKeys>,
 }
 
 /// The places of what is at `path`: those a server pack's index names, or for a place
@@ -134,6 +141,7 @@ pub fn places(
             all: vec![(start, None)],
             player_list: true,
             logins: Logins::default(),
+            player_keys: Vec::new(),
         });
     };
     if let Some(other) = game.filter(|game| game.0 != index.game_id) {
@@ -156,6 +164,7 @@ pub fn places(
         all,
         player_list: index.options.player_list,
         logins: index.logins.clone(),
+        player_keys: index.player_keys.clone(),
     })
 }
 

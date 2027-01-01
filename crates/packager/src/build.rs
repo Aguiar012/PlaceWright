@@ -271,6 +271,10 @@ pub fn build_for(
     if let Some(address) = policy.filter(|text| crate::store_page::is_address(text, true)) {
         builder.set_privacy_policy(address.trim());
     }
+    let contact = project.store_page.contact.as_deref().map(str::trim);
+    if let Some(contact) = contact.filter(|text| !text.contains(char::is_control)) {
+        builder.set_contact(contact);
+    }
 
     tell("making the client's and the server's packs", (0, 1));
     let mut game = builder

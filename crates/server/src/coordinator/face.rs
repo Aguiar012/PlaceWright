@@ -28,6 +28,7 @@ use placewright_http::cors::{self, Origins};
 use placewright_roles::ServerRecord;
 use tokio::sync::oneshot;
 
+use crate::coordinator::account::{self, AccountPage};
 use crate::coordinator::agents::Agents;
 use crate::coordinator::relays::Relays;
 
@@ -52,6 +53,9 @@ pub struct Files {
     pub web_root: Option<PathBuf>,
     /// The game's privacy policy, a web page, for everybody at [`PRIVACY_POLICY`].
     pub privacy_policy: Option<PathBuf>,
+    /// What the page says where a player deletes their account, for everybody at
+    /// [`DELETE_ACCOUNT`](account::DELETE_ACCOUNT).
+    pub account: Option<AccountPage>,
 }
 
 /// Where the game's privacy policy is read.
@@ -78,7 +82,7 @@ impl Face {
     ) -> Result<Face, String> {
         let files = Files {
             web_root,
-            privacy_policy: None,
+            ..Files::default()
         };
         Face::serve(listener, tls, asks, files, Vec::new(), None, None)
     }
@@ -109,7 +113,8 @@ impl Face {
         let mut router = Router::new()
             .route(api::JOIN, post(join))
             .route(api::HEALTH, get(health))
-            .route(PRIVACY_POLICY, get(privacy_policy));
+            .route(PRIVACY_POLICY, get(privacy_policy))
+            .merge(account::routes());
         if let Some(agents) = &agents {
             router = router.merge(agents.routes());
         }
@@ -212,9 +217,9 @@ fn stopping() -> Response {
 
 /// What every request is handled with.
 #[derive(Clone)]
-struct Faced {
+pub(super) struct Faced {
     asks: mpsc::Sender<Asked>,
-    files: Arc<Files>,
+    pub files: Arc<Files>,
     /// Whether a connection is a proxy's, not a client's.
     behind_a_proxy: bool,
 }
@@ -246,27 +251,34 @@ pub(super) fn forwarded_for(headers: &HeaderMap) -> Option<IpAddr> {
 /// is: a refusal is in the frame, with status 200.
 async fn join(
     State(faced): State<Faced>,
-    ConnectInfo(Peer(peer)): ConnectInfo<Peer>,
+    ConnectInfo(peer): ConnectInfo<Peer>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let from = match faced.behind_a_proxy {
-        true => forwarded_for(&headers),
-        false => Some(peer.ip()),
-    };
-    let (answer, answered) = oneshot::channel();
-    let asked = Asked::Client(body.to_vec(), from, answer);
-    if faced.asks.send(asked).is_err() {
-        return stopping();
-    }
-    match answered.await {
-        Ok(bytes) => (
+    match ask_client(&faced, peer, &headers, body.to_vec()).await {
+        Some(bytes) => (
             [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
             bytes,
         )
             .into_response(),
-        Err(_) => stopping(),
+        None => stopping(),
     }
+}
+
+/// The coordinator's answer to a client's frame, or nothing if it is stopping.
+pub(super) async fn ask_client(
+    faced: &Faced,
+    Peer(peer): Peer,
+    headers: &HeaderMap,
+    frame: Vec<u8>,
+) -> Option<Vec<u8>> {
+    let from = match faced.behind_a_proxy {
+        true => forwarded_for(headers),
+        false => Some(peer.ip()),
+    };
+    let (answer, answered) = oneshot::channel();
+    faced.asks.send(Asked::Client(frame, from, answer)).ok()?;
+    answered.await.ok()
 }
 
 async fn health(State(Faced { asks, .. }): State<Faced>) -> Response {
@@ -343,7 +355,7 @@ async fn cross_origin(
     response
 }
 
-fn not_found() -> Response {
+pub(super) fn not_found() -> Response {
     (StatusCode::NOT_FOUND, "no such path\n").into_response()
 }
 
@@ -566,6 +578,7 @@ mod tests {
         let (address, _face) = face_with(Files {
             web_root: None,
             privacy_policy: Some(page.clone()),
+            account: None,
         });
         let (head, body) = ask(address, get);
         assert!(
