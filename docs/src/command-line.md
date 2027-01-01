@@ -41,3 +41,26 @@ placewright-cli help                      # every command and option
 Assets are downloaded in the [wizard](wizard.md) alone. The command uses the files already in the [assets folder](assets.md#where-the-files-are).
 
 A game that sells things needs the payment provider's secret, which is never in the project file. `check` and `build` read it from the environment, as `PLACEWRIGHT_PAYPAL_SECRET` and, for a hosted game that sells through Google Play, `PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT`: the whole text of the key file Google gives you.
+
+## The server's commands
+
+The server you build is a program of its own, `placewright-server.exe` or `placewright-server-linux`. Started with nothing after its name, it does what `server.toml` beside it says. You rarely need more than these:
+
+| Command | Does |
+|---|---|
+| `admin set-password` | Sets the user name and password of the [admin panel](admin-panel.md), new or forgotten |
+| `admin allow-any-address` | Lets the panel be used from any address again |
+| `run` | Serves the game on one machine, with the settings in `server.toml` |
+| `coordinator`, `agent` | The two parts of a game on [several machines](hosting.md#several-machines) |
+| `help` | Lists every command and flag |
+
+`admin` looks for `server.toml` beside the program. `--config <file>` names another, and `--save <folder>` names the save folder itself.
+
+A flag after `run` or `coordinator` wins over the same setting in `server.toml`. These are the admin panel's:
+
+| Flag | In `server.toml` | What it is |
+|---|---|---|
+| `--admin-listen <ip:port>` | `admin-listen` | Where the panel listens. `127.0.0.1:50443` without it |
+| `--admin-origin <origin>` | `admin-origin` | The address you open it at, when [a proxy](admin-panel.md#behind-a-proxy) stands before it |
+| `--no-admin-panel` | `admin-panel = false` | No panel, whatever password is set |
+| `--data-url <url>` | `data-url` | For `coordinator`: the database every host shares, so that the panel can show saved data and purchases |

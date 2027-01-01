@@ -22,7 +22,6 @@ If your scripts sell something, the wizard has a **Purchases** step. It lists th
 1. **PayPal.** Make an app at [developer.paypal.com](https://developer.paypal.com), and paste its client id and secret.
 2. **Names and prices from Roblox.** Fetch them with an API key that has `developer-product:read` and `game-pass:read`, or type them.
 3. **A relay, for the single-player game only.** With no server of yours to hold the secret, a small program on Cloudflare or Deno Deploy takes the payments. The wizard deploys it to your own account there.
-
 4. **Google Play, if you choose it.** See below.
 
 An item with no price is not for sale. If the single-player game should sell nothing, say so in the same step.
@@ -48,6 +47,7 @@ Make no promo codes for the products and do not feature them in the store. Such 
 - A **guest** who loses their key loses what they bought. Offer another [way to log in](login.md) in a game that sells.
 - A payment that takes time, as one in cash through Google Play, is given when it is paid, also if the player is away meanwhile.
 - A refund takes nothing back in the game.
+- A hosted game's [admin panel](admin-panel.md) lists what was sold, and what was paid for and not yet given.
 - Subscriptions, Premium and Roblox's own catalogue items are not sold.
 - On [several machines](hosting.md#several-machines), payments need a shared database, `data-url`.
 - You are the seller. Tax, refunds and consumer law are yours to see to.

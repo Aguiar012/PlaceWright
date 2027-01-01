@@ -8,20 +8,31 @@ use placewright_native::worker::ask_and_wait;
 use placewright_roles::{DataKey, DataReply, DataRequest, UserId, Version};
 use tokio::time::{sleep, Instant};
 
-use crate::ask::Ask;
+use crate::ask::{Ask, Order};
+use crate::guard::Admin;
 use crate::panel::Shared;
 use crate::refusal::Refusal;
-
-/// Whether [`kick`] does anything. The page offers to kick a player only then.
-pub(crate) const CAN_KICK: bool = false;
+use crate::tasks;
 
 /// What the player is told.
 const TOLD: &str = "The host is changing your saved data. You can join again in a minute.";
 
-/// Has the player's game server kick them with these words. Nothing does yet: the control
-/// line for it is to be asked for here, and [`CAN_KICK`] set.
-pub(crate) async fn kick(_panel: &Shared, _user: UserId, _words: &str) -> Result<(), Refusal> {
-    Err(Refusal::wrong("This panel cannot kick a player yet."))
+/// Has the player's game server kick them, and writes it down. Nobody is kicked who has left
+/// by then, and that is as well.
+async fn kick(panel: &Shared, admin: &Admin, user: UserId) -> Result<(), Refusal> {
+    let message = TOLD.to_owned();
+    let words = format!("Kicked user {user} to change their saved data");
+    let kicked = tasks::run(panel, admin, Order::Kick { user, message }, words).await;
+    match kicked {
+        Err(why) if plays(panel, user).await? => Err(why),
+        _ => Ok(()),
+    }
+}
+
+async fn plays(panel: &Shared, user: UserId) -> Result<bool, Refusal> {
+    let users = vec![user];
+    let found = panel.ask(|reply| Ask::Playing { users, reply }).await?;
+    Ok(!found.is_empty())
 }
 
 /// How long is waited, and how often it is looked.
@@ -47,15 +58,12 @@ const WAITS: Waits = Waits {
 /// does as they leave.
 pub(crate) async fn kick_and_wait(
     panel: &Shared,
+    admin: &Admin,
     user: UserId,
     key: &DataKey,
 ) -> Result<(), Refusal> {
-    kick(panel, user, TOLD).await?;
-    let plays = || async move {
-        let users = vec![user];
-        let found = panel.ask(|reply| Ask::Playing { users, reply }).await?;
-        Ok(!found.is_empty())
-    };
+    kick(panel, admin, user).await?;
+    let plays = || plays(panel, user);
     let version = || async move {
         let request = DataRequest::Get(key.clone());
         let read = panel.desk().data()?;

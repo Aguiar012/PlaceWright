@@ -87,8 +87,8 @@ pub use outside::web::{
     may_reach, Web, WebAnswer, WebError, WebHeader, WebMethod, WebRequest, WebSecret,
 };
 pub use people::{
-    Attendance, Ban, Barred, FindPeople, ListBans, Network, NewBan, Person, ADDRESS_BAN_MS,
-    LONGEST_NOTE, LONGEST_TOLD,
+    Attendance, Ban, Barred, Counted, FindPeople, ListBans, Network, NewBan, Person,
+    ADDRESS_BAN_MS, LONGEST_NOTE, LONGEST_TOLD,
 };
 pub use purchases::checkout::{Begun, Bill, Checkout, Heard, Looked, Offer};
 pub use purchases::device::{DeviceStore, StoreSaid, StoreSale};

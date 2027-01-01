@@ -17,7 +17,7 @@ const MARKUP: &str = "<img src=x onerror=\"document.title='taken'\">";
 const GAME: GameId = GameId(0);
 const HOUR: u64 = 60 * 60 * 1000;
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.unwrap().as_millis() as u64
 }
@@ -318,7 +318,6 @@ fn a_players_entries_are_found_and_the_engines_stores_are_refused() {
     assert_eq!(playing[0]["user"], user);
     assert_eq!(playing[0]["name"], format!("Guest{user}"));
     // Nothing kicks yet, and an edit that asks for it is not made without.
-    assert_eq!(read(&hosted, "data", &cookie)["can_kick"], false);
 }
 
 #[test]

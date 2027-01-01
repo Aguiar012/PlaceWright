@@ -20,7 +20,7 @@ Choose one or more ways, in the wizard's Game step or under [`[login]`](project-
 
 ## Changing it later
 
-A server's ways to log in are settings in its `server.toml`. Edit them and start the server again: you need no new build, and players keep the client they have.
+A server's ways to log in are settings in its `server.toml`. Edit them there or in the [admin panel](admin-panel.md), and start the server again: you need no new build, and players keep the client they have.
 
 ```toml
 login = ["guest", "email"]   # any of "guest", "steam", "google" and "email"

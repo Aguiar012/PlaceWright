@@ -71,34 +71,51 @@ pub(crate) struct Totals {
     pub at_least: bool,
 }
 
+impl Totals {
+    /// The money, as `$12.50 + €3.00`; empty for none.
+    pub(crate) fn in_words(&self) -> String {
+        let money: Vec<_> = self.sales.money.iter().map(Money::to_string).collect();
+        let over = if self.at_least { "Over " } else { "" };
+        match money.is_empty() {
+            true => String::new(),
+            false => format!("{over}{}", money.join(" + ")),
+        }
+    }
+}
+
 type Span = (u64, Option<u64>);
 
 /// The sums made last.
 #[derive(Default)]
-pub(crate) struct KeptTotals(Vec<(Span, Instant, Totals)>);
+pub(crate) struct KeptTotals(Vec<((Option<i64>, Span), Instant, Totals)>);
 
 /// What was sold from a time until now, in milliseconds since 1970: today's sales, given when
 /// the day of whoever looks began. `None` where each host keeps its own. It may be asked every
 /// 2 seconds, and is then up to 10 seconds old.
-#[allow(
-    dead_code,
-    reason = "the Overview screen asks it, and is not built yet"
-)]
 pub(crate) async fn sales_since(panel: &Shared, from_ms: u64) -> Result<Option<Totals>, Refusal> {
     match panel.desk().is_shared() {
-        true => add_up(panel, (from_ms, None)).await.map(Some),
+        true => add_up(panel, None, (from_ms, None)).await.map(Some),
         false => Ok(None),
     }
 }
 
-async fn add_up(panel: &Shared, span: Span) -> Result<Totals, Refusal> {
+/// What one player ever bought, as [`sales_since`] gives it.
+pub(crate) async fn sales_of(panel: &Shared, user: UserId) -> Result<Option<Totals>, Refusal> {
+    match panel.desk().is_shared() {
+        true => add_up(panel, Some(user.0), (0, None)).await.map(Some),
+        false => Ok(None),
+    }
+}
+
+/// Adds up the sales of everyone, or of one player.
+async fn add_up(panel: &Shared, user: Option<i64>, span: Span) -> Result<Totals, Refusal> {
     // Held meanwhile, so that of two who ask at once one adds up.
     let mut kept = panel.desk().totals.lock().await;
     kept.0.retain(|(_, made, _)| made.elapsed() < TOTALS_KEPT);
-    if let Some((.., totals)) = kept.0.iter().find(|(known, ..)| *known == span) {
+    if let Some((.., totals)) = kept.0.iter().find(|(known, ..)| *known == (user, span)) {
         return Ok(totals.clone());
     }
-    let mut list = list(panel, None, span, READ);
+    let mut list = list(panel, user, span, READ);
     let mut totals = Totals {
         sales: SalesTotals::default(),
         at_least: false,
@@ -122,7 +139,7 @@ async fn add_up(panel: &Shared, span: Span) -> Result<Totals, Refusal> {
     if kept.0.len() == MOST_TOTALS {
         kept.0.remove(0);
     }
-    kept.0.push((span, Instant::now(), totals.clone()));
+    kept.0.push(((user, span), Instant::now(), totals.clone()));
     Ok(totals)
 }
 
@@ -143,7 +160,7 @@ fn span(query: &Query) -> Result<Span, Refusal> {
 }
 
 async fn totals(State(panel): State<Shared>, query: Query) -> Result<Json<Value>, Refusal> {
-    let Totals { sales, at_least } = add_up(&panel, span(&query)?).await?;
+    let Totals { sales, at_least } = add_up(&panel, None, span(&query)?).await?;
     // In one currency alone is there an average.
     let priced = sales.given - sales.unpriced;
     let average = match sales.money[..] {
