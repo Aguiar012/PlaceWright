@@ -136,6 +136,20 @@ placewright-cli upload placewright.toml --key <key.json> --notes "A trial"
 
 To find out with Google: whether the first bundle is taken; what the testers' track is called; the words of each refusal; whether the symbols are taken; and how long it is until a phone has the update.
 
+## The game's page
+
+`google_play::upload::page::put(key, app, page, known, how, job)` puts a game's page in Google Play: its name, its short and full description, its icon, its banner, its phone screenshots, and the developer's address for mail and website. **Nothing of it has been tried with Google.** It is an edit like an upload's, with the same stop, the same tries again and the same commit, and the stand-in keeps to Google's sizes and lengths.
+
+| Google's | Holds |
+|---|---|
+| [`edits.listings`](https://developers.google.com/android-publisher/api-ref/rest/v3/edits.listings) | The texts, in one language: the app's first, or `en-US` if it names none. A video that is there is kept |
+| [`edits.images`](https://developers.google.com/android-publisher/api-ref/rest/v3/edits.images) | `icon`, `featureGraphic` and `phoneScreenshots`. A kind that changed is emptied and filled again, in order |
+| [`edits.details`](https://developers.google.com/android-publisher/api-ref/rest/v3/edits.details) | `contactEmail` and `contactWebsite`, of which only what changed is sent |
+
+- **What the page has from elsewhere stays** until the developer says so: `Kind::Differs`, with the fields named, and nothing sent. A field is ours if Google has of it what it had after we last sent it, by `Known`, a few lines of sums that the caller keeps. Google may keep a text otherwise than it was sent, so the sum of each side is kept.
+- **What is empty is not sent**, and what is there already is not sent again.
+- **Google's API takes no address of a privacy policy, no content rating and no audience.** Those are answered by hand. It does take the answers on data safety, as a table of its own that [replaces all of them](https://developers.google.com/android-publisher/api-ref/rest/v3/applications/dataSafety) and whose columns Play Console gives out. **Proposed:** we do not send it, as an answer is the developer's to give, and a wrong one is theirs to answer for.
+
 ## The app's half
 
 | Part | Does |

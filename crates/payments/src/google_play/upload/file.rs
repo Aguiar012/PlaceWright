@@ -52,6 +52,8 @@ pub(super) struct Source<'a> {
     pub what: &'a str,
     /// The part of the whole work that sending it is.
     pub share: (f32, f32),
+    /// What kind of file it is, as its `Content-Type`.
+    pub kind: &'static str,
 }
 
 impl Work<'_> {
@@ -70,13 +72,10 @@ impl Work<'_> {
     }
 
     /// Asks Google where a file is to be sent.
-    fn begin_file(&mut self, path: &str, len: u64) -> Result<String, Refused> {
+    fn begin_file(&mut self, path: &str, kind: &str, len: u64) -> Result<String, Refused> {
         let address = format!("{UPLOADS}{}/{path}?uploadType=resumable", self.app);
         let headers = [
-            (
-                "X-Upload-Content-Type",
-                "application/octet-stream".to_owned(),
-            ),
+            ("X-Upload-Content-Type", kind.to_owned()),
             ("X-Upload-Content-Length", len.to_string()),
         ];
         let mut tries = 0;
@@ -112,7 +111,7 @@ impl Work<'_> {
         let failed = |error: std::io::Error| unread(path, &error);
         let mut file = File::open(path).map_err(failed)?;
         let len = file.metadata().map_err(failed)?.len();
-        let mut address = self.begin_file(to, len)?;
+        let mut address = self.begin_file(to, source.kind, len)?;
         // What Google has, and whether it has to be asked.
         let (mut at, mut is_sure) = (0, true);
         let (mut size, mut tries) = (FIRST, 0);
@@ -145,7 +144,7 @@ impl Work<'_> {
                 range = format!("bytes {at}-{}/{len}", at + piece.len() as u64 - 1);
             }
             let headers = [
-                ("Content-Type", "application/octet-stream".to_owned()),
+                ("Content-Type", source.kind.to_owned()),
                 ("Content-Range", range),
             ];
             let wait = if is_last { LAST_WAIT } else { WAIT };
@@ -183,7 +182,7 @@ impl Work<'_> {
                     404 | 410 if tries + 1 < TRIES => {
                         tries += 1;
                         self.pause(tries, true)?;
-                        address = self.begin_file(to, len)?;
+                        address = self.begin_file(to, source.kind, len)?;
                         (at, is_sure) = (0, true);
                         continue;
                     }

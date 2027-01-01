@@ -9,7 +9,7 @@ use super::super::stand_in::{key_file, key_file_of, marked, Google as StandIn, S
 use super::*;
 use crate::{Piece, Reply, Request, Took};
 
-const APP: &str = "com.studio.game";
+pub(super) const APP: &str = "com.studio.game";
 static ACCOUNT: LazyLock<RsaKey> = LazyLock::new(RsaKey::make);
 const MEGABYTE: usize = 1024 * 1024;
 
@@ -21,7 +21,7 @@ const TESTERS: Order = Order {
 
 /// What becomes of one of the calls to Google.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Goes {
+pub(super) enum Goes {
     Well,
     /// It never comes there.
     Lost,
@@ -34,7 +34,7 @@ enum Goes {
 }
 
 /// Google as it is reached over a bad line.
-struct Line {
+pub(super) struct Line {
     google: StandIn,
     calls: AtomicUsize,
     /// What becomes of the calls from one on, and of how many.
@@ -42,12 +42,12 @@ struct Line {
     count: usize,
     goes: Goes,
     stop: AtomicBool,
-    said: Mutex<Vec<(String, f32)>>,
-    sent: Mutex<Vec<String>>,
+    pub(super) said: Mutex<Vec<(String, f32)>>,
+    pub(super) sent: Mutex<Vec<String>>,
 }
 
 impl Line {
-    fn new(google: &StandIn, from: usize, count: usize, goes: Goes) -> Line {
+    pub(super) fn new(google: &StandIn, from: usize, count: usize, goes: Goes) -> Line {
         Line {
             google: google.clone(),
             calls: AtomicUsize::new(0),
@@ -60,7 +60,7 @@ impl Line {
         }
     }
 
-    fn good(google: &StandIn) -> Line {
+    pub(super) fn good(google: &StandIn) -> Line {
         Line::new(google, 0, 0, Goes::Well)
     }
 
@@ -81,7 +81,7 @@ impl Line {
     }
 
     /// Does something with Google over this line.
-    fn run<T>(&self, work: impl FnOnce(&Job<'_>) -> T) -> T {
+    pub(super) fn run<T>(&self, work: impl FnOnce(&Job<'_>) -> T) -> T {
         let say = |what: &str, done: f32| {
             self.said.lock().unwrap().push((what.to_owned(), done));
         };
@@ -93,7 +93,7 @@ impl Line {
         })
     }
 
-    fn calls(&self) -> usize {
+    pub(super) fn calls(&self) -> usize {
         self.calls.load(Ordering::Relaxed)
     }
 }
@@ -122,15 +122,15 @@ impl Asks for Line {
     }
 }
 
-fn key() -> String {
+pub(super) fn key() -> String {
     key_file_of(ADMIN, &ACCOUNT.pem())
 }
 
-fn google() -> StandIn {
+pub(super) fn google() -> StandIn {
     StandIn::new(&[APP], &ACCOUNT.public(), |_| String::new())
 }
 
-fn folder(name: &str) -> PathBuf {
+pub(super) fn folder(name: &str) -> PathBuf {
     let name = format!("placewright-{name}-{}", std::process::id());
     let folder = std::env::temp_dir().join(name);
     std::fs::create_dir_all(&folder).unwrap();

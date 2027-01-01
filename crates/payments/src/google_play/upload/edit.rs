@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use super::super::service::said;
 use super::file::Source;
+use super::page::Changes;
 use super::{
     numbers, refusals, stopped, Fault, Left, Method, Order, Parcel, Refused, To, Work, LANGUAGE,
     PUBLIC, TESTERS, TRIES, WAIT,
@@ -12,11 +13,13 @@ use super::{
 /// How much of the work is done once the bundle is there, and the symbols.
 const GAME: f32 = 0.85;
 const SYMBOLS: f32 = 0.93;
+/// What bundles and symbols are sent as.
+const BUNDLE: &str = "application/octet-stream";
 
 pub(super) struct Edit<'w, 'a> {
-    work: &'w mut Work<'a>,
+    pub(super) work: &'w mut Work<'a>,
     /// Its path from the app's id.
-    path: String,
+    pub(super) path: String,
     /// Whether Google has made it the app's state.
     is_committed: bool,
 }
@@ -77,7 +80,7 @@ impl<'w, 'a> Edit<'w, 'a> {
         done
     }
 
-    fn get(&mut self, path: &str) -> Result<Value, Refused> {
+    pub(super) fn get(&mut self, path: &str) -> Result<Value, Refused> {
         let path = format!("{}/{path}", self.path);
         self.work.call(Method::Get, &path, None, true)
     }
@@ -128,6 +131,7 @@ impl<'w, 'a> Edit<'w, 'a> {
                     path: &parcel.file,
                     what: "the game",
                     share: (0.02, GAME),
+                    kind: BUNDLE,
                 },
             )?;
             self.work.is_whole(&taken, &sum, &parcel.file)?;
@@ -150,6 +154,7 @@ impl<'w, 'a> Edit<'w, 'a> {
                 path: symbols,
                 what: "what crashes are read with",
                 share: (GAME, SYMBOLS),
+                kind: BUNDLE,
             },
         );
         match sent {
@@ -175,30 +180,47 @@ impl<'w, 'a> Edit<'w, 'a> {
         }
         let notes = order.notes.trim();
         if !notes.is_empty() {
-            let details = self.get("details")?;
-            let language = details["defaultLanguage"].as_str();
-            let language = language.filter(|one| !one.is_empty()).unwrap_or(LANGUAGE);
+            let language = language_of(&self.get("details")?);
             release["releaseNotes"] = json!([{ "language": language, "text": notes }]);
         }
-        let mut commit = Commit {
-            track,
-            release,
-            number,
+        self.place_and_commit(Commit {
+            change: Change::Release {
+                track,
+                release,
+                number,
+            },
             anew: order.anew,
             left: Left::Nothing,
-        };
+        })
+    }
+
+    /// Commits changes to the app's page that are in the edit.
+    pub fn commit_page(&mut self, changes: Changes, anew: bool) -> Result<Left, Refused> {
+        self.place_and_commit(Commit {
+            change: Change::Page(changes),
+            anew,
+            left: Left::Nothing,
+        })
+    }
+
+    fn place_and_commit(&mut self, mut commit: Commit) -> Result<Left, Refused> {
         self.place(&mut commit)?;
         self.commit(commit)
     }
 
-    /// Puts the release on its track and has Google look at the whole. A draft app's is left
+    /// Puts a release on its track and has Google look at the whole. A draft app's is left
     /// to be rolled out by hand.
     fn place(&mut self, commit: &mut Commit) -> Result<(), Refused> {
-        let track = format!("{}/tracks/{}", self.path, commit.track);
         let validate = format!("{}:validate", self.path);
         loop {
-            let body = json!({ "track": commit.track, "releases": [commit.release] });
-            let placed = self.ask(Method::Put, &track, Some(&body))?;
+            let placed = match &commit.change {
+                Change::Release { track, release, .. } => {
+                    let to = format!("{}/tracks/{track}", self.path);
+                    let body = json!({ "track": track, "releases": [release] });
+                    self.ask(Method::Put, &to, Some(&body))?
+                }
+                Change::Page(_) => Ok(Value::Null),
+            };
             let placed = match placed {
                 Ok(_) => {
                     self.work.say("Having Google Play check it", 0.95)?;
@@ -208,11 +230,11 @@ impl<'w, 'a> Edit<'w, 'a> {
             };
             match placed {
                 Ok(_) => return Ok(()),
-                Err(Answer::Draft) if commit.left == Left::Nothing => commit.by_hand(),
+                Err(Answer::Draft) if commit.can_be_by_hand() => commit.by_hand(),
                 // Said of committing, which may be told.
                 Err(Answer::Sending) => return Ok(()),
                 Err(Answer::InReview(_)) if commit.anew => return Ok(()),
-                Err(answer) => return Err(answer.refused()),
+                Err(answer) => return Err(answer.refused(&commit.change)),
             }
         }
     }
@@ -257,7 +279,11 @@ impl<'w, 'a> Edit<'w, 'a> {
     /// Commits the edit. What becomes of one whose answer is lost is found out, as it may be
     /// out already.
     fn commit(&mut self, mut commit: Commit) -> Result<Left, Refused> {
-        self.work.say("Releasing it", 0.97)?;
+        let doing = match &commit.change {
+            Change::Release { .. } => "Releasing it",
+            Change::Page(_) => "Giving it to Google Play",
+        };
+        self.work.say(doing, 0.97)?;
         let (mut tries, mut is_lost) = (0, false);
         loop {
             let mut query = match commit.anew {
@@ -277,7 +303,7 @@ impl<'w, 'a> Edit<'w, 'a> {
                 }
                 Ok(took) => {
                     let reply = took.reply;
-                    if refusals::wants_draft(&reply) && commit.left == Left::Nothing {
+                    if refusals::wants_draft(&reply) && commit.can_be_by_hand() {
                         commit.by_hand();
                         self.place(&mut commit)?;
                         continue;
@@ -287,6 +313,9 @@ impl<'w, 'a> Edit<'w, 'a> {
                         continue;
                     }
                     let is_gone = refusals::is_edit_gone(&reply);
+                    if refusals::wants_draft(&reply) {
+                        return Err(Answer::Draft.refused(&commit.change));
+                    }
                     let refused = refusals::read(google, &reply, self.work.app);
                     if !refused.fault.passes && !(is_lost && is_gone) {
                         return Err(refused);
@@ -298,7 +327,7 @@ impl<'w, 'a> Edit<'w, 'a> {
             is_lost = true;
             tries += 1;
             if tries >= TRIES {
-                return Err(unsure(&refused));
+                return Err(unsure(&commit.change, &refused));
             }
             // It is not stopped here: whether the release is out has to be known first.
             self.work.pause(tries, false)?;
@@ -310,10 +339,10 @@ impl<'w, 'a> Edit<'w, 'a> {
                     return match self.is_out(&commit) {
                         Ok(true) => Ok(commit.left),
                         Ok(false) => Err(refused),
-                        Err(_) => Err(unsure(&refused)),
+                        Err(_) => Err(unsure(&commit.change, &refused)),
                     };
                 }
-                Err(_) => return Err(unsure(&refused)),
+                Err(_) => return Err(unsure(&commit.change, &refused)),
             }
         }
     }
@@ -328,45 +357,76 @@ impl<'w, 'a> Edit<'w, 'a> {
         }
     }
 
-    /// Whether the release is in the app as it is now.
+    /// Whether the release, or the page's changes, are in the app as it is now.
     fn is_out(&mut self, commit: &Commit) -> Result<bool, Refused> {
         let said = self
             .work
             .call(Method::Post, "edits", Some(&json!({})), false)?;
         let id = said["id"].as_str().unwrap_or_default().to_owned();
-        let path = format!("edits/{id}/tracks/{}", commit.track);
-        let said = self.work.call(Method::Get, &path, None, false);
-        let _ = self
-            .work
-            .call(Method::Delete, &format!("edits/{id}"), None, false);
-        let said = said?;
-        let mut releases = said["releases"].as_array().into_iter().flatten();
-        Ok(releases.any(|one| {
-            one["status"] == commit.release["status"]
-                && one["userFraction"] == commit.release["userFraction"]
-                && numbers(one).any(|number| number == commit.number)
-        }))
+        let path = format!("edits/{id}");
+        let is_out = match &commit.change {
+            Change::Release {
+                track,
+                release,
+                number,
+            } => {
+                let track = format!("{path}/tracks/{track}");
+                let said = self.work.call(Method::Get, &track, None, false);
+                said.map(|said| {
+                    let mut releases = said["releases"].as_array().into_iter().flatten();
+                    releases.any(|one| {
+                        one["status"] == release["status"]
+                            && one["userFraction"] == release["userFraction"]
+                            && numbers(one).any(|one| one == *number)
+                    })
+                })
+            }
+            Change::Page(changes) => changes.are_there(self.work, &path),
+        };
+        let _ = self.work.call(Method::Delete, &path, None, false);
+        is_out
     }
 }
 
-/// A release on its way.
+/// A change to the app that is to be committed.
 struct Commit {
-    track: &'static str,
-    release: Value,
-    number: u32,
+    change: Change,
     anew: bool,
     left: Left,
 }
 
+enum Change {
+    Release {
+        track: &'static str,
+        release: Value,
+        number: u32,
+    },
+    Page(Changes),
+}
+
 impl Commit {
-    /// Leaves it to be rolled out by hand.
+    fn can_be_by_hand(&self) -> bool {
+        self.left == Left::Nothing && matches!(self.change, Change::Release { .. })
+    }
+
+    /// Leaves a release to be rolled out by hand.
     fn by_hand(&mut self) {
+        let Change::Release { release, .. } = &mut self.change else {
+            return;
+        };
         self.left = Left::RollOut;
-        self.release["status"] = json!("draft");
-        if let Some(release) = self.release.as_object_mut() {
+        release["status"] = json!("draft");
+        if let Some(release) = release.as_object_mut() {
             release.remove("userFraction");
         }
     }
+}
+
+/// The language an app's page is in first, by its details.
+pub(super) fn language_of(details: &Value) -> String {
+    let language = details["defaultLanguage"].as_str();
+    let language = language.filter(|one| !one.is_empty());
+    language.unwrap_or(LANGUAGE).to_owned()
 }
 
 /// A refusal that another way of asking is an answer to.
@@ -377,10 +437,17 @@ enum Answer {
 }
 
 impl Answer {
-    fn refused(self) -> Refused {
-        match self {
-            Answer::InReview(refused) => refused,
-            Answer::Draft | Answer::Sending => Fault::new(
+    fn refused(self, change: &Change) -> Refused {
+        match (self, change) {
+            (Answer::InReview(refused), _) => refused,
+            (_, Change::Page(_)) => Fault::new(
+                "Google Play takes no change now",
+                "Google Play takes no change to this app's page from here before the app's first \
+                 release is out. Fill the page in by hand in Play Console, or send it from here \
+                 after that.",
+            )
+            .into(),
+            (Answer::Draft | Answer::Sending, _) => Fault::new(
                 "Google Play takes no release now",
                 "Google Play takes no release of this app from here. Make it in Play Console, by \
                  the steps for that.",
@@ -390,12 +457,16 @@ impl Answer {
     }
 }
 
-/// Said where the connection went as the release was made, and did not come back.
-fn unsure(refused: &Refused) -> Refused {
+/// Said where the connection went in the last step, and did not come back.
+fn unsure(change: &Change, refused: &Refused) -> Refused {
+    let (what, title) = match change {
+        Change::Release { .. } => ("the release was made", "Not known whether it was released"),
+        Change::Page(_) => ("Google Play has the page", "Not known whether it was sent"),
+    };
     let why = format!(
-        "The connection was lost in the last step, so it is not known whether the release was made. \
+        "The connection was lost in the last step, so it is not known whether {what}. \
          Send it again once there is a connection: what Google has already is not sent twice. {}",
         refused.fault.why
     );
-    Fault::passing("Not known whether it was released", why).into()
+    Fault::passing(title, why).into()
 }

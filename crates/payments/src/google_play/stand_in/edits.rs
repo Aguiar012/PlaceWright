@@ -1,4 +1,4 @@
-//! The half of the stand-in that takes bundles and releases: edits, files in pieces and
+//! The half of the stand-in that takes bundles, releases and the page of an app: edits, files in pieces and
 //! tracks, as Google's documentation has them, and strict in what it takes. The words of most
 //! refusals are from public reports of them.
 
@@ -32,6 +32,12 @@ pub struct Shelf {
     pub symbols: BTreeMap<u32, usize>,
     /// The language of its page.
     pub language: String,
+    /// The texts of its page by language, as they were given.
+    pub listings: BTreeMap<String, Value>,
+    /// The pictures of its page, by language and kind, as `en-GB/icon`.
+    pub images: BTreeMap<String, Vec<Vec<u8>>>,
+    /// How its developer is reached, by Google's names.
+    pub contact: BTreeMap<String, String>,
     /// Whether it was never released, so that only drafts are taken.
     pub is_draft: bool,
     /// Whether a release for every player was accepted.
@@ -59,6 +65,9 @@ impl Default for Shelf {
             ),
             symbols: BTreeMap::new(),
             language: "en-GB".to_owned(),
+            listings: BTreeMap::new(),
+            images: BTreeMap::new(),
+            contact: BTreeMap::new(),
             is_draft: false,
             is_public: false,
             is_in_review: false,
@@ -99,8 +108,12 @@ struct Edit {
 struct Session {
     edit: String,
     path: String,
+    /// What kind of file it is said to be.
+    kind: String,
     len: u64,
     got: Vec<u8>,
+    /// What was answered once all of it was there.
+    answered: Option<Answer>,
 }
 
 /// What a bundle says of itself: its app, its build number and its key.
@@ -264,7 +277,12 @@ impl Edits {
                 (200, json!({ "bundles": all }))
             }
             (Method::Get, "/apks") => (200, json!({})),
-            (Method::Get, "/details") => (200, json!({ "defaultLanguage": edit.shelf.language })),
+            (Method::Get, "/details") => (200, edit.shelf.details()),
+            (Method::Patch, "/details") => edit.shelf.put_details(body),
+            (Method::Get, "/listings") => {
+                let all: Vec<_> = edit.shelf.listings.values().collect();
+                (200, json!({ "listings": all }))
+            }
             (Method::Get, "/tracks") => {
                 let all = edit.shelf.tracks.iter();
                 let all: Vec<_> = all
@@ -304,6 +322,10 @@ impl Edits {
                 }
                 (200, json!({ "id": id }))
             }
+            _ if rest.starts_with("/listings/") => {
+                edit.shelf
+                    .of_page(method, &rest["/listings/".len()..], body)
+            }
             _ => match (method, rest.strip_prefix("/tracks/")) {
                 (Method::Get, Some(name)) => match edit.shelf.tracks.get(name) {
                     Some(releases) => (200, json!({ "track": name, "releases": releases })),
@@ -336,13 +358,20 @@ impl Edits {
             return took(no("This Edit has been deleted."));
         }
         let len: u64 = header("X-Upload-Content-Length").parse().unwrap_or(0);
+        let sent_as = header("X-Upload-Content-Type");
+        let picture = kind.strip_prefix("listings/");
+        let is_sent_as = match picture {
+            Some(_) => matches!(sent_as, "image/png" | "image/jpeg"),
+            None => sent_as == "application/octet-stream",
+        };
         let is_right = piece.method == Method::Post
             && query.is_empty()
             && piece.body.is_empty()
-            && header("X-Upload-Content-Type") == "application/octet-stream"
+            && is_sent_as
             && len > 0;
         let is_kind = kind == "bundles"
-            || (kind.starts_with("apks/") && kind.ends_with("/deobfuscationFiles/nativeCode"));
+            || (kind.starts_with("apks/") && kind.ends_with("/deobfuscationFiles/nativeCode"))
+            || picture.is_some_and(|of| open.is_some_and(|open| open.shelf.has_page(of)));
         if !is_right || !is_kind {
             return took(no("The upload is not as it should be."));
         }
@@ -351,8 +380,10 @@ impl Edits {
         let session = Session {
             edit: edit.to_owned(),
             path: kind.to_owned(),
+            kind: sent_as.to_owned(),
             len,
             got: Vec::new(),
+            answered: None,
         };
         self.sessions.insert(id.clone(), session);
         Took {
@@ -404,11 +435,16 @@ impl Edits {
             return took(no("This Edit has been deleted."));
         };
         // Asked again, it answers again.
-        if session.path == "bundles" {
-            took(edit.shelf.take_bundle(&edit.app, &session.got, self.reads))
-        } else {
-            took(edit.shelf.take_symbols(&session.path, &session.got))
-        }
+        let answer = session.answered.get_or_insert_with(|| {
+            if session.path == "bundles" {
+                edit.shelf.take_bundle(&edit.app, &session.got, self.reads)
+            } else if let Some(of) = session.path.strip_prefix("listings/") {
+                edit.shelf.take_picture(of, &session.kind, &session.got)
+            } else {
+                edit.shelf.take_symbols(&session.path, &session.got)
+            }
+        });
+        took(answer.clone())
     }
 }
 
@@ -471,6 +507,110 @@ impl Shelf {
                 (200, said)
             }
         }
+    }
+
+    fn details(&self) -> Value {
+        let mut details = json!(self.contact);
+        details["defaultLanguage"] = json!(self.language);
+        details
+    }
+
+    fn put_details(&mut self, body: &str) -> Answer {
+        let body: Value = serde_json::from_str(body).unwrap_or_default();
+        for (name, value) in body.as_object().into_iter().flatten() {
+            let value = value.as_str().unwrap_or_default();
+            let is_right = match name.as_str() {
+                "contactEmail" => value.contains('@'),
+                "contactWebsite" => value.starts_with("http"),
+                _ => false,
+            };
+            if !is_right {
+                return no("The details are not valid.");
+            }
+            self.contact.insert(name.clone(), value.to_owned());
+        }
+        (200, self.details())
+    }
+
+    /// Whether a picture of this language and kind has a page to be on.
+    fn has_page(&self, of: &str) -> bool {
+        let (language, kind) = of.split_once('/').unwrap_or_default();
+        self.listings.contains_key(language)
+            && matches!(kind, "icon" | "featureGraphic" | "phoneScreenshots")
+    }
+
+    fn pictures(&self, of: &str) -> Vec<Value> {
+        let all = self.images.get(of).into_iter().flatten().enumerate();
+        all.map(|(at, bytes)| {
+            json!({ "id": at.to_string(), "sha256": hex::encode(&Sha256::digest(bytes)) })
+        })
+        .collect()
+    }
+
+    /// The texts of a language, or its pictures of a kind.
+    fn of_page(&mut self, method: Method, of: &str, body: &str) -> Answer {
+        if of.contains('/') {
+            return match method {
+                Method::Get if self.pictures(of).is_empty() => (200, json!({})),
+                Method::Get => (200, json!({ "images": self.pictures(of) })),
+                Method::Delete => {
+                    self.images.remove(of);
+                    (200, json!({}))
+                }
+                _ => no_method(),
+            };
+        }
+        let body: Value = serde_json::from_str(body).unwrap_or_default();
+        let fits = |name: &str, most: usize| {
+            let text = body[name].as_str().unwrap_or_default();
+            text.chars().count() <= most
+        };
+        if method != Method::Put || body["language"] != of {
+            return no_method();
+        }
+        let is_named = body["title"]
+            .as_str()
+            .is_some_and(|title| !title.is_empty());
+        if !is_named
+            || !fits("title", 30)
+            || !fits("shortDescription", 80)
+            || !fits("fullDescription", 4000)
+        {
+            return no("The listing is not valid.");
+        }
+        self.listings.insert(of.to_owned(), body.clone());
+        (200, body)
+    }
+
+    fn take_picture(&mut self, of: &str, kind: &str, bytes: &[u8]) -> Answer {
+        let is_png = bytes.starts_with(b"\x89PNG\r\n\x1a\n");
+        let is_jpeg = bytes.starts_with(&[0xff, 0xd8, 0xff]);
+        if (kind == "image/png" && !is_png) || (kind == "image/jpeg" && !is_jpeg) {
+            return no("The image is not valid.");
+        }
+        if is_png {
+            let side = |at: usize| {
+                let bytes = bytes.get(at..at + 4).and_then(|four| four.try_into().ok());
+                bytes.map_or(0, u32::from_be_bytes)
+            };
+            let (size, has_alpha) = ([side(16), side(20)], matches!(bytes.get(25), Some(4 | 6)));
+            let (least, most) = (size[0].min(size[1]), size[0].max(size[1]));
+            let is_right = match of.rsplit('/').next() {
+                Some("icon") => size == [512, 512] && bytes.len() <= 1024 * 1024,
+                Some("featureGraphic") => size == [1024, 500] && !has_alpha,
+                _ => least >= 320 && most <= 3840 && most * 10 <= least * 23 && !has_alpha,
+            };
+            if !is_right {
+                return no("The image is not of a size or a format that is taken.");
+            }
+        }
+        let all = self.images.entry(of.to_owned()).or_default();
+        if all.len() == 8 {
+            return no("There are too many images.");
+        }
+        all.push(bytes.to_vec());
+        let image = self.pictures(of).pop();
+        (200, json!({ "image": image }))
     }
 
     fn put(&mut self, name: &str, body: &str) -> Answer {

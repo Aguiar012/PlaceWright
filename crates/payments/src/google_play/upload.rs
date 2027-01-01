@@ -8,6 +8,7 @@
 
 mod edit;
 mod file;
+pub mod page;
 mod refusals;
 
 use std::path::PathBuf;
@@ -102,6 +103,8 @@ pub enum Kind {
     InReview,
     /// Google knows the app only once its first bundle was given by hand.
     FirstByHand,
+    /// The app's page has something other than what was sent from here, which would be lost.
+    Differs,
 }
 
 /// Why nothing was released.
