@@ -138,7 +138,14 @@ Car Driving is at the edge of what the phone draws at 60: of five runs of one pl
 | Baseplate | 367 MB | 380 MB | 396 MB | 406 MB |
 | Car Driving | 709 MB | 782 MB | 764 MB | 766 MB |
 
-The Baseplate levels off: 20 more returns end at 409 MB, and what it holds while its player is away stays between 185 and 198 MB.
+Both level off. 20 more returns of the Baseplate end at 409 MB, and what it holds while its player is away stays between 185 and 198 MB. Car Driving over 60 returns, in another run:
+
+| | 1st | 10th | 20th | 30th | 40th | 50th | 60th |
+|---|---|---|---|---|---|---|---|
+| While away | 274 MB | 342 MB | 353 MB | 345 MB | 355 MB | 342 MB | 350 MB |
+| Playing | | 712 MB | 768 MB | 754 MB | 815 MB | 752 MB | 793 MB |
+
+It played at 732 MB before the first. What is held while away grows over the first ten returns and then no more, so nothing is leaked.
 
 Hours of play, a phone that has grown hot and one with less memory are not measured.
 
@@ -153,7 +160,19 @@ Hours of play, a phone that has grown hot and one with less memory are not measu
 | Images | 9 MB | 25 MB |
 | Terrain images and maps | none | 59 MB |
 
-Blocks of one byte a pixel would take the 84 MB of Car Driving's images and terrain to 21 MB.
+These are with images held as pixels. The terrain's are drawn into as they come, which no blocks can be.
+
+**With images in [a phone's blocks](packs.md#the-blocks-of-a-phone)**, as the apps have them, beside the same build with a computer's blocks, which the phone reads to pixels. Each is the mean of three runs of 25 seconds:
+
+| | Baseplate | Car Driving | The Baseplate with 48 images of 1,024 pixels a side |
+|---|---|---|---|
+| Memory in all (PSS) | 404 MB, from 397 | 712 MB, from 703 | 451 MB, from 760 |
+| Of it, graphics, without the window's own | 179 MB, from 177 | 356 MB, from 382 | 217 MB, from 527 |
+| The game's pack | 17.6 MB, from 15.0 | 18.4 MB, from 15.8 | 52.7 MB, from 45.3 |
+| Start to the world shown | 1.7 s, from 1.8 | 3.3 s, from 3.3 | 1.8 s, from 1.8 |
+| Pictures a second | 60, from 60 | 60, from 60 | 60, from 60 |
+
+Our two places have few images, and what they gain is less than one run differs from the next by. A game with many gains most of what its images took.
 
 ## Login
 
@@ -219,9 +238,9 @@ The wizard [warns](wizard.md#who-cannot-buy) where the providers and the outputs
 
 | Risk | Response |
 |---|---|
-| Most phones do not read the [blocks images are packed in](packs.md#ready-forms), so images are held whole, in four times the memory | Blocks would save [63 MB of some 700](#measured-on-a-phone) in the largest place measured, so those that phones read, ASTC or ETC2, stay in slice 10. A game with many large images would gain more |
+| A phone that reads no [ASTC or ETC2](packs.md#the-blocks-of-a-phone) holds each image whole, in four times the memory | The image is drawn all the same. No such phone with Vulkan is known |
 | A phone's graphics driver draws wrongly or not at all | One phone, with a Mali, draws rightly. Adreno and others are not tried |
-| A game takes more memory than a small phone has | Not tried. The blocks above, and looking into what else a game like Car Driving holds |
+| A game takes more memory than a small phone has | Not tried. Images in blocks, and looking into what else a game like Car Driving holds |
 | **The billing library's licence may not let a release of PlaceWright hold it.** It is under the [Android SDK's terms](https://developer.android.com/studio/terms), which license it "solely to develop applications for compatible implementations of Android" (3.1), not to develop another SDK (3.2), and not to be copied or redistributed (3.4). A game that holds it is what it is for. Our release holds it in the template, which others make games from | **The owner decides before a release with it is published**, with Google or a lawyer asked. Otherwise the template ships without it, and the wizard downloads the library from Google and adds it to a game that sells through Google Play, which is not built |
 | Play changes its rules | They are read again at slices 4 and 7 |
 
