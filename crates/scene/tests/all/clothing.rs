@@ -122,29 +122,66 @@ fn only_a_character_wears_clothes_and_a_mesh_takes_a_limbs_place() {
     assert!(blocks(&model)[0].surfaces.is_empty());
 }
 
+/// Sets one property of a part to an item of an enum.
+fn choose(model: &mut DataModel, id: InstanceId, property: &str, kind: &str, item: &str) {
+    let item = model.class_db().enum_item(kind, item).unwrap();
+    let value = Value::enum_item(kind, item.value);
+    model.set(id, property, value).unwrap();
+}
+
+/// Whether each block shows studs on its top.
+fn studded(model: &DataModel) -> Vec<bool> {
+    let blocks = blocks(model);
+    let tops = blocks.iter().map(|on| on.finish[Face::Top.index()]);
+    tops.map(|top| top == Finish::Studs).collect()
+}
+
 #[test]
-fn no_studs_show_on_the_limbs_of_a_character() {
-    let limbs = [("Left Arm", [1.0, 2.0, 1.0]), ("Crate", [2.0, 2.0, 2.0])];
-    let (mut model, body) = character(&limbs);
-    for (name, _) in limbs {
+fn no_studs_show_on_the_limbs_of_a_body_of_six() {
+    let names = [
+        "Torso",
+        "Left Arm",
+        "Right Leg",
+        "Head",
+        "UpperTorso",
+        "Crate",
+    ];
+    let parts = names.map(|name| (name, [1.0, 2.0, 1.0]));
+    let (mut model, body) = character(&parts);
+    for name in names {
         let part = model.find_first_child(body, name).unwrap().unwrap();
-        let item = model.class_db().enum_item("SurfaceType", "Studs").unwrap();
-        let studs = Value::enum_item("SurfaceType", item.value);
-        model.set(part, "TopSurface", studs).unwrap();
+        choose(&mut model, part, "TopSurface", "SurfaceType", "Studs");
     }
-    let top = |model: &DataModel| -> Vec<Finish> {
-        let blocks = blocks(model);
-        blocks
-            .iter()
-            .map(|on| on.finish[Face::Top.index()])
-            .collect()
-    };
-    // What a character holds that is no limb keeps them.
-    assert_eq!(top(&model), [Finish::Smooth, Finish::Studs]);
-    // Without a humanoid the same part is a brick like any other.
+    // A head with no mesh, a limb of a body of fifteen and what is no limb keep them.
+    assert_eq!(studded(&model), [false, false, false, true, true, true]);
     let humanoid = model.find_first_child_of_class(body, "Humanoid");
-    model.destroy(humanoid.unwrap().unwrap()).unwrap();
-    assert_eq!(top(&model), [Finish::Studs, Finish::Studs]);
+    let humanoid = humanoid.unwrap().unwrap();
+    choose(&mut model, humanoid, "RigType", "HumanoidRigType", "R15");
+    assert_eq!(studded(&model), [true; 6]);
+    // Without a humanoid the same parts are bricks like any other.
+    choose(&mut model, humanoid, "RigType", "HumanoidRigType", "R6");
+    model.destroy(humanoid).unwrap();
+    assert_eq!(studded(&model), [true; 6]);
+}
+
+#[test]
+fn no_studs_show_on_a_head_a_torso_or_a_block_mesh() {
+    let mut model = tree::model();
+    let workspace = model.create_service("Workspace").unwrap();
+    for (class, kind) in [
+        ("SpecialMesh", "Head"),
+        ("SpecialMesh", "Torso"),
+        ("BlockMesh", ""),
+        ("SpecialMesh", "Brick"),
+    ] {
+        let part = child(&mut model, "Part", workspace);
+        choose(&mut model, part, "TopSurface", "SurfaceType", "Studs");
+        let mesh = child(&mut model, class, part);
+        if class == "SpecialMesh" {
+            choose(&mut model, mesh, "MeshType", "MeshType", kind);
+        }
+    }
+    assert_eq!(studded(&model), [false, false, false, true]);
 }
 
 #[test]

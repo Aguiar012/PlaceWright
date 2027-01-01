@@ -111,7 +111,7 @@ fn change(
     let name = |n| Value::string(["Torso", "Head", "Left Arm", "Rock"][n]);
     let image = Value::string("rbxassetid://7");
     // Most of these fail for a class without the property, which changes nothing.
-    let _ = match dice.roll(19) {
+    let _ = match dice.roll(21) {
         0..=2 => {
             let made = model.create(CLASSES[dice.roll(CLASSES.len())]).unwrap();
             all.push(made);
@@ -143,6 +143,14 @@ fn change(
             })
             .or(Ok(())),
         8 => model.set(one, "Name", name(dice.roll(4))),
+        19 => {
+            let studs = dice.roll(2) as u32 * 3;
+            model.set(one, "TopSurface", Value::enum_item("SurfaceType", studs))
+        }
+        20 => {
+            let rig = dice.roll(2) as u32;
+            model.set(one, "RigType", Value::enum_item("HumanoidRigType", rig))
+        }
         9 => model.set(one, "Visible", Value::Bool(dice.roll(2) == 0)),
         10 => model.set(
             one,

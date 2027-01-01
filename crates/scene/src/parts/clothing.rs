@@ -135,10 +135,17 @@ pub(crate) fn wearer(model: &DataModel, part: InstanceId) -> Option<InstanceId> 
     humanoid.ok()?.map(|_| character)
 }
 
-/// Whether a part is a limb of a character. A body is smooth: whatever surface types its
-/// limbs have, no studs show on them.
-pub(crate) fn on_body(model: &DataModel, part: InstanceId) -> bool {
-    model.name(part).is_ok_and(|name| is_limb(&name)) && wearer(model, part).is_some()
+/// Whether a part is an arm, a leg or the torso of a body of six parts, which Studio
+/// shows with no surface types. The head and the limbs of a body of fifteen keep theirs,
+/// and so does every part of a character whose `Humanoid.RigType` is `R15`.
+pub(crate) fn is_smooth_limb(model: &DataModel, part: InstanceId) -> bool {
+    let named = |name: &str| name != "Head" && CLASSIC.contains(&name);
+    if !model.name(part).is_ok_and(|name| named(&name)) {
+        return false;
+    }
+    let humanoid = wearer(model, part)
+        .and_then(|body| model.find_first_child_of_class(body, "Humanoid").ok()?);
+    humanoid.is_some_and(|id| model.read(id).item_name("RigType").as_deref() != Some("R15"))
 }
 
 /// Where a part is within its limb's height: the share above it, and its own.

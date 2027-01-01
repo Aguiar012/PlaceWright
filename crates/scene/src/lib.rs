@@ -51,7 +51,7 @@ use parts::{clothing, made, models, worn};
 /// A part is any instance of a class derived from `BasePart`, however deep, except the
 /// terrain. Each is drawn as its [shape](PartShape): a block, a ball, a cylinder, a
 /// wedge or a corner wedge, a ball or a cylinder as wide as its shortest side allows.
-/// A ball and a cylinder show no surface types. One that holds a `SpecialMesh` whose
+/// Neither a ball, a cylinder nor a limb of six shows surface types. One that holds a `SpecialMesh` whose
 /// `MeshType` is `Head` or `Torso` is drawn as a head round within its narrower side, or as
 /// a block with bevelled edges, times the mesh's `Scale` and moved by its `Offset`. A
 /// `MeshPart` that names a mesh, and a part whose `SpecialMesh` names one, are drawn as
@@ -351,7 +351,12 @@ fn block(
         faded_here: own_transparency(model, id) <= 0.0 && transparency(model, id) > 0.0,
         material,
         reflectance: model.read(id).number("Reflectance", 0.0),
-        finish: if matches!(shape, Shape::Ball | Shape::Cylinder) || clothing::on_body(model, id) {
+        finish: if matches!(
+            shape,
+            Shape::Ball | Shape::Cylinder | Shape::Head | Shape::Bevelled
+        ) || mesh.is_some_and(|mesh| model.is_a(mesh, "BlockMesh").unwrap_or(false))
+            || clothing::is_smooth_limb(model, id)
+        {
             [Finish::Smooth; 6]
         } else {
             look::finish(model, id, material)
