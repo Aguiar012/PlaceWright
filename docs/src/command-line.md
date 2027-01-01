@@ -45,7 +45,7 @@ A game that sells things needs the payment provider's secret, which is never in 
 
 ## Upload to Google Play
 
-**This has been tried with Google's real service for internal testing, and not yet for a public release.** For builds that run by themselves. The app must be in Google Play already, with [its first file uploaded by hand](android.md#publish-on-google-play).
+For builds that run by themselves. The app must be in Google Play already, with [its first file uploaded by hand](android.md#publish-on-google-play).
 
 ```sh
 placewright-cli build placewright.toml --free-number --key key.json
@@ -70,7 +70,7 @@ placewright-cli store-page placewright.toml
 
 This makes what your [page in Google Play](android.md#your-games-page) needs and does not have yet: screenshots from your game, an icon, a banner and a privacy policy, in the folder `store-page`. Look at them, and replace what you do not like. It also says what is still missing in [`[store-page]`](project-file.md#store-page).
 
-Then send it. **This has not been tried with Google's real service yet.**
+Then send it, and look it over in the Play Console:
 
 ```sh
 placewright-cli store-page placewright.toml --send --key key.json

@@ -14,7 +14,7 @@ PlaceWright is a Roblox-compatible game engine. It runs your places and their Lu
 ![The wizard's Outputs step, with the systems a game can be made for](images/wizard-outputs.png)
 
 > [!NOTE]
-> PlaceWright is an early development release. Expect bugs, and expect things to change between versions.
+> PlaceWright is in active development, and things can change between versions. [Test your game](what-works.md#before-you-release) on each new version before you hand it out.
 
 ## What you can make
 
@@ -23,6 +23,7 @@ From one project, any of these:
 - **A single-player game** for Windows and Linux.
 - **A client and a server.** Players get a client for Windows or Linux, and you run the server on your own machines.
 - **A browser client**, which your server gives to players at a web address.
+- **An Android app**, to hand out yourself or [publish on Google Play](android.md).
 
 Keep the tools you already use: Studio, Rojo, roblox-ts or your own editor. If it saves a `.rbxl` or `.rbxlx`, PlaceWright can load it.
 

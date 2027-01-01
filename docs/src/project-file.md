@@ -59,7 +59,7 @@ One for each place.
 
 ## `[android]`
 
-For a game made for Android, which is [not ready for players yet](android.md).
+For a game made for [Android](android.md).
 
 | Field | Default | What it is |
 |---|---|---|

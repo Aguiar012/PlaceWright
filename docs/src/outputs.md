@@ -6,7 +6,7 @@
 |---|---|
 | `single-player/windows/`, `single-player/linux/` | Give players the zip for their system, `<Game>-single-player-windows.zip` or `<Game>-single-player-linux.zip` |
 | `client/` | Give players of your hosted game `<Game>-client.zip`. Opening the program for their system joins your server |
-| `android/` | [Not ready for players yet](#android) |
+| `android/` | Install the APK on a phone, or upload the AAB to Google Play. See [Android](#android) |
 | `server/` | Copy it to your server machine and [start it there](hosting.md). **Keep it and its zip to yourself:** it holds the private half of your game key |
 
 `build-report.txt`, written by the wizard, lists what was made, what was skipped and which assets are missing.
@@ -40,8 +40,6 @@ It has an [admin panel](admin-panel.md), a web page to watch and run the game, w
 With `hosting = "agents"` it is two folders instead, `server/coordinator` and `server/host`, for a [game spread over several machines](hosting.md#several-machines).
 
 ## Android
-
-**This is not ready for players yet.** A game runs on a phone then, but Google Login has not been tried with a real account, nor [selling through Google Play](purchases.md#google-play) in a hosted game. A phone's browser plays a [hosted game](hosting.md) today.
 
 With Android ticked in the wizard's **Outputs** step, or `standalone-android` or `client-android` in the [project file](project-file.md#android), `android/` gets two files for each:
 

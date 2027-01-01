@@ -9,7 +9,7 @@ Two games made with PlaceWright. Play them in your browser, or download them to 
 
 The browser and the client join the same server, so you can play together. Choose **Play as guest** to try one without an account.
 
-- The browser needs WebGPU. Chrome has been tested; Firefox and Safari have not. If it is slow on a laptop, [the browser may be using the slower graphics card](hosting.md#when-it-runs-slowly-in-a-browser).
+- The browser needs WebGPU. Chrome is the one we test with and recommend. If it is slow on a laptop, [the browser may be using the slower graphics card](hosting.md#when-it-runs-slowly-in-a-browser).
 - To play a download, unzip it and open the `.exe`. On Linux, start the file ending in `-linux`. The builds are not signed yet, so if Windows says it protected your PC, choose **More info**, then **Run anyway**.
 - An email account works for that one game. No email is ever sent, so a forgotten password cannot be reset: use one you use nowhere else.
 - If a client says it is out of date, download it again: the demo servers have been updated.
