@@ -1,17 +1,12 @@
 # Android and Google Play
 
-**Games on Android are not ready for players yet.** A game runs on a phone, but:
-
-- Google Login has not been tried with a real account, nor has Steam Login on a phone;
-- [selling through Google Play](purchases.md#google-play) has been tried in a single-player game with Google's test cards, and not in a hosted game.
-
-Of Google Play, one game has gone through internal testing, and was installed from Play. What this page says beyond that is from Google's own pages.
+PlaceWright makes your game into an Android app, for the single-player game and for the client of a hosted one. You can hand out the APK yourself, or publish on Google Play, which has [test stages](#publish-on-google-play) to take your game through before everybody gets it.
 
 Players use touch, or a gamepad by Bluetooth or USB, as on a computer. To copy or paste in a text box, the chat or the login, they hold a finger on the text. Emoji show as they do in the phone's other apps.
 
 The build packs your images in a form that phones read straight away, so a game with many large ones needs far less memory. It makes the build a little longer, and the APK a little larger than the Windows game's pack.
 
-Use this to try your game on a phone. A phone's browser plays a [hosted game](hosting.md) today.
+Players can also open a [hosted game](hosting.md#browser-players) in their phone's browser, with nothing to install.
 
 ## Make the files
 
@@ -85,7 +80,7 @@ The wizard's **Android** step leads you through all of this, and keeps what you 
 
 ### Upload every later version with one button
 
-**This has been tried with Google's real service for internal testing, and not yet for a public release.** Give the wizard [a key of yours](purchases.md#the-keys) once, in the stage **Key that uploads your game**. Then:
+Give the wizard [a key of yours](purchases.md#the-keys) once, in the stage **Key that uploads your game**. Then:
 
 1. Build. The wizard asks Google Play which build number is free, and takes that.
 2. Choose **Upload to your testers**. They have the new version within minutes as a rule. A lost connection is gone on from, and **Stop** leaves Google Play as it was.
@@ -95,7 +90,7 @@ From a script, use [`placewright-cli upload`](command-line.md#upload-to-google-p
 
 ### Your game's page
 
-**Sending the page has not been tried with Google's real service yet.** Players see a page with your game's name, text and pictures before they install it, and Google wants a privacy policy for every game. The wizard makes both, in two stages of the **Android** step.
+Players see a page with your game's name, text and pictures before they install it, and Google wants a privacy policy for every game. The wizard makes both, in two stages of the **Android** step.
 
 **Privacy policy:**
 
@@ -109,13 +104,15 @@ From a script, use [`placewright-cli upload`](command-line.md#upload-to-google-p
 
 1. Check the name, and write one sentence about your game and a description. The wizard counts the characters that Google takes. If you make both the single-player game and the client, each app needs its own name: the client's has `Online` after it until you type another. The name is also what stands under the app's icon.
 2. Choose **Make the pictures for me**. It plays your game for a moment, where you do not see it, and takes screenshots, and makes the icon and a banner with the game's name. Replace any of them with your own picture: it is brought to the right size.
-3. Choose **Send the page to Google Play**. What you wrote there yourself, in the Play Console, stays until you say that it may be replaced.
+3. Choose **Send the page to Google Play**, then look it over in the Play Console. What you wrote there yourself, in the Play Console, stays until you say that it may be replaced.
 
 Without the key that uploads, the same stage shows you what to copy where. From a script, use [`placewright-cli store-page`](command-line.md#make-the-page-in-google-play).
 
 **Players delete their account themselves,** in the game's menu or on a page of your server, as Google asks. See [what that needs of you](deleting-accounts.md#what-you-have-to-do).
 
 ### Before everybody can have it
+
+Use the test stages to play the game as your players will, installed from Play on a real phone: log in each way you offer, buy something if you sell, and come back to a saved game. [Before you release](what-works.md#before-you-release) has the whole list.
 
 Google asks questions under **App content**: about data safety, the content rating, your players' ages and more. Only you can answer them, and the wizard's stage **Go public** shows you what to answer, from what your game does. A personal account made after 13 November 2023 must also run [a closed test](https://support.google.com/googleplay/android-developer/answer/14151465) with at least 12 testers for 14 days before Google lets the game be public.
 

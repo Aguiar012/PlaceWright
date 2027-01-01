@@ -45,7 +45,7 @@ Players [delete their account](deleting-accounts.md) in the game's menu or at `h
 
 Add the browser client in the Outputs step. Players then open `https://<your host>:<port>/`.
 
-A browser needs a certificate from a public authority for your host name, such as [Let's Encrypt](https://letsencrypt.org)'s. Name its files as `certificate` and `private-key` in `server.toml`. The same certificate serves players with the client, unless your game is [locked down](#locked-down). The browser must have WebGPU. It has been tested in Chrome; Firefox and Safari have not been tried.
+A browser needs a certificate from a public authority for your host name, such as [Let's Encrypt](https://letsencrypt.org)'s. Name its files as `certificate` and `private-key` in `server.toml`. The same certificate serves players with the client, unless your game is [locked down](#locked-down). The browser must have WebGPU. Chrome is the one we test with and recommend.
 
 To try it on your own machine with no certificate, set `plain-http = true` and open `http://localhost:<port>/`.
 
@@ -82,9 +82,6 @@ Turn on **Locked Down** in the Outputs step, or set `locked-down = true`, and th
 
 ## Several machines
 
-> [!WARNING]
-> This has been tested with every part on one computer, and not yet on separate machines.
-
 One machine, the **coordinator**, lets players in. The others, the **hosts**, run the game servers. Choose many machines in the Outputs step, or set `hosting = "agents"`.
 
 1. Copy `server/coordinator` to the coordinator's machine and start it as above. The first start makes `agent-secret` in its `save` folder.
@@ -93,6 +90,8 @@ One machine, the **coordinator**, lets players in. The others, the **hosts**, ru
 4. Start each host.
 
 The coordinator's machine lets in TCP on its port. Each host lets in UDP on its `server-ports`.
+
+Before you open the game, join from outside your network until players are on every host, and check that saved data follows you from one to another. See [Before you release](what-works.md#before-you-release).
 
 Hosts share nothing by default. Give every host the same:
 

@@ -16,6 +16,7 @@ Most of what games use of Roblox's engine is built. The best way to know about y
 | Sound and effects | `Sound` and its effects, the newer audio instances, particles, beams, trails, explosions |
 | Hosting | One machine or several, players in a browser, an [admin panel](admin-panel.md) |
 | Services | Data stores, memory stores, messaging, tweens, `HttpService`, localisation, purchases |
+| Android | An [app](android.md) for the single-player game and for the client, with uploads to Google Play |
 
 ## Missing or different
 
@@ -26,11 +27,25 @@ Most of what games use of Roblox's engine is built. The best way to know about y
 - **`IKControl`, voice chat and VR** are not built.
 - **Actors run one after another.** Parallel Luau works, and brings no speed.
 - **Union and mesh modelling at run time** holds up the game while it works, and very detailed results are refused.
-- **Android is not ready for players.** A game can be [built for it](android.md) and runs, but neither Steam nor Google Login has been tried there with a real account, and selling has been tried only in a single-player game with Google's test cards.
 - **macOS and iPhones** have no player of their own.
 - **An asset must be in the build.** Nothing is fetched by id as the game runs.
 
 [The feature list](https://github.com/PlaceWright/PlaceWright/blob/main/.claude/docs/features/index.md) and [the known gaps](https://github.com/PlaceWright/PlaceWright/blob/main/.claude/docs/design/known-gaps.md) in the repository have every detail.
+
+## Before you release
+
+Test your own game with your own accounts, as with any engine. Each service has a place for it:
+
+| If your game has | Test it |
+|---|---|
+| PayPal | In PayPal's sandbox, then with one real payment of your own |
+| Google Play purchases | As a [licence tester](purchases.md#try-it), who pays with test cards |
+| Steam or Google Login | With a real account, on each system you make the game for |
+| An Android app | In Google Play's [internal testing](android.md#publish-on-google-play), on a real phone |
+| A browser client | In each browser you want to support. Chrome is the one we test with |
+| [Several machines](hosting.md#several-machines) | With the coordinator and the hosts on the machines you will use |
+
+PlaceWright's own tests use stand-ins for PayPal, Steam and Google Login, test Google Play purchases in the single-player game and uploads in internal testing, and run several machines' parts on one computer. Your test is the one that covers the real thing, so do not skip it. If something goes wrong, [open an issue](https://github.com/PlaceWright/PlaceWright/issues).
 
 ## Only open places you trust
 

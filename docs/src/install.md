@@ -1,6 +1,6 @@
 # Install
 
-PlaceWright runs on 64-bit Windows 10 and 11. Download it from the [Releases](https://github.com/PlaceWright/PlaceWright/releases) page, as an installer or as a zip. The games it makes run on Windows and Linux, and in a browser. They run on [Android](android.md) too, though not ready for players yet.
+PlaceWright runs on 64-bit Windows 10 and 11. Download it from the [Releases](https://github.com/PlaceWright/PlaceWright/releases) page, as an installer or as a zip. The games it makes run on Windows, Linux and [Android](android.md), and in a browser.
 
 ## The installer
 

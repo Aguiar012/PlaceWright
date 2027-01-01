@@ -15,8 +15,8 @@ Choose one or more ways, in the wizard's Game step or under [`[login]`](project-
 - No email is ever sent, so addresses are not checked and a forgotten password cannot be reset.
 - With Steam, Google or email, your server holds players' personal data. Look after it, and follow the laws on it where you and your players are. Players can [delete their account](deleting-accounts.md) themselves.
 
-> [!WARNING]
-> Steam and Google Login have been tested only against stand-ins for their services. Try them yourself before you rely on them.
+> [!NOTE]
+> Log in once with a real account in each way you offer, on each system you make the game for, before you hand it out. See [Before you release](what-works.md#before-you-release).
 
 ## Changing it later
 
