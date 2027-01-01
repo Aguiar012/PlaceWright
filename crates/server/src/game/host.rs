@@ -12,6 +12,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use placewright_core::DataModel;
+use placewright_native::clock::{GameClock, Part};
 use placewright_roles::{RunningServer, ServerAddress, ServerReply};
 use placewright_script::{Outcome, OutputSink, Runtime, Stores};
 use placewright_transport::Listener;
@@ -22,6 +23,8 @@ use crate::game::server::{Door, GameServer};
 /// also bounds how long a stop takes to be seen.
 const SHORTEST_WAIT: f64 = 0.001;
 const LONGEST_WAIT: f64 = 0.05;
+/// How long a server at rest waits at most before it looks whether it is to stop.
+const AT_REST: Duration = Duration::from_millis(250);
 /// How long the functions given to `game:BindToClose` have before the server stops all
 /// the same, as documented for Roblox.
 pub const CLOSING_TIME: Duration = Duration::from_secs(30);
@@ -63,16 +66,19 @@ pub trait Turns {
 /// game's stores, which are closed when it stops.
 pub struct Served {
     pub server: GameServer,
-    /// When the server started, for its clock.
-    pub started: Instant,
+    /// The server's part in the game's clock, which it runs by.
+    clock: Part,
+    /// Whether all that was asked of the data store is done, since the clock stands still.
+    settled: bool,
     /// How many steps it runs in all before it is to stop, if it is to stop by itself.
     /// What it does at its close may take more.
     pub most_steps: Option<u64>,
 }
 
 impl Served {
-    /// Starts a server on a loaded place, by the real clock, and then runs `scripts`,
-    /// each a name and its source, on it. `failed` is called for each that fails.
+    /// Starts a server on a loaded place, by `clock`, and then runs `scripts`, each a name
+    /// and its source, on it. `failed` is called for each that fails.
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         model: DataModel,
         listener: Box<dyn Listener>,
@@ -80,14 +86,15 @@ impl Served {
         stores: Stores,
         sink: impl OutputSink + 'static,
         scripts: &[(String, String)],
+        clock: &GameClock,
         failed: impl Fn(),
     ) -> Result<Served, String> {
-        let started = Instant::now();
-        let clock = move || started.elapsed().as_secs_f64();
+        let reads = clock.clone();
+        let reads = move || reads.seconds();
         let server =
-            GameServer::start_prepared(model, listener, door, stores, sink, clock, give_real_time)?;
+            GameServer::start_prepared(model, listener, door, stores, sink, reads, give_real_time)?;
         if let Some(pulse) = server.runtime().pulse() {
-            placewright_native::work::pulse("server scripts", move || pulse.beat());
+            placewright_native::work::pulse(clock, "server scripts", move || pulse.beat());
         }
         let maker = placewright_native::work::runner("script code");
         server.runtime().make_code_with(maker);
@@ -98,7 +105,8 @@ impl Served {
         }
         Ok(Served {
             server,
-            started,
+            clock: clock.take_part(),
+            settled: false,
             most_steps: None,
         })
     }
@@ -106,13 +114,23 @@ impl Served {
 
 impl Turns for Served {
     /// Takes what the clients sent, runs the steps the real clock says are due, each
-    /// polling the stores, and tells each client what changed.
+    /// polling the stores, and tells each client what changed. While the clock stands still
+    /// no step is due: what was asked of the data store is carried out, and the server rests.
     fn turn(&mut self) -> f64 {
+        if self.clock.clock().stands() {
+            self.settled |= self.server.runtime().settle_data();
+            if self.settled {
+                self.clock.rests();
+                self.clock.clock().until_it_goes(AT_REST);
+            }
+            return 0.0;
+        }
+        self.settled = false;
         let left = self.most_steps.map_or(u32::MAX, |most| {
             let left = most.saturating_sub(self.server.runtime().step_count());
             left.try_into().unwrap_or(u32::MAX)
         });
-        let now = self.started.elapsed().as_secs_f64();
+        let now = self.clock.clock().seconds();
         self.server.pump_at_most(now, left);
         self.server.until_next_step()
     }

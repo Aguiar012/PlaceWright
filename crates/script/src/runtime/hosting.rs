@@ -35,6 +35,23 @@ impl Runtime {
         let _ = crate::values::random::seed(&self.shared, seed);
     }
 
+    /// Gives back the memory of what no script holds any more, now and not as it goes on. It
+    /// stops the game for a moment, so it is for when the system runs short.
+    pub fn collect_garbage(&self) {
+        // A script's `__gc` is never run, so nothing can fail; and nothing would be lost.
+        let _ = self.lua.gc_collect();
+    }
+
+    /// Has all that scripts asked of the data store carried out while the game stands still:
+    /// what waits for its budget is sent, and who waits for an answer that has come goes on.
+    /// The host calls it again until it says that nothing is waited for any more.
+    pub fn settle_data(&self) -> bool {
+        crate::stores::settle(&self.shared, &self.lua);
+        self.resumption_point();
+        // What went on may have asked again.
+        crate::stores::settle(&self.shared, &self.lua)
+    }
+
     /// The tree this runtime is bound to.
     pub fn model(&self) -> &Rc<RefCell<DataModel>> {
         &self.shared.model

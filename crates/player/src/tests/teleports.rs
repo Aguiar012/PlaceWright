@@ -138,6 +138,7 @@ impl Traveller {
             let Roles {
                 coordinator,
                 connector,
+                ..
             } = &mut self.roles;
             match join.poll(&mut **coordinator, &mut **connector, &mut make, 0.0) {
                 Progress::Going(_) => {}

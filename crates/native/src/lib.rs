@@ -5,6 +5,7 @@
 //! folders it is given.
 //!
 //! - [`asset_folder`] names a project's asset files and puts one in their folder.
+//! - [`clock`] is the clock of a game played here, which can stand still.
 //! - [`details`] is what a pack says of the game's assets and of how people look.
 //! - [`files`] makes folders and keeps a secret in a new file.
 //! - [`loose`] takes the assets folder beside a place played with no pack.
@@ -14,6 +15,7 @@
 //! The design is in `.claude/docs/design/roles.md`.
 
 pub mod asset_folder;
+pub mod clock;
 pub mod details;
 pub mod files;
 pub mod loose;

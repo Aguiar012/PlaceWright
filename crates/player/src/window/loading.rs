@@ -2,7 +2,6 @@
 //! and the game started.
 
 use std::rc::Rc;
-use std::time::Instant;
 
 use placewright_gui::bar::TAKEN_BY_MENU;
 use placewright_scene::images::ImageFeed;
@@ -30,7 +29,7 @@ const START: ([f32; 3], [f32; 3]) = ([0.0, 14.0, 28.0], [0.0, 0.0, 0.0]);
 impl App {
     /// Takes the join one step on, and shows where it is.
     pub fn joining(&mut self, mut join: Box<Join>) -> Phase {
-        let now = self.opened.elapsed().as_secs_f64();
+        let now = self.clock.seconds();
         let progress = {
             let App {
                 coordinator,
@@ -39,20 +38,22 @@ impl App {
                 client_started,
                 locale,
                 setup,
+                clock,
                 ..
             } = self;
             let mut make = |connection: Box<dyn Connection>| {
-                let started = Instant::now();
+                let started = clock.seconds();
+                let reads = clock.clone();
                 *client_started = started;
                 let failed = Rc::clone(failed);
                 let mut client = Client::new(
                     connection,
                     terminal_output(move || failed.set(true)),
-                    move || started.elapsed().as_secs_f64(),
+                    move || reads.seconds() - started,
                 )?;
                 give_real_time(&client.runtime);
                 if let Some(pulse) = client.runtime.pulse() {
-                    placewright_native::work::pulse("client scripts", move || pulse.beat());
+                    placewright_native::work::pulse(clock, "client scripts", move || pulse.beat());
                 }
                 let maker = placewright_native::work::runner("script code");
                 client.runtime.make_code_with(maker);
@@ -184,7 +185,7 @@ impl App {
         let mut world = WorldView::new(Some(images));
         world.set_detail(&self.detail);
         world.mesh_with(graphics::runner(), at_once);
-        let let_in = self.client_started.elapsed().as_secs_f64();
+        let let_in = self.clock.seconds() - self.client_started;
         let runtime = &client.runtime;
         runtime.push_input(InputEvent::Devices(input::devices()));
         if let Some(gamepads) = &mut self.gamepads {
@@ -217,6 +218,7 @@ impl App {
             motion: [0.0, 0.0],
             loading: Loading::new(let_in),
             loses: None,
+            leaves: None,
             warmed: false,
             shown: false,
             held: false,

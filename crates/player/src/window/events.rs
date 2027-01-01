@@ -14,10 +14,11 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 use super::app::{App, Phase};
+use super::away::UNSEEN_FRAME;
 use super::view::{picture_size, Cursor, View};
 use crate::machine::graphics;
-use crate::machine::log;
 use crate::machine::program::IN_HAND;
+use crate::machine::{log, memory};
 use crate::screens::screen::Choice;
 use crate::screens::ui::Ui;
 
@@ -177,6 +178,7 @@ fn on_picture(mut event: WindowEvent, share: f32) -> WindowEvent {
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.view.is_some() || self.opening.is_some() {
+            self.away.window_taken = false;
             return;
         }
         // The window is shown once its first frame is drawn, so it never shows a
@@ -298,6 +300,9 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.follow_player(event_loop) {
+            return;
+        }
         // Every frame is driven from here, once the events that have come are taken.
         // A frame drawn only when the window system asks for a repaint is held back
         // for as long as input keeps coming, which a moving mouse does: the picture
@@ -328,6 +333,7 @@ impl ApplicationHandler for App {
         // does, and keeps a display's pace once the game is shown, as it waits a turn
         // a frame under the loading screen already.
         let shortest = match (self.setup.hidden, self.shown_game().is_some()) {
+            _ if self.away.is() => UNSEEN_FRAME,
             // With no device there is no display to wait for either.
             (false, _) if self.restoring.is_making() => HIDDEN_FRAME,
             (false, true) => {
@@ -367,16 +373,34 @@ impl ApplicationHandler for App {
         }
     }
 
-    /// Android has taken the window away, as it does when the player leaves the app. Nothing
-    /// can be drawn from here on, so the run ends as it does when a window is closed.
+    /// Android takes the window away, as it does when the player leaves the app. Nothing may
+    /// be drawn to it once this returns.
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
-        log::note("the window was taken away");
-        self.view = None;
-        self.opening = None;
-        event_loop.exit();
+        self.away.window_taken = true;
+        if !self.follow_player(event_loop) && event_loop.exiting() {
+            self.let_go();
+        }
+    }
+
+    /// The system runs short of memory. What the scripts hold no more is let go of at once,
+    /// and the server is asked for less of the world with the next frames.
+    fn memory_warning(&mut self, _: &ActiveEventLoop) {
+        memory::warned();
+        let before = memory::used();
+        if let Some(game) = self.game_mut() {
+            game.client.runtime.collect_garbage();
+        }
+        let megabytes = |used: Option<u64>| used.unwrap_or(0) >> 20;
+        log::note(&format!(
+            "the system is short of memory: {} MB in use, {} MB after letting go",
+            megabytes(before),
+            megabytes(memory::used())
+        ));
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        // A game that stands still is left as any is, with what its scripts do as it ends.
+        self.go_on();
         // Let go of the renderer and the window while the event loop is still alive.
         self.view = None;
     }

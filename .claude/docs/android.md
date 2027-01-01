@@ -89,11 +89,11 @@ The template is 73 MB, nearly all of it the library, which is as large as the Wi
 
 - It is a device [held in the hand](design/browser-client.md), as a phone's browser is: it has touch controls, at most two pixels to one of the game's, a lower quality level to start from, and at most [60 pictures a second](design/rendering.md#quality-levels).
 - The screen stays on while the game is in front.
-- **Leaving the app ends the game**: the window is taken away, the store is closed and the process ends. Coming back starts the game anew with its saves. Back leaves it too.
+- **Leaving the app keeps the game**: a single-player game stands still with what it asked for saved, and the drawing is made again on return. [The player on Android](design/android-player.md) says how, and what the clocks show.
+- **Back leaves the app**, as Home does.
 
 What Android still needs of it:
 
-- **Leaving and coming back.** Android takes the window away whenever the player leaves the app, and may end the app then with no word. `suspended` in `window/events.rs` is where the player hears of it; `winit` passes on neither `onStart` nor `onStop`. Saves are to be written before that, the single-player game and its sound pause, and the drawing is made again on return.
 - **The screen.** Fullscreen, landscape as [`options.landscape`](packager.md#the-project-file) says, room for a notch, and the Back button as Escape. The system's bar lies over the picture and covers part of the jump button. `winit` says nothing of the insets, so they are asked of `AndroidApp`.
 - **Gamepads.** `gilrs` has nothing for Android, so their input is read another way.
 - **The clipboard and the browser**, which `arboard` and a started process do not reach on Android. Until then what is copied stays in the game.

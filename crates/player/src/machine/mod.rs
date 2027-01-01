@@ -7,6 +7,7 @@ pub(crate) mod gamepads;
 pub(crate) mod graphics;
 pub(crate) mod haste;
 pub(crate) mod input;
+pub(crate) mod life;
 pub(crate) mod log;
 pub(crate) mod memory;
 pub(crate) mod pages;

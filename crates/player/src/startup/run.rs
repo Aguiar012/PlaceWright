@@ -27,6 +27,7 @@ use crate::session::login::Ways;
 use crate::session::roles::{self, JoinWays, Roles, ServerSetup, Target};
 use crate::session::{pack, saves};
 use crate::window::app::{App, Coming, Going, Phase, Setup};
+use crate::window::away::Away;
 use crate::window::events::Pace;
 
 /// Why a run failed: words for the player, and whether the window has shown them.
@@ -340,7 +341,10 @@ pub fn run(options: &Options, program: &Program) -> Result<(), Failure> {
         },
         locale: options.locale.clone(),
         opened: Instant::now(),
-        client_started: Instant::now(),
+        stands_alone: roles.clock.is_some(),
+        clock: roles.clock.unwrap_or_default(),
+        away: Away::default(),
+        client_started: 0.0,
         focused: false,
         frames_left: options.frames,
         failure: None,

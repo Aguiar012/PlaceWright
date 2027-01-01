@@ -27,7 +27,7 @@ impl App {
     /// this game was built.
     pub fn begin(&mut self) -> Phase {
         self.coordinator.ask_login(LoginAsk::Ways);
-        Phase::Asking(AnswerWait::from(self.opened.elapsed().as_secs_f64()))
+        Phase::Asking(AnswerWait::from(self.clock.seconds()))
     }
 
     /// Waits for the ways to log in, then goes on to log in or to join.
@@ -44,7 +44,7 @@ impl App {
             // The answer to something asked before a retry.
             Some(Ok(_)) | None => {}
         }
-        if let Err(words) = wait.look(self.opened.elapsed().as_secs_f64(), None) {
+        if let Err(words) = wait.look(self.clock.seconds(), None) {
             return self.failed(words, None);
         }
         self.draw_loading(Step::Joining, None, &empty_frame());
@@ -63,7 +63,7 @@ impl App {
             return Phase::Readying;
         };
         self.coordinator.enter_as(entry);
-        let now = self.opened.elapsed().as_secs_f64();
+        let now = self.clock.seconds();
         let target = self.setup.target;
         let join = Join::start(&mut *self.coordinator, target.game, target.place, now);
         Phase::Joining(Box::new(join))
@@ -212,6 +212,8 @@ impl App {
                     self.loses_again |= how == Loss::Again;
                     view.renderer.lose(how == Loss::Panic);
                 }
+                // It is a game that is left.
+                Action::Leave(_) => {}
                 Action::Crash => panic!("the recorded input asked for a crash"),
                 Action::Close => close = true,
             }

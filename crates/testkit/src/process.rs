@@ -91,6 +91,17 @@ pub fn pixel(picture: &Rgba, x: u32, y: u32) -> [u8; 3] {
     [0, 1, 2].map(|channel| picture.rgba[at + channel])
 }
 
+/// How many of the pixels of two pictures are plainly not the same.
+pub fn apart(a: &Rgba, b: &Rgba) -> usize {
+    assert_eq!([a.width, a.height], [b.width, b.height]);
+    let differs = |x, y| {
+        let (a, b) = (pixel(a, x, y), pixel(b, x, y));
+        a.iter().zip(b).any(|(a, b)| a.abs_diff(b) > 24)
+    };
+    let row = |y| (0..a.width).filter(|x| differs(*x, y)).count();
+    (0..a.height).map(row).sum()
+}
+
 /// The folder this build's programs are in, `target/<profile>`, for a test inside a
 /// crate, which cargo gives neither its own folder nor the other crates' programs.
 pub fn build_folder() -> PathBuf {

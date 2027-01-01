@@ -165,12 +165,7 @@ impl WorldView {
         self.held = client.holds_steps();
         let steps = self.pace.steps_due_at_most(now, MOST_STEPS);
         client.set_into_next(self.pace.into_next());
-        // The kinds of work spread over frames that have some take turns at the
-        // frame's budget, so none holds the others back; one that comes later in the
-        // frame has what the one whose turn it is leaves, once that one has nothing
-        // left.
-        self.turn = self.last_turn.next(|work| self.has(client, work));
-        self.last_turn = self.turn.unwrap_or(self.last_turn);
+        self.take_turn(client);
         let building = self.may(client, Work::Body);
         meter.part("terrain body", || {
             client.build_terrain(&mut budget.in_turn(building))
@@ -178,6 +173,21 @@ impl WorldView {
         meter.part("client", || client.frame(steps, self.passed))?;
         self.finish_arriving(client, now);
         Ok(self.passed)
+    }
+
+    /// Stands in for [`step`](Self::step) while the game stands still: no time passes, and
+    /// what the picture lacks is given to the renderer as ever.
+    pub fn stand(&mut self, client: &Client) {
+        self.passed = 0.0;
+        self.take_turn(client);
+    }
+
+    /// The kinds of work spread over frames that have some take turns at the frame's
+    /// budget, so none holds the others back; one that comes later in the frame has what
+    /// the one whose turn it is leaves, once that one has nothing left.
+    fn take_turn(&mut self, client: &Client) {
+        self.turn = self.last_turn.next(|work| self.has(client, work));
+        self.last_turn = self.turn.unwrap_or(self.last_turn);
     }
 
     /// Takes away the interface that a teleport showed on the way, once the place can be

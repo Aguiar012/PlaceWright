@@ -4,6 +4,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use crate::clock::GameClock;
+
 /// Work a crate that starts no thread hands its host.
 pub type Job = Box<dyn FnOnce() + Send>;
 
@@ -86,13 +88,16 @@ pub fn runner(name: &'static str) -> Box<dyn Fn(Job) + Send> {
 const BEAT: Duration = Duration::from_millis(4);
 
 /// Calls `beat` every few milliseconds on a thread of its own until it says `false`: for a
-/// script runtime, which is to be looked at now and then while its scripts run.
-pub fn pulse(name: &'static str, beat: impl Fn() -> bool + Send + 'static) {
+/// script runtime, which is to be looked at now and then while its scripts run. It rests
+/// while `clock` stands still.
+pub fn pulse(clock: &GameClock, name: &'static str, beat: impl Fn() -> bool + Send + 'static) {
+    let clock = clock.clone();
     let started = std::thread::Builder::new()
         .name(name.to_owned())
         .spawn(move || {
             while beat() {
                 std::thread::sleep(BEAT);
+                clock.until_it_goes(Duration::MAX);
             }
         });
     if let Err(error) = started {
