@@ -19,7 +19,7 @@ file = "My Game.rbxl"
 | `name` | Required | Names the game and its files, where each space becomes a hyphen |
 | `id` | `0` | The game id that saved data is kept under |
 | `version` | `"1.0"` | One to four numbers with dots, shown on the exe |
-| `icon` | None | A square PNG, best at 256 by 256, or 512 by 512 for Android |
+| `icon` | None | A square PNG, best at 256 by 256, or 512 by 512 for Android. The [admin panel](admin-panel.md) shows it too, and in its browser tab |
 | `key` | `"game-key"` | The folder of the [game key](outputs.md#the-game-key) |
 | `translations` | None | A CSV file of translations, as Roblox's localisation page exports it |
 | `player-saves` | The game's name | Where the single-player game and the client keep saves: a folder in the player's application data, or, starting `./`, beside the exe |

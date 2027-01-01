@@ -18,7 +18,7 @@ import access from "./screens/access.js";
 const SCREENS = { overview, servers, players, performance, log, purchases, data, settings, access };
 
 const root = document.getElementById("page");
-let front = { name: "", address: "", icon: false };
+let front = { name: "", address: "", icon: null };
 // What ends with what is shown now.
 let ends = [];
 
@@ -35,9 +35,17 @@ const brand = () =>
       svg("path", { fill: "#0032ef", d: "M46 44 53 35 83 20V56L46 75V62L71 49V37L46 50Z" })),
     el("b", {}, "PlaceWright"), el("span", {}, "Server admin"));
 
+/** Has the browser's tab show the game's icon, if it has one: PlaceWright's stays where not. */
+function showInTab() {
+  const link = document.querySelector('link[rel="icon"]');
+  if (!front.icon) return;
+  link.type = "image/png";
+  link.href = front.icon;
+}
+
 /** The game's icon, or its initials where it has none. */
 function icon() {
-  if (front.icon) return el("img", { class: "icon", src: "/v1/admin/icon", alt: "" });
+  if (front.icon) return el("img", { class: "icon", src: front.icon, alt: "" });
   const words = front.name.match(/[\p{L}\p{N}]+/gu) ?? ["?"];
   const initials = words.length > 1 ? [...words[0]][0] + [...words[1]][0] : [...words[0]].slice(0, 2).join("");
   return el("div", { class: "icon initials", "aria-hidden": "true" }, initials.toUpperCase());
@@ -187,6 +195,7 @@ async function start() {
     put(root, el("main", {}, el("p", { class: "fault" }, error.message)));
     return;
   }
+  showInTab();
   try {
     await showPanel();
   } catch (error) {

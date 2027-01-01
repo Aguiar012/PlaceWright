@@ -23,6 +23,9 @@ pub(crate) const NOT_ALLOWED: &str =
     "This address is not one the admin panel may be used from. On the server, \
      placewright-server admin allow-any-address allows any.";
 
+/// Where the game's icon is, which needs no sign-in.
+const ICON: &str = "/v1/admin/icon";
+
 /// The bytes of a session's token.
 const TOKEN_LEN: usize = 32;
 
@@ -30,7 +33,7 @@ const TOKEN_LEN: usize = 32;
 pub(crate) fn routes() -> Router<Shared> {
     Router::new()
         .route("/v1/admin/front", get(front))
-        .route("/v1/admin/icon", get(icon))
+        .route(ICON, get(icon))
         .route("/v1/admin/sign-in", post(sign_in))
         .route("/v1/admin/sign-out", post(sign_out))
 }
@@ -41,7 +44,7 @@ async fn front(State(panel): State<Shared>) -> Response {
     Json(json!({
         "name": front.name,
         "address": front.address,
-        "icon": front.icon.is_some(),
+        "icon": front.icon.as_ref().map(|_| ICON),
     }))
     .into_response()
 }

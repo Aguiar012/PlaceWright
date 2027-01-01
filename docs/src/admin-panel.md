@@ -2,6 +2,8 @@
 
 The admin panel is a web page from which you watch and run a game that you [host](hosting.md). It shows who is playing, how the servers are doing and what was sold. From it you kick and ban players, start and stop game servers, change settings, edit saved data and restart the game. One panel covers the whole game, on however many machines it runs. It works on a phone too.
 
+**[Try the admin panel](https://placewright.dev/admin-demo/)** with a made-up game. It runs in your browser alone, so you can kick, ban, stop and change whatever you like.
+
 ![The panel's Overview: the players of the last day, today's figures and the game servers](images/admin-overview.png)
 
 ## Turn it on
