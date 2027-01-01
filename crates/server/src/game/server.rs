@@ -19,6 +19,7 @@ use placewright_transport::{Connection, Listener};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::game::hosting::{Hosted, Measured};
 use crate::game::ownership::Owners;
 use crate::game::remotes::Calls;
 use crate::game::teleports::{Departing, Replies};
@@ -44,6 +45,8 @@ pub(super) struct Remote {
     pub(super) calls: Calls,
     /// The server's time when its round trip was last measured.
     pub(super) measured: Option<f64>,
+    /// When its player was let in, by the machine's clock.
+    pub(super) came: f64,
 }
 
 impl Remote {
@@ -99,10 +102,17 @@ pub struct GameServer {
     pub(super) owners: Owners,
     /// What brings the meshes parts collide as, if the host gave it anything.
     meshes: Option<MeshFeed>,
-    clock: Rc<dyn Fn() -> f64>,
+    pub(super) clock: Rc<dyn Fn() -> f64>,
+    /// What it hears its host's orders on, if it has one, and what it measures for it.
+    pub(super) hosted: Option<Hosted>,
+    pub(super) measured: Measured,
+    /// Once it drains, the users who are still let in: those who held a seat then.
+    pub(super) seated: Option<Vec<UserId>>,
+    /// What its clients are told when it stops.
+    pub(super) shut_down_reason: String,
 }
 
-/// What a client is told when its server stops.
+/// What a client is told when its server stops, unless its host gave other words.
 pub const SHUT_DOWN_REASON: &str =
     "the game has ended: its server shut down, or the player hosting it left";
 
@@ -121,7 +131,7 @@ impl Drop for GameServer {
         for index in 0..self.clients.len() {
             let connection = &mut self.clients[index].connection;
             if !connection.is_closed() {
-                connection.close(close::SHUT_DOWN, SHUT_DOWN_REASON);
+                connection.close(close::SHUT_DOWN, &self.shut_down_reason);
             }
             self.leave(index, ExitReason::Unknown);
         }
@@ -225,6 +235,10 @@ impl GameServer {
             owners: Owners::new(world),
             meshes: None,
             clock,
+            hosted: None,
+            measured: Measured::default(),
+            seated: None,
+            shut_down_reason: SHUT_DOWN_REASON.to_owned(),
         })
     }
 
@@ -305,15 +319,18 @@ impl GameServer {
         self.load_meshes();
         let frames = if steps == 0 { 0 } else { frames };
         for _ in 0..frames {
+            let began = (self.clock)();
             self.decide_owners();
             let mut step = simulation::open(&self.runtime, steps);
             for _ in 0..steps {
                 self.runtime.simulate(&mut step);
             }
             simulation::close(&self.runtime, step, &|_| true);
+            self.measured.took((self.clock)() - began, steps);
         }
         self.send();
         self.run_teleports();
+        self.run_hosting();
     }
 
     /// Gives the server the pack the meshes its parts collide as come from. The host does
@@ -339,6 +356,8 @@ impl GameServer {
     /// [`is_closed`](Runtime::is_closed).
     pub fn begin_close(&mut self) {
         self.closing = true;
+        // What the players are to be told has come before the word to stop.
+        self.run_hosting();
         self.runtime.begin_close();
     }
 
@@ -357,9 +376,7 @@ impl GameServer {
                 continue;
             };
             let reason = message.unwrap_or_else(|| KICKED_REASON.to_owned());
-            let connection = &mut self.clients[index].connection;
-            connection.close(close::KICKED, &reason);
-            self.leave(index, ExitReason::CreatorKick);
+            self.disconnect(index, &reason);
         }
     }
 }

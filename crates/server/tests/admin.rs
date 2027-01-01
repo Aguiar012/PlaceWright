@@ -8,6 +8,9 @@
 
 mod support;
 
+#[path = "admin/data.rs"]
+mod data;
+
 #[cfg(target_os = "linux")]
 use std::io::Read;
 use std::io::Write;

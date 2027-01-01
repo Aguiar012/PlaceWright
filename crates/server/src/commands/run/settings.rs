@@ -172,13 +172,12 @@ fn on_machine(options: &Options) -> Vec<OnMachine> {
             ),
             why: A_SECRET,
         });
-        for name in [
-            "server-ports",
-            "data-url",
-            "redis-url",
-            "payments",
-            "secrets",
-        ] {
+        rows.push(OnMachine {
+            name: "data-url",
+            value: or(set(&options.data_url, "Postgres"), "None"),
+            why: A_PASSWORD,
+        });
+        for name in ["server-ports", "redis-url", "payments", "secrets"] {
             rows.push(OnMachine {
                 name,
                 value: "On each machine of game servers".to_owned(),
@@ -313,16 +312,11 @@ mod tests {
                 data,
                 "--google-client-secret",
                 google,
+                "--data-url",
+                data,
             ];
             if command == Command::Run {
-                args.extend([
-                    "--data-url",
-                    data,
-                    "--redis-url",
-                    redis,
-                    "--text-filter",
-                    &filter,
-                ]);
+                args.extend(["--redis-url", redis, "--text-filter", &filter]);
             }
             let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
             let options = super::super::parse(command, &args).unwrap();

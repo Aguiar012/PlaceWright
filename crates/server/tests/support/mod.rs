@@ -9,7 +9,7 @@ use std::process::Command;
 
 use placewright_http::{CoordinatorUrl, GamePublicKey, HttpsClient};
 use placewright_login::GuestKey;
-use placewright_roles::{EnterAs, GameId, JoinAnswer, PlaceId};
+use placewright_roles::{EnterAs, GameId, JoinAnswer, PlaceId, UserRecord};
 
 pub use placewright_testkit::process::Process;
 
@@ -78,10 +78,14 @@ impl Coordinator {
 
     /// Logs in as guest `seed` and joins game 0, place 0.
     pub fn join(&self, seed: u8) -> Result<JoinAnswer, String> {
+        self.join_as(seed).map(|(answer, _)| answer)
+    }
+
+    /// [`Self::join`], with who the guest is.
+    pub fn join_as(&self, seed: u8) -> Result<(JoinAnswer, UserRecord), String> {
         let key = GuestKey::from_seed(&[seed; 32]);
         self.client()
             .join(&key, &EnterAs::Guest, GameId(0), PlaceId(0))
-            .map(|(answer, _)| answer)
             .map_err(|no| no.why)
     }
 

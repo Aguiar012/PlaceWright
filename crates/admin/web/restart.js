@@ -57,7 +57,7 @@ export function restartButton(page, kind = "quiet-danger") {
     if (!did) return;
     stop.now();
     if (given.restarts_in === 0) return until(started);
-    toast(`The game restarts in ${soon(given.restarts_in)}. ${given.warned ? "Players have been told." : "Players could not be told: this server cannot send them a message yet."}`);
+    toast(`The game restarts in ${soon(given.restarts_in)}. ${given.told === 0 ? "Nobody is playing now." : "Those who are playing are told."}`);
   };
   const off = async () => {
     await send("restart/call-off");

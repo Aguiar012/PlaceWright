@@ -1,8 +1,10 @@
 //! The coordinator: the registry of running servers and the answer to a join.
 
 pub(crate) mod client_join;
+pub(crate) mod hosting;
 pub(crate) mod launcher;
 pub(crate) mod link;
+pub(crate) mod orders;
 pub(crate) mod teleport;
 pub(crate) mod ticket;
 
@@ -10,6 +12,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::rc::Rc;
+
+use hosting::Hosting;
+use orders::ServerLoad;
 
 use crate::{
     Arrival, GameId, LaunchError, Launcher, PlaceId, Refused, ServerAddress, ServerAsk, ServerId,
@@ -49,7 +54,7 @@ pub struct JoinAnswer {
 }
 
 /// A game server's word to its coordinator.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum ServerNotice {
     /// A user has been let into the server with a ticket for it.
@@ -72,6 +77,20 @@ pub enum ServerNotice {
         server: ServerId,
         number: u64,
         ask: ServerAsk,
+    },
+    /// The server's answer to the [order](crate::ServerOrder) of that number: that it is
+    /// done, or why it is not.
+    Done {
+        game: GameId,
+        server: ServerId,
+        number: u64,
+        done: Result<(), String>,
+    },
+    /// How the server is doing, which it says every two seconds.
+    Load {
+        game: GameId,
+        server: ServerId,
+        load: ServerLoad,
     },
 }
 
@@ -98,8 +117,10 @@ pub struct ServerRecord {
     /// server they are in has two until the connection they leave has closed.
     pub players: Vec<UserId>,
     pub max_players: usize,
-    /// Asked to stop because it emptied. It takes no more players.
+    /// Asked to stop, because it emptied or its host said so. It takes no more players.
     pub closing: bool,
+    /// It is given no more players, and stops once it is empty.
+    pub draining: bool,
 }
 
 /// A join was not answered with a server.
@@ -143,6 +164,12 @@ pub trait Coordinator {
     /// that runs the server.
     fn asked(&mut self, game: GameId, server: ServerId, number: u64, ask: &ServerAsk);
 
+    /// A game server's answer to the order of that number.
+    fn done(&mut self, game: GameId, server: ServerId, number: u64, done: &Result<(), String>);
+
+    /// A game server's word of how it is doing.
+    fn load(&mut self, game: GameId, server: ServerId, load: &ServerLoad);
+
     /// The running servers of one game, in the order they were started.
     fn servers(&self, game: GameId) -> Vec<ServerRecord>;
 
@@ -159,8 +186,14 @@ pub trait Coordinator {
 
 struct Entry {
     record: ServerRecord,
-    /// The number of the launcher that runs it.
+    /// The number of the launcher that runs it, and the agent that is, if one is.
     launcher: u64,
+    agent: Option<u64>,
+    started_ms: u64,
+    /// When it began to drain, if it does.
+    drained_ms: u64,
+    /// Its last report, and when it came.
+    load: Option<(u64, ServerLoad)>,
 }
 
 /// A launcher, and the number the coordinator knows it by, which is never given
@@ -185,6 +218,7 @@ pub struct InProcessCoordinator {
     /// What the launchers have told of their own accord and is not yet taken in.
     told: Rc<RefCell<Vec<ServerReport>>>,
     way_in: Option<WayIn>,
+    hosting: Hosting,
 }
 
 impl InProcessCoordinator {
@@ -200,6 +234,7 @@ impl InProcessCoordinator {
             last_server: 0,
             told: Rc::default(),
             way_in: None,
+            hosting: Hosting::default(),
         }
     }
 
@@ -280,45 +315,17 @@ impl InProcessCoordinator {
         max_players: usize,
         players: Vec<UserId>,
     ) -> Result<Entry, JoinError> {
-        let mut order: Vec<(usize, usize)> = self
-            .launchers
-            .iter()
-            .enumerate()
-            .map(|(at, held)| (held.launcher.servers().len(), at))
-            .collect();
-        // The fewest first; of equals, the one added first.
-        order.sort_unstable();
-        let mut spec = ServerSpec {
-            game,
-            place,
-            server: ServerId(self.last_server + 1),
-            job: teleport::uuid(self.issuer.random()),
-            private_server: private_server.map(str::to_owned),
-            ticket_key: self.issuer.key(),
-            max_players,
-        };
+        let mut spec = self.next_spec(game, place, private_server, max_players);
         let mut why = JoinError::NoLauncher;
-        for (_, at) in order {
+        for at in self.fewest_first() {
             spec.server = ServerId(self.last_server + 1);
             let server = spec.server;
             let held = &mut self.launchers[at];
             match held.launcher.start(&spec) {
                 Ok(address) => {
                     self.last_server = server.0;
-                    return Ok(Entry {
-                        record: ServerRecord {
-                            game,
-                            place,
-                            server,
-                            job: spec.job,
-                            private_server: spec.private_server,
-                            address,
-                            players,
-                            max_players,
-                            closing: false,
-                        },
-                        launcher: held.number,
-                    });
+                    let launcher = held.number;
+                    return Ok(self.entry(spec.record(address, players), launcher));
                 }
                 Err(LaunchError::Full) => why = JoinError::Launch(LaunchError::Full),
                 Err(LaunchError::Unreachable) => {
@@ -330,6 +337,9 @@ impl InProcessCoordinator {
                 Err(error) => {
                     // The id may have reached the launcher; it is not given again.
                     self.last_server = server.0;
+                    let agent = held.launcher.machine().and_then(|machine| machine.agent);
+                    let (words, seated) = (error.to_string(), players.len());
+                    self.crashed(game, place, server, agent, words, seated);
                     return Err(JoinError::Launch(error));
                 }
             }
@@ -337,9 +347,85 @@ impl InProcessCoordinator {
         Err(why)
     }
 
+    /// Where each launcher is in the list, the one running the fewest servers first; of
+    /// equals, the one added first.
+    fn fewest_first(&self) -> Vec<usize> {
+        let mut order: Vec<(usize, usize)> = self
+            .launchers
+            .iter()
+            .enumerate()
+            .map(|(at, held)| (held.launcher.servers().len(), at))
+            .collect();
+        order.sort_unstable();
+        order.into_iter().map(|(_, at)| at).collect()
+    }
+
+    /// What the next server is started with.
+    fn next_spec(
+        &mut self,
+        game: GameId,
+        place: PlaceId,
+        private_server: Option<&str>,
+        max_players: usize,
+    ) -> ServerSpec {
+        ServerSpec {
+            game,
+            place,
+            server: ServerId(self.last_server + 1),
+            job: teleport::uuid(self.issuer.random()),
+            private_server: private_server.map(str::to_owned),
+            ticket_key: self.issuer.key(),
+            max_players,
+        }
+    }
+
+    /// The registry's entry for a server that has just started on a launcher.
+    fn entry(&self, record: ServerRecord, launcher: u64) -> Entry {
+        let held = self.launchers.iter().find(|held| held.number == launcher);
+        let machine = held.and_then(|held| held.launcher.machine());
+        Entry {
+            record,
+            launcher,
+            agent: machine.and_then(|machine| machine.agent),
+            started_ms: self.issuer.now_ms(),
+            drained_ms: 0,
+            load: None,
+        }
+    }
+
+    /// Where a server is in the registry.
+    fn find(&self, game: GameId, server: ServerId) -> Option<usize> {
+        self.records()
+            .position(|record| record.game == game && record.server == server)
+    }
+
+    /// Asks the server at `at` of the registry to stop, if it has not been.
+    fn stop_entry(&mut self, at: usize) {
+        let entry = &mut self.registry[at];
+        if entry.record.closing {
+            return;
+        }
+        entry.record.closing = true;
+        // A launcher that no longer runs it reports that at the next poll.
+        let (game, server, number) = (entry.record.game, entry.record.server, entry.launcher);
+        if let Some(held) = self.launchers.iter_mut().find(|h| h.number == number) {
+            let _ = held.launcher.stop(game, server);
+        }
+    }
+
+    /// Has whichever launcher runs a server stop it.
+    fn stop_at_launcher(&mut self, game: GameId, server: ServerId) -> Result<(), LaunchError> {
+        let stopped = self.launchers.iter_mut();
+        let mut stopped = stopped.map(|held| held.launcher.stop(game, server));
+        stopped
+            .find(Result::is_ok)
+            .unwrap_or(Err(LaunchError::UnknownServer))
+    }
+
     /// The answer to a join or a teleport to the server at `at` of the registry: the
     /// server, and a new ticket for the user's seat in it.
     fn answer(&mut self, at: usize, user: &UserRecord, arrival: Option<Arrival>) -> JoinAnswer {
+        self.hosting.meet(user);
         let record = &self.registry[at].record;
         let ticket = self.issuer.issue(&teleport::seat_of(record, user, arrival));
         let address = match &mut self.way_in {
@@ -388,7 +474,7 @@ impl InProcessCoordinator {
     /// The server of that `JobId`, unless it is stopping.
     fn with_job(&self, game: GameId, job: &str) -> Option<usize> {
         self.records()
-            .position(|record| record.game == game && record.job == job && !record.closing)
+            .position(|record| record.game == game && record.job == job && record.takes_more())
     }
 
     /// Whether `users`, who are in the server `from`, fit in the server at `at`.
@@ -438,7 +524,7 @@ impl InProcessCoordinator {
         for at in 0..self.registry.len() {
             let record = self.record(at);
             let fits = (record.game, record.place) == (game, place)
-                && !record.closing
+                && record.takes_more()
                 && record.private_server.as_deref() == private_server;
             if !fits {
                 continue;
@@ -462,7 +548,14 @@ impl InProcessCoordinator {
 impl ServerRecord {
     /// Whether it is a server of the place that anybody may join.
     fn is_open_to_all(&self, game: GameId, place: PlaceId) -> bool {
-        (self.game, self.place) == (game, place) && !self.closing && self.private_server.is_none()
+        (self.game, self.place) == (game, place)
+            && self.takes_more()
+            && self.private_server.is_none()
+    }
+
+    /// Whether the coordinator may send anybody more to it.
+    fn takes_more(&self) -> bool {
+        !self.closing && !self.draining
     }
 }
 
@@ -497,11 +590,7 @@ impl Coordinator for InProcessCoordinator {
     }
 
     fn leave(&mut self, game: GameId, server: ServerId, user: UserId) {
-        let Some(at) = self
-            .registry
-            .iter()
-            .position(|entry| entry.record.game == game && entry.record.server == server)
-        else {
+        let Some(at) = self.find(game, server) else {
             return;
         };
         let record = &mut self.registry[at].record;
@@ -523,15 +612,12 @@ impl Coordinator for InProcessCoordinator {
             WhenEmpty::Keep => false,
             WhenEmpty::KeepOne => others_open,
         };
-        let entry = &mut self.registry[at];
-        if stops && entry.record.players.is_empty() && !entry.record.closing {
-            entry.record.closing = true;
-            // A launcher that no longer runs it reports that at the next poll.
-            let number = entry.launcher;
-            if let Some(held) = self.launchers.iter_mut().find(|h| h.number == number) {
-                let _ = held.launcher.stop(game, server);
-            }
+        let record = &self.registry[at].record;
+        let stops = stops || record.draining;
+        if stops && record.players.is_empty() {
+            self.stop_entry(at);
         }
+        self.forget(user);
     }
 
     fn asked(&mut self, game: GameId, server: ServerId, number: u64, ask: &ServerAsk) {
@@ -549,6 +635,14 @@ impl Coordinator for InProcessCoordinator {
         }
     }
 
+    fn done(&mut self, game: GameId, server: ServerId, number: u64, done: &Result<(), String>) {
+        self.hear_done(game, server, number, done);
+    }
+
+    fn load(&mut self, game: GameId, server: ServerId, load: &ServerLoad) {
+        self.hear_load(game, server, load);
+    }
+
     fn servers(&self, game: GameId) -> Vec<ServerRecord> {
         self.registry
             .iter()
@@ -558,12 +652,14 @@ impl Coordinator for InProcessCoordinator {
     }
 
     fn report(&mut self, report: &ServerReport) {
-        self.registry.retain(|entry| {
-            entry.record.game != report.game || entry.record.server != report.server
-        });
+        if let Some(at) = self.find(report.game, report.server) {
+            let entry = self.registry.remove(at);
+            self.gone(&entry, Some(&report.exit));
+        }
     }
 
     fn poll(&mut self) {
+        let mut begun = Vec::new();
         let mut at = 0;
         while at < self.launchers.len() {
             let number = self.launchers[at].number;
@@ -573,11 +669,14 @@ impl Coordinator for InProcessCoordinator {
                 Err(Unreachable) => {
                     // Its servers cannot be reached through it, nor stopped: they
                     // and it are forgotten.
-                    self.registry.retain(|entry| entry.launcher != number);
                     self.launchers.remove(at);
+                    let ran = |entry: &mut Entry| entry.launcher == number;
+                    let lost: Vec<Entry> = self.registry.extract_if(.., ran).collect();
+                    lost.iter().for_each(|entry| self.gone(entry, None));
                     continue;
                 }
             }
+            begun.append(&mut self.launchers[at].launcher.begun());
             // A server that has moved is given out where it is now.
             let statuses = self.launchers[at].launcher.servers();
             for entry in self.registry.iter_mut().filter(|e| e.launcher == number) {
@@ -592,6 +691,7 @@ impl Coordinator for InProcessCoordinator {
             at += 1;
         }
         self.hear();
+        self.look_after(begun);
     }
 }
 
@@ -606,6 +706,12 @@ impl<C: Coordinator + ?Sized> Coordinator for Box<C> {
     }
     fn asked(&mut self, game: GameId, server: ServerId, number: u64, ask: &ServerAsk) {
         (**self).asked(game, server, number, ask);
+    }
+    fn done(&mut self, game: GameId, server: ServerId, number: u64, done: &Result<(), String>) {
+        (**self).done(game, server, number, done);
+    }
+    fn load(&mut self, game: GameId, server: ServerId, load: &ServerLoad) {
+        (**self).load(game, server, load);
     }
     fn servers(&self, game: GameId) -> Vec<ServerRecord> {
         (**self).servers(game)

@@ -13,7 +13,7 @@ use std::fmt;
 use std::path::Path;
 
 use placewright_native::files::{keep_secret, make_folder};
-use placewright_roles::{Exit, ServerReport};
+use placewright_roles::{Exit, MachineLoad, ServerReport};
 use ring::hmac;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -204,6 +204,15 @@ pub enum Do {
         number: u64,
         reply: String,
     },
+    /// Have a game server do something for whoever hosts the game, as
+    /// `placewright_login::servers::order_word` writes it. An [`Event::Done`] with the
+    /// same number answers.
+    Order {
+        game: u64,
+        server: u64,
+        number: u64,
+        order: String,
+    },
     Stop {
         game: u64,
         server: u64,
@@ -212,11 +221,54 @@ pub enum Do {
 
 /// What an agent tells: every game server it runs now, and what has happened since
 /// it last told.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct News {
     pub token: String,
     pub servers: Vec<AgentServer>,
     pub events: Vec<Event>,
+    /// How busy its machine is, once it has looked.
+    pub machine: Option<AgentMachine>,
+}
+
+/// How busy an agent's machine is: a [`MachineLoad`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentMachine {
+    /// From 0 to 1.
+    pub processor: f32,
+    pub memory_used: u64,
+    pub memory_total: u64,
+    pub received_per_second: u64,
+    pub sent_per_second: u64,
+    pub disk_used: u64,
+    pub disk_total: u64,
+}
+
+impl From<MachineLoad> for AgentMachine {
+    fn from(load: MachineLoad) -> AgentMachine {
+        AgentMachine {
+            processor: load.processor,
+            memory_used: load.memory_used,
+            memory_total: load.memory_total,
+            received_per_second: load.received_per_second,
+            sent_per_second: load.sent_per_second,
+            disk_used: load.disk_used,
+            disk_total: load.disk_total,
+        }
+    }
+}
+
+impl From<AgentMachine> for MachineLoad {
+    fn from(load: AgentMachine) -> MachineLoad {
+        MachineLoad {
+            processor: load.processor,
+            memory_used: load.memory_used,
+            memory_total: load.memory_total,
+            received_per_second: load.received_per_second,
+            sent_per_second: load.sent_per_second,
+            disk_used: load.disk_used,
+            disk_total: load.disk_total,
+        }
+    }
 }
 
 /// One game server an agent runs.
@@ -255,6 +307,20 @@ pub enum Event {
         server: u64,
         number: u64,
         ask: String,
+    },
+    /// A game server's answer to the [`Do::Order`] of that number, as
+    /// `placewright_login::servers::done_word` writes it.
+    Done {
+        game: u64,
+        server: u64,
+        number: u64,
+        done: String,
+    },
+    /// How a game server is doing, as `placewright_login::servers::load_word` writes it.
+    Report {
+        game: u64,
+        server: u64,
+        report: String,
     },
     /// A game server has exited: `stopped`, `finished` or `failed`, with `why`.
     Exited {

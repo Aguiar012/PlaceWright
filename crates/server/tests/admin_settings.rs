@@ -12,7 +12,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use placewright_quic::QuicConnector;
+use placewright_replication::ToServer;
+use placewright_roles::BUILD_ID;
 use placewright_testkit::process::PATIENCE;
+use placewright_transport::{encode, Channel, Connection, ConnectionState, Connector};
 use serde_json::{json, Value};
 use support::panel::{free_port, panel_of, set_password, Answer, Hosted, NAME, PASSWORD};
 use support::{chrome, folder, place, server, Coordinator, Process};
@@ -348,16 +352,102 @@ fn a_game_with_no_config_file_shows_its_flags_and_still_restarts() {
     assert_eq!(hosted.send(off, &cookie, &json!({})).status, 400);
     let body = json!({ "password": PASSWORD, "warn": 300 });
     let coming = hosted.send(RESTART, &cookie, &body).json();
-    assert_eq!(coming, json!({ "restarts_in": 300, "warned": false }));
+    assert_eq!(coming, json!({ "restarts_in": 300, "told": 0 }));
     let left = hosted.get("/v1/admin/game", &cookie).json()["restarts_in"].as_u64();
     assert!((290..=300).contains(&left.unwrap()), "{left:?}");
     assert_eq!(hosted.send(off, &cookie, &json!({})).status, 200);
     let game = hosted.get("/v1/admin/game", &cookie).json();
     assert_eq!(game["restarts_in"], Value::Null);
 
-    // The port the system chose stays, so players find the game where it was.
-    assert_eq!(restart(&hosted, &cookie), json!({ "failed": null }));
+    // The port the system chose stays, so players find the game where it was. Each start has
+    // its own hands on the saved data and the sales, and none of the one before is left.
+    let asks = || {
+        for path in ["data", "purchases"] {
+            let answer = hosted.get(&format!("/v1/admin/{path}"), &cookie);
+            assert_eq!(answer.status, 200, "{path}: {}", answer.body);
+        }
+    };
+    asks();
+    for _ in 0..3 {
+        assert_eq!(restart(&hosted, &cookie), json!({ "failed": null }));
+        asks();
+        #[cfg(target_os = "linux")]
+        has_one_of_each_thread(&hosted);
+    }
     hosted.game.join(1).unwrap();
+}
+
+/// Waits until the threads that read the game's records and watch the machine are as many as
+/// one start makes. Only Linux says a thread's name without a program to ask.
+#[cfg(target_os = "linux")]
+fn has_one_of_each_thread(hosted: &Hosted) {
+    let tasks = format!("/proc/{}/task", hosted.game.process.id());
+    let began = Instant::now();
+    loop {
+        let all = std::fs::read_dir(&tasks).unwrap().flatten();
+        // One may end while it is looked at.
+        let names = all.filter_map(|task| std::fs::read_to_string(task.path().join("comm")).ok());
+        let mut names: Vec<String> = names.map(|name| name.trim().to_owned()).collect();
+        names.retain(|name| name == "machine" || name.starts_with("panel "));
+        names.sort();
+        if names == ["machine", "panel data", "panel people", "panel sales"] {
+            return;
+        }
+        assert!(began.elapsed() < PATIENCE, "{names:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Waits until a player is sent those words.
+fn told(player: &mut dyn Connection, words: &str) {
+    let began = Instant::now();
+    loop {
+        while let Some(message) = player.recv(Channel::Reliable) {
+            let mut parts = message.windows(words.len());
+            if parts.any(|part| part == words.as_bytes()) {
+                return;
+            }
+        }
+        assert!(began.elapsed() < PATIENCE, "never told {words:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn players_are_told_of_a_restart_again_as_it_nears_and_of_one_called_off() {
+    let dir = configured("told", "");
+    let hosted = start(&dir, "run", &[]);
+    let cookie = hosted.sign_in(PASSWORD);
+    let joined = hosted.game.join(1).unwrap();
+    let mut player = QuicConnector::new().connect(&joined.address.0).unwrap();
+    let began = Instant::now();
+    while player.state() != ConnectionState::Open {
+        assert!(began.elapsed() < PATIENCE, "{:?}", player.state());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let join = ToServer::Join {
+        build_id: BUILD_ID.to_owned(),
+        ticket: joined.ticket.0,
+        data: Vec::new(),
+        locale: "en-us".to_owned(),
+        platform: 0,
+    };
+    player
+        .send(Channel::Reliable, &encode(&join).unwrap())
+        .unwrap();
+    while hosted.get("/v1/admin/game", &cookie).json()["players"] != 1 {
+        assert!(began.elapsed() < PATIENCE, "{}", hosted.game.process.said());
+        std::thread::sleep(Duration::from_millis(30));
+    }
+
+    let body = json!({ "password": PASSWORD, "warn": 12 });
+    let coming = hosted.send(RESTART, &cookie, &body).json();
+    assert_eq!(coming, json!({ "restarts_in": 12, "told": 1 }));
+    told(&mut *player, "The game restarts in 12 seconds.");
+    told(&mut *player, "The game restarts in 10 seconds.");
+    let off = hosted.send("/v1/admin/restart/call-off", &cookie, &json!({}));
+    assert_eq!(off.status, 200, "{}", off.body);
+    told(&mut *player, "The game does not restart after all.");
 }
 
 /// A double-click's start: no argument, and the file beside the program.

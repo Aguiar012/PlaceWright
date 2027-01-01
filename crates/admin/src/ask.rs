@@ -1,5 +1,6 @@
 //! What the panel asks of the thread that holds the coordinator.
 
+use placewright_roles::{ServerId, UserId};
 use serde::Serialize;
 use tokio::sync::oneshot;
 
@@ -22,6 +23,11 @@ pub enum Ask {
     },
     /// Calls off the restart that is coming. Answers whether one was.
     CallOffRestart(Reply<bool>),
+    /// Which of these users play now, and on which game server.
+    Playing {
+        users: Vec<UserId>,
+        reply: Reply<Vec<(UserId, ServerId)>>,
+    },
 }
 
 /// How the game is doing.
@@ -43,6 +49,6 @@ pub struct Game {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Restart {
     pub restarts_in: u64,
-    /// Whether players were told of it.
-    pub warned: bool,
+    /// How many players were playing and are told of it.
+    pub told: usize,
 }

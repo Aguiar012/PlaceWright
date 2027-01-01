@@ -4141,6 +4141,7 @@ dependencies = [
  "getrandom 0.4.4",
  "placewright-http",
  "placewright-native",
+ "placewright-roles",
  "rustls",
  "serde",
  "serde_json",
@@ -4149,6 +4150,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "toml_edit",
+ "url",
 ]
 
 [[package]]
@@ -4418,8 +4420,10 @@ dependencies = [
  "placewright-players",
  "placewright-roles",
  "placewright-sound",
+ "rustix 1.1.6",
  "serde_json",
  "toml_edit",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

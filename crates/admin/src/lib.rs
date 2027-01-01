@@ -22,6 +22,8 @@
 //! - `Shared::ask` puts a question to the thread that holds the coordinator.
 //! - `Shared::password_again` before what an unlocked computer must not be enough for.
 //! - `Shared::record` writes down what was done. Every change does.
+//! - `Shared::desk` has the threads that ask the game's data store and its user records, and
+//!   may wait for them. `screens::sales_since` adds up sales.
 //! - `Shared::store` is the panel's own file. A table more is a step more in
 //!   `store/mod.rs`, and what reads and writes it a file more beside it.
 //! - `Refusal` is every answer but a good one: a status, and words the page shows.
@@ -38,10 +40,14 @@ mod ask;
 mod attempts;
 mod config;
 mod guard;
+mod json;
+mod kept;
+mod kick;
 mod own;
 mod page;
 mod panel;
 mod password;
+mod query;
 mod refusal;
 mod screens;
 mod serve;
@@ -51,6 +57,7 @@ mod store;
 
 pub use ask::{Ask, Game, Reply, Restart};
 pub use config::{put_back, Check, Config, ConfigFile, Live, OnMachine, PutBack, Restarted};
+pub use kept::{Kept, Opens};
 pub use own::own_origin;
 pub use panel::{Front, Options, Panel};
 pub use set::{allow_any_address, name_now, set_password};

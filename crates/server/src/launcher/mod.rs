@@ -3,3 +3,6 @@
 pub(crate) mod child;
 pub(crate) mod control;
 pub(crate) mod ports;
+
+#[cfg(test)]
+mod tests;

@@ -2,7 +2,7 @@
 
 Part of the [headless core design](../core-design.md): a web page, served by the coordinator, from which the person who hosts a game watches it and runs it.
 
-It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. **Built:** the login and [its guards](#keeping-others-out), the page's heading and tabs, Admin access, Settings and the restart. The other screens say that they are not built yet. What the panel keeps and asks of the [bans](#bans), the [players](#players), [saved data](#saved-data) and [purchases](#purchases) is built too. These are decided, and everything else in this doc is **Proposed**:
+It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. **Built:** the login and [its guards](#keeping-others-out), the page's heading and tabs, Admin access, [Settings](#settings) and the [restart](#a-restart), [Player data](#saved-data) but for kicking a player before an edit, and [Purchases](#purchases). The other screens say that they are not built yet. [Asking a game server](#asking-a-game-server), and what the panel keeps and asks of the [bans](#bans) and the [players](#players), are built too. These are decided, and everything else in this doc is **Proposed**:
 
 - One panel is for one game: its coordinator, all its places and game servers, and every machine that hosts them.
 - It asks for a user name and a password. There is one admin.
@@ -76,20 +76,26 @@ The panel can edit what players saved and read what they bought, so it is guarde
 
 `placewright-admin` is a crate that is not client-safe: the page's files, compiled into it, and the routes over them. The page is plain HTML, CSS and JavaScript with no build step, in the documentation site's fonts. `crates/server/src/commands/run.rs` starts it beside the coordinator's [face](server-executable.md#the-run-command), on a thread of its own with its own listener, so nothing of it can be asked for at the players' port.
 
-Each screen is a file of routes, `src/screens/<name>.rs`, and a file of the page, `web/screens/<name>.js`; the crate's own documentation says how to add to one. The page is at `/` and at `/admin/`, so that it can share a name with the game, and its routes at `/v1/admin/` alone, in JSON. What is seen now is asked for every 2 seconds while the page shows, which does not count as something done. The routes hold no state of the game: each question is an `Ask`, which goes to the main thread on a channel and is answered there, as a join is, by `crates/server/src/commands/panel.rs`. The heading shows the build of a packaged game, since a pack does not hold the project's `version`. What waits on a database has a thread of its own, so a slow question never holds up a join.
+Each screen is a file of routes, `src/screens/<name>.rs`, and a file of the page, `web/screens/<name>.js`; the crate's own documentation says how to add to one. The page is at `/` and at `/admin/`, so that it can share a name with the game, and its routes at `/v1/admin/` alone, in JSON. What is seen now is asked for every 2 seconds while the page shows, which does not count as something done. The routes hold no state of the game: each question is an `Ask`, which goes to the main thread on a channel and is answered there, as a join is, by `crates/server/src/commands/panel.rs`. The heading shows the build of a packaged game, since a pack does not hold the project's `version`. What waits on a database is asked on threads of [the panel's own](#the-panels-own-handles), so a slow question never holds up a join.
+
+### The panel's own handles
+
+`placewright_admin::Kept` is how the panel opens the game's data store and its user records: closures made at startup by `crates/server/src/commands/panel_data.rs`, so the panel sees only the roles' traits. Three threads ask them, one for the user records, one for saved data and one for the sales, each with a handle of its own. None is opened before it is first asked, and one that fails is opened again at the next question.
+
+- 32 questions may wait for a thread; the next is told that the database is busy. A question is answered in 10 seconds or the page says that it was not. A change that has not begun by then is never made; one that has begun is waited for, so the page never says that a change failed which was made.
+- What a database answers when it fails goes to the log, never to the page.
 
 ### Asking a game server
 
-Today a game server asks the coordinator things and not the other way about. The [control lines](server-executable.md#the-launchers-control-lines) get a pair:
+`InProcessCoordinator` has what the panel asks for, in `crates/roles/src/coordinator/hosting.rs`, and none of it waits. Each thing done is a task: `kick`, `kick_all`, `announce`, `drain`, `stop_server` and `start_server_of` return a `TaskId`, and `outcomes` gives what came of each, once: the servers that did it, and why the others did not. `hosted_servers`, `machines` and `crashes` are read at once. `Hearing::inner` reaches them from the coordinator's loop.
 
-- the launcher writes `do <number> <word>`: kick a user with a message, show an announcement, or take no more players;
-- the server answers `done <number> <word>`, and writes `report <word>` every 2 seconds: steps a second, the slowest step, memory, and each player's ping and route.
-
-Across machines an agent carries them as [orders and news](http-api.md#agents), and adds its machine's processor, memory, network and disk. An agent of an older build is refused already, so both ends always know the words.
-
-- **Kick** does as [`Player:Kick`](remotes.md) does.
-- **An announcement** is a line of the system's in the chat, and a [notification](core-menu.md) where the chat is off.
-- **Draining** has the coordinator send nobody more there; the server stops once it is empty.
+- **To a game server** an order goes by the [control lines](server-executable.md#the-launchers-control-lines), `do` and `done`, and each server writes a `report` every 2 seconds. Across machines an agent carries them as [orders and news](http-api.md#agents), and adds its machine's processor, memory, network and disk. The coordinator's own machine is looked at the same way, by `placewright_native::machine`. An agent of an older build is refused already, so both ends always know the words.
+- **The asker always hears something:** an order not answered in 15 seconds has failed, a start in 90, and what a server was asked fails at once when the server or its agent is lost.
+- **Kick** does as [`Player:Kick`](remotes.md) does, and the player reads the message. Someone who has been given a seat and has not arrived is not there to kick, and the task says so.
+- **An announcement** is a line of the system's in the chat, and a [notification](client-scripts.md#notifications) where the chat is off, left out or has no usual channel. It is shown letter for letter.
+- **Draining** has the coordinator send nobody more there, by a join, a teleport or a reserved server's code. The server lets in those already on their way and no one else, and stops once it is empty, whatever the place does with its empty servers. Someone on their way who has not come in 45 seconds no longer holds it up.
+- **Stopping** one server gives its players the host's words, and what the game [bound to its close](instance-tree.md#the-end-of-a-game) still runs.
+- **A crash** is a server that exited with an error, did not start, or was lost with its agent. The last 1,000 are kept in memory, with when, where, why and how many played.
 
 ### Bans
 
@@ -108,15 +114,20 @@ Everyone who has come is in the [user records](identity.md#who-has-come), with w
 ### Saved data
 
 - With `run` the panel opens the game's [data store](data-store.md) itself, as one more server would. With `coordinator` it needs `data-url`, the database the hosts share; without it each host has data of its own, and the screen says so and shows none.
-- The panel asks on a thread of its own, which may wait: `placewright_native::worker::ask_and_wait`.
+- The engine's own stores are never listed, read or written, whatever a request names: a store that `is_engines` names ([the engine's own](data-store.md)) is refused before anything is asked.
 - **Finding a player's entries** is the request [`ListKeysOf`](data-store.md#for-the-admin-panel): the keys whose `user_ids` hold the user, and those whose text holds the id as a whole number, as `Player_1042`. A game that names no user ids and keys its data some other way is found by store and key.
-- **An edit is a `WriteIf`** at the version that was shown, made with `Write::edit`, so it never writes over what the game saved meanwhile; the admin is shown the newer value. What was there stays as an older version, even within the hour. The value must be JSON of the kind the [services write](store-services.md).
-- **A player who is playing** has the value in the game's memory, and the game may save over the edit when they leave. The panel says so, and offers to kick the player and then save: it waits for the player to have left and for their server's writes to be done.
+- **An edit is a `WriteIf`** at the version that was shown, made with `Write::edit`, so it never writes over what the game saved meanwhile; the admin is shown the newer value. What was there stays as an older version, even within the hour. The value must be JSON of the kind the [services write](store-services.md), at most 4 MB of it: no name twice in an object, and no `null` but where the services write one. It is shown with a line for each member and saved without them, its numbers and names as they were typed. Its user ids and metadata stay. An older version is put back in the same way, and so is one of an entry that was removed.
+- **A player who is playing** has the value in the game's memory, and the game may save over the edit when they leave. The panel says so, and offers to kick the player and then save: it waits up to 20 seconds for the player to have left, then until the entry has stayed as it is for 3 seconds. The edit is still at the version that was shown, so a last save by the game is shown and not written over. **Not wired:** `kick` in `crates/admin/src/kick.rs` is the one function that kicks; until it does, `CAN_KICK` there is false and the page makes no such offer.
 - An ordered store keeps no older versions, so the panel's own record of the change holds the value it replaced.
+- Which versions the admin wrote is kept in `admin.sqlite`, for the list of older versions to say so.
 
 ### Purchases
 
 An [order](purchases.md#orders) is removed once what it is for is given, and leaves a line in the [history of sales](purchases.md#the-history-of-sales). `ListSales` reads it, of everyone or of one player, and `SalesTotals` adds up a day's. `ListOrders` gives the orders that are still kept: those paid and not yet given, and those begun and not paid. Sales from before there was a history are not known.
+
+- The history is newest first, 50 to a page, and can be narrowed to a day or to what holds some words: a player's name or id, an item, or the provider's name for the payment. The days are the viewer's own.
+- What was sold is added up over at most 50,000 sales; with more the screen says "at least". `sales_since` in `src/screens/purchases.rs` gives the same for the Overview, and keeps its answer for 10 seconds.
+- With `coordinator` it needs `data-url`, as saved data does.
 
 ### Settings
 
@@ -152,11 +163,13 @@ Under systemd with `ProtectSystem=strict`, `server.toml` must be named in `ReadW
 - A file that reads wrong, a pack of another build than the one that runs, and `admin-panel = false` refuse the restart, and the game goes on.
 - If it cannot start all the same, as with a port that is taken, it puts the file it last started with back, keeps the other as `server.toml.not-started`, and starts with the one before. Settings says what was wrong until the next restart, and it is written down.
 
-**Not wired:** players are not told of a restart yet, which the panel says. `warn_players` in `crates/server/src/commands/panel.rs` is the one call to fill in: it is made when the restart is asked for and with 5 minutes, 1 minute, 30 and 10 seconds left.
+Everyone who is playing is told by an [announcement](#asking-a-game-server) when the restart is asked for, with 5 minutes, 1 minute, 30 and 10 seconds left, and when it is called off. `Answering` in `crates/server/src/commands/panel.rs` says when, and `run.rs` gives it the coordinator's `announce`.
+
+The threads that read the game's records and the one that watches the machine end with the start that made them, and each start makes its own.
 
 ### What is kept
 
-`admin.sqlite` in the save folder holds the user name and hash, sessions, attempts, what was done, and a sample a minute of each machine and server for 7 days. What goes to standard error and what scripts print also goes to files in `log` in the save folder, a file a day, 14 days or 500 MB at most; an agent sends its lines with its news and keeps none. The log never holds a secret, as now.
+`admin.sqlite` in the save folder holds the user name and hash, sessions, attempts, what was done, which versions of saved data the admin wrote, and a sample a minute of each machine and server for 7 days. What goes to standard error and what scripts print also goes to files in `log` in the save folder, a file a day, 14 days or 500 MB at most; an agent sends its lines with its news and keeps none. The log never holds a secret, as now.
 
 ## Checks
 

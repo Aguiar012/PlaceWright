@@ -6,8 +6,8 @@
 # browser player walking, jumping and turning its camera by DevTools input events.
 # One check plays a small place by touch and by gamepad, one is teleported between the
 # places of a game, one watches the pointer, one plays over a WebSocket,
-# and one loses the page's graphics device. The last sign in to the admin panel's page and
-# change its settings.
+# and one loses the page's graphics device. The last are of the admin panel's page:
+# the sign-in, its screens of saved data and purchases, and its settings.
 # Opt-in, since they need Chrome and, for the client, the WASI SDK
 # (scripts/wasm-env.sh); PLACEWRIGHT_CHROME names Chrome if it is not in a usual place.
 # The game server runs the Baseplate fixture in fixtures/places/01-baseplate, or the

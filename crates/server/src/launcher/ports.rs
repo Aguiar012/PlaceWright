@@ -14,7 +14,9 @@ use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use placewright_roles::{LaunchError, RunningServer, ServerAddress, ServerReply};
+use placewright_roles::{
+    LaunchError, Ready, RunningServer, ServerAddress, ServerOrder, ServerReply,
+};
 
 /// How long a port found held by another program is tried only after every other.
 pub const SET_ASIDE_FOR: Duration = Duration::from_secs(60);
@@ -245,21 +247,31 @@ pub struct OnPort {
     // Dropped first: a server still running is stopped and waited for before its
     // port goes back.
     server: Box<dyn RunningServer>,
-    _lease: Lease,
+    lease: Lease,
 }
 
 impl OnPort {
     pub fn new(server: Box<dyn RunningServer>, lease: Lease) -> OnPort {
-        OnPort {
-            server,
-            _lease: lease,
-        }
+        OnPort { server, lease }
     }
 }
 
 impl RunningServer for OnPort {
     fn address(&self) -> ServerAddress {
         self.server.address()
+    }
+    fn ready(&mut self) -> Ready {
+        let ready = self.server.ready();
+        if let Ready::Again(why) = &ready {
+            // Taken since it was probed: another is tried first.
+            let port = self.lease.port;
+            self.lease.pool.borrow_mut().set_aside(port, Instant::now());
+            eprintln!("warning: port {port} is held by another program, so it is skipped: {why}");
+        }
+        ready
+    }
+    fn order(&mut self, number: u64, order: &ServerOrder) -> bool {
+        self.server.order(number, order)
     }
     fn stop(&mut self) {
         self.server.stop();
