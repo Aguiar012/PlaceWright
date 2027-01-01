@@ -40,6 +40,7 @@
 mod address;
 mod ask;
 mod attempts;
+mod config;
 mod guard;
 mod json;
 mod kept;
@@ -58,7 +59,8 @@ mod sign_in;
 mod store;
 mod tasks;
 
-pub use ask::{Ask, Came, Event, Game, Happened, Order, Picture, Reply};
+pub use ask::{Ask, Came, Event, Game, Happened, Order, Picture, Reply, Restart};
+pub use config::{put_back, Check, Config, ConfigFile, Live, OnMachine, PutBack, Restarted};
 pub use kept::{Kept, Opens};
 pub use own::own_origin;
 pub use panel::{Front, Options, Panel};

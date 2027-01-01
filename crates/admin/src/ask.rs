@@ -6,6 +6,8 @@ use placewright_roles::{
 use serde::Serialize;
 use tokio::sync::oneshot;
 
+use crate::config::Live;
+
 /// Where an answer goes. One that is dropped tells the page that the game is stopping.
 pub type Reply<T> = oneshot::Sender<T>;
 
@@ -21,6 +23,15 @@ pub enum Ask {
         order: Order,
         reply: Reply<TaskOutcome>,
     },
+    /// Takes up what of a changed config file needs no restart.
+    TakeUp { live: Live, reply: Reply<()> },
+    /// Starts the game again in so many seconds, in place of any restart that was coming.
+    Restart {
+        in_seconds: u64,
+        reply: Reply<Restart>,
+    },
+    /// Calls off the restart that is coming. Answers whether one was.
+    CallOffRestart(Reply<bool>),
     /// Which of these users play now, and on which game server.
     Playing {
         users: Vec<UserId>,
@@ -39,6 +50,16 @@ pub struct Game {
     pub up_seconds: u64,
     pub players: usize,
     pub servers: usize,
+    /// In how many seconds the game restarts, if it is to.
+    pub restarts_in: Option<u64>,
+}
+
+/// A restart that is coming.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Restart {
+    pub restarts_in: u64,
+    /// How many players were playing and are told of it.
+    pub told: usize,
 }
 
 /// Something the host has done to the game. The coordinator's own limits end each, done or not.

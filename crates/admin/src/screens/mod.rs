@@ -9,6 +9,7 @@ mod overview;
 mod performance;
 mod players;
 mod purchases;
+mod restart;
 mod servers;
 mod settings;
 
@@ -30,6 +31,7 @@ pub(crate) fn routes() -> Router<Shared> {
         purchases::routes(),
         data::routes(),
         settings::routes(),
+        restart::routes(),
         access::routes(),
     ]
     .into_iter()

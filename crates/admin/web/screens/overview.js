@@ -1,11 +1,6 @@
 // Overview. Its routes are in src/screens/overview.rs.
 import { button, bytes, brief, card, dialog, el, field, linked, midnight, number, plural, put, row, send, table, toast, when } from "../lib.js";
-
-/** The button that restarts the game. `page` is the screen's. Nothing restarts it yet, so there
- * is none. */
-function restartGame(_page) {
-  return null;
-}
+import { restartButton } from "../restart.js";
 
 /** Draws how many played over the last 24 hours in `into`, and what stands beside the card's
  * heading in `beside`. `chart` is the route's, and nothing keeps that yet, so it is `null`. */
@@ -88,7 +83,7 @@ export default {
   under: "How the game is doing right now",
   show(root, page) {
     const again = () => stop.now();
-    page.head.append(...[button("Announce to players", () => announce().then(again)), restartGame(page)].filter(Boolean));
+    page.head.append(button("Announce to players", () => announce().then(again)), restartButton(page));
     const wrongs = el("div", { class: "stack", role: "status", hidden: true });
     const peak = el("span", { class: "note" });
     const chart = el("div");

@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 
 use super::data::now;
 use super::support::{folder, place, server, Coordinator, Process};
-use super::{panel_of, set_password, Hosted, NAME, PASSWORD};
+use super::{free_port, panel_of, set_password, Hosted, NAME, PASSWORD};
 
 /// Tries until `get` gives something.
 fn until<T>(what: &str, mut get: impl FnMut() -> Option<T>) -> T {
@@ -379,6 +379,54 @@ fn a_host_runs_the_servers_of_an_agents_machine_and_bans_players() {
     let machines = host.read("overview?from=1")["machines"].clone();
     assert_eq!(machines[0]["name"], "Coordinator");
     agent.stop();
+}
+
+/// The restart is in the same process, so what the panel keeps of the running game ends with
+/// one start and begins with the next.
+#[test]
+fn what_is_kept_of_the_game_ends_and_begins_again_over_a_restart() {
+    let listen = free_port().to_string();
+    let hosted = Hosted::start(
+        "restarted",
+        &["--keep-empty-servers", "--admin-listen", &listen],
+    );
+    let host = Host {
+        hosted: &hosted,
+        cookie: hosted.sign_in(PASSWORD),
+    };
+    let restart = || {
+        let path = "/v1/admin/restart";
+        let started = host.read("restart")["started"].clone();
+        host.done("restart", &json!({ "password": PASSWORD, "warn": 0 }));
+        until("started again", || {
+            let answer = hosted.try_get(path, &host.cookie)?;
+            (answer.status == 200 && answer.json()["started"] != started).then_some(())
+        });
+    };
+    let one = || host.read("players/one?user=1");
+    let began = Instant::now();
+    let mut played = 0;
+    for _ in 0..2 {
+        let (_, mut ada) = host.joined(1);
+        // Kicked and back, so that there is an outcome to wait for on each start.
+        host.done("players/kick", &json!({ "user": 1, "message": "" }));
+        assert_eq!(ada.closed().code, close::KICKED);
+        let (_, mut ada) = host.joined(1);
+        until("in for a second", || {
+            (one()["now"]["seconds"].as_u64()? >= 1).then_some(())
+        });
+        restart();
+        assert_eq!(ada.closed().code, close::SHUT_DOWN);
+        // The time of who was in when it ended is kept, once.
+        let now = one();
+        assert_eq!(now["now"], Value::Null);
+        let whole = now["played"].as_u64().unwrap();
+        assert!(whole > played, "{whole} after {played}");
+        assert!(whole <= began.elapsed().as_secs(), "{whole}");
+        played = whole;
+        let events = host.read("overview?from=1")["events"].to_string();
+        assert!(!events.contains("joined game server"), "{events}");
+    }
 }
 
 /// A place whose script saves what a player has as they come, and again as they leave.

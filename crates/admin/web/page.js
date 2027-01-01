@@ -111,7 +111,8 @@ async function showPanel() {
     main);
 
   ends.push(watch("game", (game) => {
-    put(state, chip(game.state, game.state === "Running" ? "good" : "warn"));
+    const restarts = game.restarts_in !== null;
+    put(state, chip(restarts ? "Restarting soon" : game.state, !restarts && game.state === "Running" ? "good" : "warn"));
     put(playing.number, String(game.players));
     put(running.number, String(game.servers));
     put(running.shown.lastChild, game.servers === 1 ? "game server" : "game servers");

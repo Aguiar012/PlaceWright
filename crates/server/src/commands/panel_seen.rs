@@ -49,11 +49,11 @@ struct Here {
 
 impl Seen {
     /// Keeps how long each player played in `records`, which are to be its own: nothing waits
-    /// for them. It warns of how players come if `warns`.
-    pub fn new(records: Box<dyn UserRecords>, warns: bool) -> Seen {
+    /// for them.
+    pub fn new(records: Box<dyn UserRecords>) -> Seen {
         Seen(Rc::new(RefCell::new(Kept {
             attendance: Attendance::new(records),
-            routes: RouteWatch::new(warns),
+            routes: RouteWatch::new(true),
             running: BTreeMap::new(),
             looked: None,
             joined: Vec::new(),
