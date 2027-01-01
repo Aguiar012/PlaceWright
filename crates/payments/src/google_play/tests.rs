@@ -376,6 +376,25 @@ fn a_key_that_will_not_do_is_refused_and_not_repeated() {
     assert!(teller.begin(&bill(&id("a1"))).is_err());
 }
 
+/// What is remembered of a key file is as good as the file, and fits where it is kept.
+#[test]
+fn a_key_file_is_kept_short_and_in_one_run() {
+    let mut file: Value = serde_json::from_str(&key_file(&ACCOUNT.pem())).unwrap();
+    file["client_x509_cert_url"] = json!("https://example.com/a cert".repeat(40));
+    let whole = serde_json::to_string_pretty(&file).unwrap();
+    let from_file = GooglePlay.key_file(SERVICE_ACCOUNT).unwrap();
+    let short = (from_file.read)(&whole).unwrap();
+    assert!(!short.contains(char::is_whitespace) && short.len() < 2_300);
+    let google = google();
+    for text in [&whole, &short] {
+        let said = GooglePlay.check(&settings(APP, text, ""), &google);
+        assert!(said.is_ok(), "{said:?}");
+    }
+    let why = (from_file.read)(&whole.replace("BEGIN", "BEGAN")).unwrap_err();
+    assert!(!why.contains("BEGAN"), "{why}");
+    assert!(GooglePlay.key_file(LICENCE_KEY).is_none());
+}
+
 #[test]
 fn the_ids_of_apps_and_products_are_as_google_has_them() {
     for good in [APP, "a.b", "com.Studio.my_game2", "a.b , c.d"] {

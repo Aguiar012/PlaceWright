@@ -200,7 +200,7 @@ fn the_step_is_there_for_a_game_that_sells_alone() {
 #[test]
 fn the_step_shows_what_is_sold_in_real_money_and_warns_of_guests() {
     let mut wizard = fixture();
-    wizard.set_provider_field("secret", "a-made-up-secret");
+    wizard.set_provider_field("paypal", "secret", "a-made-up-secret");
     let mut harness = at_purchases(wizard);
     for (count, what) in [("3", "products"), ("4", "priced"), ("1", "without a price")] {
         harness.get_by_label(count);
@@ -288,12 +288,12 @@ fn what_is_asked_goes_by_the_outputs_and_what_was_typed_is_kept() {
     }
 
     // The provider's own word on what will not do.
-    wizard.set_provider_field("client-id", "two words");
+    wizard.set_provider_field("paypal", "client-id", "two words");
     let problem = wizard.problem(Step::Purchases).unwrap();
     assert!(problem.starts_with("The PayPal client id"), "{problem}");
     choose(wizard, true, false);
     assert_eq!(wizard.problem(Step::Purchases), Some(problem));
-    wizard.set_provider_field("client-id", "");
+    wizard.set_provider_field("paypal", "client-id", "");
     choose(wizard, true, true);
     let problem = wizard.problem(Step::Purchases).unwrap();
     assert!(
@@ -307,7 +307,8 @@ fn what_is_asked_goes_by_the_outputs_and_what_was_typed_is_kept() {
 fn another_providers_fields_are_asked_for_with_no_word_of_the_first() {
     let folder = common::folder("purchases-fake");
     let (mut wizard, _) = wizard_on(&folder, SHOP);
-    wizard.set_provider(&Fake);
+    wizard.offer(&[&Fake]);
+    wizard.set_providers(&[&Fake]);
     let mut harness = at_purchases(wizard);
     for (alone, hosted, needs) in [
         (true, false, "Deploy the relay"),
@@ -329,7 +330,7 @@ fn another_providers_fields_are_asked_for_with_no_word_of_the_first() {
         assert!(problem.starts_with(needs), "{problem}");
     }
     let (wizard, _) = harness.state_mut();
-    wizard.set_provider_field("account", "us");
+    wizard.set_provider_field("fake", "account", "us");
     let problem = wizard.problem(Step::Purchases).unwrap();
     assert!(problem.starts_with("Give the Fake secret"), "{problem}");
 }
@@ -340,13 +341,13 @@ fn a_secret_is_remembered_for_its_app_and_is_never_in_the_project_file() {
     let (mut wizard, _) = wizard_on(&folder, SHOP);
     let file = folder.join(project::FILE_NAME);
     let secret = |wizard: &Wizard| {
-        let settings = wizard.project().purchases.settings();
+        let settings = &wizard.paid("paypal").unwrap().settings;
         settings.get("secret").cloned().unwrap_or_default()
     };
     // Typed before the client id it is of.
-    wizard.set_provider_field("secret", "the-first-secret");
+    wizard.set_provider_field("paypal", "secret", "the-first-secret");
     wizard.save_as(&file).unwrap();
-    wizard.set_provider_field("client-id", "first");
+    wizard.set_provider_field("paypal", "client-id", "first");
     assert_eq!(secret(&wizard), "the-first-secret");
     wizard.save().unwrap();
     assert_eq!(secret(&wizard), "the-first-secret");
@@ -358,11 +359,11 @@ fn a_secret_is_remembered_for_its_app_and_is_never_in_the_project_file() {
     );
 
     // Another app has another, and each comes back with its client id.
-    wizard.set_provider_field("client-id", "second");
+    wizard.set_provider_field("paypal", "client-id", "second");
     assert_eq!(secret(&wizard), "");
-    wizard.set_provider_field("secret", "the-second-secret");
+    wizard.set_provider_field("paypal", "secret", "the-second-secret");
     wizard.save().unwrap();
-    wizard.set_provider_field("client-id", "first");
+    wizard.set_provider_field("paypal", "client-id", "first");
     assert_eq!(secret(&wizard), "the-first-secret");
     wizard.start_new();
     assert_eq!(secret(&wizard), "");
@@ -371,7 +372,7 @@ fn a_secret_is_remembered_for_its_app_and_is_never_in_the_project_file() {
     assert!(!wizard.changed());
 
     // One taken away is forgotten.
-    wizard.set_provider_field("secret", "");
+    wizard.set_provider_field("paypal", "secret", "");
     wizard.save().unwrap();
     wizard.open(&file).unwrap();
     assert_eq!(secret(&wizard), "");
@@ -413,7 +414,7 @@ fn a_slow_fetch_shows_how_far_it_is_and_the_window_goes_on() {
     }
     let (wizard, _) = harness.state_mut();
     assert_eq!(wizard.looking_up(), Some((0, 3)));
-    let settings = wizard.project().purchases.settings();
+    let settings = &wizard.paid("paypal").unwrap().settings;
     assert_eq!(settings["client-id"], "our-app");
 
     fake.hold(false);
@@ -456,9 +457,9 @@ fn price(wizard: &mut Wizard, robux: u64) {
 }
 
 fn give_paypal(wizard: &mut Wizard) {
-    wizard.set_provider_field("client-id", "our-app");
-    wizard.set_provider_field("secret", "our-secret");
-    wizard.set_provider_field("mode", "sandbox");
+    wizard.set_provider_field("paypal", "client-id", "our-app");
+    wizard.set_provider_field("paypal", "secret", "our-secret");
+    wizard.set_provider_field("paypal", "mode", "sandbox");
 }
 
 fn said_of(wizard: &Wizard, stage: Stage) -> String {
@@ -479,33 +480,38 @@ fn fault_of(wizard: &Wizard, stage: Stage) -> Fault {
 #[test]
 fn each_service_says_whether_what_was_given_is_right() {
     let (mut wizard, fake, _) = alone("purchases-checks");
-    let all = [Stage::Provider, Stage::Catalog, Stage::Host, Stage::Relay];
+    let all = [
+        Stage::Provider("paypal"),
+        Stage::Catalog,
+        Stage::Host,
+        Stage::Relay,
+    ];
     assert_eq!(wizard.stages(), all);
     choose(&mut wizard, false, true);
     assert_eq!(wizard.stages(), all[..2]);
     choose(&mut wizard, true, false);
 
     // PayPal: nothing, one that is wrong, one that is right, and that changed.
-    assert_eq!(wizard.stands(Stage::Provider), Stands::ToDo);
+    assert_eq!(wizard.stands(Stage::Provider("paypal")), Stands::ToDo);
     give_paypal(&mut wizard);
-    wizard.set_provider_field("secret", "not-it");
-    assert_eq!(wizard.stands(Stage::Provider), Stands::Given);
-    wizard.check_stage(Stage::Provider).unwrap();
+    wizard.set_provider_field("paypal", "secret", "not-it");
+    assert_eq!(wizard.stands(Stage::Provider("paypal")), Stands::Given);
+    wizard.check_stage(Stage::Provider("paypal")).unwrap();
     assert!(wizard.check_stage(Stage::Host).is_err(), "one at a time");
     wait_setup(&mut wizard);
-    let why = said_of(&wizard, Stage::Provider);
+    let why = said_of(&wizard, Stage::Provider("paypal"));
     assert!(
         why.contains("PayPal does not know") && !why.contains("not-it"),
         "{why}"
     );
-    let short = fault_of(&wizard, Stage::Provider).short;
+    let short = fault_of(&wizard, Stage::Provider("paypal")).short;
     assert_eq!(short, "Client id or secret refused");
-    wizard.set_provider_field("secret", "our-secret");
-    assert_eq!(wizard.stands(Stage::Provider), Stands::Given);
-    wizard.check_stage(Stage::Provider).unwrap();
+    wizard.set_provider_field("paypal", "secret", "our-secret");
+    assert_eq!(wizard.stands(Stage::Provider("paypal")), Stands::Given);
+    wizard.check_stage(Stage::Provider("paypal")).unwrap();
     wait_setup(&mut wizard);
     assert!(
-        matches!(wizard.stands(Stage::Provider), Stands::Done(said) if said.contains("sandbox"))
+        matches!(wizard.stands(Stage::Provider("paypal")), Stands::Done(said) if said.contains("sandbox"))
     );
 
     // The host, which is down first. Its check finds the account.
@@ -604,7 +610,7 @@ fn a_relay_is_deployed_and_deployed_again_when_what_is_sold_changes() {
         Some(relay.clone()),
         "its key stays"
     );
-    wizard.set_provider_field("secret", "a-newer-secret");
+    wizard.set_provider_field("paypal", "secret", "a-newer-secret");
     assert_eq!(wizard.stands(Stage::Relay), Stands::Behind);
     wizard.deploy().unwrap();
     wait_setup(&mut wizard);
@@ -679,7 +685,10 @@ fn the_stages_lead_from_one_to_the_next() {
     }
     button(&harness, "Stop").click();
     frames_until(&mut harness, |wizard| wizard.setting_up().is_none());
-    assert_eq!(harness.state().0.stands(Stage::Provider), Stands::Given);
+    assert_eq!(
+        harness.state().0.stands(Stage::Provider("paypal")),
+        Stands::Given
+    );
     fake.servers.hold(false);
 
     // Done, it folds shut and the next opens.
@@ -927,11 +936,11 @@ fn a_hosted_game_waits_for_paypal_to_know_the_developer() {
     let (mut wizard, fake, file) = alone("purchases-hosted");
     choose(&mut wizard, false, true);
     give_paypal(&mut wizard);
-    wizard.set_provider_field("secret", "not-it");
+    wizard.set_provider_field("paypal", "secret", "not-it");
     let problem = |wizard: &Wizard| wizard.problem(Step::Purchases).unwrap_or_default();
     assert!(problem(&wizard).starts_with("Check the PayPal account"));
     let check = |wizard: &mut Wizard| {
-        wizard.check_stage(Stage::Provider).unwrap();
+        wizard.check_stage(Stage::Provider("paypal")).unwrap();
         wait_setup(wizard);
     };
     check(&mut wizard);
@@ -940,14 +949,14 @@ fn a_hosted_game_waits_for_paypal_to_know_the_developer() {
     check(&mut wizard);
     assert_eq!(problem(&wizard), "");
     fake.servers.break_down(false);
-    wizard.set_provider_field("secret", "our-secret");
+    wizard.set_provider_field("paypal", "secret", "our-secret");
     assert_ne!(problem(&wizard), "");
     check(&mut wizard);
     assert_eq!(problem(&wizard), "");
     // Opened again it is not asked about again.
     wizard.save().unwrap();
     wizard.open(&file).unwrap();
-    assert_eq!(wizard.stands(Stage::Provider), Stands::Given);
+    assert_eq!(wizard.stands(Stage::Provider("paypal")), Stands::Given);
     assert_eq!(problem(&wizard), "");
 }
 
@@ -959,7 +968,7 @@ fn the_steps_are_numbered_from_one_and_hold_no_advice() {
     harness.set_size([900.0, 2000.0].into());
     for mode in ["live", "sandbox"] {
         let (wizard, _) = harness.state_mut();
-        wizard.set_provider_field("mode", mode);
+        wizard.set_provider_field("paypal", "mode", mode);
         harness.run();
         assert!(has(&harness, "1. Log in to PayPal's developer dashboard"));
         assert!(has(&harness, "2. Choose Create App"));

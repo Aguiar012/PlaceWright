@@ -6,9 +6,12 @@ use placewright_roles::{Begun, Bill, Goods, Looked, Order, OrderId, Platform};
 
 use crate::asks::Asks;
 use crate::fault::Fault;
+use crate::google_play::catalog::{Prices, Sent};
 use crate::google_play::GooglePlay;
 use crate::guide::Step;
+use crate::hosts::Job;
 use crate::paypal::PayPal;
+use crate::sales::Sales;
 
 /// The provider of a game that names none.
 pub const DEFAULT_PROVIDER: &str = "paypal";
@@ -70,6 +73,20 @@ impl Field {
     }
 }
 
+/// How a field is given by a file the service made for the developer, who picks it and
+/// pastes nothing.
+pub struct FromFile {
+    /// What its name ends in, as `json`.
+    pub ending: &'static str,
+    /// What is given of such a file's text: one run of characters with no space or line in
+    /// it, so that it can be remembered as a secret is. Why it will not do, as
+    /// [`Field::check`] says it, tells nothing of what is in the file.
+    pub read: fn(&str) -> Result<String, String>,
+}
+
+/// Puts what a game sells in a store: [`crate::google_play::catalog::send`].
+pub type Sends = fn(&Settings, &Sales, &str, Prices, &Job<'_>) -> Result<Sent, Fault>;
+
 /// A service that takes players' money.
 pub trait Provider: Send + Sync {
     /// Its name in the project file, of small letters.
@@ -93,6 +110,23 @@ pub trait Provider: Send + Sync {
 
     /// How a developer gets what the fields ask for.
     fn guide(&self) -> &'static [Step];
+
+    /// How the field of that key is given by a file, for one that is.
+    fn key_file(&self, _key: &str) -> Option<FromFile> {
+        None
+    }
+
+    /// The key of the field that holds the ids of the game's apps on Android, with commas
+    /// between them, for one that goes by them.
+    fn app_ids(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// For one in whose store each thing has to be before it can be sold: what puts the list
+    /// there, with the settings that are for [`Use::Hosted`].
+    fn sends(&self) -> Option<Sends> {
+        None
+    }
 
     /// Asks the provider whether it knows the developer by these settings: what is so, or
     /// what is wrong.
@@ -199,6 +233,8 @@ mod tests {
                     .page
                     .is_none_or(|(_, page)| page.starts_with("https://")));
             }
+            let has = |key: &str| one.fields().iter().any(|field| field.key == key);
+            assert!(one.app_ids().is_none_or(has));
             for field in one.fields() {
                 let is_whole = !field.hint.ends_with("...");
                 assert_eq!(

@@ -60,6 +60,20 @@ impl Account {
         })
     }
 
+    /// What of the file's text is used, still JSON, with no space or line in it: short
+    /// enough for what remembers secrets, of which Windows' takes 2560 bytes.
+    pub fn short(text: &str) -> Result<String, String> {
+        Account::read(text)?;
+        let said: Value = serde_json::from_str(text).unwrap_or_default();
+        let used = ["type", "private_key_id", "private_key", "client_email"];
+        let used = used.into_iter().filter(|name| !said[*name].is_null());
+        let kept: serde_json::Map<_, _> = used
+            .map(|name| (name.to_owned(), said[name].clone()))
+            .collect();
+        // A space is only ever within one of the texts.
+        Ok(Value::from(kept).to_string().replace(' ', "\\u0020"))
+    }
+
     /// The signed word that asks for a token.
     fn word(&self, now: u64) -> Result<String, String> {
         let mut head = json!({ "alg": "RS256", "typ": "JWT" });
