@@ -14,6 +14,7 @@ Most of what games use of Roblox's engine is built. The best way to know about y
 | Interface | `ScreenGui`, `SurfaceGui`, `BillboardGui`, layouts, viewports, click detectors, prompts, highlights |
 | Input and camera | Keyboard, mouse, touch and gamepads, every camera type |
 | Sound and effects | `Sound` and its effects, the newer audio instances, particles, beams, trails, explosions |
+| Hosting | One machine or several, players in a browser, an [admin panel](admin-panel.md) |
 | Services | Data stores, memory stores, messaging, tweens, `HttpService`, localisation, purchases |
 
 ## Missing or different

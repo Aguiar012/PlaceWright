@@ -35,6 +35,8 @@ The client and server must come from the same build. A player with an older clie
 
 It holds the server for Windows and for Linux, the server's pack, `server.toml` with its settings, `README.txt`, the game key and, if you asked for the browser client, `web/`.
 
+It has an [admin panel](admin-panel.md), a web page to watch and run the game, which opens once you set a password on the server.
+
 With `hosting = "agents"` it is two folders instead, `server/coordinator` and `server/host`, for a [game spread over several machines](hosting.md#several-machines).
 
 ## Android

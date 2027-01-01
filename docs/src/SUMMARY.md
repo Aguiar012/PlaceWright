@@ -16,6 +16,7 @@
 - [How players log in](login.md)
 - [Selling things](purchases.md)
 - [Hosting a server](hosting.md)
+- [The admin panel](admin-panel.md)
 
 # Reference
 
