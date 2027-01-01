@@ -80,3 +80,16 @@ fn the_users_of_an_older_file_are_kept() {
     drop(again);
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// A game opens its users twice as it starts, for who logs in and for who is deleted.
+#[test]
+fn a_new_file_is_opened_by_many_at_once() {
+    for round in 0..20 {
+        let folder = &folder(&format!("at-once-{round}"));
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(move || SqliteUserRecords::open_in(folder).unwrap());
+            }
+        });
+    }
+}
