@@ -15,8 +15,7 @@ use std::time::{Duration, Instant};
 
 use placewright_native::worker::ask_and_wait;
 use placewright_roles::{
-    erase_user, Coordinator, DataStore, Erasure, GameId, InProcessCoordinator, PlayerKeys, UserId,
-    UserRecords,
+    erase_user, Coordinator, DataStore, Erasure, GameId, PlayerKeys, UserId, UserRecords,
 };
 use placewright_ticket::unix_ms;
 
@@ -100,7 +99,7 @@ impl Erasing {
 
     /// Puts out who was deleted, and hands on who has left. `coordinator` is the game's, or
     /// none where nobody but the one player of this machine can play.
-    pub fn turn(&mut self, mut coordinator: Option<&mut InProcessCoordinator>) {
+    pub fn turn(&mut self, mut coordinator: Option<&mut dyn Coordinator>) {
         for word in self.words.try_iter() {
             match word {
                 Word::Due(erasure) => self.leaving.push(Leaving {
@@ -127,7 +126,7 @@ impl Erasing {
                 one.gone = None;
                 let again = one.put_out.is_none_or(|at| at.elapsed() >= PUT_OUT_EVERY);
                 if let Some(coordinator) = coordinator.as_mut().filter(|_| again) {
-                    coordinator.kick(game, user, TOLD);
+                    coordinator.put_out(game, user, TOLD);
                     one.put_out = Some(Instant::now());
                 }
             } else {

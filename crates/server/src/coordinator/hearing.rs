@@ -130,6 +130,11 @@ impl<C: Coordinator> Coordinator for Hearing<C> {
         self.coordinator.servers(game)
     }
 
+    fn put_out(&mut self, game: GameId, user: UserId, message: &str) {
+        self.hear();
+        self.coordinator.put_out(game, user, message);
+    }
+
     fn report(&mut self, report: &ServerReport) {
         self.hear();
         self.coordinator.report(report);

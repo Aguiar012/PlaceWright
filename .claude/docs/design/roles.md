@@ -32,6 +32,7 @@ trait Coordinator {
     fn done(&mut self, game: GameId, server: ServerId, number: u64, done: &Result<(), String>);
     fn load(&mut self, game: GameId, server: ServerId, load: &ServerLoad);
     fn servers(&self, game: GameId) -> Vec<ServerRecord>;
+    fn put_out(&mut self, game: GameId, user: UserId, message: &str); // of every server of the game
     fn report(&mut self, report: &ServerReport);
     fn poll(&mut self);
 }

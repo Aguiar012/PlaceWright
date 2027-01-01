@@ -173,6 +173,10 @@ pub trait Coordinator {
     /// The running servers of one game, in the order they were started.
     fn servers(&self, game: GameId) -> Vec<ServerRecord>;
 
+    /// Disconnects a user from every game server of a game, with `message` to read. Nothing
+    /// happens for one who is in none. That they left is told as of any other.
+    fn put_out(&mut self, game: GameId, user: UserId, message: &str);
+
     /// A launcher's word that a server has exited: the server is forgotten. Word of
     /// a server it does not know, or knows no longer, changes nothing, so the same
     /// exit may be told more than once.
@@ -658,6 +662,10 @@ impl Coordinator for InProcessCoordinator {
         }
     }
 
+    fn put_out(&mut self, game: GameId, user: UserId, message: &str) {
+        self.kick(game, user, message);
+    }
+
     fn poll(&mut self) {
         let mut begun = Vec::new();
         let mut at = 0;
@@ -715,6 +723,9 @@ impl<C: Coordinator + ?Sized> Coordinator for Box<C> {
     }
     fn servers(&self, game: GameId) -> Vec<ServerRecord> {
         (**self).servers(game)
+    }
+    fn put_out(&mut self, game: GameId, user: UserId, message: &str) {
+        (**self).put_out(game, user, message);
     }
     fn report(&mut self, report: &ServerReport) {
         (**self).report(report);
