@@ -41,7 +41,6 @@ placewright-native.workspace = true
 placewright-simulation.workspace = true
 placewright-sound.workspace = true
 winit.workspace = true
-gilrs.workspace = true
 cpal.workspace = true
 egui.workspace = true
 pollster.workspace = true
@@ -49,8 +48,9 @@ toml_edit.workspace = true
 log.workspace = true
 time.workspace = true
 
-# Nothing of Android's is in `arboard`.
+# Neither has anything for Android.
 [target.'cfg(not(target_os = "android"))'.dependencies]
+gilrs.workspace = true
 arboard.workspace = true
 
 # The app's side of Android, which `winit` brings: its activity with the on-screen keyboard.

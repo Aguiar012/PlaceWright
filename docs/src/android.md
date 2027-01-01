@@ -7,6 +7,8 @@
 
 Of Google Play, one game has gone through internal testing, and was installed from Play. What this page says beyond that is from Google's own pages.
 
+Players use touch, or a gamepad by Bluetooth or USB, as on a computer.
+
 Use this to try your game on a phone. A phone's browser plays a [hosted game](hosting.md) today.
 
 ## Make the files

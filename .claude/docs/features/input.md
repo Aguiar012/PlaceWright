@@ -117,7 +117,7 @@ Each line is Built, Partial or Not built, as in the feature list. A line marked 
 | `AutoJumpEnabled` | Built | On touch |
 | `require(PlayerScripts.PlayerModule):GetControls()`: `Enable`, `Disable`, `GetMoveVector` | Built | No `GetCameras` |
 
-A gamepad is used through `gilrs` on a desktop and the Gamepad API in a browser, where only one with the standard layout is heard.
+A gamepad is used through `gilrs` on a desktop, [Android's own input](../design/android-player.md#gamepads) on a phone and the Gamepad API in a browser, where only one with the standard layout is heard.
 
 ## The classes behind them
 

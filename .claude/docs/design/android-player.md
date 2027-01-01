@@ -5,9 +5,10 @@ Part of the [headless core design](../core-design.md): what the player does on a
 1. [The screen](#the-screen): fullscreen, the camera in it and the way it is held
 2. [Back](#back)
 3. [Typing](#typing): the keyboard on the screen
-4. [Leaving the app and coming back](#leaving-the-app-and-coming-back)
-5. [A change of network](#a-change-of-network)
-6. [Seen on a phone](#seen-on-a-phone): what was tried, and what was not
+4. [Gamepads](#gamepads)
+5. [Leaving the app and coming back](#leaving-the-app-and-coming-back)
+6. [A change of network](#a-change-of-network)
+7. [Seen on a phone](#seen-on-a-phone): what was tried, and what was not
 
 What the system tells and is asked is in `machine/hand.rs`, and in `PlayerActivity` where only Java can: a computer has none of it, so there the same functions say nothing.
 
@@ -53,6 +54,17 @@ A keyboard on a phone's screen keeps a copy of the text of its own and changes a
 - `GameTextInput` writes what is typed to the system's log, passwords too. `keep.pro` has R8 take that out.
 
 **Proposed:** what is composed in `Text` at once, the interface shown higher, and the 8 pixels.
+
+## Gamepads
+
+One by Bluetooth or USB is the same `Gamepad1` as on a computer, with the buttons' names of its maker. While it is the [preferred input](input-and-camera.md#the-preferred-input) the touch controls are away, and a finger on the screen, or the gamepad gone, brings them back.
+
+`gilrs` has nothing for Android, so `Gamepads.java` asks the system: an `InputDeviceListener` tells of those that come and go, and the activity takes their buttons and sticks before `winit` does. `machine/gamepads/told.rs` makes of that what a game hears, and is tested on any machine; `phone.rs` beside it holds the calls from Java.
+
+- A trigger is an axis on most and a button on some, and the D-pad an axis that gives four buttons: both are told alike. A trigger that is both is told once.
+- What is held is let go of when the window loses the focus or the app is left.
+- The two motors run through `VibratorManager` from Android 12, and before it as one. They stop while the player is away.
+- The app says that it takes a gamepad and needs none (`android.hardware.gamepad`).
 
 ## Leaving the app and coming back
 
@@ -134,9 +146,10 @@ On a Galaxy A54 with Android 16 and the navigation bar of three buttons:
 - **A hosted game over QUIC**, its packets carried to the computer through the USB cable: the phone and a computer see each other walk. It played on after its address changed, and after 5 seconds of nothing passing and then another address. After 13 seconds of nothing came the words, and **Retry** joined again as the same user. After 45 seconds away from the app it was still connected. With nothing passing for 15 seconds of an absence, the words were there on return.
 - **Google Login**: the system's picker opens over the login screen. Back closes it, and the screen says so with every way still there. No account was chosen.
 - **Typing** in boxes, the chat and the login: a word corrected, an emoji, a caret set in the middle, many lines, Return and Back.
+- **A gamepad**, a stand-in made by the phone's own `hid` command with the layout Android knows: it was told of as it came, `PreferredInput` went from `Touch` to `Gamepad` and back, and the touch controls with it. It walked, jumped, turned the camera and gave a half-pressed trigger, the D-pad and Start.
 - **The GUI place and the interaction place**, each both ways round: buttons, tabs, a dialog, a click detector, a prompt and a drag.
 
-Not tried: QUIC over Wi-Fi or mobile data itself, a real change between the two, an account picked, a phone with no Google account or no Google services, one with Android 13 or older at the picker, the screen lock, a call, headphones pulled out while away, an app swiped away in the switcher, a phone with Android 12 or older, one with gestures in place of the bar, and hours away.
+Not tried: a real gamepad, and so its motors and Bluetooth; QUIC over Wi-Fi or mobile data itself, a real change between the two, an account picked, a phone with no Google account or no Google services, one with Android 13 or older at the picker, the screen lock, a call, headphones pulled out while away, an app swiped away in the switcher, a phone with Android 12 or older, one with gestures in place of the bar, and hours away.
 
 What was found and is left as it is:
 

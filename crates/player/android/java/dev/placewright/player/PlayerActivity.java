@@ -4,6 +4,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -29,6 +30,7 @@ public final class PlayerActivity extends GameActivity {
     private static native void pressReturn();
 
     private final Billing billing = new Billing(this);
+    private Gamepads gamepads;
 
     /** What the game sells by on this device. The game's thread calls it. */
     Billing billing() {
@@ -38,6 +40,7 @@ public final class PlayerActivity extends GameActivity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        gamepads = new Gamepads(this);
         // The picture is drawn beside and under a camera in the screen as well.
         WindowManager.LayoutParams window = getWindow().getAttributes();
         window.layoutInDisplayCutoutMode =
@@ -84,12 +87,27 @@ public final class PlayerActivity extends GameActivity {
         super.onWindowFocusChanged(focused);
         if (focused) {
             hideBars();
+        } else {
+            gamepads.unfocused();
         }
     }
 
-    /** Back, where it is still told as a key: before Android 13. */
+    /** Runs the motors of a gamepad this hard, of 255. The game's thread calls it. */
+    public void rumble(int device, int large, int small) {
+        runOnUiThread(() -> gamepads.rumble(device, large, small));
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        return gamepads.motion(event) || super.dispatchGenericMotionEvent(event);
+    }
+
+    /** A gamepad's buttons, and Back, where it is still told as a key: before Android 13. */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (gamepads.key(event)) {
+            return true;
+        }
         if (event.getKeyCode() != KeyEvent.KEYCODE_BACK
                 || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             return super.dispatchKeyEvent(event);
@@ -121,11 +139,13 @@ public final class PlayerActivity extends GameActivity {
     protected void onResume() {
         super.onResume();
         billing.resumed();
+        gamepads.resumed();
     }
 
     @Override
     protected void onPause() {
         billing.paused();
+        gamepads.paused();
         super.onPause();
     }
 
@@ -146,6 +166,7 @@ public final class PlayerActivity extends GameActivity {
      */
     @Override
     protected void onDestroy() {
+        gamepads.close();
         sayOver();
         super.onDestroy();
         Process.killProcess(Process.myPid());
