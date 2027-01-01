@@ -2,7 +2,7 @@
 
 Part of the [headless core design](../core-design.md): a web page, served by the coordinator, from which the person who hosts a game watches it and runs it.
 
-It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. **Built:** the login and [its guards](#keeping-others-out), the page's heading and tabs, Admin access, [Player data](#saved-data) but for kicking a player before an edit, and [Purchases](#purchases). The other screens say that they are not built yet. [Asking a game server](#asking-a-game-server), and what the panel keeps and asks of the [bans](#bans) and the [players](#players), are built too. These are decided, and everything else in this doc is **Proposed**:
+It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. **Built:** the login and [its guards](#keeping-others-out), the page's heading and tabs, Admin access, [Settings](#settings) and the [restart](#a-restart), [Player data](#saved-data) but for kicking a player before an edit, and [Purchases](#purchases). The other screens say that they are not built yet. [Asking a game server](#asking-a-game-server), and what the panel keeps and asks of the [bans](#bans) and the [players](#players), are built too. These are decided, and everything else in this doc is **Proposed**:
 
 - One panel is for one game: its coordinator, all its places and game servers, and every machine that hosts them.
 - It asks for a user name and a password. There is one admin.
@@ -131,17 +131,41 @@ An [order](purchases.md#orders) is removed once what it is for is given, and lea
 
 ### Settings
 
-`toml_edit` changes the one field and leaves the file's comments and order. The new file is read by the code that reads it at a start, and refused with that code's words if it is wrong. The file before is kept as `server.toml.before`.
+`toml_edit` changes the one field and leaves the file's comments and order. The new file is read by the code that reads it at a start, and refused with that code's words if it is wrong. The file the game last started with is kept as `server.toml.before`. An edit made over a file that has changed since the page read it is refused.
+
+What may be changed is the list in `crates/admin/src/config/fields.rs`, and a request for any other field is refused. An empty box takes the field's line away.
 
 | Takes effect | Fields |
 |---|---|
-| At once | `no-quic-warning`, and everything of Admin access |
+| At once | `no-quic-warning`, and everything of Admin access but `admin-listen` and `admin-origin` |
 | For servers started after | `max-players` |
 | At a restart | The rest |
 
 - A field given as a flag is shown and cannot be changed: the flag would win. Started with no config file, all are shown so.
-- `data-url`, `users-url`, `redis-url`, `payments`, `secrets`, `certificate`, `private-key`, `game-key`, `agent-secret` and `save` are changed on the machine alone. So are an agent's own, in its own file.
-- **A restart** is done by the program itself, with no help from a service manager: it warns players, stops the game servers as [stopping](server-executable.md#the-run-command) does, reads the file and starts again. If it cannot start, it takes `server.toml.before`, starts with that, and the panel says what was wrong.
+- `data-url`, `users-url`, `redis-url`, `payments`, `secrets`, `certificate`, `private-key`, `game-key`, `agent-secret` and `save` are changed on the machine alone. So are an agent's own, in its own file. So is what names a folder that is served or read, or makes the server less safe: `pack`, `web-root`, `game-id`, `place-id`, `text-filter`, `http-allow-private`, `allow-plain-http-on-network` and `command`. The page lists those in use, in words without their secrets.
+- `admin-listen` and `admin-origin` are changed in Settings, with the password asked again and a warning that the panel moves. An `admin-origin` by which the page that asks would no longer be the panel's is refused. `admin-panel` is the machine's alone, as the panel could not turn itself on again.
+
+#### The file's rights
+
+| The user the server runs as may write | A change |
+|---|---|
+| `server.toml` and its folder | A new file takes the old one's place whole, with the same owner and rights; `server.toml.before` is beside it |
+| `server.toml` alone | Is written over the file, which is put back if that fails; `server.toml.before` is in the save folder |
+| Not `server.toml` | Is not possible. The page says so and what to change, and every box is held |
+
+Under systemd with `ProtectSystem=strict`, `server.toml` must be named in `ReadWritePaths=` as the save folder is, and be writable by the service's user: `chown root:<group> server.toml && chmod 660 server.toml`, as it may hold secrets.
+
+#### A restart
+
+`POST /v1/admin/restart` takes the password and `warn`, the seconds players are given, an hour at most; `web/restart.js` has its button, which Overview and Settings show. While one is coming the button calls it off.
+
+- The program does it itself, with no help from a service manager and under the same process id: it stops the game servers as [stopping](server-executable.md#the-run-command) does, reads the file and [starts again](server-executable.md#starting-again). The panel's sessions go on, and agents join again.
+- A file that reads wrong, a pack of another build than the one that runs, and `admin-panel = false` refuse the restart, and the game goes on.
+- If it cannot start all the same, as with a port that is taken, it puts the file it last started with back, keeps the other as `server.toml.not-started`, and starts with the one before. Settings says what was wrong until the next restart, and it is written down.
+
+Everyone who is playing is told by an [announcement](#asking-a-game-server) when the restart is asked for, with 5 minutes, 1 minute, 30 and 10 seconds left, and when it is called off. `Answering` in `crates/server/src/commands/panel.rs` says when, and `run.rs` gives it the coordinator's `announce`.
+
+The threads that read the game's records and the one that watches the machine end with the start that made them, and each start makes its own.
 
 ### What is kept
 

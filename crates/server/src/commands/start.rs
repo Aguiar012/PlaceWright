@@ -9,7 +9,7 @@ use std::io::{BufRead, IsTerminal};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::{Condvar, Mutex, OnceLock};
+use std::sync::{Condvar, Mutex};
 
 use placewright_server::lock;
 
@@ -22,7 +22,7 @@ struct Started {
     server_host: Option<String>,
 }
 
-static STARTED: OnceLock<Started> = OnceLock::new();
+static STARTED: Mutex<Option<Started>> = Mutex::new(None);
 
 /// Starts the command `server.toml` beside this program names; with none there,
 /// prints `usage`.
@@ -52,9 +52,23 @@ pub fn start(usage: &str) -> ExitCode {
 fn serve(config: &Path) -> Result<(), String> {
     let started = read(config)?;
     let command = started.command;
-    let _ = STARTED.set(started);
+    *lock(&STARTED) = Some(started);
     let options = run::parse(command, &[])?;
-    run::start(&options)
+    run::start(options)
+}
+
+/// The program starts again with what `config` says now, which the banner is to say too, if
+/// this process was started with no command.
+pub fn again(config: &Path) {
+    let mut started = lock(&STARTED);
+    if let Some(started) = &mut *started {
+        if let Ok(now) = read(config) {
+            *started = Started {
+                command: started.command,
+                ..now
+            };
+        }
+    }
 }
 
 /// The fields of `server.toml` the start and its banner need: `command`, and the
@@ -87,7 +101,8 @@ fn read(config: &Path) -> Result<Started, String> {
 /// Says, once the coordinator serves at `url`, where players join and how to stop
 /// it, if this process was started with no command.
 pub fn serving(url: &str) {
-    let Some(started) = STARTED.get() else {
+    let started = lock(&STARTED);
+    let Some(started) = &*started else {
         return;
     };
     let (scheme, bound) = url.split_once("://").unwrap_or(("https", url));
@@ -133,7 +148,7 @@ pub fn serving(url: &str) {
 /// Says, once an agent started with no command serves, what it is for and how to stop
 /// it.
 pub fn joining(coordinator: &str) {
-    if STARTED.get().is_none() {
+    if lock(&STARTED).is_none() {
         return;
     }
     banner(&[format!(
