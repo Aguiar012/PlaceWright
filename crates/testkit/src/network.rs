@@ -7,8 +7,6 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use placewright_transport::QuicAddress;
-
 fn socket() -> UdpSocket {
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     let often = Duration::from_millis(5);
@@ -31,10 +29,18 @@ impl Network {
     /// One to the server at a `quic://` address of this machine.
     pub fn to(server: &str) -> Network {
         let inside = Arc::new(socket());
-        let quic = QuicAddress::parse(server).unwrap();
-        let to = format!("127.0.0.1:{}", quic.port);
+        // What stands between the last colon of the host and the slash after it.
+        let host = server
+            .split("://")
+            .nth(1)
+            .unwrap()
+            .split('/')
+            .next()
+            .unwrap();
+        let server_port = host.rsplit_once(':').unwrap().1;
+        let to = format!("127.0.0.1:{server_port}");
         let port = inside.local_addr().unwrap().port();
-        let address = server.replacen(&format!(":{}/", quic.port), &format!(":{port}/"), 1);
+        let address = server.replacen(&format!(":{server_port}/"), &format!(":{port}/"), 1);
         let outside = Arc::new(Mutex::new(Arc::new(socket())));
         let (down, over) = (Arc::<AtomicBool>::default(), Arc::<AtomicBool>::default());
         let client = Arc::new(Mutex::new(None));
