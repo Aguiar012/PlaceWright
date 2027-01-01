@@ -90,9 +90,29 @@ fn files(folder: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
     all
 }
 
-/// A page's text as it is compared, however its lines end.
-fn same_text(text: &str) -> String {
-    text.replace("\r\n", "\n").trim().to_owned()
+/// The words of a web page that its reader sees, by which two are compared: a web host may put
+/// comments and scripts of its own in a page, and lay it out anew.
+fn words_of(page: &str) -> String {
+    // ASCII letters alone change, so the places in both are the same.
+    let lower = page.to_ascii_lowercase();
+    let (mut words, mut from) = (String::new(), 0);
+    while let Some(at) = page[from..].find('<') {
+        words.push_str(&page[from..from + at]);
+        words.push(' ');
+        from += at;
+        let rest = &lower[from..];
+        let end = match () {
+            () if rest.starts_with("<!--") => "-->",
+            () if rest.starts_with("<script") => "</script>",
+            () if rest.starts_with("<style") => "</style>",
+            () => ">",
+        };
+        from = rest
+            .find(end)
+            .map_or(page.len(), |at| from + at + end.len());
+    }
+    words.push_str(&page[from..]);
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl Wizard {
@@ -235,7 +255,7 @@ impl Wizard {
                     reply.status
                 )),
                 Ok(reply) => match &ours {
-                    Some(ours) if !same_text(&reply.body).contains(&same_text(ours)) => Err(
+                    Some(ours) if !words_of(&reply.body).contains(&words_of(ours)) => Err(
                         "A page opens, but it is not the policy as it is in the file here. Put the \
                          file there again, or look whether the address is the right one."
                             .to_owned(),

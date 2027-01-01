@@ -134,6 +134,19 @@ fn the_policy_follows_the_game_until_the_developer_changes_it() {
             Err("not the policy"),
         ),
         (Some(text.replace('\n', "\r\n")), Ok(())),
+        // One whose host put something of its own in it, as Netlify does.
+        (
+            Some(
+                text.replace("<head>", "<head>\n<!-- Hosted for <b>free</b> -->")
+                    .replace("</body>", "<SCRIPT>if (1 < 2) go();</SCRIPT></body>"),
+            ),
+            Ok(()),
+        ),
+        // An older one.
+        (
+            Some(text.replace("Last changed on", "Last changed before")),
+            Err("not the policy"),
+        ),
     ] {
         *host.lock().unwrap() = there;
         wizard.check_policy_address().unwrap();
