@@ -2,14 +2,18 @@
 """Plays the fixture places with programs built to count what they run, for a release
 build to be made for what runs most. `scripts/dist.sh` calls it:
 
-    python scripts/train.py <player> <server> <folder> [--gpu low|software]
+    python scripts/train.py <player> <server> <folder> [--at-once <n>] [--gpu low|software]
 
 Each program writes its counts to <folder>/*.profraw. The places are those of the repo
 and no others, so that anyone gets the profile a release was made with. The player runs
 hidden, but needs a window system and something to draw with. Any run that fails fails
 the training.
+
+--at-once plays that many places at the same time, for a machine with processors to spare
+that draws in software, where a place takes minutes and three or four processors.
 """
 
+import concurrent.futures
 import os
 import pathlib
 import subprocess
@@ -49,23 +53,7 @@ def played(player, saves, name, options):
     print(f"train: played {name}", file=sys.stderr, flush=True)
 
 
-def main():
-    if len(sys.argv) < 4:
-        sys.exit(__doc__)
-    player, server = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:3])
-    folder = pathlib.Path(sys.argv[3]).resolve()
-    gpu = sys.argv[4:]
-    if "software" in gpu:
-        # Most of the time then goes on the pixels, which none of our code draws.
-        gpu += ["--resolution", "0.5"]
-    os.environ["LLVM_PROFILE_FILE"] = str(folder / "%m-%p.profraw")
-    saves = folder / "saves"
-    client = ["--script", str(TRAINING / "client.luau")]
-    scripts = [*client, "--server-script", str(TRAINING / "server.luau")]
-    for place, busy in RUNS:
-        name = pathlib.Path(place).stem
-        played(player, saves, name, [str(PLACES / place), *(scripts if busy else []), *gpu])
-
+def joined(player, server, saves, gpu):
     save = saves / "server"
     save.mkdir(parents=True, exist_ok=True)
     log = open(saves / "server.txt", "w", encoding="utf-8")
@@ -81,8 +69,8 @@ def main():
                 break
         if address is None:
             sys.exit(f"train: the server did not start: see {log.name}")
-        joined = ["--join", address, "--game-key", str(save / "game-key.pub"), *gpu]
-        played(player, saves, "joined", joined)
+        options = ["--join", address, "--game-key", str(save / "game-key.pub"), *gpu]
+        played(player, saves, "joined", options)
         serving.communicate("stop\n", timeout=120)
         if serving.returncode != 0:
             sys.exit(f"train: the server ended with {serving.returncode}: see {log.name}")
@@ -90,6 +78,39 @@ def main():
         if serving.poll() is None:
             serving.kill()
         log.close()
+
+
+def main():
+    if len(sys.argv) < 4:
+        sys.exit(__doc__)
+    player, server = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:3])
+    folder = pathlib.Path(sys.argv[3]).resolve()
+    gpu = sys.argv[4:]
+    at_once = 1
+    if gpu[:1] == ["--at-once"]:
+        at_once, gpu = int(gpu[1]), gpu[2:]
+    if "software" in gpu:
+        # Most of the time then goes on the pixels, which none of our code draws.
+        gpu += ["--resolution", "0.5"]
+    os.environ["LLVM_PROFILE_FILE"] = str(folder / "%m-%p.profraw")
+    saves = folder / "saves"
+    client = ["--script", str(TRAINING / "client.luau")]
+    scripts = [*client, "--server-script", str(TRAINING / "server.luau")]
+    runs = []
+    for place, busy in RUNS:
+        name = pathlib.Path(place).stem
+        options = [str(PLACES / place), *(scripts if busy else []), *gpu]
+        runs.append((played, player, saves, name, options))
+    runs.append((joined, player, server, saves, gpu))
+
+    with concurrent.futures.ThreadPoolExecutor(at_once) as pool:
+        playing = [pool.submit(*run) for run in runs]
+        try:
+            for run in concurrent.futures.as_completed(playing):
+                run.result()
+        finally:
+            for run in playing:
+                run.cancel()
 
 
 if __name__ == "__main__":

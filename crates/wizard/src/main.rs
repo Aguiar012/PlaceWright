@@ -161,7 +161,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: viewport
             .with_title("PlaceWright")
-            .with_inner_size([900.0, 640.0])
+            .with_inner_size([1000.0, 660.0])
             .with_min_inner_size([720.0, 480.0])
             .with_drag_and_drop(true),
         ..Default::default()

@@ -8,9 +8,9 @@
 #       or Linux. The build is kept in the volume placewright-linux, so a second is much
 #       quicker; remove it with: docker volume rm placewright-linux
 #   bash scripts/linux-build.sh trained <folder>
-#       the same two programs as a release ships them: dist.sh runs in the image, which
-#       then has a display with nothing behind it and a driver that draws in software, so
-#       that it can play with the first build there. For release-local.sh
+#       the same two programs as a release ships them, built twice by dist.sh, which plays
+#       with the first build in an image of a newer system, with a display with nothing
+#       behind it and a driver that draws in software. For release-local.sh
 #   VOLUME=<name> names another volume, for two checkouts that build at once
 #   bash scripts/linux-build.sh cargo <argument>...
 #       runs this machine's own cargo, on Linux, with the folders it uses here, for
@@ -32,13 +32,17 @@ FROM quay.io/pypa/manylinux_2_28_x86_64
 RUN dnf install -y alsa-lib-devel systemd-devel rsync && dnf clean all
 DOCKERFILE
 }
-# The same with what a player needs to open a window and draw.
+# A system of today for a player to open a window and draw on, with what the release
+# workflow's runner has for it: the old image's own driver that draws in software does not
+# start.
 build_playing_image() {
-    build_image
-    docker build --quiet --tag "$image-play" - >/dev/null <<DOCKERFILE
-FROM $image
-RUN dnf install -y xorg-x11-server-Xvfb xorg-x11-xauth mesa-vulkan-drivers vulkan-loader \
-    libX11-xcb libXcursor libXi libXrandr libxkbcommon-x11 && dnf clean all
+    local packages
+    packages=$(sed -n 's/^ *LINUX_PACKAGES: *"\(.*\)"$/\1/p' .github/workflows/release.yml)
+    [[ -n "$packages" ]] || { echo "linux-build: LINUX_PACKAGES is not in release.yml" >&2; exit 1; }
+    docker build --quiet --tag "$image-play" --build-arg "PACKAGES=$packages" - >/dev/null <<'DOCKERFILE'
+FROM ubuntu:26.04
+ARG PACKAGES
+RUN apt-get update && apt-get install -y python3 $PACKAGES
 DOCKERFILE
 }
 
@@ -54,12 +58,8 @@ programs | trained)
     mkdir -p "$out"
     rm -f "$out/placewright-server" "$out/placewright-player"
     volume="${VOLUME:-$image}"
-    if [[ "$profile" == trained ]]; then
-        build_playing_image
-        image="$image-play"
-    else
-        build_image
-    fi
+    build_image
+    [[ "$profile" != trained ]] || build_playing_image
     # The tree, through an index of its own so the real one is left alone.
     index=$(mktemp)
     trap 'rm -f "$index"' EXIT
@@ -82,15 +82,23 @@ programs | trained)
             rustup show active-toolchain || rustup toolchain install
             if [[ "$1" == trained ]]; then
                 rustup component add llvm-tools
-                xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" \
-                    bash scripts/dist.sh --gpu software --need-profile --locked
-                from=target/dist-programs
-            else
-                cargo build --locked --profile "$1" -p placewright-server -p placewright-player
-                from="target/$1"
+                exec bash scripts/dist.sh --counting-only --locked
             fi
-            tar -c -C "$from" placewright-server placewright-player >&3' linux-build "$profile" |
-        tar -x -C "$out"
+            cargo build --locked --profile "$1" -p placewright-server -p placewright-player
+            tar -c -C "target/$1" placewright-server placewright-player >&3' linux-build "$profile" |
+        if [[ "$profile" == trained ]]; then cat >&2; else tar -x -C "$out"; fi
+    if [[ "$profile" == trained ]]; then
+        # again <image> <command>: in the folder the first build left.
+        again() {
+            MSYS_NO_PATHCONV=1 docker run --rm --init --env CARGO_BUILD_JOBS --env CARGO_HOME=/work/cargo \
+                --env RUSTUP_HOME=/work/rustup --volume "$volume:/work" --workdir /work/repo "$1" \
+                bash -c "set -euo pipefail; PATH=/work/cargo/bin:\$PATH; $2"
+        }
+        again "$image-play" 'xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" \
+            bash scripts/dist.sh --play-only --gpu software --at-once $(($(nproc) / 16 + 1))'
+        again "$image" 'bash scripts/dist.sh --profile target/train/placewright.profdata --locked >&2
+            tar -c -C target/dist-programs placewright-server placewright-player' | tar -x -C "$out"
+    fi
     ;;
 cargo)
     shift

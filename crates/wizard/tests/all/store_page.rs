@@ -283,7 +283,7 @@ fn each_of_two_apps_has_its_own_name() {
 
     wizard.go(Step::Android);
     let mut harness = harness((wizard, TestDialogs::default()), Theme::Dark);
-    harness.set_size([900.0, 1700.0].into());
+    harness.set_size([1000.0, 1700.0].into());
     harness.run();
     let page = "6. Your page in Google Play";
     open(&mut harness, page, "Send the page to Google Play");
@@ -337,7 +337,7 @@ fn a_developer_makes_the_page_from_nothing() {
     wizard.go(Step::Android);
     let [banner, one, two] = pictures_of(&folder);
     let mut harness = harness((wizard, TestDialogs::default()), Theme::Dark);
-    harness.set_size([900.0, 1300.0].into());
+    harness.set_size([1000.0, 1300.0].into());
     harness.run();
     let (policy, page) = ("5. Privacy policy", "6. Your page in Google Play");
     open(&mut harness, policy, "Write my privacy policy");
@@ -381,7 +381,7 @@ fn a_developer_makes_the_page_from_nothing() {
 
     // The page: no player that runs is there, so the screenshots are the developer's.
     open(&mut harness, page, "Make the pictures for me");
-    harness.set_size([900.0, 1700.0].into());
+    harness.set_size([1000.0, 1700.0].into());
     harness.run();
     picture(&mut harness, "7-page-empty");
     type_in(
@@ -436,7 +436,7 @@ fn a_developer_makes_the_page_from_nothing() {
     harness.run();
 
     // The questions that are left, with their answers.
-    harness.set_size([900.0, 1300.0].into());
+    harness.set_size([1000.0, 1300.0].into());
     harness.run();
     open(&mut harness, "7. Go public", "Open App content");
     for group in ["Data safety", "Target audience"] {

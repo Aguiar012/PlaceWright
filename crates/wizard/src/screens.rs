@@ -82,9 +82,11 @@ pub fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         ui.horizontal(|ui| {
             let steps = wizard.steps();
             // Every step is there in the smallest window too, if the name has to go for it.
-            if steps.len() < 8 || ui.available_width() > 800.0 {
+            if steps.len() < 8 || ui.available_width() > 890.0 {
                 style::app_title(ui, "PlaceWright");
                 ui.add_space(16.0);
+            } else {
+                ui.spacing_mut().button_padding.x = 6.0;
             }
             for (at, step) in steps.into_iter().enumerate() {
                 let tab = style::step_tab(
@@ -1032,9 +1034,9 @@ fn hosts_join(ui: &mut Ui, wizard: &mut Wizard) {
 
 /// How wide the names of the Hosting card's settings are, so that they line up, and
 /// how wide an address's field is.
-const HOSTING_NAMES: f32 = 140.0;
+const HOSTING_NAMES: f32 = 150.0;
 const ADDRESS_WIDTH: f32 = 360.0;
-const PORT_WIDTH: f32 = 60.0;
+const PORT_WIDTH: f32 = 72.0;
 
 /// The whole step fits the window as it opens, with no scrolling: each setting is one
 /// line, and what it means is in its hover text.
@@ -1208,7 +1210,7 @@ fn login(ui: &mut Ui, wizard: &mut Wizard) {
 
 /// How wide the names of the settings are in the Details card, and in the Saves card.
 const DETAILS_NAMES: f32 = 64.0;
-const SAVES_NAMES: f32 = 140.0;
+const SAVES_NAMES: f32 = 150.0;
 /// How wide a field for a folder is.
 const FOLDER_WIDTH: f32 = 320.0;
 
