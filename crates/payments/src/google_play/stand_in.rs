@@ -412,6 +412,10 @@ impl State {
         let own = self.products.iter().filter(|((of, _), _)| of == app);
         let own: Vec<_> = own.map(|(_, product)| product).collect();
         let page: Vec<_> = own.iter().skip(from).take(PAGE).collect();
+        // As Google answers for an app that has none yet: with nothing at all.
+        if own.is_empty() {
+            return (204, Value::Null);
+        }
         let mut said = json!({ "oneTimeProducts": page });
         if own.len() > from + PAGE {
             said["nextPageToken"] = json!((from + PAGE).to_string());
