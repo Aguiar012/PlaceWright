@@ -176,16 +176,14 @@ pub trait Teller: Send {
 
 /// The providers a game may choose.
 pub fn providers() -> &'static [&'static dyn Provider] {
-    &[&PayPal]
+    &[&PayPal, &GooglePlay]
 }
 
 /// Providers that are written and that no game can choose yet, as a part they need is still to
 /// be built: a project file that names one is told so. To let games choose one, move it to
 /// [`providers`].
-///
-/// Google Play waits for the app's half: the `DeviceStore` that calls Google's billing library.
 pub fn planned() -> &'static [&'static dyn Provider] {
-    &[&GooglePlay]
+    &[]
 }
 
 /// The provider of that name.

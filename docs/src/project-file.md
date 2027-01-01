@@ -119,7 +119,16 @@ See [Selling things](purchases.md). Let the wizard write this part: it also depl
 
 | Field | Default | What it is |
 |---|---|---|
-| `provider` | `"paypal"` | Who takes your players' money. PayPal is the only one so far |
+| `provider` | `"paypal"` | Who takes your players' money: `"paypal"`, or `"google-play"` for Android |
+| `providers` | None | In place of `provider`, for both: `["paypal", "google-play"]` |
 | `currency` | `"USD"` | What players pay in |
 | `robux` | `0.01` | What one Robux is worth in it |
 | `standalone` | `true` | Whether the single-player game sells anything |
+
+Each provider has a table of its own. For Google Play it is:
+
+```toml
+[purchases.google-play]
+app-id = "com.studio.mygame"   # both, with a comma between, if your client and single-player game are two apps
+licence-key = "MIIB..."        # for the single-player game: from the Play Console, and public
+```

@@ -1,6 +1,7 @@
 //! The place in `fixtures/places/18-purchases` on a phone, selling by Google Play: hosted,
 //! where the server asks Google and consumes, and played alone, where the game goes by
-//! Google's signature and the app consumes. Google and the phone are played by a stand-in.
+//! Google's signature and the app consumes. Google and its library in the app are played by
+//! stand-ins, and what the player makes of the library's answers is its own.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,6 +17,7 @@ use placewright_testkit::keys::RsaKey;
 
 use super::purchases_place::*;
 use super::*;
+use crate::machine::store::tests::on_phone;
 use crate::session::roles::sells_of;
 
 const APP: &str = "com.studio.purchases";
@@ -115,8 +117,7 @@ impl Phone {
 }
 
 fn played(how: How, google: &Google, pack: &MemoryFetch, store: &Shared) -> Pair {
-    let device = Box::new(google.on_device(1));
-    playing_on(pack, store, opened(how, google), Some(device))
+    playing_on(pack, store, opened(how, google), Some(on_phone(google, 1)))
 }
 
 const BOTH: [How; 2] = [How::Hosted, How::Alone];
@@ -133,6 +134,10 @@ fn what_is_bought_is_given_once_and_consumed() {
         // It was consumed, so it can be bought again.
         phone.buy("BuyCoins");
         phone.until("more coins are given", has_coins(200));
+        // It was told of more than once, and handed in once.
+        let printed = phone.pair.server_printed();
+        let again = printed.iter().filter(|line| line.contains("no such order"));
+        assert_eq!(again.count(), 0, "{printed:?}");
         phone.stays(200);
         assert_eq!(phone.google.consumed(), 2);
         // No server of Google's is asked in a game played alone.
@@ -394,4 +399,51 @@ fn a_game_played_alone_sells_by_what_its_pack_says() {
         .insert("another".to_owned(), Default::default());
     assert!(sells_of(&index, &[&GooglePlay]).is_empty());
     assert!(sells_of(&empty(), &[&GooglePlay]).is_empty());
+}
+
+/// A phone whose store tells no price: for good, or for now.
+struct Shut {
+    for_good: bool,
+    says: Vec<StoreSaid>,
+}
+
+impl DeviceStore for Shut {
+    fn price(&mut self, product: &str) {
+        let product = product.to_owned();
+        self.says.push(match self.for_good {
+            true => StoreSaid::NoStore { product },
+            false => StoreSaid::NotReached { product },
+        });
+    }
+
+    fn buy(&mut self, _: &StoreSale) {
+        panic!("nothing was offered");
+    }
+
+    fn unfinished(&mut self) {}
+
+    fn finish(&mut self, _: &str, _: &str) {}
+
+    fn poll(&mut self) -> Vec<StoreSaid> {
+        std::mem::take(&mut self.says)
+    }
+}
+
+#[test]
+fn a_phone_with_no_store_to_reach_is_told_so_and_plays_on() {
+    for (for_good, told) in [
+        (true, "Nothing can be bought on this device."),
+        (false, "The store cannot be reached now. Try again later."),
+    ] {
+        let says = Vec::new();
+        let phone: Box<dyn DeviceStore> = Box::new(Shut { for_good, says });
+        let google = Google::new(&[APP], "", |_| String::new());
+        let (pack, store) = (pack(), Shared::new());
+        let mut pair = playing_on(&pack, &store, opened(How::Alone, &google), Some(phone));
+        let [_, price, message] = prompt(&mut pair, "BuyCoins");
+        assert_eq!((&*price, &*message), ("", told));
+        press(&mut pair, "Close");
+        assert!(!is_open(&pair));
+        assert_eq!(label(&pair, "Coins"), "Coins: 0");
+    }
 }

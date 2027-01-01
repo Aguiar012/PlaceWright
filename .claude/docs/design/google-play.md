@@ -2,9 +2,7 @@
 
 How a game sells through Google Play on Android: the provider `google-play` in `crates/payments/src/google_play`. What becomes of an order is in [purchases](purchases.md), and what a [store of the device](purchases.md#a-store-of-the-device) is.
 
-**No game can choose it yet.** The server's half, the single-player game's check and the sending of the list are built; [the app's half](#the-apps-half) is not, and a game that chose it would promise its players a shop that is not there. So it is in `planned()` and not in `providers()`, and a project file that names it is told so. Moving it from the one to the other is all that lets games choose it, in the wizard too, whose [side](../wizard.md#setting-up) is built.
-
-**No purchase has been tried with Google.** Google has given a real service account an access token, answered a list of products that is empty with 204 and no body, and refused an account without the permission with 401 `permissionDenied`. Everything else here is from Google's public documentation, and the tests ask a stand-in made from that.
+**No purchase has been tried with Google.** Google has given a real service account an access token, answered a list of products that is empty with 204 and no body, and refused an account without the permission with 401 `permissionDenied`. What its library answers on a phone is [below](#seen-on-a-phone). Everything else here is from Google's public documentation, and the tests ask a stand-in made from that.
 
 **Proposed:** everything in this doc.
 
@@ -85,24 +83,89 @@ Each product and pass has to be in Google Play before it can be sold. Its id is 
 
 ## The app's half
 
-What the Android player is still to have: a `DeviceStore` over the Google Play Billing Library, version 9.2.1 (`com.android.billingclient:billing:9.2.1`, [release notes](https://developer.android.com/google/play/billing/release-notes)), given to the client with `Client::set_device_store`. No call of `DeviceStore` waits: each posts to the app, and the answers are kept until `poll`. The library's calls are in [its guide](https://developer.android.com/google/play/billing/integrate).
+| Part | Does |
+|---|---|
+| `crates/player/src/machine/store.rs` | The `DeviceStore`. What it hears is kept by the process and not by a client, and every decision is here, where tests on a computer reach it |
+| `Billing.java`, in `crates/player/android/java` | Calls Google's library on the system's own thread and passes on what it answers, deciding nothing |
+
+Google's [billing library](../android.md#the-app), version 9.2.1, is called as [its guide](https://developer.android.com/google/play/billing/integrate) says. No call waits: each is posted to the system's thread, and the answers are kept until `poll`.
+
+`store::open` gives the store to each client before it joins: the first, and each after a teleport. A client of a hosted game always has one, as it cannot know what its server sells by. A game played alone has one only if its pack names a provider with a store. A device with no Google Play app has none.
 
 | When | The app |
 |---|---|
-| It starts | `BillingClient.newBuilder(context).setListener(listener).enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().build()).enableAutoServiceReconnection().build()`, then `startConnection`. What is asked before `onBillingSetupFinished` says `OK` waits for it; if it says otherwise, a price is answered with `None` and a sale with `Failed` |
-| `price(product)` | `queryProductDetailsAsync` with a `Product` of that id and `ProductType.INAPP`. Found: keep the `ProductDetails`, and answer `Price` with `getFormattedPrice()` of the offer to sell, from `getOneTimePurchaseOfferDetailsList()`. In `getUnfetchedProductList()`, or a fault: `None` |
-| `buy(sale)` | On the main thread, `launchBillingFlow(activity, params)`: `setProductDetailsParamsList` with the kept `ProductDetails` and the same offer's `getOfferToken()`, `setObfuscatedAccountId(sale.account)`, `setObfuscatedProfileId(sale.order)`. Remember `sale.order` as the sale that is open. A result other than `OK` is answered as below |
-| `onPurchasesUpdated`, `OK` | For each purchase, `Purchase`. This also comes for a pending one that is now paid, and then no sale may be open |
-| ... `USER_CANCELED` | `Closed` with the open sale's order |
-| ... `ITEM_ALREADY_OWNED` | `Failed`, and then as `unfinished()`: an earlier purchase has still to be finished |
-| ... anything else | `Failed` with the open sale's order, and the code and `getDebugMessage()` as why |
-| `unfinished()`, and each `onResume` | `queryPurchasesAsync` with `ProductType.INAPP`; for each, pending ones too, `Purchase`. The one in `onResume` is not asked for by the client, and is what brings a payment made while the game was in the background |
-| `finish(order, token)` | `consumeAsync` with `ConsumeParams` of the token, which is all before the first comma of what it is given. `OK` or `ITEM_NOT_OWNED`: `Finished` with the order. Anything else: say nothing, and the game asks again |
+| The first thing is asked | Connects, with pending purchases and reconnecting by itself turned on. What is asked before it is connected waits. If it cannot connect, what waits is answered with the code it gave, and the next question connects again |
+| `price(product)` | `queryProductDetailsAsync`. Keeps the details, and answers with the price of the [offer sold](#which-offer-is-sold), or [why there is none](#what-the-codes-become) |
+| `buy(sale)` | `launchBillingFlow` with the details kept, the account and the order. While the player is away the system lets no screen open, so it opens as they come back |
+| `onPurchasesUpdated`, `OK` | `Purchase` for each, whether or not a sale is open: a pending one that is paid comes this way too |
+| ... anything else | The sale has ended, and Google is asked at once for what was bought: [see below](#a-sale-that-ends) |
+| `unfinished()`, and each time the game comes to the front | `queryPurchasesAsync`; a `Purchase` for each, pending ones too |
+| `finish(order, token)` | `consumeAsync` with the token, which is all before the first comma. `OK` or `ITEM_NOT_OWNED`: `Finished`. Anything else says nothing, and the game asks again |
 
-- A **`Purchase`** has `order`: `getAccountIdentifiers().getObfuscatedProfileId()`, or empty if there is none; and `token`: `google_play::handed(getPurchaseToken(), getOriginalJson(), getSignature())`, the three as they are, in a hosted game too. The JSON must not be parsed and written again: the signature is of its bytes.
-- The app itself never acknowledges or consumes but in `finish`, which only a game played alone calls.
-- It logs no token, JSON or signature.
-- A device with no Google Play has no `DeviceStore`, or one whose prices are all `None`.
+- **A purchase** is handed in as `google_play::handed(token, json, signature)`, the three as Google gave them: the signature is of the JSON's bytes. Its order is the obfuscated profile id, or empty.
+- **Each is told once** to a client, though Google tells of it at every return to the game. One that changed, as a pending one that is paid, is told again. `unfinished()` begins anew, as the client that asks knows of none.
+- **It consumes in `finish` alone**, which only a game played alone calls, and acknowledges nothing.
+- **It logs** the product asked for, and that a purchase is there or finished, with Google's code. Never a token, its JSON or its signature.
+
+### A sale that ends
+
+Google says `USER_CANCELED` when the player closes its screen, and [may say it too](https://developer.android.com/google/play/billing/release-notes) when they went on to another app to pay. An order that is closed is dropped, so the store says `Closed` only after Google, asked again, tells of no purchase for it. If one is there it says `Purchase`, and if Google cannot say it says `Failed`, which keeps the order.
+
+Any other code is `Failed`, with the code and Google's own words for the log. Google is asked for its purchases after that too: `ITEM_ALREADY_OWNED` means that an earlier one is still to be finished.
+
+### What the codes become
+
+| Google's code for a price | The player reads |
+|---|---|
+| `FEATURE_NOT_SUPPORTED`, `BILLING_UNAVAILABLE`: no account, no store or too old a one | `Nothing can be bought on this device.` |
+| `SERVICE_DISCONNECTED`, `SERVICE_UNAVAILABLE`, `ERROR`, `NETWORK_ERROR` | `The store cannot be reached now. Try again later.` |
+| Anything else, or a product that is not there | That it is not for sale |
+
+### Which offer is sold
+
+The cheapest of the product's offers to this player, as a discount is one of them, but for renting and ordering ahead.
+
+### If it is cut short
+
+| The app or the game server ends | Then |
+|---|---|
+| Before the player has paid | Nothing was paid. The order is dropped after its time |
+| After paying, before the game has the token | Google still has the purchase. The next client asks for it and hands it in |
+| After the token is in the order | The next server, or the next start of the game, goes on from the order |
+| Between consuming and giving, in a game played alone | The order has the purchase, and is finished again: `ITEM_NOT_OWNED` counts as finished |
+
+A player who changes the Google account on the phone between the two gets that same answer for a purchase that was not consumed. They have paid and are given it, and Google then gives the money back.
+
+### The stand-in on a phone
+
+`scripts/android-build.sh --stand-in <key>` puts our own library in the place of Google's, from `crates/player/android/stand-in`. It takes no money. Its screen asks how the sale is to go: paid, paid as the app ends, paid 20 seconds later, paid but said to be closed, failed, or closed. It keeps what was bought until it is consumed, and signs as Google does, so a whole purchase in the single-player game can be tried with no account.
+
+```sh
+java crates/player/android/stand-in/Key.java <key>   # makes the key, and prints the licence key for the project file
+bash scripts/android-build.sh --id <app id> --pack <game.pwpack> --stand-in <key> --start
+```
+
+The app id has to be the project's `app-id`. A build with it leaves no template, so no game is made with it.
+
+### Seen on a phone
+
+A Galaxy A54 with Android 16, the single-player game of [the fixture place](../purchases-place.md), in an app installed directly whose id Google does not know.
+
+**With Google's library:** it connects 1.8 s after the start. For a product that is not there it answers `OK` with nothing found, and the prompt says `This item is not for sale.` Its screen for paying has not been seen.
+
+**With the stand-in,** each given once:
+
+| Way | What was seen |
+|---|---|
+| Paid | 100 coins, and a pass owned |
+| Closed | The prompt closes, and nothing is given |
+| Paid, and said to be closed | 100 coins |
+| Paid, and the app ends before it hears | 100 coins at the next start |
+| Paid 20 seconds later | The prompt says that the payment is on its way; then 100 coins |
+| The same, with the app stopped meanwhile | 100 coins at the next start |
+| Failed | The prompt says that the store could not sell it |
+
+Leaving the app and coming back afterwards gave nothing twice. Not tried on a phone: a hosted game, a device with no Google Play, one with no network, and a sale asked for while the player is away.
 
 ## Trying it
 
@@ -116,6 +179,13 @@ What the Android player is still to have: a `DeviceStore` over the Google Play B
 
 For a licence tester a purchase nobody acknowledges is refunded after 3 minutes and not 3 days.
 
+**The app's log** of a build for players cannot be read by `adb`. For a trial whose log is wanted, put the game's pack, and a client's `join.toml`, which are in the APK under `assets/`, in a development app with the same id. Its signature is another, so any copy from Play is uninstalled first, and a licence tester can buy in it:
+
+```sh
+bash scripts/android-build.sh --id <app id> --pack game.pwpack [--join join.toml] --start
+adb exec-out run-as <app id> cat files/log.txt
+```
+
 **To find out with Google**, as its documentation does not say:
 
 - The names in the signed JSON: `packageName`, `productId`, `purchaseToken`, `purchaseState`, `obfuscatedAccountId`, `obfuscatedProfileId`, `quantity` and `orderId` are known from public examples, and that `purchaseState` is 0 for a paid one. Any state but 0 and 1 is taken for pending.
@@ -125,4 +195,4 @@ For a licence tester a purchase nobody acknowledges is refunded after 3 minutes 
 
 ## Tests
 
-`google_play/stand_in.rs` plays Google's servers, which check the signed word, and Google Play on each device. `google_play/tests.rs` has every answer and fault, a stop between each two steps, purchases of another order, player, product and app, signatures forged and altered, and the list sent, stopped, sent again and refused. `crates/player/src/tests/purchases_google_play.rs` plays [the fixture place](../purchases-place.md) on a phone both hosted and alone. Each test makes its own keys (`placewright_testkit::keys`).
+`google_play/stand_in.rs` plays Google's servers, which check the signed word, and Google Play on each device. `google_play/tests.rs` has every answer and fault, a stop between each two steps, purchases of another order, player, product and app, signatures forged and altered, and the list sent, stopped, sent again and refused. `crates/player/src/machine/store/tests.rs` has the app's half with a stand-in for the library: what is told once, closed, failed, finished and heard between two clients. `crates/player/src/tests/purchases_google_play.rs` plays [the fixture place](../purchases-place.md) through it, on a phone both hosted and alone, and on one whose store cannot be reached. `Billing.java` has no test but [the phone](#the-stand-in-on-a-phone). Each test makes its own keys (`placewright_testkit::keys`).

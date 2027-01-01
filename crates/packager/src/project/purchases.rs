@@ -376,7 +376,8 @@ impl Checker<'_> {
         let find = |name: &str, field: &str, line: Option<usize>, how: &str| {
             let mut all = self.providers.iter().copied();
             all.find(|one| one.name() == name).ok_or_else(|| {
-                let planned = planned().iter().find(|one| one.name() == name);
+                let mut others = planned().iter().chain(providers());
+                let planned = others.find(|one| one.name() == name);
                 let why = match planned {
                     Some(one) => format!(
                         "{within}.{field} names {}, which is not built yet: no game can sell \

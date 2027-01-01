@@ -206,7 +206,7 @@ A [teleport](design/teleports.md) is the same request made by a game server on t
 | `MemoryStoreService`, `MessagingService` | In coordinator memory on one machine; Redis on many |
 | `TeleportService` | The coordinator, asked by the game server |
 | `Players` and `UserId` | The identity provider |
-| `MarketplaceService` | [A payment provider](design/purchases.md) the developer chooses, PayPal first, each a module behind one interface. Prices are shown in real money. On [Android](android.md#purchases) it is Google Play Billing and no other, whose half in the app is not built. The single-player game uses it through a [serverless relay](design/purchase-relay.md) of the developer's |
+| `MarketplaceService` | [A payment provider](design/purchases.md) the developer chooses, PayPal first, each a module behind one interface. Prices are shown in real money. On [Android](android.md#purchases) it is Google Play Billing and no other, which has not been tried with a real purchase. The single-player game uses it through a [serverless relay](design/purchase-relay.md) of the developer's |
 | `TextService` filtering | A built-in list of words, which the developer adds to or replaces with a service |
 
 ## Design rules

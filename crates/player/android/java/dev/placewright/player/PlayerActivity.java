@@ -28,6 +28,13 @@ public final class PlayerActivity extends GameActivity {
 
     private static native void pressReturn();
 
+    private final Billing billing = new Billing(this);
+
+    /** What the game sells by on this device. The game's thread calls it. */
+    Billing billing() {
+        return billing;
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -108,6 +115,18 @@ public final class PlayerActivity extends GameActivity {
     protected void onStart() {
         sayHere();
         super.onStart();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        billing.resumed();
+    }
+
+    @Override
+    protected void onPause() {
+        billing.paused();
+        super.onPause();
     }
 
     /**

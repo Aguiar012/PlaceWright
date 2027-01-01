@@ -25,7 +25,7 @@ Most of what games use of Roblox's engine is built. The best way to know about y
 - **`IKControl`, voice chat and VR** are not built.
 - **Actors run one after another.** Parallel Luau works, and brings no speed.
 - **Union and mesh modelling at run time** holds up the game while it works, and very detailed results are refused.
-- **Android is not ready for players.** A game can be [built for it](android.md) and runs, but logging in with Google and selling do not work there.
+- **Android is not ready for players.** A game can be [built for it](android.md) and runs, but logging in with Google does not work there, and selling has not been tried with real purchases.
 - **macOS and iPhones** have no player of their own.
 - **An asset must be in the build.** Nothing is fetched by id as the game runs.
 
