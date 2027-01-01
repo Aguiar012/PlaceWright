@@ -110,6 +110,8 @@ Google takes products from no account with less than "Admin (all permissions)" f
 | The wizard's, `placewright-wizard` | Everything, for this app | The wizard alone. It is no setting of the project (`Provider::store`, `Wizard::give_store_key`), so no project file, pack, `payments.toml`, build or log can have it. The command is given it [for an upload](packager.md#uploading-to-google-play) |
 | The server's, `game-server` | See and finish purchases | The game servers, as the provider's `service-account`. Only a hosted game is asked for it, and a project with one key from before has it here |
 
+The wizard's stage is three boxes: make a key file, give it here, and give the key permission. The file's button is the one marked out, and of the third box only a line is there until the file is given, as it needs the email in it. One file does for all of a developer's games, each of which is let in by itself.
+
 The wizard warns when both are one account, and when the server's turns out to be let do more: whoever got into the server could then publish updates and change prices. What signs in with a key (`service::Google`) knows nothing of what the key is for.
 
 ### The signing key

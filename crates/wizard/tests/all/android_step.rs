@@ -681,13 +681,18 @@ fn a_developer_goes_through_the_step_by_hand() {
     dialogs.key_file = Some(common::admin_key_file(&folder));
     harness.run();
     assert!(has(&harness, "so it has to be there"));
-    if !has(&harness, "Choose the file...") {
+    if !has(&harness, "Choose the key file...") {
         let title = "4. Key that uploads your game";
         harness.get_all_by_label(title).next().unwrap().click();
         harness.run();
     }
-    button(&harness, "Choose the file...").click();
+    // What is done with the key comes once it is here.
+    assert!(!has(&harness, "Invite new users") && !has(&harness, "Check with Google Play"));
+    picture(&mut harness, "7-android-key");
+    button(&harness, "Choose the key file...").click();
     harness.run();
+    assert!(!has(&harness, "Create new key"));
+    picture(&mut harness, "7-android-key-given");
     assert!(has(&harness, stand_in::ADMIN) && !has(&harness, "PRIVATE"));
     button(&harness, "Open Users and permissions").click();
     harness.run();

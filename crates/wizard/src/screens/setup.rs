@@ -489,23 +489,24 @@ fn file_field(
 ) -> Option<Option<PathBuf>> {
     let mut given = None;
     let help = format!("{} {kept}", field.help);
-    style::setting(ui, field.label, NAMES, &help, |ui, _| {
-        let text = match is_given {
-            true => "Choose another file...",
-            false => "Choose the file...",
-        };
-        let choose = style::secondary_button(ui, text, true);
-        if style::hover(choose, &help).clicked() {
-            given = dialogs.pick_key_file(field.label, ending).map(Some);
-        }
-        if is_given {
-            style::done_text(ui, "Given");
-            if style::ghost_button(ui, "Forget it").clicked() {
-                given = Some(None);
+    style::wanted(ui, !is_given, |ui| {
+        style::setting(ui, field.label, NAMES, &help, |ui, _| {
+            let choose = match is_given {
+                true => style::secondary_button(ui, "Choose another file...", true),
+                false => style::primary_button(ui, "Choose the key file...", true),
+            };
+            if style::hover(choose, &help).clicked() {
+                given = dialogs.pick_key_file(field.label, ending).map(Some);
             }
-        } else {
-            style::muted(ui, what);
-        }
+            if is_given {
+                style::done_text(ui, "Given");
+                if style::ghost_button(ui, "Forget it").clicked() {
+                    given = Some(None);
+                }
+            } else {
+                style::muted(ui, what);
+            }
+        });
     });
     given
 }
@@ -604,31 +605,65 @@ fn store_key(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, name: 
         ),
     };
     style::text(ui, &text);
-    let mut all = Steps::default();
-    for step in store.guide {
-        guided(ui, wizard, dialogs, &mut all, step);
-    }
-    let kept = format!(
-        "It is kept {}, never in the project file.",
-        wizard.secret_place()
-    );
     let has = wizard.has_store_key(name);
-    let about = (store.file.ending, "A .json file");
-    if let Some(file) = file_field(ui, &store.key, about, &kept, has, dialogs) {
-        // A refusal is shown by the notice it sets.
-        drop(wizard.give_store_key(name, file.as_deref()));
-    }
-    if let Some(why) = wizard.shares_store_key(name) {
-        style::warning_text(ui, why);
-    }
-    for step in store.invite {
-        guided(ui, wizard, dialogs, &mut all, step);
-        if step.names_account {
-            account(ui, wizard.store_account(name));
+    let about = if has { "Done" } else { "In Google Cloud" };
+    style::part(ui, "Part 1 of 3: Make a key file", about, |ui| {
+        let mut show = |ui: &mut Ui| {
+            let mut all = Steps::default();
+            for step in store.guide {
+                guided(ui, wizard, dialogs, &mut all, step);
+            }
+        };
+        if has {
+            style::fold(ui, "Show the steps again", show);
+        } else {
+            style::muted(
+                ui,
+                "Made one for another game? Skip this, and choose the same file in part 2.",
+            );
+            show(ui);
         }
-    }
-    style::warning_text(ui, store.care);
-    check(ui, wizard, Stage::StoreKey(name), title);
+    });
+    let about = if has { "Done" } else { "Here, in this window" };
+    style::part(ui, "Part 2 of 3: Give PlaceWright the file", about, |ui| {
+        if !has {
+            style::text(
+                ui,
+                "Choose the file that Google Cloud downloaded in part 1:",
+            );
+        }
+        let kept = format!(
+            "It is kept {}, never in the project file.",
+            wizard.secret_place()
+        );
+        let what = (store.file.ending, "The .json file, in your Downloads");
+        if let Some(file) = file_field(ui, &store.key, what, &kept, has, dialogs) {
+            // A refusal is shown by the notice it sets.
+            drop(wizard.give_store_key(name, file.as_deref()));
+        }
+        if let Some(why) = wizard.shares_store_key(name) {
+            style::warning_text(ui, why);
+        }
+        if has {
+            style::warning_text(ui, store.care);
+        }
+    });
+    let about = format!("In {title}");
+    style::part(ui, "Part 3 of 3: Give the key permission", &about, |ui| {
+        if !has {
+            style::muted(ui, "The steps are here once you have chosen the file.");
+            return;
+        }
+        let mut all = Steps::default();
+        for step in store.invite {
+            guided(ui, wizard, dialogs, &mut all, step);
+            if step.names_account {
+                account(ui, wizard.store_account(name));
+            }
+        }
+        all.say(ui, "See whether it works:");
+        check(ui, wizard, Stage::StoreKey(name), title);
+    });
     if !sells && !has {
         let what = "I do without it, and upload every build myself";
         super::android::tick(ui, wizard, &Tick::ByHand, what);

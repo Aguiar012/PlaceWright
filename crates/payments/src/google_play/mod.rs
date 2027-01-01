@@ -51,47 +51,40 @@ const STORE: Store = Store {
     file: KEY_FILE,
     guide: &[
         Step::on(
-            "Click `Enable`. If Google asks for a project first, make one with any name. \
-             Afterwards the page says that the API is enabled. This lets programs talk to Google \
-             Play for you.",
+            "Click `Enable`. If Google asks for a project first, make one with any name.",
             "Open the API",
             "https://console.cloud.google.com/apis/api/androidpublisher.googleapis.com/",
         ),
         Step::on(
-            "Click `Create service account`, call it `placewright-wizard`, and click `Done`. A \
-             service account is a login for a program. It is then in the list.",
+            "Click `Create service account`, call it `placewright-wizard`, and click `Done`.",
             "Open service accounts",
             ACCOUNTS,
         ),
         Step::plain(
-            "Click it in the list, then `Keys`, `Add key`, `Create new key`, `JSON`, `Create`. A \
-             file is downloaded.",
-        ),
-        Step::plain(
-            "Move that file out of Downloads to a private folder, not in your project or a \
-             repository. Then choose it here:",
+            "Click it in the list, then `Keys`, `Add key`, `Create new key`, `JSON`, `Create`. \
+             The key file is downloaded.",
         ),
     ],
     invite: &[
         Step::on(
-            "Click `Invite new users`, and copy this email into the box for the address:",
+            "Click `Invite new users`, and paste this email there. If the list has it already, from \
+             another game, click it in the list instead.",
             "Open Users and permissions",
             USERS,
         )
         .names_account(),
         Step::plain(
             "Under `App permissions` click `Add app`, and your game, or both if it has two apps. \
-             Tick `Admin (all permissions)` and click `Apply`. Google warns you about it: that is \
-             as it should be, for this account is your own, and Google takes products from none \
-             with less.",
+             Tick `Admin (all permissions)` and click `Apply`. Google shows a warning, which is \
+             expected: the account is your own.",
         ),
         Step::plain(
             "Click `Invite user`, or `Save` if the account was there before. `Apply` alone keeps \
-             nothing. The account is then in the list of users.",
+             nothing.",
         ),
     ],
-    care: "An Admin can also invite others to your developer account. Keep this file as you keep \
-           a password, and delete the key in Google Cloud when you no longer need it.",
+    care: "Whoever has this file can change your apps. Move it out of Downloads to a private \
+           folder, not your project's. Your other games can use it too.",
     account,
     check: |key, settings, asks| {
         let mut google = service::Google::new(key, asks)?;
@@ -252,7 +245,7 @@ impl Provider for GooglePlay {
             .needed_for(&[Use::Hosted]),
             Step::plain(
                 "Click it in the list, then `Keys`, `Add key`, `Create new key`, `JSON`, `Create`. \
-                 Move the file that is downloaded to a private folder, and choose it here:",
+                 A file is downloaded. Choose it here, and then move it to a private folder:",
             )
             .needed_for(&[Use::Hosted])
             .gives(SERVICE_ACCOUNT),

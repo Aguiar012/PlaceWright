@@ -455,6 +455,25 @@ pub fn part<R>(ui: &mut Ui, title: &str, about: &str, add: impl FnOnce(&mut Ui) 
     inner.inner
 }
 
+/// What a stage cannot go on without: marked out for as long as it is not given.
+pub fn wanted<R>(ui: &mut Ui, is_wanted: bool, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if !is_wanted {
+        return add(ui);
+    }
+    let accent = Palette::of(ui.ctx()).accent;
+    let frame = egui::Frame::new()
+        .fill(accent.gamma_multiply(0.1))
+        .stroke(egui::Stroke::new(1.5, accent))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(14, 12));
+    frame
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
 /// The narrowest page that has room for two cards side by side.
 const PAIR_WIDTH: f32 = 960.0;
 
