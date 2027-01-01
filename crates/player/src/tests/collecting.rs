@@ -41,7 +41,8 @@ fn counts(pair: &Pair) -> [usize; 2] {
     [of(pair.server.runtime()), of(&pair.client.runtime)]
 }
 
-fn levels_off(streams: bool) {
+/// A client and its server, where a part `Stays`.
+fn with_stays(streams: bool) -> Pair {
     let mut model = place();
     let workspace = model.service("Workspace").unwrap();
     let stays = tree::named(&mut model, "Part", "Stays", workspace);
@@ -58,6 +59,23 @@ fn levels_off(streams: bool) {
     let mut pair = Pair::on(model);
     pair.enter();
     pair.whole_frames(60);
+    pair
+}
+
+/// Has the server stop destroying, and both sides come back to about what they had.
+fn stops(pair: &mut Pair, before: [usize; 2]) {
+    pair.server.run_source("stop", "shared.go = false");
+    // Long enough for Luau to be made to look once more though nothing else is destroyed.
+    pair.whole_frames(3600);
+    let after = counts(pair);
+    // The last one a client held may wait for Luau, and there are few of those.
+    for side in 0..2 {
+        assert!(after[side] <= before[side] + 80, "{before:?} {after:?}");
+    }
+}
+
+fn levels_off(streams: bool) {
+    let mut pair = with_stays(streams);
     let before = counts(&pair);
     pair.server.run_source("kit", KIT);
     pair.whole_frames(900);
@@ -68,12 +86,18 @@ fn levels_off(streams: bool) {
         assert!(early[side] > before[side] + 100, "{before:?} {early:?}");
         assert!(late[side] < early[side] * 5 / 4, "{early:?} {late:?}");
     }
-    pair.server.run_source("stop", "shared.go = false");
-    pair.whole_frames(2400);
-    let after = counts(&pair);
-    // The last one a client held may wait for Luau, and there are few of those.
-    for side in 0..2 {
-        assert!(after[side] <= before[side] + 80, "{before:?} {after:?}");
+    stops(&mut pair, before);
+}
+
+/// Wherever Luau's collector is by then.
+#[test]
+fn what_was_destroyed_goes_whenever_a_game_falls_quiet() {
+    for frames in [2100, 2400, 2625, 2925] {
+        let mut pair = with_stays(false);
+        let before = counts(&pair);
+        pair.server.run_source("kit", KIT);
+        pair.whole_frames(frames);
+        stops(&mut pair, before);
     }
 }
 

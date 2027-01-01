@@ -12,11 +12,16 @@ trait Identity {
     fn sign_in(&mut self, sign_in: SignIn, from: Option<IpAddr>) -> Result<RequestId, LoginError>;
     fn poll_sign_ins(&mut self) -> Vec<(RequestId, Result<SignedIn, LoginError>)>;
     fn sign_off(&mut self, token: &SessionToken) -> Result<(), LoginError>;
+    // For bans; nobody is banned by default.
+    fn barred(&mut self, user: UserId, from: Option<IpAddr>) -> Result<Option<Barred>, LoginError>;
+    fn came(&mut self, user: UserId, from: Option<IpAddr>);
 }
 
 trait UserRecords {
     fn ask(&mut self, ask: UserAsk) -> Result<UserReply, String>;
-    // user_for(credential) and user_named(credential, name) are asks of it.
+    fn note(&mut self, ask: UserAsk); // nobody waits for it; a failure is a warning
+    // user_for(credential), user_named(credential, name), ban, lift, barred, bans,
+    // person and people are asks of it.
 }
 ```
 
@@ -70,21 +75,43 @@ No password, code or token is logged: `Secret` and `SessionToken` print as `(..)
 
 | Table | Columns | Holds |
 |---|---|---|
-| `users` | `id` integer primary key `AUTOINCREMENT`, `name` text, `display_name` text | One row a user. `AUTOINCREMENT` never gives an id twice, even after the highest is removed |
+| `users` | `id` integer primary key `AUTOINCREMENT`, `name` text, `display_name` text; `first_ms`, `last_ms`, `last_address`, `played_ms` | One row a user, with [when they came](#who-has-come). `AUTOINCREMENT` never gives an id twice, even after the highest is removed |
 | `credentials` | `kind` text, `id` blob, `user` integer; the first two are the primary key | One row a credential: `guest-key` and the 32 bytes, or `steam`, `google` or `email` and its text |
 | `passwords` | `email` text primary key, `hash` text | One row an email: its password's hash |
 | `sessions` | `hash` blob primary key, `user` integer, `expires_ms` integer | One row a session; those that have run out go when the next is made |
+| `bans` | The user, until when, what they are told, the note, when it was made, the address | One row a banned user |
 
-A new user is made in one `BEGIN IMMEDIATE` transaction: the row in `users`, its names from its id, and the credential. The schema's version is `user_version` 2, and the file has the data store's settings: WAL, full sync, a 5-second busy wait.
+A new user is made in one `BEGIN IMMEDIATE` transaction: the row in `users`, its names from its id, and the credential. The schema's version is `user_version` 3; an older file is brought up to it as it is opened, and a newer one is refused. A Postgres database is treated the same, so coordinators that share one are updated together. The records have no time of their own: it comes with the ask. The file has the data store's settings: WAL, full sync, a 5-second busy wait.
 
-`PostgresUserRecords` in `placewright-netstore` keeps them in Postgres, so a coordinator on one machine and agents on others share one set of users; `connect(url)`, as the [Postgres data store's](data-store.md#the-postgres-store), whose thread, timeouts and migrations it shares, as the `users` part. Its tables are `users` (`id` bigint primary key, `name`, `display_name`) and `credentials` (`kind`, `id` bytea, `user_id`), and ids come from the sequence `user_ids`, which never gives a number twice. It has `passwords` and `sessions` too. Finding or making a credential's user is one transaction that first takes an advisory lock named by the credential, so two logins with the same new key, on any machines, take turns and the second finds the user the first made. `run --users-url <url>`, or `PLACEWRIGHT_USERS_URL`, opens it instead of `users.sqlite`. **Proposed**, as the Postgres store is.
+`PostgresUserRecords` in `placewright-netstore` keeps them in Postgres, so a coordinator on one machine and agents on others share one set of users; `connect(url)`, as the [Postgres data store's](data-store.md#the-postgres-store), whose thread, timeouts and migrations it shares, as the `users` part. Its tables are `users` (`id` bigint primary key, `name`, `display_name`) and `credentials` (`kind`, `id` bytea, `user_id`), and ids come from the sequence `user_ids`, which never gives a number twice. It has `passwords`, `sessions` and `bans` too. Finding or making a credential's user is one transaction that first takes an advisory lock named by the credential, so two logins with the same new key, on any machines, take turns and the second finds the user the first made. `run --users-url <url>`, or `PLACEWRIGHT_USERS_URL`, opens it instead of `users.sqlite`. **Proposed**, as the Postgres store is.
 
-**Joining as a client.** A `JoinRequest` names its user and is trusted: in-process wiring and a game server asking on a player's behalf make it. A client makes a `ClientJoin` instead, which names nobody: its build id, the game, the place and its `Login`. `admit(identity, coordinator, &client_join)` takes it in this order, and returns the `JoinAnswer` and the user:
+## Bans
+
+**Proposed:** everything here but that bans are kept with the user records.
+
+A user has one ban at most: `ban(NewBan)` makes it, or puts a new one in the place of the old, and `lift(user, now_ms)` takes it away and gives what it was. `bans(ListBans)` lists those that hold, the newest first, in pages. A ban ends by itself at its time, or has no end. What the player is told is 400 characters at most and the note 1000.
+
+- **By address.** With `address`, the ban holds also for whoever comes from the `Network` the user last came from: one IPv4 address, or an IPv6 /64. That part ends 30 days after the ban was made, or with it if sooner. With no address known there is none in the ban.
+- **At a join** the records are asked once, by user and address, with an index for each. It is one read more beside the login's own, and none of it is kept in the coordinator's memory, so a ban made through one coordinator, or by a panel with the records open for itself, holds at once for all that share them.
+- **The player is told** the admin's words and the time left: `You are banned from this game. Be kind. The ban ends in 3 days.`
+
+## Who has come
+
+**Proposed.** A `Person` is a user with when they first and last came, the `Network` they last came from, their ways to log in (`guest-key`, `steam`, `google`, `email`) and how long they have played. What the way holds, such as an email, is never in it. `person(user)` gives one, and `people(FindPeople)` finds them by a part of the name or the whole id, those who came last first, in pages.
+
+- **Coming** is noted by `Identity::came` with each ticket given, and nobody waits for it.
+- **Time played** is noted by `Attendance`, which the coordinator tells of each player who `joined` and `left`, of a server that `ended`, and of its own end (`all_ended`). It holds its own handle on the records. A coordinator that is killed loses the time of those who were playing.
+- A user from before these were kept has no time until they next come.
+
+## Joining as a client
+
+A `JoinRequest` names its user and is trusted: in-process wiring and a game server asking on a player's behalf make it. A client makes a `ClientJoin` instead, which names nobody: its build id, the game, the place and its `Login`. `admit(identity, coordinator, &client_join, from)` takes it, with the address it came from if that is known, in this order, and returns the `JoinAnswer` and the user:
 
 1. Another build is refused, `AdmitError::WrongBuild`, before anything else, so no challenge is spent and no server started. See [the build id](tickets-and-build-id.md#the-build-id).
 2. A guest's proof for another game than the join's is refused as `WrongGame`.
 3. The identity role logs the client in; a refusal is `AdmitError::Login`.
-4. The coordinator answers the join for that user; a failure is `AdmitError::Join`.
+4. A user who is banned, or whose address is, is refused as `AdmitError::Barred`, with no server started.
+5. The coordinator answers the join for that user; a failure is `AdmitError::Join`. With a ticket given, the identity role notes that the user came.
 
 `Display` of an `AdmitError` is words for the player.
 
@@ -109,5 +136,5 @@ A new user is made in one `BEGIN IMMEDIATE` transaction: the row in `users`, its
 
 Every request starts with the build id, a string, and keeps it there. A local login has no form on the wire, so only a guest's proof, a session or a sign-in reaches a coordinator from outside.
 
-- `Desk` is the coordinator's side: `take` gives the answer's bytes to a request's, or nothing for a sign-in, whose answer `answered` gives once it is decided. A request that does not read as a frame of this build, or of another build id, is refused as `WRONG_BUILD` (1); a refused login as `LOGIN` (2); a join that fails after the login as `JOIN` (3); a session that has ended as `SESSION` (4), at which the client shows its login screen. The codes are in `placewright_login::wire::refusal`.
+- `Desk` is the coordinator's side: `take` gives the answer's bytes to a request's, or nothing for a sign-in, whose answer `answered` gives once it is decided. A request that does not read as a frame of this build, or of another build id, is refused as `WRONG_BUILD` (1); a refused login as `LOGIN` (2); a join that fails after the login as `JOIN` (3); a session that has ended as `SESSION` (4), at which the client shows its login screen; a banned player as `BARRED` (5). The client shows the words of each. The codes are in `placewright_login::wire::refusal`.
 - The client's side: `challenge_request(game)`, `join_request(login, game, place)` and `login_request(ask)`, and `read_challenge`, `read_joined` and `read_login`, which turn a refusal or an answer that does not read into an error of words for the player.

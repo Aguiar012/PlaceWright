@@ -52,6 +52,10 @@ pub trait TicketIssuer {
     /// Bytes nobody without the issuer's private key can guess, never the same twice:
     /// what a server's `JobId` and a reserved server's id are made of.
     fn random(&mut self) -> [u8; 16];
+
+    /// The time it dates tickets by, in milliseconds since the start of 1970, which the
+    /// coordinator keeps its own time limits by.
+    fn now_ms(&self) -> u64;
 }
 
 /// An issuer for tests that signs nothing: its ticket is the seat's server and user
@@ -83,5 +87,14 @@ pub(crate) mod fake {
                 drawn.get().to_be_bytes()
             })
         }
+
+        fn now_ms(&self) -> u64 {
+            NOW.get()
+        }
+    }
+
+    thread_local! {
+        /// The issuer's time, which a test moves.
+        pub static NOW: std::cell::Cell<u64> = const { std::cell::Cell::new(1_000) };
     }
 }

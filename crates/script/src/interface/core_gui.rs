@@ -213,6 +213,15 @@ pub(crate) struct CoreState {
 }
 
 impl CoreState {
+    /// Keeps a notification for the script that shows them.
+    fn notify(&self, note: Table) {
+        let mut waiting = self.notifications.borrow_mut();
+        if waiting.len() == MOST_WAITING {
+            waiting.pop_front();
+        }
+        waiting.push_back(note);
+    }
+
     /// The event the reset button fires, if a script gave one.
     pub(crate) fn reset_event(&self) -> Option<InstanceId> {
         match self.reset.get() {
@@ -265,6 +274,23 @@ fn get_enabled(lua: &Lua, s: &Shared, _: InstanceId, args: &Args) -> mlua::Resul
     let off = s.core_gui.off.get() | s.core_gui.left_out.get();
     let on = off & bits(args)? == 0;
     one(lua, s, &Value::Bool(on))
+}
+
+/// The engine's own notification, which its card shows whole.
+pub(crate) fn notify(
+    lua: &Lua,
+    s: &Shared,
+    title: &str,
+    text: &str,
+    seconds: f64,
+) -> mlua::Result<()> {
+    let note = lua.create_table()?;
+    note.raw_set("Title", title)?;
+    note.raw_set("Text", text)?;
+    note.raw_set("Duration", seconds)?;
+    note.raw_set("PlaceWrightWhole", true)?;
+    s.core_gui.notify(note);
+    Ok(())
 }
 
 /// The game's developer left the chat out of the game.
@@ -322,11 +348,7 @@ fn set_core(_: &Lua, s: &Shared, _: InstanceId, args: &Args) -> mlua::Result<Mul
         }
     } else if name == "SendNotification" {
         if let LuaValue::Table(note) = value {
-            let mut waiting = state.notifications.borrow_mut();
-            if waiting.len() == MOST_WAITING {
-                waiting.pop_front();
-            }
-            waiting.push_back(note.clone());
+            state.notify(note.clone());
         }
     } else if !IGNORED.contains(&name.as_str()) {
         return unknown("SetCore", &name);

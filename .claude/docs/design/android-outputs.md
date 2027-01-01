@@ -95,7 +95,7 @@ The APK has signature schemes 2 and 3. Every Android from 10 on reads scheme 3, 
 
 The crate's tests need no Android tools. They use `crates/apk/tests/fixtures/template.zip`, and check the structure and the signatures in Rust.
 
-`python scripts/android-check.py` has Google's tools check both outputs: `zipalign`, `apksigner`, `aapt2`, `jarsigner`, and `bundletool`, which also makes the APKs that Play would. `--large` adds packs of 210 MB and 1.5 GB, `--phone <serial>` installs and starts the outputs on a phone, and `--save` makes the fixture again. Google Play itself has taken none of them yet.
+`python scripts/android-check.py` has Google's tools check both outputs: `zipalign`, `apksigner`, `aapt2`, `jarsigner`, and `bundletool`, which also makes the APKs that Play would. `--large` adds packs of 210 MB and 1.5 GB, `--phone <serial>` installs and starts the outputs on a phone, and `--save` makes the fixture again. Google Play has taken a single-player bundle of 60 MB for internal testing, and the app it made from that runs on a phone. It has been given no client and no bundle with asset packs.
 
 ## Sources
 

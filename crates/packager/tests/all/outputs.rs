@@ -586,13 +586,9 @@ fn the_games_exe_carries_its_name_and_icon() {
             placewright_pack::image::decode_png(&made).unwrap().width,
             icon::LARGEST
         );
-        // In the packs a client reads, not in the server's.
-        for (pack, has) in [
-            (&built.game, true),
-            (&built.client, true),
-            (&built.server, false),
-        ] {
-            assert_eq!(pack.index.assets.contains_key(icon::ICON_ID), has);
+        // In every pack: the client's for its window, the server's for its admin panel.
+        for pack in [&built.game, &built.client, &built.server] {
+            assert!(pack.index.assets.contains_key(icon::ICON_ID));
         }
         assert_eq!(built.game.index.game.as_deref(), Some("Game"));
 
@@ -944,4 +940,56 @@ fn a_name_with_spaces_makes_files_with_none() {
     let name = placewright_packager::project::file_name;
     assert_eq!(name("My  Great Game "), "My-Great-Game");
     assert_eq!(name("Game"), "Game");
+}
+
+/// The server's settings and readme for the admin panel, on one machine and on the
+/// coordinator's of many; a host machine has none.
+#[test]
+fn the_admin_panel_is_a_setting_of_the_server_and_its_readme_says_how_to_open_it() {
+    let dir = folder("admin");
+    let out = dir.join("build");
+    let on = project(&dir, "server = true", "4288914085");
+    let built = bake(&on);
+    let write = |outputs: &str| {
+        let project = project(&dir, outputs, "4288914085");
+        outputs::write(&project, &built, &runtimes(&dir, &ALL, false), &out).unwrap();
+    };
+    let read = |file: &str| std::fs::read_to_string(out.join(file)).unwrap();
+    let config = |file: &str| read(file).parse::<toml_edit::DocumentMut>().unwrap();
+    let set = [
+        ".\\placewright-server.exe admin set-password",
+        "./placewright-server-linux admin set-password",
+    ];
+    for (hosting, folder) in [("run", "server"), ("agents", "server/coordinator")] {
+        let outputs = format!(
+            "server = true\nhosting = \"{hosting}\"\ncoordinator = \"https://a.example.com:50000\"\n"
+        );
+        for (fields, is_on, port) in [
+            ("", true, 50443),
+            ("admin-port = 9000", true, 9000),
+            ("admin-panel = false", false, 50443),
+        ] {
+            write(&format!("{outputs}{fields}"));
+            let file = format!("{folder}/server.toml");
+            let settings = config(&file);
+            assert_eq!(settings["admin-panel"].as_bool(), Some(is_on));
+            let listen = format!("127.0.0.1:{port}");
+            assert_eq!(settings["admin-listen"].as_str(), Some(listen.as_str()));
+            assert!(settings.get("admin-origin").is_none());
+            assert!(read(&file).contains("\n# admin-origin = \"https://"));
+
+            let readme = read(&format!("{folder}/README.txt"));
+            for words in set {
+                assert!(readme.contains(words), "`{words}` is not in:\n{readme}");
+            }
+            assert!(readme.contains(&format!("http://localhost:{port} ")));
+            assert_eq!(
+                readme.contains("set\nadmin-panel = true"),
+                !is_on,
+                "{readme}"
+            );
+        }
+    }
+    assert!(!read("server/host/server.toml").contains("admin-"));
+    assert!(!read("server/host/README.txt").contains("admin"));
 }

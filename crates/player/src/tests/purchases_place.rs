@@ -2,7 +2,7 @@
 //! through PayPal, whose servers are played by a stand-in, and as a place played from its
 //! file has it, where nothing is charged.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use placewright_pack::image::Effort;
@@ -10,7 +10,10 @@ use placewright_pack::{ids, Kind, Loader, Location, MemoryFetch, Sides};
 use placewright_payments::relay::stand_in as relays;
 use placewright_payments::stand_in::{self, StandIn};
 use placewright_payments::{Practice, Sales, Till};
-use placewright_roles::{Checkout, DataRequest, DataResult, DataStore, Goods, Platform, RequestId};
+use placewright_roles::{
+    pass_key, Checkout, DataError, DataRequest, DataResult, DataStore, DeviceStore, Goods,
+    ListOrders, ListSales, Outcome, Platform, RequestId, Sale, Stage, LEDGER, SALES,
+};
 use placewright_simulation::details::DetailFeed;
 
 use super::*;
@@ -25,6 +28,14 @@ pub(super) const PANEL: &str = "CoreGui.Purchase.Panel";
 pub(super) struct Shared {
     store: Rc<RefCell<MemoryDataStore>>,
     replies: Vec<(RequestId, DataResult)>,
+    /// What it fails at, as a database that is away for a while.
+    fails: Rc<Cell<Option<Fails>>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Fails {
+    WritingSales,
+    RemovingOrders,
 }
 
 impl Shared {
@@ -32,13 +43,60 @@ impl Shared {
         Shared {
             store: Rc::new(RefCell::new(MemoryDataStore::new())),
             replies: Vec::new(),
+            fails: Rc::default(),
         }
+    }
+
+    fn ask(&self, request: DataRequest) -> DataResult {
+        let mut store = self.store.borrow_mut();
+        store.request(request);
+        store.poll().pop().unwrap().1
+    }
+
+    /// The history of the game's sales, the newest first.
+    pub(super) fn sales(&self) -> Vec<Sale> {
+        let list = ListSales {
+            game: GAME,
+            user: None,
+            from_ms: None,
+            until_ms: None,
+            after: None,
+            limit: 100,
+            now_ms: NOW,
+        };
+        list.read(self.ask(list.request()).unwrap())
+    }
+
+    /// How far each order that is still kept has come.
+    fn stages(&self) -> Vec<Stage> {
+        let list = ListOrders {
+            game: GAME,
+            user: None,
+            after: None,
+            limit: 100,
+            now_ms: NOW,
+        };
+        let orders = list.read(self.ask(list.request()).unwrap()).into_iter();
+        orders.map(|(_, order)| order.stage()).collect()
     }
 }
 
 impl DataStore for Shared {
     fn request(&mut self, request: DataRequest) -> RequestId {
+        let fails = match &request {
+            DataRequest::WriteIf { key, .. } if key.store == SALES => Some(Fails::WritingSales),
+            DataRequest::Remove { key, .. } if key.store == LEDGER => Some(Fails::RemovingOrders),
+            _ => None,
+        };
         let mut store = self.store.borrow_mut();
+        if fails.is_some() && fails == self.fails.get() {
+            // Another request, for an id of its own.
+            let id = store.request(DataRequest::Get(pass_key(GAME, 0, 0)));
+            store.poll();
+            let failed = DataError::Failed("it is away".to_owned());
+            self.replies.push((id, Err(failed)));
+            return id;
+        }
         let id = store.request(request);
         self.replies.extend(store.poll());
         id
@@ -70,10 +128,25 @@ pub(super) fn pack() -> MemoryFetch {
 
 /// A server on the place whose data are in `store`, with a player in it.
 fn playing(pack: &MemoryFetch, store: &Shared, checkout: Box<dyn Checkout>) -> Pair {
+    playing_on(pack, store, checkout, None)
+}
+
+/// As [`playing`], on a phone that has this store.
+pub(super) fn playing_on(
+    pack: &MemoryFetch,
+    store: &Shared,
+    checkout: Box<dyn Checkout>,
+    phone: Option<Box<dyn DeviceStore>>,
+) -> Pair {
     let loader = || Loader::new(Box::new(pack.clone()), Location::Folder("pack".into()));
     let mut pair = Pair::on(places::load(PLACE_FILE));
     pair.server.runtime().set_stores(Stores {
         data: Box::new(store.clone()),
+        // A provider has a clock of its own, which is the machine's.
+        unix_ms: Box::new(|| {
+            let now = std::time::SystemTime::UNIX_EPOCH.elapsed();
+            now.unwrap().as_millis() as u64
+        }),
         ..stores()
     });
     pair.server.runtime().set_checkout(checkout);
@@ -81,6 +154,10 @@ fn playing(pack: &MemoryFetch, store: &Shared, checkout: Box<dyn Checkout>) -> P
     pair.client.set_details(DetailFeed::new(loader()));
     pair.client.set_fonts(FontFeed::new(loader()));
     pair.client.set_content(ContentFeed::new(loader()));
+    if let Some(phone) = phone {
+        pair.client.set_platform(Platform::Android);
+        pair.client.set_device_store(phone);
+    }
     pair.join();
     pair.client.runtime.set_viewport_size([1280.0, 720.0]);
     pair.client.start_scripts(Wanted::ALL).unwrap();
@@ -94,22 +171,22 @@ fn text(pair: &Pair, path: &str) -> String {
     model.read(id).text("Text").unwrap_or_default().to_string()
 }
 
-fn label(pair: &Pair, name: &str) -> String {
+pub(super) fn label(pair: &Pair, name: &str) -> String {
     text(pair, &format!("{SCREEN}.{name}"))
 }
 
-fn is_open(pair: &Pair) -> bool {
+pub(super) fn is_open(pair: &Pair) -> bool {
     find(&pair.client.runtime.model().borrow(), PANEL).is_some()
 }
 
 /// Presses one of the place's buttons, and gives what the panel then says.
-fn prompt(pair: &mut Pair, button: &str) -> [String; 3] {
+pub(super) fn prompt(pair: &mut Pair, button: &str) -> [String; 3] {
     pair.click(&format!("{SCREEN}.List.{button}"));
     pair.fed_frames(20);
     ["Item", "Price", "Message"].map(|name| text(pair, &format!("{PANEL}.{name}")))
 }
 
-fn press(pair: &mut Pair, button: &str) {
+pub(super) fn press(pair: &mut Pair, button: &str) {
     pair.click(&format!("{PANEL}.{button}"));
     pair.fed_frames(20);
 }
@@ -123,7 +200,7 @@ fn till(paypal: &StandIn) -> Box<dyn Checkout> {
 
 /// Plays on until something is so. The provider is asked on a thread of its own, so it is
 /// given time to answer. What is shown by then is laid out, so that it can be pressed.
-fn until(pair: &mut Pair, what: &str, so: impl Fn(&Pair) -> bool) {
+pub(super) fn until(pair: &mut Pair, what: &str, so: impl Fn(&Pair) -> bool) {
     for _ in 0..3000 {
         if so(pair) {
             // A panel is laid out in the frame after the one that puts it there.
@@ -133,7 +210,7 @@ fn until(pair: &mut Pair, what: &str, so: impl Fn(&Pair) -> bool) {
         pair.fed_frames(5);
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    panic!("never: {what}");
+    panic!("never: {what}; {:?}", pair.server_printed());
 }
 
 /// Presses Buy, and gives PayPal's name for the order on the page that opens.
@@ -147,16 +224,16 @@ fn go_to_pay(pair: &mut Pair) -> String {
     page.strip_prefix(start).expect(&page).to_owned()
 }
 
-fn message(pair: &Pair) -> String {
+pub(super) fn message(pair: &Pair) -> String {
     text(pair, &format!("{PANEL}.Message"))
 }
 
-fn has_coins(coins: u32) -> impl Fn(&Pair) -> bool {
+pub(super) fn has_coins(coins: u32) -> impl Fn(&Pair) -> bool {
     move |pair| label(pair, "Coins") == format!("Coins: {coins}")
 }
 
 /// Long enough for the server to look at its orders again.
-const A_WHILE: usize = 400;
+pub(super) const A_WHILE: usize = 400;
 
 #[test]
 fn a_product_is_given_once_the_player_agreed_and_the_money_is_taken() {
@@ -214,6 +291,60 @@ fn a_product_is_given_once_the_player_agreed_and_the_money_is_taken() {
     pair.fed_frames(A_WHILE);
     assert_eq!(label(&pair, "Coins"), "Coins: 100");
     assert_eq!(paypal.asked().len(), asked, "a given order is asked after");
+
+    // It is in the history, once.
+    let sales = store.sales();
+    let [sale] = &sales[..] else {
+        panic!("{sales:?}");
+    };
+    assert_eq!((sale.id.user, sale.item), (42, 3754210372));
+    assert_eq!(
+        (sale.goods, sale.name.as_deref()),
+        (Goods::Product, Some("100 coins"))
+    );
+    assert_eq!(
+        (sale.robux, sale.amount.unwrap().to_string()),
+        (300, "$3.00".to_owned())
+    );
+    assert_eq!(sale.through, "paypal");
+    assert_eq!(sale.payment.as_ref(), Some(&order));
+    assert!(sale.receipt.is_some());
+    assert_eq!(sale.outcome, Outcome::Given);
+    assert_eq!(store.stages(), []);
+}
+
+#[test]
+fn a_sale_is_in_the_history_once_wherever_the_server_stops() {
+    for fails in [Fails::WritingSales, Fails::RemovingOrders] {
+        let (pack, store, paypal) = (pack(), Shared::new(), StandIn::default());
+        let mut pair = playing(&pack, &store, till(&paypal));
+        prompt(&mut pair, "BuyVip");
+        let order = go_to_pay(&mut pair);
+        assert_eq!(store.stages(), [Stage::Begun]);
+        paypal.approve(&order);
+        store.fails.set(Some(fails));
+        let owned = "Gold: not owned, Vip: owned";
+        until(&mut pair, "it is owned", |pair| {
+            label(pair, "Passes") == owned
+        });
+        pair.fed_frames(A_WHILE);
+        // The order is kept until its line is written.
+        assert_eq!(store.stages(), [Stage::Paid]);
+        let lines = usize::from(fails == Fails::RemovingOrders);
+        assert_eq!(store.sales().len(), lines);
+        drop(pair);
+        store.fails.set(None);
+        let mut pair = playing(&pack, &store, till(&paypal));
+        pair.fed_frames(A_WHILE);
+        assert_eq!(store.stages(), []);
+        let sales = store.sales();
+        assert_eq!(sales.len(), 1);
+        assert_eq!(
+            (sales[0].goods, &sales[0].outcome),
+            (Goods::Pass, &Outcome::Given)
+        );
+        assert_eq!(paypal.captures(), 1);
+    }
 }
 
 #[test]
@@ -265,6 +396,9 @@ fn a_payment_that_is_declined_gives_nothing_and_ends_the_prompt() {
         pair.fed_frames(3 * A_WHILE);
         assert_eq!(paypal.asked().len(), asked);
         assert_eq!(label(&pair, "Coins"), "Coins: 0");
+        let sales = store.sales();
+        assert_eq!(sales.len(), 1);
+        assert!(matches!(&sales[0].outcome, Outcome::Declined(why) if !why.is_empty()));
     }
 }
 
@@ -398,6 +532,7 @@ fn a_place_played_from_its_file_charges_nobody() {
     pair.fed_frames(A_WHILE);
     assert!(pair.client.take_shop_page().is_none());
     assert_eq!(label(&pair, "Coins"), "Coins: 100");
+    assert_eq!((store.sales(), store.stages()), (Vec::new(), Vec::new()));
 }
 
 /// The relay of the game played alone, which sells what the place does.
@@ -567,7 +702,8 @@ fn alone_a_payment_nobody_agrees_to_ends_the_prompt() {
 fn the_relay_is_the_one_the_games_pack_names() {
     let builder = placewright_assets::content::engine_with(Effort::Quick).unwrap();
     let mut index = builder.build("test", Sides::BOTH).unwrap().index;
-    let relay_of = crate::session::roles::relay_of;
+    let known = placewright_payments::providers();
+    let relay_of = |index: &_| crate::session::roles::sells_of(index, known).relay;
     assert_eq!(relay_of(&index), None);
     let there = relay().relay();
     index.relay = Some(placewright_pack::RelayAt {

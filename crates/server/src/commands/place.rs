@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use placewright_native::{files, loose};
+use placewright_native::{files, loose, machine};
 use placewright_netstore::{PostgresDataStore, RedisMemoryStore, RedisMessaging, DEFAULT_PREFIX};
 use placewright_pack::Loader;
 use placewright_payments::Till;
@@ -25,6 +25,7 @@ use placewright_roles::{
 };
 use placewright_script::{terminal_output, OutputLevel, Outside, Stores};
 use placewright_server::host::{self, Served};
+use placewright_server::hosting::Hosted;
 use placewright_server::server::Door;
 use placewright_simulation::animations::AnimationFeed;
 use placewright_simulation::details::DetailFeed;
@@ -358,9 +359,13 @@ pub fn run(options: &Options) -> Result<(), String> {
         address,
         mut moves,
     } = listen(&address, options.host.as_deref(), launched)?;
+    let (order, orders) = mpsc::channel();
     let stop = Stop::listen_with(launched, move |line| {
+        // A server that is gone waits for no answer, and does nothing more.
+        if let Some(given) = control::parse_order(line).filter(|_| launched) {
+            return order.send(given).is_ok();
+        }
         let answer = control::parse_answer(line);
-        // A server that is gone waits for no answer.
         answer.is_some_and(|answer| answers.send(answer).is_ok())
     })?;
 
@@ -393,6 +398,12 @@ pub fn run(options: &Options) -> Result<(), String> {
         println!("{} {address}", control::ADDRESS);
     }
 
+    if launched {
+        served.server.set_hosted(Hosted {
+            orders,
+            memory: Box::new(machine::own_memory),
+        });
+    }
     served.most_steps = options.steps;
     let limit = options.seconds.map(Duration::from_secs_f64);
     host::serve(&mut served, |served| {
@@ -412,7 +423,8 @@ pub fn run(options: &Options) -> Result<(), String> {
     // Dropping the server closes its stores, carrying out what they were asked.
     drop(served);
     eprintln!("placewright-server: stopped after {steps} steps");
-    if failed.get() {
+    // To its launcher an exit that is no success is a crash, which a script's error is not.
+    if failed.get() && !launched {
         return Err("a script on the server wrote an error".to_owned());
     }
     Ok(())

@@ -11,6 +11,15 @@ pub const KEPT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 /// An hour in milliseconds. Of the writes of one clock hour, only the last is kept.
 const HOUR_MS: u64 = 60 * 60 * 1000;
 
+/// The most characters a script may name a store, a scope or a key with. A store of the
+/// engine's own has a longer name, so no script can open it.
+pub const LONGEST_NAME: usize = 50;
+
+/// Whether a store is the engine's own. No list of stores or of a user's keys has it.
+pub fn is_engines(store: &str) -> bool {
+    store.chars().count() > LONGEST_NAME
+}
+
 /// What a value is kept under. The game id is part of every key, so one game can
 /// never read or write another's values.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -88,6 +97,9 @@ pub struct Write {
     pub rank: Option<i64>,
     /// The writer's clock, in milliseconds since the Unix epoch.
     pub now_ms: u64,
+    /// Keeps what it takes the place of as an older version whatever hour that is from. An
+    /// ordered store keeps none all the same.
+    pub keep: bool,
 }
 
 impl Write {
@@ -97,6 +109,19 @@ impl Write {
             value: value.into(),
             now_ms,
             ..Write::default()
+        }
+    }
+
+    /// A write of another value over an entry by hand: what is kept beside the entry stays, and
+    /// the entry stays as an older version. An ordered store's value has its `rank`.
+    pub fn edit(entry: &Entry, value: impl Into<Vec<u8>>, rank: Option<i64>, now_ms: u64) -> Self {
+        Write {
+            value: value.into(),
+            user_ids: entry.info.user_ids.clone(),
+            metadata: entry.info.metadata.clone(),
+            rank,
+            now_ms,
+            keep: true,
         }
     }
 
@@ -111,11 +136,11 @@ impl Write {
 
 /// When a version written at `old_ms` stops being readable once a write at `now_ms`
 /// takes its place, or `None` if it is gone at once. An ordered store keeps no old
-/// version, and the rest keep the last of each clock hour. A removal, and a write to
-/// a removed key, always keep what was there.
-pub fn kept_until(ordered: bool, removal: bool, old_ms: u64, now_ms: u64) -> Option<u64> {
+/// version, and the rest keep the last of each clock hour. What was there is `always` kept by
+/// a removal, a write to a removed key and a write that says so.
+pub fn kept_until(ordered: bool, always: bool, old_ms: u64, now_ms: u64) -> Option<u64> {
     let same_hour = old_ms / HOUR_MS == now_ms / HOUR_MS;
-    (!ordered && (removal || !same_hour)).then(|| now_ms.saturating_add(KEPT_MS))
+    (!ordered && (always || !same_hour)).then(|| now_ms.saturating_add(KEPT_MS))
 }
 
 /// A read or write did not happen.
@@ -190,12 +215,20 @@ pub enum DataRequest {
     RemoveVersion { key: DataKey, version: Version },
     /// Lists the versions of a key. Answered with [`DataReply::Versions`].
     ListVersions(ListVersions),
-    /// Lists the keys of a standard store. Answered with [`DataReply::Keys`].
+    /// Lists the keys of a store. Answered with [`DataReply::Keys`].
     ListKeys(ListKeys),
-    /// Lists a game's standard stores. Answered with [`DataReply::Stores`].
+    /// Lists the same keys with what they hold, without those that were removed. Answered with
+    /// [`DataReply::Entries`].
+    ListEntries(ListKeys),
+    /// Lists a game's stores. Answered with [`DataReply::Stores`].
     ListStores(ListStores),
     /// Lists an ordered store's keys by rank. Answered with [`DataReply::Sorted`].
     Sorted(Sorted),
+    /// Lists the same keys with what they hold. Answered with [`DataReply::Entries`].
+    SortedEntries(Sorted),
+    /// Lists the keys that are about a user, over all of a game's stores. It looks at every
+    /// key of the game. Answered with [`DataReply::Found`].
+    ListKeysOf(ListKeysOf),
 }
 
 /// Which versions of a key to list: those written from `from_ms` to `to_ms`, in the
@@ -219,6 +252,8 @@ pub struct ListVersions {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListKeys {
     pub game: GameId,
+    /// Whether the store is an ordered one.
+    pub ordered: bool,
     pub store: String,
     /// The scope to list, or `None` for every one.
     pub scope: Option<String>,
@@ -233,15 +268,53 @@ pub struct ListKeys {
 }
 
 /// Which of a game's stores to list, in the order of their names' bytes. A store is
-/// there as long as it holds a key.
+/// there as long as it holds a key. The [engine's own](is_engines) are left out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListStores {
     pub game: GameId,
+    /// Whether to list the ordered stores, or the standard ones.
+    pub ordered: bool,
     pub prefix: String,
     /// Only names that follow this one.
     pub after: Option<String>,
     pub limit: u32,
     pub now_ms: u64,
+}
+
+/// Which keys that are about a user to list: those whose [`Info::user_ids`] hold the user, and
+/// those whose text has the user's id in it as a whole number, as `Player_1042` has 1042 and
+/// `Player_10421` has not. They come in the order of their stores, standard ones first, scopes
+/// and keys. The [engine's own](is_engines) stores are left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListKeysOf {
+    pub game: GameId,
+    pub user: i64,
+    /// Only keys that follow this one.
+    pub after: Option<DataKey>,
+    pub limit: u32,
+    pub now_ms: u64,
+}
+
+impl ListKeysOf {
+    /// Whether a key's text has the user's id in it as a whole number.
+    pub fn is_in(&self, key: &str) -> bool {
+        let id = self.user.to_string();
+        let is_digit = |byte: Option<&u8>| byte.is_some_and(u8::is_ascii_digit);
+        let bytes = key.as_bytes();
+        key.match_indices(&id).any(|(at, _)| {
+            let before = at.checked_sub(1).and_then(|at| bytes.get(at));
+            !is_digit(before) && !is_digit(bytes.get(at + id.len()))
+        })
+    }
+}
+
+/// A key a [`ListKeysOf`] found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundKey {
+    pub key: DataKey,
+    pub updated_ms: u64,
+    /// Whether it was removed, and has only older versions.
+    pub deleted: bool,
 }
 
 /// Which keys of an ordered store to list, by rank and then by the key's bytes; the
@@ -251,6 +324,8 @@ pub struct Sorted {
     pub game: GameId,
     pub store: String,
     pub scope: String,
+    /// How the key starts.
+    pub prefix: String,
     pub ascending: bool,
     /// The least and the greatest rank to list.
     pub min: Option<i64>,
@@ -293,6 +368,9 @@ pub enum DataReply {
     Keys(Vec<String>),
     Stores(Vec<StoreInfo>),
     Sorted(Vec<(String, i64)>),
+    /// Keys, by their paths, and what they hold.
+    Entries(Vec<(String, Entry)>),
+    Found(Vec<FoundKey>),
 }
 
 /// How a request ended.

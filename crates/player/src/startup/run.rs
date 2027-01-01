@@ -190,10 +190,11 @@ pub fn run(options: &Options, program: &Program) -> Result<(), Failure> {
                 scripts: server_scripts,
                 // A game that takes in friends has them pay nobody: its servers are this
                 // player's own, whose word on what another bought is not to be had.
-                relay: index
+                sells: index
                     .as_ref()
                     .filter(|_| options.place.is_none() && !options.host)
-                    .and_then(roles::relay_of),
+                    .map(|index| roles::sells_of(index, placewright_payments::providers()))
+                    .unwrap_or_default(),
                 outside: options.outside.clone(),
                 failed: Arc::clone(&server_failed),
             };

@@ -39,7 +39,7 @@ With `hosting = "agents"` it is two folders instead, `server/coordinator` and `s
 
 ## Android
 
-**This is not ready for players yet.** A game runs on a phone then, but leaving the app ends it, and Google Login and selling through Google Play do not work. Google Play has not been tried. A phone's browser plays a [hosted game](hosting.md) today.
+**This is not ready for players yet.** A game runs on a phone then, but leaving the app ends it, and Google Login and selling through Google Play do not work. A phone's browser plays a [hosted game](hosting.md) today.
 
 With `standalone-android` or `client-android` in the [project file](project-file.md#android), `android/` gets two files for each:
 

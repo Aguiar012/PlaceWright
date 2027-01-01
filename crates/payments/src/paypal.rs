@@ -311,6 +311,7 @@ fn taken(order: &Value) -> Looked {
         ("COMPLETED", Some(amount)) => Looked::Paid {
             amount: Some(amount),
             receipt: text(capture, "/id").to_owned(),
+            is_test: false,
         },
         ("PENDING", _) => Looked::Coming,
         ("DECLINED" | "FAILED" | "REFUNDED" | "PARTIALLY_REFUNDED", _) => {
@@ -447,6 +448,7 @@ mod tests {
         Looked::Paid {
             amount: Money::new(300, "USD"),
             receipt: "TAKEN-1".to_owned(),
+            is_test: false,
         }
     }
 

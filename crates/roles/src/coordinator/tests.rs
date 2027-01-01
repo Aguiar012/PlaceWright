@@ -5,6 +5,8 @@ use crate::coordinator::launcher::fake::{self, Started};
 use crate::coordinator::ticket::fake::Issuer;
 use crate::{Seat, ServerReply};
 
+mod hosting;
+
 fn user(id: i64) -> UserRecord {
     UserRecord {
         user: UserId(id),
@@ -182,6 +184,21 @@ fn the_servers_of_a_launcher_that_does_not_answer_are_forgotten() {
         fn stop(&mut self, _: GameId, _: ServerId) -> Result<(), LaunchError> {
             Ok(())
         }
+        fn begin(&mut self, spec: &ServerSpec) -> Result<(), LaunchError> {
+            self.start(spec).map(drop)
+        }
+        fn begun(&mut self) -> Vec<crate::Started> {
+            Vec::new()
+        }
+        fn order(
+            &mut self,
+            _: GameId,
+            _: ServerId,
+            _: u64,
+            _: &crate::ServerOrder,
+        ) -> Result<(), String> {
+            Ok(())
+        }
         fn tell(&mut self, _: GameId, _: ServerId, _: u64, _: &ServerReply) {}
         fn servers(&self) -> Vec<crate::ServerStatus> {
             Vec::new()
@@ -298,6 +315,21 @@ fn a_full_launcher_is_passed_over_and_one_that_does_not_answer_is_forgotten() {
         }
         fn stop(&mut self, _: GameId, _: ServerId) -> Result<(), LaunchError> {
             Err(LaunchError::UnknownServer)
+        }
+        fn begin(&mut self, spec: &ServerSpec) -> Result<(), LaunchError> {
+            self.start(spec).map(drop)
+        }
+        fn begun(&mut self) -> Vec<crate::Started> {
+            Vec::new()
+        }
+        fn order(
+            &mut self,
+            _: GameId,
+            _: ServerId,
+            _: u64,
+            _: &crate::ServerOrder,
+        ) -> Result<(), String> {
+            Ok(())
         }
         fn tell(&mut self, _: GameId, _: ServerId, _: u64, _: &ServerReply) {}
         fn servers(&self) -> Vec<crate::ServerStatus> {

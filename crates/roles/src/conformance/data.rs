@@ -3,8 +3,10 @@
 
 use super::{Blocking, START_MS};
 use crate::{
-    DataError, DataKey, DataReply, DataRequest, DataStore, Entry, GameId, Info, ListKeys,
-    ListStores, ListVersions, Sorted, StoreInfo, Version, VersionInfo, Write, KEPT_MS,
+    DataError, DataKey, DataReply, DataRequest, DataStore, Entry, FoundKey, GameId, Goods, Info,
+    ListKeys, ListKeysOf, ListOrders, ListSales, ListStores, ListVersions, Money, Order, OrderId,
+    Outcome, Sale, Sorted, Stage, StoreInfo, Version, VersionInfo, Write, KEPT_MS, LEDGER, SALES,
+    SALES_KEPT_MS,
 };
 
 const MINUTE: u64 = 60_000;
@@ -67,6 +69,28 @@ impl<S: DataStore> Blocking<S> {
         }
     }
 
+    fn entries(&mut self, request: DataRequest) -> Vec<(String, String)> {
+        match self.ask(request) {
+            Ok(DataReply::Entries(entries)) => entries
+                .into_iter()
+                .map(|(key, entry)| (key, String::from_utf8(entry.value).unwrap()))
+                .collect(),
+            other => panic!("a list was answered with {other:?}"),
+        }
+    }
+
+    fn keys_of(&mut self, list: ListKeysOf) -> Vec<FoundKey> {
+        match self.ask(DataRequest::ListKeysOf(list)) {
+            Ok(DataReply::Found(keys)) => keys,
+            other => panic!("a list was answered with {other:?}"),
+        }
+    }
+
+    fn sales(&mut self, list: &ListSales) -> Vec<Sale> {
+        let reply = self.ask(list.request()).unwrap();
+        list.read(reply)
+    }
+
     fn sorted(&mut self, list: Sorted) -> Vec<(String, i64)> {
         match self.ask(DataRequest::Sorted(list)) {
             Ok(DataReply::Sorted(keys)) => keys,
@@ -90,6 +114,7 @@ fn all_versions(key: &DataKey, now_ms: u64) -> ListVersions {
 fn all_keys(scope: Option<&str>) -> ListKeys {
     ListKeys {
         game: GameId(1),
+        ordered: false,
         store: "coins".to_owned(),
         scope: scope.map(str::to_owned),
         prefix: String::new(),
@@ -103,6 +128,7 @@ fn all_keys(scope: Option<&str>) -> ListKeys {
 fn all_stores() -> ListStores {
     ListStores {
         game: GameId(1),
+        ordered: false,
         prefix: String::new(),
         after: None,
         limit: 100,
@@ -115,6 +141,7 @@ fn all_sorted() -> Sorted {
         game: GameId(1),
         store: "best".to_owned(),
         scope: "global".to_owned(),
+        prefix: String::new(),
         ascending: true,
         min: None,
         max: None,
@@ -372,6 +399,20 @@ pub fn keys_are_listed_by_scope_and_prefix(store: impl DataStore) {
         ..all_keys(Some("global"))
     });
     assert_eq!(without, ["B", "a%1", "a_1", "\u{e9}"]);
+    // With what they hold, a removed key is left out in any case.
+    let list = ListKeys {
+        after: Some("global/a%1".to_owned()),
+        limit: 2,
+        ..all_keys(None)
+    };
+    let pairs = [("global/a_1", "1"), ("global/\u{e9}", "1")];
+    let pairs = pairs.map(|(key, value)| (key.to_owned(), value.to_owned()));
+    assert_eq!(store.entries(DataRequest::ListEntries(list)), pairs);
+    let ordered = ListKeys {
+        ordered: true,
+        ..all_keys(None)
+    };
+    assert_eq!(store.keys(ordered), ["global/z"]);
 }
 
 pub fn stores_are_listed_with_their_times(store: impl DataStore) {
@@ -410,6 +451,23 @@ pub fn stores_are_listed_with_their_times(store: impl DataStore) {
     assert_eq!(list("", None, 2), ["Coins", "coins"]);
     assert_eq!(list("", Some("coins"), 2), ["gems"]);
     assert_eq!(list("co", None, 9), ["coins"]);
+    let ordered = store.stores(ListStores {
+        ordered: true,
+        ..all_stores()
+    });
+    assert_eq!(ordered.len(), 1);
+    assert_eq!(ordered[0].name, "best");
+    // The engine's own are in neither list.
+    store.put(&at(LEDGER, "orders", "42/a"), "1", START_MS);
+    let own = at(SALES, "sales", "42/a").ordered();
+    store.write(&own, Write::ranked("1", 1, START_MS)).unwrap();
+    for (is_ordered, count) in [(false, 3), (true, 1)] {
+        let list = ListStores {
+            ordered: is_ordered,
+            ..all_stores()
+        };
+        assert_eq!(store.stores(list).len(), count);
+    }
 }
 
 pub fn an_ordered_store_sorts_its_keys(store: impl DataStore) {
@@ -451,6 +509,19 @@ pub fn an_ordered_store_sorts_its_keys(store: impl DataStore) {
     assert_eq!(list(true, None, None, Some((5, "a")), 9), "cd");
     assert_eq!(list(false, None, None, Some((5, "c")), 2), "ae");
     assert_eq!(list(false, None, None, None, 1), "d");
+    let entries = store.entries(DataRequest::SortedEntries(Sorted {
+        ascending: false,
+        max: Some(5),
+        limit: 2,
+        ..all_sorted()
+    }));
+    let pair = |key: &str| (key.to_owned(), "5".to_owned());
+    assert_eq!(entries, [pair("c"), pair("a")]);
+    let starts = store.sorted(Sorted {
+        prefix: "b".to_owned(),
+        ..all_sorted()
+    });
+    assert_eq!(starts, [("b".to_owned(), -3)]);
 }
 
 pub fn an_ordered_store_keeps_no_older_version(store: impl DataStore) {
@@ -470,4 +541,236 @@ pub fn an_ordered_store_keeps_no_older_version(store: impl DataStore) {
     assert_eq!(store.get(&ranked("a")).unwrap(), None);
     assert_eq!(store.versions(all_versions(&ranked("a"), later)), []);
     assert_eq!(store.sorted(all_sorted()), []);
+}
+
+pub fn what_is_about_a_user_is_found(store: impl DataStore) {
+    let mut store = Blocking::new(store);
+    let at = |store: &str, scope: &str, key: &str| DataKey::new(GameId(1), store, scope, key);
+    let by_text = [
+        at("coins", "global", "1042"),
+        at("coins", "global", "Player_1042"),
+        at("coins", "slots", "1042-a"),
+        at("gems", "global", "a10421 b1042"),
+        at("best", "global", "1042").ordered(),
+    ];
+    for key in &by_text {
+        let write = Write::ranked("1", 1, START_MS);
+        store.write(key, write).unwrap();
+    }
+    for key in ["10421", "11042", "Player_110421", "104 2", "player"] {
+        store.put(&at("coins", "global", key), "1", START_MS);
+    }
+    // By who the value is about, which no other number there is taken for.
+    for (key, user_ids) in [("both", vec![7, 1042]), ("others", vec![10421, 11042, 42])] {
+        let write = Write {
+            user_ids,
+            ..Write::new("1", START_MS)
+        };
+        store.write(&at("about", "global", key), write).unwrap();
+    }
+    // Another game's, and the engine's own.
+    let elsewhere = DataKey::new(GameId(2), "coins", "global", "1042");
+    store.put(&elsewhere, "1", START_MS);
+    for key in [
+        at(LEDGER, "orders", "1042/a"),
+        at(SALES, "sales", "1042/a").ordered(),
+    ] {
+        let write = Write {
+            user_ids: vec![1042],
+            ..Write::ranked("1", 1, START_MS)
+        };
+        store.write(&key, write).unwrap();
+    }
+    let list = |after: Option<&DataKey>, limit| ListKeysOf {
+        game: GameId(1),
+        user: 1042,
+        after: after.cloned(),
+        limit,
+        now_ms: START_MS,
+    };
+    let mut expected = vec![at("about", "global", "both")];
+    expected.extend(by_text);
+    let all = store.keys_of(list(None, 99));
+    let keys: Vec<_> = all.iter().map(|found| found.key.clone()).collect();
+    assert_eq!(keys, expected);
+    assert!(all
+        .iter()
+        .all(|found| !found.deleted && found.updated_ms == START_MS));
+    // In parts, from standard stores into ordered ones.
+    let mut parts = Vec::new();
+    while let found @ [_, ..] = &store.keys_of(list(parts.last(), 2))[..] {
+        assert!(found.len() <= 2);
+        parts.extend(found.iter().map(|found| found.key.clone()));
+    }
+    assert_eq!(parts, expected);
+    // One that was removed can be put back as long as its versions are kept.
+    store.remove(&expected[1]).unwrap();
+    let found = store.keys_of(list(Some(&expected[0]), 1));
+    assert_eq!((&found[0].key, found[0].deleted), (&expected[1], true));
+}
+
+pub fn an_edit_keeps_what_it_replaces(store: impl DataStore) {
+    let mut store = Blocking::new(store);
+    let key = key("a");
+    let write = Write {
+        user_ids: vec![42],
+        metadata: Some(b"{}".to_vec()),
+        ..Write::new("1", START_MS)
+    };
+    store.write(&key, write).unwrap();
+    let shown = store.get(&key).unwrap().unwrap();
+    let edit = |entry: &Entry, value: &str, now_ms| DataRequest::WriteIf {
+        key: key.clone(),
+        expected: Some(entry.version),
+        write: Write::edit(entry, value, None, now_ms),
+    };
+    // In the same hour, where the game's own write would leave nothing.
+    let now = START_MS + MINUTE;
+    let Ok(DataReply::Stored(edited, info)) = store.ask(edit(&shown, "2", now)) else {
+        panic!("an edit was not answered as a write");
+    };
+    assert_eq!((info.user_ids, info.created_ms), (vec![42], START_MS));
+    assert_eq!(info.metadata.as_deref(), Some(&b"{}"[..]));
+    let before = store.version(&key, shown.version, now);
+    assert_eq!(before.as_deref(), Some("1"));
+    assert_eq!(store.versions(all_versions(&key, now)).len(), 2);
+    // The game saves, and an edit of what was shown before changes nothing.
+    let saved = store.put(&key, "3", now + 1);
+    let Err(DataError::Conflict(Some(there))) = store.ask(edit(&shown, "4", now + 2)) else {
+        panic!("an edit wrote over a newer save");
+    };
+    assert_eq!((there.value.as_slice(), there.version), (&b"3"[..], saved));
+    assert_eq!(store.get(&key).unwrap(), Some(there));
+    // What the game itself wrote over within the hour is gone, as ever.
+    assert_eq!(store.version(&key, edited, now), None);
+    assert_eq!(
+        store.version(&key, shown.version, now).as_deref(),
+        Some("1")
+    );
+    // An ordered store keeps none.
+    store
+        .write(&ranked("a"), Write::ranked("1", 1, START_MS))
+        .unwrap();
+    let shown = store.get(&ranked("a")).unwrap().unwrap();
+    let request = DataRequest::WriteIf {
+        key: ranked("a"),
+        expected: Some(shown.version),
+        write: Write::edit(&shown, "2", Some(2), now),
+    };
+    store.ask(request).unwrap();
+    assert_eq!(store.version(&ranked("a"), shown.version, now), None);
+    assert_eq!(store.sorted(all_sorted()), [("a".to_owned(), 2)]);
+}
+
+pub fn sales_are_listed_and_kept_for_two_years(store: impl DataStore) {
+    let mut store = Blocking::new(store);
+    let order = Order {
+        goods: Goods::Product,
+        item: 71,
+        robux: 300,
+        through: "paypal".to_owned(),
+        amount: Money::new(300, "USD"),
+        place: 1,
+        made_ms: START_MS - 5,
+        begun: Some("5O1".to_owned()),
+        token: None,
+        paid: None,
+    };
+    let id = |user, unique: &str| OrderId {
+        game: GameId(1),
+        user,
+        unique: unique.to_owned(),
+    };
+    let declined = || Outcome::Declined("no money".to_owned());
+    let line = |user, unique: &str, outcome, at| {
+        let name = Some("Coins".to_owned());
+        Sale::of(&id(user, unique), &order, name, outcome, at)
+    };
+    let first = line(4, "a", declined(), START_MS);
+    let lines = [
+        line(42, "b", Outcome::Given, START_MS + 2),
+        line(4, "d", Outcome::Given, START_MS + 1),
+        line(4, "c", declined(), START_MS + 1),
+        first.clone(),
+    ];
+    for line in &lines {
+        store.ask(line.request(None)).unwrap();
+    }
+    // The line of an order is there once, whoever writes it again.
+    let again = line(4, "a", declined(), START_MS + 9);
+    let Err(DataError::Conflict(Some(there))) = store.ask(again.request(None)) else {
+        panic!("an order has two lines");
+    };
+    assert!(!again.over(&there));
+    let given = line(4, "a", Outcome::Given, START_MS + 9);
+    assert!(given.over(&there));
+
+    let list = ListSales {
+        game: GameId(1),
+        user: None,
+        from_ms: None,
+        until_ms: None,
+        after: None,
+        limit: 9,
+        now_ms: START_MS,
+    };
+    assert_eq!(store.sales(&list), lines);
+    let with = |change: &dyn Fn(&mut ListSales)| {
+        let mut list = list.clone();
+        change(&mut list);
+        list
+    };
+    let page = with(&|list| list.limit = 2);
+    assert_eq!(store.sales(&page), lines[..2]);
+    let next = with(&|list| list.after = Some(lines[1].clone()));
+    assert_eq!(store.sales(&next), lines[2..]);
+    let own = with(&|list| list.user = Some(4));
+    assert_eq!(store.sales(&own), lines[1..]);
+    let day = with(&|list| {
+        list.from_ms = Some(START_MS);
+        list.until_ms = Some(START_MS + 2);
+    });
+    assert_eq!(store.sales(&day), lines[1..]);
+    store.ask(given.request(Some(there.version))).unwrap();
+    assert_eq!(store.sales(&list)[0], given);
+
+    // Gone after two years, whether a write has removed them yet or not.
+    let late = START_MS + 1 + SALES_KEPT_MS;
+    let then = with(&|list| list.now_ms = late);
+    assert_eq!(store.sales(&then), [given.clone(), lines[0].clone()]);
+    let last = line(4, "e", Outcome::Given, late);
+    store.ask(last.request(None)).unwrap();
+    assert_eq!(store.sales(&list), [last, given, lines[0].clone()]);
+
+    // The orders that are not done with are listed beside them.
+    let paid = Order {
+        paid: Some("9AB".to_owned()),
+        ..order.clone()
+    };
+    for (id, order) in [(id(42, "x"), &paid), (id(4, "y"), &order)] {
+        store.put(
+            &id.key(),
+            std::str::from_utf8(&order.write()).unwrap(),
+            late,
+        );
+    }
+    store.put(&id(4, "z").key(), "1", late);
+    store.remove_at(&id(4, "z").key(), late).unwrap();
+    let mut list = ListOrders {
+        game: GameId(1),
+        user: None,
+        after: None,
+        limit: 1,
+        now_ms: late,
+    };
+    let mut orders = |list: &ListOrders| {
+        let reply = store.ask(list.request()).unwrap();
+        list.read(reply)
+    };
+    assert_eq!(orders(&list), [(id(4, "y"), order.clone())]);
+    list.after = Some(id(4, "y"));
+    assert_eq!(orders(&list), [(id(42, "x"), paid.clone())]);
+    list.user = Some(4);
+    assert_eq!(orders(&list), []);
+    assert_eq!((order.stage(), paid.stage()), (Stage::Begun, Stage::Paid));
 }

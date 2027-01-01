@@ -1,26 +1,28 @@
 //! The identity role's user records in a SQLite file of their own.
 //!
-//! [`UserRecords`] is asked only at login, never in a game's frame, so a call waits
-//! for its answer. The waiting is here, behind the trait: the store has a thread of
+//! [`UserRecords`] is asked at login and by the admin's panel, never in a game's frame, so a
+//! call waits for its answer. The waiting is here, behind the trait: the store has a thread of
 //! its own that owns a current-thread `tokio` runtime and the connection, as the data
 //! store does, so a caller inside a runtime of its own can use it too (from a thread
 //! where blocking is allowed).
 
 use std::path::{Path, PathBuf};
 
+use placewright_datasql::{only_reads, people, People, Query};
 use placewright_native::files::make_folder;
 use placewright_native::worker::UserWorker;
 use placewright_roles::{Credential, UserAsk, UserId, UserRecord, UserRecords, UserReply};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Connection, Row, SqliteConnection};
 
+use crate::data::ready;
 use crate::sqlite::{not_opened, run_on_file, Schema};
 
 /// The file name of the user records in a folder.
 pub const USERS_FILE_NAME: &str = "users.sqlite";
 
-/// Every user, every credential attached to one, the hash of each email's password, and
-/// the hash of each session's token. `AUTOINCREMENT` makes SQLite
+/// Every user, with when they were here, every credential attached to one, the hash of each
+/// email's password, the hash of each session's token, and the bans. `AUTOINCREMENT` makes SQLite
 /// never give an id twice, even after the user with the highest is removed.
 const SCHEMA: Schema = Schema {
     steps: &[
@@ -49,6 +51,26 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_ms INTEGER NOT NULL
 ) WITHOUT ROWID;
 PRAGMA user_version = 2;
+",
+        // When someone was first and last here is 0 until they next come.
+        "
+ALTER TABLE users ADD COLUMN first_ms INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN last_ms INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN last_address TEXT;
+ALTER TABLE users ADD COLUMN played_ms INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX users_by_last ON users (last_ms, id);
+CREATE INDEX credentials_by_user ON credentials (user);
+CREATE TABLE bans (
+    user_id INTEGER NOT NULL PRIMARY KEY REFERENCES users (id),
+    until_ms INTEGER,
+    told TEXT NOT NULL,
+    note TEXT NOT NULL,
+    made_ms INTEGER NOT NULL,
+    address TEXT,
+    address_until_ms INTEGER
+);
+CREATE INDEX bans_by_address ON bans (address) WHERE address IS NOT NULL;
+PRAGMA user_version = 3;
 ",
     ],
 };
@@ -117,6 +139,11 @@ async fn carry_out(
     connection: &mut SqliteConnection,
     ask: UserAsk,
 ) -> Result<UserReply, sqlx::Error> {
+    // Another's write holds up no reading, and reading holds up no write.
+    if only_reads(&ask) {
+        let reply = people(&mut Users(connection), &ask).await?;
+        return Ok(reply.unwrap_or(UserReply::Done));
+    }
     let mut transaction = connection.begin_with("BEGIN IMMEDIATE").await?;
     let reply = match ask {
         UserAsk::Find { credential, given } => {
@@ -205,6 +232,10 @@ async fn carry_out(
                 .await?;
             UserReply::Done
         }
+        other => {
+            let reply = people(&mut Users(&mut transaction), &other).await?;
+            reply.unwrap_or(UserReply::Done)
+        }
     };
     transaction.commit().await?;
     Ok(reply)
@@ -268,4 +299,36 @@ async fn rename(
         .execute(connection)
         .await?;
     Ok(())
+}
+
+/// The users of an open file, as what is kept of them is asked after.
+struct Users<'c>(&'c mut SqliteConnection);
+
+impl People for Users<'_> {
+    type Row = SqliteRow;
+    type Error = sqlx::Error;
+
+    const PLACE_OF: &'static str = "instr";
+    const WAYS: &'static str =
+        "(SELECT group_concat(kind, ',') FROM credentials WHERE user = users.id)";
+
+    async fn rows(&mut self, query: Query) -> Result<Vec<SqliteRow>, sqlx::Error> {
+        ready(query).fetch_all(&mut *self.0).await
+    }
+
+    fn number(row: &SqliteRow, column: &str) -> Result<i64, sqlx::Error> {
+        row.try_get(column)
+    }
+
+    fn maybe_number(row: &SqliteRow, column: &str) -> Result<Option<i64>, sqlx::Error> {
+        row.try_get(column)
+    }
+
+    fn text(row: &SqliteRow, column: &str) -> Result<String, sqlx::Error> {
+        row.try_get(column)
+    }
+
+    fn maybe_text(row: &SqliteRow, column: &str) -> Result<Option<String>, sqlx::Error> {
+        row.try_get(column)
+    }
 }

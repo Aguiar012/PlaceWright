@@ -47,6 +47,16 @@ pub fn game_of(folder: &Path) -> Option<String> {
     read_index(folder).ok()?.game
 }
 
+/// The icon of the game the server pack in `folder` was made for, a PNG, if it has one.
+pub fn icon_of(folder: &Path) -> Option<Vec<u8>> {
+    read_index(folder).ok()?.resolve(ids::GAME_ICON)?;
+    let mut loader = loader(folder);
+    loader.request(ids::GAME_ICON);
+    // The index comes with the first poll and the icon with the next.
+    let loaded = (0..3).find_map(|_| loader.poll(0.0).pop())?;
+    Some(loaded.result.ok()?.to_vec())
+}
+
 fn read_index(folder: &Path) -> Result<Index, String> {
     let path = folder.join(INDEX_PATH);
     let bytes = files::read(&path)?;

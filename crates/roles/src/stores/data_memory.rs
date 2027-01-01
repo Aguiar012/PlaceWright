@@ -3,10 +3,11 @@
 use std::collections::BTreeMap;
 
 use super::data::{
-    kept_until, DataError, DataKey, DataReply, DataRequest, DataResult, DataStore, Entry, Info,
-    ListKeys, ListStores, ListVersions, RequestId, Sorted, StoreInfo, Version, VersionInfo, Write,
-    KEPT_MS,
+    is_engines, kept_until, DataError, DataKey, DataReply, DataRequest, DataResult, DataStore,
+    Entry, FoundKey, Info, ListKeys, ListKeysOf, ListStores, ListVersions, RequestId, Sorted,
+    StoreInfo, Version, VersionInfo, Write, KEPT_MS,
 };
+use crate::purchases::sales::{SALES, SALES_KEPT_MS};
 use crate::GameId;
 
 /// One write or removal of a key.
@@ -83,9 +84,16 @@ impl MemoryDataStore {
     fn put(&mut self, key: DataKey, value: Option<Vec<u8>>, write: Write) -> (Version, Info) {
         self.last_version += 1;
         let version = Version(self.last_version);
-        let removal = value.is_none();
+        let always = value.is_none() || write.keep;
         let ordered = key.ordered;
         let now_ms = write.now_ms;
+        if key.store == SALES {
+            let since = now_ms.saturating_sub(SALES_KEPT_MS) as i64;
+            self.records.retain(|old, record| {
+                let rank = record.latest.as_ref().and_then(|latest| latest.rank);
+                old.game != key.game || old.store != SALES || rank > Some(since)
+            });
+        }
         let record = self.records.entry(key).or_default();
         let before = record.latest.take();
         let info = Info {
@@ -98,8 +106,8 @@ impl MemoryDataStore {
             updated_ms: now_ms,
         };
         if let Some(mut before) = before {
-            let marked = removal || before.value.is_none();
-            if kept_until(ordered, marked, before.info.updated_ms, now_ms).is_some() {
+            let always = always || before.value.is_none();
+            if kept_until(ordered, always, before.info.updated_ms, now_ms).is_some() {
                 before.replaced_ms = Some(now_ms);
                 record.older.push(before);
             }
@@ -173,42 +181,66 @@ impl MemoryDataStore {
         found
     }
 
-    /// The records of a game's standard stores that hold something to list.
-    fn standard(&self, game: GameId, now_ms: u64) -> impl Iterator<Item = (&DataKey, &Kept)> {
+    /// The records of a game's stores, ordered or standard, that hold something to list.
+    fn listed(
+        &self,
+        game: GameId,
+        ordered: bool,
+        now_ms: u64,
+    ) -> impl Iterator<Item = (&DataKey, &Kept)> {
         self.records
             .iter()
-            .filter(move |(key, _)| key.game == game && !key.ordered)
+            .filter(move |(key, _)| key.game == game && key.ordered == ordered)
             .filter_map(|(key, record)| Some((key, record.latest.as_ref()?)))
             .filter(move |(_, latest)| latest.readable(now_ms))
     }
 
-    fn keys(&self, list: &ListKeys) -> Vec<String> {
-        let mut found: Vec<String> = self
-            .standard(list.game, list.now_ms)
+    fn keys(&self, list: &ListKeys) -> Vec<(String, &Kept)> {
+        let mut found: Vec<_> = self
+            .listed(list.game, list.ordered, list.now_ms)
             .filter(|(key, latest)| {
                 key.store == list.store
                     && list.scope.as_ref().is_none_or(|scope| *scope == key.scope)
                     && !(list.exclude_deleted && latest.value.is_none())
             })
-            .map(|(key, _)| match list.scope {
-                Some(_) => key.key.clone(),
-                None => format!("{}/{}", key.scope, key.key),
+            .map(|(key, latest)| match list.scope {
+                Some(_) => (key.key.clone(), latest),
+                None => (format!("{}/{}", key.scope, key.key), latest),
             })
-            .filter(|path| {
+            .filter(|(path, _)| {
                 path.starts_with(&list.prefix)
                     && list.after.as_ref().is_none_or(|after| path > after)
             })
             .collect();
-        found.sort();
+        found.sort_by(|a, b| a.0.cmp(&b.0));
         found.truncate(list.limit as usize);
         found
     }
 
+    fn keys_of(&self, list: &ListKeysOf) -> Vec<FoundKey> {
+        let about = |key: &DataKey, latest: &Kept| {
+            latest.info.user_ids.contains(&list.user) || list.is_in(&key.key)
+        };
+        // The map has them in the order they are listed in.
+        [false, true]
+            .into_iter()
+            .flat_map(|ordered| self.listed(list.game, ordered, list.now_ms))
+            .filter(|(key, latest)| !is_engines(&key.store) && about(key, latest))
+            .filter(|(key, _)| list.after.as_ref().is_none_or(|after| *key > after))
+            .take(list.limit as usize)
+            .map(|(key, latest)| FoundKey {
+                key: key.clone(),
+                updated_ms: latest.info.updated_ms,
+                deleted: latest.value.is_none(),
+            })
+            .collect()
+    }
+
     fn stores(&self, list: &ListStores) -> Vec<StoreInfo> {
         let mut found: BTreeMap<&str, StoreInfo> = BTreeMap::new();
-        for (key, latest) in self.standard(list.game, list.now_ms) {
+        for (key, latest) in self.listed(list.game, list.ordered, list.now_ms) {
             let after = list.after.as_ref().is_none_or(|after| key.store > *after);
-            if !after || !key.store.starts_with(&list.prefix) {
+            if !after || !key.store.starts_with(&list.prefix) || is_engines(&key.store) {
                 continue;
             }
             let info = found.entry(&key.store).or_insert_with(|| StoreInfo {
@@ -222,8 +254,8 @@ impl MemoryDataStore {
         found.into_values().take(list.limit as usize).collect()
     }
 
-    fn sorted(&self, list: &Sorted) -> Vec<(String, i64)> {
-        let mut found: Vec<(i64, String)> = self
+    fn sorted(&self, list: &Sorted) -> Vec<(i64, String, &Kept)> {
+        let mut found: Vec<_> = self
             .records
             .iter()
             .filter(|(key, _)| {
@@ -231,26 +263,31 @@ impl MemoryDataStore {
                     && key.game == list.game
                     && key.store == list.store
                     && key.scope == list.scope
+                    && key.key.starts_with(&list.prefix)
             })
-            .filter_map(|(key, record)| Some((record.latest.as_ref()?.rank?, key.key.clone())))
+            .filter_map(|(key, record)| {
+                let latest = record.latest.as_ref()?;
+                Some((latest.rank?, key.key.clone(), latest))
+            })
             .filter(|at| {
+                let place = (at.0, &at.1);
                 list.min.is_none_or(|min| at.0 >= min)
                     && list.max.is_none_or(|max| at.0 <= max)
                     && list
                         .after
                         .as_ref()
                         .is_none_or(|after| match list.ascending {
-                            true => at > after,
-                            false => at < after,
+                            true => place > (after.0, &after.1),
+                            false => place < (after.0, &after.1),
                         })
             })
             .collect();
-        found.sort();
+        found.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
         if !list.ascending {
             found.reverse();
         }
         found.truncate(list.limit as usize);
-        found.into_iter().map(|(rank, key)| (key, rank)).collect()
+        found
     }
 
     fn carry_out(&mut self, request: DataRequest) -> DataResult {
@@ -298,9 +335,27 @@ impl MemoryDataStore {
                 DataReply::Removed(self.remove_version(&key, version))
             }
             DataRequest::ListVersions(list) => DataReply::Versions(self.versions(&list)),
-            DataRequest::ListKeys(list) => DataReply::Keys(self.keys(&list)),
+            DataRequest::ListKeys(list) => {
+                let keys = self.keys(&list).into_iter();
+                DataReply::Keys(keys.map(|(path, _)| path).collect())
+            }
+            DataRequest::ListEntries(mut list) => {
+                list.exclude_deleted = true;
+                let keys = self.keys(&list).into_iter();
+                let entries = keys.filter_map(|(path, kept)| Some((path, kept.entry()?)));
+                DataReply::Entries(entries.collect())
+            }
             DataRequest::ListStores(list) => DataReply::Stores(self.stores(&list)),
-            DataRequest::Sorted(list) => DataReply::Sorted(self.sorted(&list)),
+            DataRequest::Sorted(list) => {
+                let keys = self.sorted(&list).into_iter();
+                DataReply::Sorted(keys.map(|(rank, key, _)| (key, rank)).collect())
+            }
+            DataRequest::SortedEntries(list) => {
+                let keys = self.sorted(&list).into_iter();
+                let entries = keys.filter_map(|(_, key, kept)| Some((key, kept.entry()?)));
+                DataReply::Entries(entries.collect())
+            }
+            DataRequest::ListKeysOf(list) => DataReply::Found(self.keys_of(&list)),
         })
     }
 }

@@ -2,7 +2,7 @@
 
 Part of the [headless core design](../core-design.md): a web page, served by the coordinator, from which the person who hosts a game watches it and runs it.
 
-**Not built.** It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. These are decided, and everything else in this doc is **Proposed**:
+It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. **Built:** the login and [its guards](#keeping-others-out), the page's heading and tabs, and Admin access. The other screens say that they are not built yet. [Asking a game server](#asking-a-game-server), and what the panel keeps and asks of the [bans](#bans), the [players](#players), [saved data](#saved-data) and [purchases](#purchases), are built too. These are decided, and everything else in this doc is **Proposed**:
 
 - One panel is for one game: its coordinator, all its places and game servers, and every machine that hosts them.
 - It asks for a user name and a password. There is one admin.
@@ -36,16 +36,19 @@ There is no password to begin with, and no panel until there is one. On the serv
 placewright-server admin set-password
 ```
 
-It asks for the user name and the password at the terminal, never as flags, and keeps them in the save folder. The same command sets a forgotten password, and ends every session. `placewright-server admin allow-any-address` takes back a list of addresses that shut its owner out. Both work while the game runs, which takes the change up at once.
+It asks for the user name and the password at the terminal, never as flags, and keeps them in the save folder. The same command sets a forgotten password, and ends every session. `placewright-server admin allow-any-address` takes back a list of addresses that shut its owner out. Both work while the game runs, which takes the change up within a second. They find the save folder as `run` does, by the `server.toml` beside the program or `--config`, or take it as `--save`. With input that is not a terminal, `set-password` reads the name and then the password, a line each.
 
 | Field of `server.toml` | Is | Without it |
 |---|---|---|
+| `admin-panel` | Whether there is a panel; a build writes it and `admin-listen` from the [project file](../packager.md#the-project-file). `false`, or the flag `--no-admin-panel`, and nothing listens whatever password is set, which `set-password` says | `true` |
 | `admin-listen` | Where the panel listens | `127.0.0.1:50443` |
-| `admin-origin` | The address its page is opened at, when a proxy or a name of its own stands before it | The address it listens on |
+| `admin-origin` | The origin its page is opened at, as `https://play.example.com`, when a proxy or a name of its own stands before it. HTTPS, unless it is this machine's own | The address it listens on |
+
+With the default port taken by another program, the game runs without the panel and warns. An `admin-listen` the host chose that cannot be had stops the start.
 
 - **From elsewhere, with nothing opened:** `ssh -L 50443:127.0.0.1:50443 <server>`, then `http://localhost:50443`. The documentation site gives this first.
-- **Opened:** with `admin-listen` on any address but this machine's own it speaks HTTPS alone, with the coordinator's `certificate`, or the [game key's](http-api.md#the-game-key) own, of which a browser warns. It refuses to start on plain HTTP there.
-- **Behind a proxy** on the same machine it stays on `127.0.0.1`, and `admin-origin` is the public address. The address attempts are counted by is then the last in `X-Forwarded-For`, which is believed from this machine alone.
+- **Opened:** with `admin-listen` on any address but this machine's own it speaks HTTPS alone, with the coordinator's `certificate`, or the [game key's](http-api.md#the-game-key) own, of which a browser warns. It never speaks plain HTTP there, even with `plain-http`.
+- **Behind a proxy** on the same machine it stays on `127.0.0.1`, and `admin-origin` is the public origin. It may be the game's own: the proxy sends the panel `/admin/` and `/v1/admin/`, and the game the rest. An SSH tunnel still works beside it. The address attempts are counted by is then the last in `X-Forwarded-For`, which is believed from this machine alone.
 
 Only `run` and `coordinator` serve it. An `agent` has none: its machine is seen from the coordinator's.
 
@@ -59,8 +62,8 @@ The panel can edit what players saved and read what they bought, so it is guarde
 | A weak password | 14 characters at least, and none of a list of common ones |
 | A stolen file | The password is an Argon2id hash, as [a player's](identity.md#accounts) is; a session is kept as a hash |
 | Telling whether a name exists | One message for a wrong name and a wrong password, after the same time |
-| A stolen session | The token is 32 random bytes in a cookie that is `HttpOnly`, `SameSite=Strict`, and `Secure` over HTTPS. It ends after 30 minutes of nothing done and 12 hours in any case, and with a change of password |
-| Another site's page | A request that changes something must be JSON and carry the panel's own `Origin`. The `Host` must be the panel's own, which also stops a name pointed at `127.0.0.1` |
+| A stolen session | The token is 32 random bytes in a cookie that is `HttpOnly`, `SameSite=Strict`, and `Secure` where the page was opened over HTTPS; its path is `/v1/admin/`. It ends after 30 minutes of nothing done and 12 hours in any case, and with a change of password |
+| Another site's page | A request that changes something must be JSON and carry the panel's own `Origin`. The `Host` must be the panel's own, which also stops a name pointed at `127.0.0.1`: `admin-origin`'s, or an address of this machine or `localhost` at any port, as a tunnel's end may be; opened to the network, any IP address |
 | Script put in by a player | Names, logs and saved data are written as text, never as markup. The page's `Content-Security-Policy` allows its own files alone, and no frame |
 | An unlocked computer | The password is asked again before a restart, a change of saved data, and any change to Admin access |
 | Not knowing | Every attempt and every change is written down, with its address, and kept 90 days. The panel cannot remove a line |
@@ -73,40 +76,46 @@ The panel can edit what players saved and read what they bought, so it is guarde
 
 `placewright-admin` is a crate that is not client-safe: the page's files, compiled into it, and the routes over them. The page is plain HTML, CSS and JavaScript with no build step, in the documentation site's fonts. `crates/server/src/commands/run.rs` starts it beside the coordinator's [face](server-executable.md#the-run-command), on a thread of its own with its own listener, so nothing of it can be asked for at the players' port.
 
-Every path is under `/v1/admin/`, in JSON. What is seen now is asked for every 2 seconds while the page shows. The routes hold no state of the game: each question goes to the main thread on a channel and is answered there, as a join is. What waits on a database has a thread of its own, so a slow question never holds up a join.
+Each screen is a file of routes, `src/screens/<name>.rs`, and a file of the page, `web/screens/<name>.js`; the crate's own documentation says how to add to one. The page is at `/` and at `/admin/`, so that it can share a name with the game, and its routes at `/v1/admin/` alone, in JSON. What is seen now is asked for every 2 seconds while the page shows, which does not count as something done. The routes hold no state of the game: each question is an `Ask`, which goes to the main thread on a channel and is answered there, as a join is, by `crates/server/src/commands/panel.rs`. The heading shows the build of a packaged game, since a pack does not hold the project's `version`. What waits on a database has a thread of its own, so a slow question never holds up a join.
 
 ### Asking a game server
 
-Today a game server asks the coordinator things and not the other way about. The [control lines](server-executable.md#the-launchers-control-lines) get a pair:
+`InProcessCoordinator` has what the panel asks for, in `crates/roles/src/coordinator/hosting.rs`, and none of it waits. Each thing done is a task: `kick`, `kick_all`, `announce`, `drain`, `stop_server` and `start_server_of` return a `TaskId`, and `outcomes` gives what came of each, once: the servers that did it, and why the others did not. `hosted_servers`, `machines` and `crashes` are read at once. `Hearing::inner` reaches them from the coordinator's loop.
 
-- the launcher writes `do <number> <word>`: kick a user with a message, show an announcement, or take no more players;
-- the server answers `done <number> <word>`, and writes `report <word>` every 2 seconds: steps a second, the slowest step, memory, and each player's ping and route.
-
-Across machines an agent carries them as [orders and news](http-api.md#agents), and adds its machine's processor, memory, network and disk. An agent of an older build is refused already, so both ends always know the words.
-
-- **Kick** does as [`Player:Kick`](remotes.md) does.
-- **An announcement** is a line of the system's in the chat, and a [notification](core-menu.md) where the chat is off.
-- **Draining** has the coordinator send nobody more there; the server stops once it is empty.
+- **To a game server** an order goes by the [control lines](server-executable.md#the-launchers-control-lines), `do` and `done`, and each server writes a `report` every 2 seconds. Across machines an agent carries them as [orders and news](http-api.md#agents), and adds its machine's processor, memory, network and disk. The coordinator's own machine is looked at the same way, by `placewright_native::machine`. An agent of an older build is refused already, so both ends always know the words.
+- **The asker always hears something:** an order not answered in 15 seconds has failed, a start in 90, and what a server was asked fails at once when the server or its agent is lost.
+- **Kick** does as [`Player:Kick`](remotes.md) does, and the player reads the message. Someone who has been given a seat and has not arrived is not there to kick, and the task says so.
+- **An announcement** is a line of the system's in the chat, and a [notification](client-scripts.md#notifications) where the chat is off, left out or has no usual channel. It is shown letter for letter.
+- **Draining** has the coordinator send nobody more there, by a join, a teleport or a reserved server's code. The server lets in those already on their way and no one else, and stops once it is empty, whatever the place does with its empty servers. Someone on their way who has not come in 45 seconds no longer holds it up.
+- **Stopping** one server gives its players the host's words, and what the game [bound to its close](instance-tree.md#the-end-of-a-game) still runs.
+- **A crash** is a server that exited with an error, did not start, or was lost with its agent. The last 1,000 are kept in memory, with when, where, why and how many played.
 
 ### Bans
 
-A ban is a user id, until when, what the player is told and a note for the admin. It is kept with the [user records](identity.md), so coordinators that share `users-url` share bans. The coordinator refuses a banned user after the login and before a ticket, with the words and the time left; one who is playing is kicked.
+A ban is a user id, until when, what the player is told and a note for the admin. It is kept with the [user records](identity.md#bans), so coordinators that share `users-url` share bans at once. The coordinator refuses a banned user after the login and before a ticket, with the words and the time left. The panel kicks one who is playing: a ban is looked up at a join alone, so it does not end a game under way, a teleport within it, or a ticket given just before.
 
-A guest can make a new key and come back, so a ban may also hold for the address the player last came from, an IPv6 one being its /64. That shuts out everyone behind the same address, which the panel says, and it ends after 30 days at most.
+A guest can make a new key and come back, so a ban may also hold for the address the player last came from, an IPv6 one being its /64. That shuts out everyone behind the same address, which the panel says, and it ends after 30 days at most. Behind a forwarder that hides where players come from, that is everyone.
 
-This is also what [`Players:BanAsync`](../features/players.md) lacks. Once bans are kept it can work as Roblox documents it, on the same records.
+This is also what [`Players:BanAsync`](../features/players.md) lacks. It can work as Roblox documents it, on the same records.
+
+### Players
+
+Everyone who has come is in the [user records](identity.md#who-has-come), with when they first and last came, their last address, their ways to log in and how long they have played, found by name or id.
+
+**Not wired:** the coordinator does not yet say who left, so the time played stays 0.
 
 ### Saved data
 
 - With `run` the panel opens the game's [data store](data-store.md) itself, as one more server would. With `coordinator` it needs `data-url`, the database the hosts share; without it each host has data of its own, and the screen says so and shows none.
-- **Finding a player's entries** is a new request, `ListKeysOf`: the keys whose `user_ids` hold the user, and those whose text holds the id as a whole number, as `Player_1042`. A game that names no user ids and keys its data some other way is found by store and key.
-- **An edit is a `WriteIf`** at the version that was shown, so it never writes over what the game saved meanwhile; the admin is shown the newer value. What was there stays as an older version, even within the hour. The value must be JSON of the kind the [services write](store-services.md).
+- The panel asks on a thread of its own, which may wait: `placewright_native::worker::ask_and_wait`.
+- **Finding a player's entries** is the request [`ListKeysOf`](data-store.md#for-the-admin-panel): the keys whose `user_ids` hold the user, and those whose text holds the id as a whole number, as `Player_1042`. A game that names no user ids and keys its data some other way is found by store and key.
+- **An edit is a `WriteIf`** at the version that was shown, made with `Write::edit`, so it never writes over what the game saved meanwhile; the admin is shown the newer value. What was there stays as an older version, even within the hour. The value must be JSON of the kind the [services write](store-services.md).
 - **A player who is playing** has the value in the game's memory, and the game may save over the edit when they leave. The panel says so, and offers to kick the player and then save: it waits for the player to have left and for their server's writes to be done.
 - An ordered store keeps no older versions, so the panel's own record of the change holds the value it replaced.
 
 ### Purchases
 
-An [order](purchases.md#orders) is removed once what it is for is given, so there is no history to show. Each order that is given or declined leaves a line in a store no script can reach: who, what, how much, when, and the provider's name for the payment. Lines are kept for 2 years. Sales from before that is built are not known.
+An [order](purchases.md#orders) is removed once what it is for is given, and leaves a line in the [history of sales](purchases.md#the-history-of-sales). `ListSales` reads it, of everyone or of one player, and `SalesTotals` adds up a day's. `ListOrders` gives the orders that are still kept: those paid and not yet given, and those begun and not paid. Sales from before there was a history are not known.
 
 ### Settings
 

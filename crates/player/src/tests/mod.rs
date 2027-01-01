@@ -55,6 +55,7 @@ mod owners;
 mod packaged;
 mod parts;
 mod pointer;
+mod purchases_google_play;
 mod purchases_place;
 mod purchases_stores;
 mod reaching;

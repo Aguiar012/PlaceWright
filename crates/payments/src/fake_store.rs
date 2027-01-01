@@ -139,6 +139,7 @@ impl AtWork {
                 Looked::Paid {
                     amount: None,
                     receipt: format!("STORE-{token}"),
+                    is_test: false,
                 }
             }
             other => Looked::Unknown(format!("the store says the purchase is `{other}`")),
@@ -370,6 +371,9 @@ impl DeviceStore for Device {
         });
         self.says.extend(own);
     }
+
+    // The server finishes what this store sold.
+    fn finish(&mut self, _: &str, _: &str) {}
 
     fn poll(&mut self) -> Vec<StoreSaid> {
         std::mem::take(&mut self.says)

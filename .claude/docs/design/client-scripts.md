@@ -198,7 +198,7 @@ The interface of these scripts matches Studio's, [measured from what it shows](.
 
 ## Notifications
 
-`DefaultNotifications` shows what `StarterGui:SetCore("SendNotification")` is given: a card at the bottom right with a title, a text, an icon and up to two buttons. Three show at once and the rest wait. Each goes after its `Duration`, 5 seconds if not given, or as a button is pressed, which calls the `Callback` with the button's text. The runtime keeps up to 100 until the script takes them with `GetCore("PlaceWrightNotifications")`, a name of our own (**Proposed**). A game's own script of the name replaces it.
+`DefaultNotifications` shows what `StarterGui:SetCore("SendNotification")` is given: a card at the bottom right with a title, a text, an icon and up to two buttons. Three show at once and the rest wait. Each goes after its `Duration`, 5 seconds if not given, or as a button is pressed, which calls the `Callback` with the button's text. The runtime keeps up to 100 until the script takes them with `GetCore("PlaceWrightNotifications")`, a name of our own (**Proposed**). `Runtime::notify` shows one of the engine's own, such as a host's announcement: its card, marked `PlaceWrightWhole`, grows to show all of its text. A game's own script of the name replaces it.
 
 ## What is selected
 

@@ -42,8 +42,9 @@ pub(crate) struct Shared {
     open: Option<quinn::Connection>,
     /// The bytes of reliable messages that are not yet handed to `quinn`.
     unsent: usize,
-    /// How long the far side of a relay at the other end takes, in seconds.
-    beyond: f64,
+    /// How long the far side of a relay at the other end takes, in seconds, if there is
+    /// one.
+    beyond: Option<f64>,
     /// Told of everything that arrives, of room to send and of the close.
     changed: Arc<Notify>,
 }
@@ -60,7 +61,7 @@ impl Shared {
             peer_close: None,
             open: None,
             unsent: 0,
-            beyond: 0.0,
+            beyond: None,
             changed: Arc::default(),
         }))
     }
@@ -89,7 +90,7 @@ impl Shared {
     /// How long a message takes to the far end and back, in seconds.
     pub fn round_trip(&self) -> Option<f64> {
         let here = self.open.as_ref()?.rtt().as_secs_f64();
-        Some(here + self.beyond)
+        Some(here + self.beyond.unwrap_or(0.0))
     }
 }
 
@@ -330,6 +331,10 @@ impl Connection for QuicConnection {
     fn round_trip(&self) -> Option<f64> {
         lock(&self.shared).round_trip()
     }
+
+    fn relayed(&self) -> bool {
+        lock(&self.shared).beyond.is_some()
+    }
 }
 
 impl Drop for QuicConnection {
@@ -542,7 +547,7 @@ async fn read_stream(
                                 shared.reliable.push_back(bytes);
                                 shared.changed.notify_one();
                             }
-                            Piece::Hop(seconds) => lock(&shared).beyond = seconds,
+                            Piece::Hop(seconds) => lock(&shared).beyond = Some(seconds),
                             Piece::Close { code, reason } => {
                                 set_peer_close(&shared, info(Side::Remote, code, reason));
                             }

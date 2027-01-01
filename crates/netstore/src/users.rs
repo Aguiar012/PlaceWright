@@ -8,12 +8,14 @@
 
 use std::time::Duration;
 
+use placewright_datasql::{only_reads, people, People, Query};
 use placewright_native::worker::UserWorker;
 use placewright_roles::{hex, Credential, UserAsk, UserId, UserRecord, UserRecords, UserReply};
 use sqlx::postgres::{PgPool, PgRow};
 use sqlx::{Connection, PgConnection, Row};
 
 use crate::migrate::{describe, parse_url, plain, run_on_pool, wait_of};
+use crate::postgres::ready;
 use crate::{not_opened, NETWORK_TIMEOUT};
 
 /// The name of the records' thread.
@@ -45,12 +47,32 @@ CREATE TABLE sessions (
     expires_ms bigint NOT NULL
 );
 ",
+    // When someone was first and last here is 0 until they next come.
+    "
+ALTER TABLE users
+    ADD COLUMN first_ms bigint NOT NULL DEFAULT 0,
+    ADD COLUMN last_ms bigint NOT NULL DEFAULT 0,
+    ADD COLUMN last_address text,
+    ADD COLUMN played_ms bigint NOT NULL DEFAULT 0;
+CREATE INDEX users_by_last ON users (last_ms, id);
+CREATE INDEX credentials_by_user ON credentials (user_id);
+CREATE TABLE bans (
+    user_id bigint PRIMARY KEY REFERENCES users (id),
+    until_ms bigint,
+    told text NOT NULL,
+    note text NOT NULL,
+    made_ms bigint NOT NULL,
+    address text,
+    address_until_ms bigint
+);
+CREATE INDEX bans_by_address ON bans (address) WHERE address IS NOT NULL;
+",
 ];
 
 /// User records in a Postgres database. Ids count up from 1 and are never given
 /// twice. It is `Send`. A call waits for its answer, at most about
 /// [`NETWORK_TIMEOUT`] twice over when the database is down;
-/// it is asked only at login.
+/// it is asked at login and by the admin's panel.
 pub struct PostgresUserRecords {
     worker: UserWorker,
     place: String,
@@ -128,6 +150,11 @@ fn record(row: &PgRow) -> Result<UserRecord, sqlx::Error> {
 /// credential's lock.
 async fn carry_out(pool: &PgPool, ask: UserAsk) -> Result<UserReply, sqlx::Error> {
     let mut connection = pool.acquire().await?;
+    // One query, with no transaction around it: it is asked at every join.
+    if only_reads(&ask) {
+        let reply = people(&mut Users(&mut connection), &ask).await?;
+        return Ok(reply.unwrap_or(UserReply::Done));
+    }
     let mut transaction = connection.begin().await?;
     let attached = match &ask {
         UserAsk::Find { credential, .. } => Some(credential.clone()),
@@ -227,6 +254,10 @@ async fn carry_out(pool: &PgPool, ask: UserAsk) -> Result<UserReply, sqlx::Error
                 .await?;
             UserReply::Done
         }
+        other => {
+            let reply = people(&mut Users(&mut transaction), &other).await?;
+            reply.unwrap_or(UserReply::Done)
+        }
     };
     transaction.commit().await?;
     Ok(reply)
@@ -293,4 +324,36 @@ async fn rename(
         .execute(connection)
         .await?;
     Ok(())
+}
+
+/// The users of an open database, as what is kept of them is asked after.
+struct Users<'c>(&'c mut PgConnection);
+
+impl People for Users<'_> {
+    type Row = PgRow;
+    type Error = sqlx::Error;
+
+    const PLACE_OF: &'static str = "strpos";
+    const WAYS: &'static str =
+        "(SELECT string_agg(kind, ',') FROM credentials WHERE user_id = users.id)";
+
+    async fn rows(&mut self, query: Query) -> Result<Vec<PgRow>, sqlx::Error> {
+        ready(query).fetch_all(&mut *self.0).await
+    }
+
+    fn number(row: &PgRow, column: &str) -> Result<i64, sqlx::Error> {
+        row.try_get(column)
+    }
+
+    fn maybe_number(row: &PgRow, column: &str) -> Result<Option<i64>, sqlx::Error> {
+        row.try_get(column)
+    }
+
+    fn text(row: &PgRow, column: &str) -> Result<String, sqlx::Error> {
+        row.try_get(column)
+    }
+
+    fn maybe_text(row: &PgRow, column: &str) -> Result<Option<String>, sqlx::Error> {
+        row.try_get(column)
+    }
 }

@@ -3,6 +3,7 @@
 //!
 //! - [`animations`]: an animation file.
 //! - [`clothes`]: a body and layered clothing to put on it.
+//! - [`keys`]: key pairs of RSA. Behind the feature `keys`.
 //! - [`places`]: the saved places of `fixtures/places`, and finding things in a tree.
 //! - [`world`]: a runtime whose output is kept, parts to stand on, and the simulation.
 //!   Behind the feature `world`.
@@ -16,6 +17,8 @@
 pub mod animations;
 pub mod clothes;
 pub mod files;
+#[cfg(feature = "keys")]
+pub mod keys;
 pub mod links;
 pub mod meshes;
 pub mod places;

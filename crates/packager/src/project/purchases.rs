@@ -3,11 +3,12 @@
 //! a table of its own. What a provider needs of the developer is the provider's own to say, in
 //! `placewright_payments`; here its settings are checked and kept as it declares them.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use placewright_payments::{
-    env_var, provider, providers, serving, Field, Item as Sale, Provider, Relay as Reached, Sales,
-    Settings, Use, DEFAULT_PROVIDER,
+    env_var, planned, provider, providers, serving, Field, Item as Sale, Provider,
+    Relay as Reached, Sales, Settings, Use, DEFAULT_PROVIDER,
 };
 use placewright_roles::{Goods, Money, Platform};
 use toml_edit::{Array, ArrayOfTables, Item, Table, TableLike};
@@ -20,9 +21,6 @@ pub const MOST_ROBUX: u64 = 1_000_000_000;
 
 /// The longest name of what is sold, in characters.
 pub const MOST_SALE_NAME: usize = 100;
-
-/// Providers that are named in the docs and that no build has yet, by name and title.
-const NOT_BUILT: [(&str, &str); 1] = [("google-play", "Google Play")];
 
 const FIELDS: [(&str, bool); 11] = [
     ("provider", true),
@@ -91,6 +89,11 @@ impl Paid {
         let uses = uses.to_vec();
         let fields = self.provider().fields().iter();
         fields.filter(move |field| field.is_for(&uses))
+    }
+
+    /// Whether it sells in the game played alone with no relay, by the store of the device.
+    pub fn sells_by_device(&self) -> bool {
+        self.provider().relay().is_none() && self.provider().serves(Use::Alone).is_ok()
     }
 
     /// Those of [`fields`](Self::fields) that are not given, or will not do.
@@ -168,6 +171,28 @@ impl Purchases {
     /// The relay that a game played alone is built with.
     pub fn relay_used(&self) -> Option<&Reached> {
         self.relay.at.as_ref().filter(|_| self.sells_alone)
+    }
+
+    /// What sells by the store of the device in a game played alone, and what the game is built
+    /// with for each: its settings for [`Use::Alone`], of which none is a secret. One that is not
+    /// told all of them is left out.
+    pub fn stores_used(&self) -> BTreeMap<String, Settings> {
+        let used = self.through.iter().filter(|paid| {
+            self.sells_alone
+                && paid.sells_by_device()
+                && paid.missing_fields(&[Use::Alone]).is_empty()
+        });
+        let given = |paid: &Paid| {
+            let fields = paid.fields(&[Use::Alone]).filter(|field| !field.secret);
+            fields
+                .filter_map(|field| {
+                    let given = field.given(&paid.settings)?;
+                    Some((field.key.to_owned(), given.to_owned()))
+                })
+                .collect()
+        };
+        used.map(|paid| (paid.provider().name().to_owned(), given(paid)))
+            .collect()
     }
 
     /// The providers chosen, in their order.
@@ -392,11 +417,12 @@ impl Checker<'_> {
         let find = |name: &str, field: &str, line: Option<usize>, how: &str| {
             let mut all = self.providers.iter().copied();
             all.find(|one| one.name() == name).ok_or_else(|| {
-                let planned = NOT_BUILT.iter().find(|(planned, _)| *planned == name);
+                let planned = planned().iter().find(|one| one.name() == name);
                 let why = match planned {
-                    Some((_, title)) => format!(
-                        "{within}.{field} names {title}, which is not built yet: no game can sell \
-                         through it. Leave it out"
+                    Some(one) => format!(
+                        "{within}.{field} names {}, which is not built yet: no game can sell \
+                         through it. Leave it out",
+                        one.title()
                     ),
                     None => format!("{within}.{field} must be {how}"),
                 };

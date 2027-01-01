@@ -663,6 +663,7 @@ impl Wizard {
             (o.server, o.server_windows, o.server_linux) = make_for(windows, linux, false);
             o.browser &= o.server;
         });
+        self.drop_hidden_admin_port();
     }
 
     /// Whether the Windows exe of the single-player game has its pack attached.
@@ -682,6 +683,7 @@ impl Wizard {
             outputs.server = on;
             outputs.browser &= on;
         });
+        self.drop_hidden_admin_port();
     }
 
     /// The browser client, served by the server.
@@ -713,6 +715,36 @@ impl Wizard {
         if self.project.locked_down != on {
             self.project.locked_down = on;
             self.changed = true;
+        }
+    }
+
+    /// Whether the hosted game's server has its admin panel.
+    pub fn set_admin_panel(&mut self, on: bool) {
+        if self.project.admin_panel != on {
+            self.project.admin_panel = on;
+            self.changed = true;
+            self.drop_hidden_admin_port();
+        }
+    }
+
+    /// The port of the admin panel, as typed: what is no digit is left out, and with none
+    /// it is the default. One that cannot be is kept, and stops the step with the
+    /// packager's words.
+    pub fn set_admin_port(&mut self, text: &str) {
+        let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+        let port = (!digits.is_empty()).then(|| digits.parse().unwrap_or(u32::MAX));
+        if self.project.admin_port != port {
+            self.project.admin_port = port;
+            self.changed = true;
+        }
+    }
+
+    /// Takes away a port that cannot be one once its field is not shown, where it could
+    /// not be put right.
+    fn drop_hidden_admin_port(&mut self) {
+        let shown = self.project.outputs.server && self.project.admin_panel;
+        if !shown && self.project.check_admin_port().is_err() {
+            self.project.admin_port = None;
         }
     }
 
@@ -1116,12 +1148,14 @@ impl Wizard {
                     Some(address) => project::check_coordinator(address).err().map(capitalise),
                     None => None,
                 };
-                players.or_else(|| {
-                    let hosts = self.project.coordinator_for_hosts.as_deref()?;
-                    project::check_coordinator_for_hosts(hosts)
-                        .err()
-                        .map(capitalise)
-                })
+                players
+                    .or_else(|| {
+                        let hosts = self.project.coordinator_for_hosts.as_deref()?;
+                        project::check_coordinator_for_hosts(hosts)
+                            .err()
+                            .map(capitalise)
+                    })
+                    .or_else(|| self.project.check_admin_port().err().map(capitalise))
             }
             Step::Game => project::check_name(&self.project.name)
                 .err()

@@ -4,8 +4,9 @@
 
 - leaving the app ends it;
 - Google Login and Steam Login do not work;
-- nothing can be sold in it;
-- Google Play has not been tried. What this page says of Play is from Google's own pages.
+- nothing can be sold in it.
+
+Of Google Play, one game has gone through internal testing, and was installed from Play. What this page says beyond that is from Google's own pages.
 
 Use this to try your game on a phone. A phone's browser plays a [hosted game](hosting.md) today.
 

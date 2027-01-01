@@ -48,7 +48,7 @@ pub trait Host: Send + Sync {
     fn put(&self, told: &Settings, package: &Package, job: &Job<'_>) -> Result<String, Fault>;
 }
 
-/// What a deployment works with. It waits, so it is on a thread that may.
+/// What a deployment works with, and the sending of a list to a store. It waits, so it is on a thread that may.
 pub struct Job<'a> {
     pub asks: &'a dyn Asks,
     /// Set to stop it between two requests.
@@ -68,8 +68,12 @@ fn stopped() -> Fault {
 }
 
 impl Job<'_> {
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
     fn say(&self, what: &str, done: f32) -> Result<(), Fault> {
-        if self.stop.load(Ordering::Relaxed) {
+        if self.is_stopped() {
             return Err(stopped());
         }
         (self.say)(what, done);
@@ -80,7 +84,7 @@ impl Job<'_> {
     pub(crate) fn pause(&self) -> Result<(), Fault> {
         let until = Instant::now() + self.wait;
         loop {
-            if self.stop.load(Ordering::Relaxed) {
+            if self.is_stopped() {
                 return Err(stopped());
             }
             let left = until.saturating_duration_since(Instant::now());

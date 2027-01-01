@@ -20,6 +20,8 @@ Part of the [headless core design](../core-design.md): `placewright-chat`, from 
 4. For each player in the channel it asks `ShouldDeliverCallback`, and says the message to those it may go to. The sender's copy takes the place of the first by its id.
 5. Each client runs `TextChannel.OnIncomingMessage` or the service's, merges the properties they give, fires `MessageReceived`, and draws the line and the bubble.
 
+What [whoever hosts the game](admin-panel.md#asking-a-game-server) announces goes from the server to every client as a word of its own (`announce` in `lib.rs`), with no filter, and each client shows it as a line of the system's in `RBXSystem` or else `RBXGeneral`. A client whose chat cannot show it hands it to the runtime, as `take_announced`, for a notification.
+
 A mute is the player's own: their client shows nothing of who is muted. A message stays in the tree's keeping until `take_done` tells its host that the chat is done with it; the runtime then frees it once no script holds it. `SendAsync` waits, and looks at the start of each step whether `Status` is still `Sending`.
 
 ## What is drawn

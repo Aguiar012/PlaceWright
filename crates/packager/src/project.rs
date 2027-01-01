@@ -27,6 +27,7 @@ pub use relay::{Deployed, Deployment, Relay, Standing};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike};
 
 use crate::asset_refs::ids::{self, Sure};
+use crate::shipping::outputs;
 
 /// The project file's name.
 pub const FILE_NAME: &str = "placewright.toml";
@@ -54,6 +55,9 @@ pub const DEFAULT_KEY_FOLDER: &str = "game-key";
 /// Where the server output keeps the game's saved data when the project does not
 /// say, from the server's folder.
 pub const DEFAULT_SAVES: &str = "save";
+
+/// The port of the server's admin panel when the project does not say.
+pub const DEFAULT_ADMIN_PORT: u16 = 50443;
 
 /// Where the files for the project's assets are kept when it does not say, from the
 /// project file's folder.
@@ -127,6 +131,12 @@ pub struct Project {
     /// Whether the client and the host machines join only a coordinator that holds the
     /// game key, and never one with a public certificate for its name instead.
     pub locked_down: bool,
+    /// Whether the hosted game's server has its admin panel, which opens once the host sets
+    /// a password.
+    pub admin_panel: bool,
+    /// The port the admin panel listens on; [`Project::admin_port`] when not given. One
+    /// that cannot be is refused by [`Project::check_admin_port`].
+    pub admin_port: Option<u32>,
     /// The developer's signing command, run on the exe with the pack attached: each
     /// word, `{file}` standing for the exe, which is added at the end if no word
     /// holds it.
@@ -483,7 +493,7 @@ const PLACE_FIELDS: [(&str, bool); 4] = [
     ("start", true),
     ("max-players", true),
 ];
-const OUTPUT_FIELDS: [(&str, bool); 22] = [
+const OUTPUT_FIELDS: [(&str, bool); 24] = [
     ("standalone", true),
     ("standalone-windows", true),
     ("standalone-linux", true),
@@ -502,6 +512,8 @@ const OUTPUT_FIELDS: [(&str, bool); 22] = [
     ("hosting", true),
     ("coordinator-for-hosts", true),
     ("locked-down", true),
+    ("admin-panel", true),
+    ("admin-port", true),
     ("compression", true),
     ("image-compression", true),
     ("sound-compression", true),
@@ -764,6 +776,8 @@ fn parse_with(
     let mut compression = Compress::default();
     let mut coordinator_for_hosts = None;
     let mut locked_down = false;
+    let mut admin_panel = true;
+    let mut admin_port = None;
     let mut sign = None;
     if let Some(table) = checker.table(root, "outputs", false)? {
         checker.note_fields(table, "outputs.", &OUTPUT_FIELDS, &mut notes);
@@ -833,6 +847,15 @@ fn parse_with(
             meshes: level(meshes)?.unwrap_or(all),
         };
         locked_down = flag("locked-down", false)?;
+        admin_panel = flag("admin-panel", true)?;
+        if let Some(item) = table.get("admin-port") {
+            let port = item.as_integer().and_then(|port| u16::try_from(port).ok());
+            let Some(port) = port.filter(|port| *port != 0) else {
+                let line = checker.value_line(table, "admin-port");
+                return Err(checker.error(line, ADMIN_PORT_RANGE));
+            };
+            admin_port = Some(u32::from(port));
+        }
         coordinator_for_hosts = checker.string(
             table,
             "outputs",
@@ -949,7 +972,7 @@ fn parse_with(
 
     let purchases = checker.purchases(root, &mut notes)?;
 
-    Ok(Project {
+    let project = Project {
         path: path.to_owned(),
         name,
         game_id,
@@ -967,6 +990,8 @@ fn parse_with(
         compression,
         coordinator_for_hosts,
         locked_down,
+        admin_panel,
+        admin_port,
         sign,
         assets: PathBuf::from(assets.as_deref().unwrap_or(DEFAULT_ASSETS)),
         ffmpeg: ffmpeg.map(PathBuf::from),
@@ -978,7 +1003,15 @@ fn parse_with(
         purchases,
         notes,
         document,
-    })
+    };
+    if let Err(message) = project.check_admin_port() {
+        let line = match checker.table(root, "outputs", false)? {
+            Some(table) => checker.value_line(table, "admin-port"),
+            None => None,
+        };
+        return Err(checker.error(line, message));
+    }
+    Ok(project)
 }
 
 /// Whether the outputs asked for can be built together: why not, if they cannot,
@@ -1112,6 +1145,14 @@ pub const LOCKED_DOWN_NEEDS_HTTPS: &str = "locked-down has no effect at an http:
 pub const LOCKED_DOWN_NOT_BROWSERS: &str = "locked-down does not cover players in a browser: a \
      browser cannot check the game key, and trusts the certificate of the address it opens";
 
+/// Of an admin panel's port that is not one.
+pub const ADMIN_PORT_RANGE: &str = "outputs.admin-port must be a number from 1 to 65535, \
+     without quotes, as admin-port = 50443";
+
+/// Of an admin panel at the port players join at.
+pub const ADMIN_PORT_TAKEN: &str = "outputs.admin-port is the port players join at: the \
+     admin panel needs one of its own";
+
 /// Why a server for many machines cannot be built without a coordinator address.
 pub const AGENTS_NEED_COORDINATOR: &str = "a server for many machines needs the address \
      players join at, which its host machines join too: add to [outputs] \
@@ -1233,6 +1274,8 @@ impl Project {
             compression: Compress::default(),
             coordinator_for_hosts: None,
             locked_down: false,
+            admin_panel: true,
+            admin_port: None,
             sign: None,
             assets: PathBuf::from(DEFAULT_ASSETS),
             ffmpeg: None,
@@ -1319,6 +1362,30 @@ impl Project {
         self.coordinator_for_hosts
             .as_deref()
             .or(self.coordinator.as_deref())
+    }
+
+    /// The port the server's admin panel listens on: the one given, or the default, or the
+    /// one after it where players join at that.
+    pub fn admin_port(&self) -> u32 {
+        let default = u32::from(DEFAULT_ADMIN_PORT);
+        let taken = default == u32::from(outputs::join_port(self));
+        self.admin_port.unwrap_or(default + u32::from(taken))
+    }
+
+    /// Whether the admin panel can listen on the port given: why not, if it cannot. Only a
+    /// server with the panel on is held to a port other than the one players join at.
+    pub fn check_admin_port(&self) -> Result<(), &'static str> {
+        let Some(port) = self.admin_port else {
+            return Ok(());
+        };
+        if !(1..=u32::from(u16::MAX)).contains(&port) {
+            return Err(ADMIN_PORT_RANGE);
+        }
+        let serves = self.outputs.server && self.admin_panel;
+        if serves && port == u32::from(outputs::join_port(self)) {
+            return Err(ADMIN_PORT_TAKEN);
+        }
+        Ok(())
     }
 
     /// What being locked down does not do for this project, in words for its developer.
@@ -1440,7 +1507,9 @@ impl Project {
         ];
         let hosted = self.hosting != Hosting::Run
             || self.coordinator_for_hosts.is_some()
-            || self.locked_down;
+            || self.locked_down
+            || !self.admin_panel
+            || self.admin_port.is_some();
         let compressed = self.compression != Compress::default();
         if root.contains_key("outputs") || o != d || hosted || compressed {
             let outputs = root.entry("outputs").or_insert_with(toml_edit::table);
@@ -1456,6 +1525,12 @@ impl Project {
                 put_text(outputs, "coordinator-for-hosts", for_hosts);
                 let locked = self.locked_down;
                 put(outputs, "locked-down", !locked, locked.into());
+                let panel = self.admin_panel;
+                put(outputs, "admin-panel", panel, panel.into());
+                match self.admin_port {
+                    Some(port) => put(outputs, "admin-port", false, i64::from(port).into()),
+                    None => drop(outputs.remove("admin-port")),
+                }
                 // One line where the kinds agree, and else a line for each.
                 let each = self.compression.each();
                 match self.compression.same() {

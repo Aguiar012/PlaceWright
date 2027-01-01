@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use placewright_netstore::{PostgresDataStore, PostgresUserRecords};
 use placewright_roles::conformance::{key, Blocking, START_MS};
 use placewright_roles::{
-    Credential, DataError, DataRequest, DataStore, GuestPublicKey, UserRecords, Write,
+    Credential, DataError, DataRequest, DataStore, GuestPublicKey, NewBan, UserRecords, Write,
 };
 use sqlx::{Connection, Executor, PgConnection};
 
@@ -309,4 +309,51 @@ fn postgres_user_records_pass_the_checks_of_every_store() {
     };
     let mut records = PostgresUserRecords::connect(&url).unwrap();
     placewright_roles::conformance::user_records(&mut records);
+}
+
+#[test]
+fn a_ban_is_shared_at_once_and_the_users_of_an_older_database_are_kept() {
+    let Some(url) = fresh_url() else {
+        return eprintln!("skipped: no Postgres to test against");
+    };
+    admin(
+        &url,
+        "CREATE TABLE placewright_schema (part text PRIMARY KEY, version integer NOT NULL);
+         INSERT INTO placewright_schema VALUES ('users', 2);
+         CREATE SEQUENCE user_ids START 8;
+         CREATE TABLE users (
+             id bigint PRIMARY KEY, name text NOT NULL, display_name text NOT NULL
+         );
+         CREATE TABLE credentials (
+             kind text NOT NULL, id bytea NOT NULL,
+             user_id bigint NOT NULL REFERENCES users (id), PRIMARY KEY (kind, id)
+         );
+         CREATE TABLE passwords (email text PRIMARY KEY, hash text NOT NULL);
+         CREATE TABLE sessions (
+             hash bytea PRIMARY KEY, user_id bigint NOT NULL REFERENCES users (id),
+             expires_ms bigint NOT NULL
+         );
+         INSERT INTO users VALUES (7, 'Ada', 'Ada');
+         INSERT INTO credentials VALUES ('steam', '765', 7);",
+    );
+    let mut ours = PostgresUserRecords::connect(&url).unwrap();
+    let mut theirs = PostgresUserRecords::connect(&url).unwrap();
+    let steam = Credential::Steam("765".to_owned());
+    let ada = ours.user_for(&steam).unwrap().user;
+    assert_eq!(ada.0, 7);
+    assert_eq!(ours.user_for(&guest(1)).unwrap().user.0, 8);
+    assert_eq!(theirs.barred(ada, None, 1).unwrap(), None);
+    let ban = NewBan {
+        user: ada,
+        until_ms: None,
+        told: String::new(),
+        note: String::new(),
+        address: false,
+        now_ms: 1,
+    };
+    let ban = ours.ban(ban).unwrap();
+    assert!(ban.is_some());
+    assert_eq!(theirs.barred(ada, None, 2).unwrap(), ban);
+    assert_eq!(theirs.lift(ada, 3).unwrap(), ban);
+    assert_eq!(ours.barred(ada, None, 4).unwrap(), None);
 }
