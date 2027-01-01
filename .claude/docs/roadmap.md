@@ -33,6 +33,7 @@ There are no dates. Team size and hours are not known, so each milestone carries
 | M9 Developer wizard | A window that asks for the places and the outputs wanted, then builds | M | M8 |
 | M10 Many machines | A second machine hosts a second server | M | M6, M8 |
 | M11 Android | The single-player game and the client on phones, selling through Google Play | XL | M6, M8, M9 |
+| M12 Server admin panel | A host watches and runs their game from a web page behind a login | L | M6, M8, M10 |
 
 M1 and M2 can run in parallel. M7 and M10 can overlap once M6 is done, and M9 and M10 can overlap once M8 is done. Everything else is in sequence.
 
@@ -213,6 +214,23 @@ Slices. Slice 6 needs nothing of Android and can run beside 2 to 5.
 - **Progress:** slice 6 is built.
 - **Exit test:** the wizard builds one game for every platform with both providers; it sells through PayPal on a computer and through Google Play on a phone.
 
+### M12: Server admin panel (L)
+
+A web page, behind a user name and a password, from which the person who hosts a game watches it and runs it. It is not part of version 1. What it is, and what of it is decided, is in [the admin panel](design/admin-panel.md).
+
+Slices. Slices 4 to 7 need only 1 to 3, and can be built in any order.
+
+1. **The door.** `admin set-password`, the panel's own port, the login and its guards, sessions, Admin access, and the record of what was done. **Check:** each guard has a test that fails without it; with no password set nothing listens.
+2. **Asking a game server.** The control lines and the agents' orders both ways, and the reports. **Check:** a player is kicked from the coordinator, on its own machine and through an agent.
+3. **Seeing and running.** Overview, Game servers, and who is playing now; kick, announce, start, drain and stop. **Check:** a drained server takes nobody more and stops once empty.
+4. **Bans.** Kept with the user records, in SQLite and Postgres. **Check:** a banned player is refused with the words until the ban ends or is lifted, on every coordinator that shares the records.
+5. **Log and performance.** The log's files and the week of samples. **Check:** a script's error on an agent's machine is found by its words; a day's chart survives a restart.
+6. **Settings and restart.** **Check:** a saved field keeps the file's comments; a file the server cannot start with is undone by itself, and the panel says why.
+7. **Saved data and purchases.** Finding a player's entries, edits, older versions, and the history of sales. **Check:** an edit never writes over a newer save; a product bought and given is in the history.
+8. **Release.** The packager's `server.toml` and `README.txt`, hosting, and the documentation site. **Check:** the exit test below.
+- **Progress:** nothing is built.
+- **Exit test:** on a public demo, with the panel opened over SSH and then through the proxy, every action of every screen is done once from a computer and once from a phone.
+
 ## Tracks that run alongside
 
 | Track | What | Needed by |
@@ -227,7 +245,7 @@ The asset track is the one most likely to be forgotten and to block M4. The rig 
 
 ## Gates
 
-No gate blocks any work. The [legal review](project-overview.md#legal-review) has not happened yet, and the public repo, outside contributions, M1 to M11 and the ladder do not wait for it.
+No gate blocks any work. The [legal review](project-overview.md#legal-review) has not happened yet, and the public repo, outside contributions, M1 to M12 and the ladder do not wait for it.
 
 ## Owner decisions and when they are needed
 
