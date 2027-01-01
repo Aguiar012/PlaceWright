@@ -210,7 +210,7 @@ Slices. Slice 6 needs nothing of Android and can run beside 2 to 5.
 8. **Wizard.** The Android outputs, the signing key, both providers and the warnings. **Check:** every combination of outputs and providers shows its warning and builds.
 9. **Release.** The runtime in the release, CI, the command's reports, the notices and the documentation site. **Check:** a clean machine makes both Android outputs from a release.
 10. **The rest.** Gamepads, the clipboard, Steam Login, and images in blocks that phones read. **Check:** each is tried on a real phone.
-- **Progress:** nothing is built.
+- **Progress:** of slice 4, the crate that [makes and signs the APK and the AAB](design/android-outputs.md) from a template is built; the packager does not call it yet, and Play has taken none.
 - **Exit test:** the wizard builds one game for every platform with both providers; it sells through PayPal on a computer and through Google Play on a phone.
 
 ## Tracks that run alongside

@@ -1,6 +1,6 @@
 # Android
 
-How a game is built for Android phones and tablets: the single-player game and the client, as an APK and for Google Play. Nothing of it is built; the slices are in [the roadmap](roadmap.md#m11-android-xl).
+How a game is built for Android phones and tablets: the single-player game and the client, as an APK and for Google Play. What is built of it is the crate that [makes the two outputs](design/android-outputs.md) from a template, which the packager does not call yet; the slices are in [the roadmap](roadmap.md#m11-android-xl).
 
 **Proposed:** everything in this doc but these, which are decided:
 
@@ -35,8 +35,8 @@ Left out: 32-bit devices and Chromebooks with x86 processors. A device without G
 | For | Installing directly, and testing | Uploading to Google Play |
 | The pack | Stored uncompressed in the APK and read where it lies, as an attached pack is | In the bundle; one too large for the app's own module is split into asset packs |
 
-- **One runtime for every game.** A release ships one prebuilt Android runtime, which serves both outputs. The packager puts in the pack, the name, the icon, the version, the app id and, for the client, `join.toml`, and signs the result, all in Rust.
-- **Sizes.** Play takes [200 MB for a module and 1.5 GB for an asset pack](https://support.google.com/googleplay/android-developer/answer/9859372?hl=en).
+- **One runtime for every game.** A release ships one prebuilt Android runtime, which serves both outputs. The packager puts in the pack, the name, the icon, the version, the app id and, for the client, `join.toml`, and signs the result, all in Rust: see [how they are made](design/android-outputs.md), what the runtime must hold, and how the player finds the pack.
+- **Sizes.** Play takes [500 MB for a module, 1.5 GB for an asset pack and 4 GB for all that is installed with the app](https://support.google.com/googleplay/android-developer/answer/9859372?hl=en).
 - **The signing key** is made at the first build, kept as the [game key](packager.md#the-outputs) is, and used by every later build. A game whose key is lost cannot update the copies installed from its APK. Play signs what it hands out with a key of its own, so the two have different fingerprints.
 - **The project file** gets `standalone-android` and `client-android`, off by default; the app id, as `com.studio.mygame`, which can never change once published; and a build number, a whole number that goes up with each upload, as `game.version` with its four parts does not fit in the one Android wants.
 
