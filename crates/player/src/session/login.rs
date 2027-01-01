@@ -268,8 +268,9 @@ impl LogIn {
                 None if now > since + AWAY_LIMIT => Err("The sign-in was not finished.".to_owned()),
                 None => return None,
             };
-            ways.pages.stop();
+            // While it listens the system lets the app run, and so come back.
             ways.pages.come_back();
+            ways.pages.stop();
             match result {
                 Ok(sign_in) => {
                     link.ask_login(LoginAsk::SignIn(game, sign_in));

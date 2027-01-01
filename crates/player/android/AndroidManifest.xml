@@ -8,6 +8,8 @@
     android:versionName="0.0.0.0">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- For the app to run on while the player logs in on a page in the browser. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 
     <!-- Google Play's billing library, as its own manifest has it, and below in `application`.
          The network's state is for its reports to Google on how it works. -->
@@ -71,6 +73,12 @@
                 <data android:scheme="placewright-back" />
             </intent-filter>
         </activity>
+
+        <!-- It is of the one kind that Google Play wants no declaration for. -->
+        <service
+            android:name="dev.placewright.player.LoginService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
 
         <!-- Google Login's picker of an account: what credentials-play-services-auth and
              play-services-basement ask for in manifests of their own. The number is that

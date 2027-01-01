@@ -170,6 +170,15 @@ public final class PlayerActivity extends GameActivity {
         return Pages.open(this, address);
     }
 
+    /** Whether the app is to run on while a page is over it. */
+    public void stayAwake(boolean awake) {
+        if (awake) {
+            LoginService.start(this);
+        } else {
+            LoginService.stop(this);
+        }
+    }
+
     /** Has the game in front of the browser again. */
     public void comeBack() {
         runOnUiThread(() -> Pages.comeBack(this));

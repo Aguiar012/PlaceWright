@@ -1,6 +1,8 @@
 # What R8 must not drop or rename: what the library calls by name.
 -keep class dev.placewright.player.PlayerActivity { *; }
 -keep class dev.placewright.player.Billing { *; }
+# The manifest names it.
+-keep class dev.placewright.player.LoginService { <init>(); }
 -keepclasseswithmembernames class dev.placewright.player.* { native <methods>; }
 -keep class com.google.androidgamesdk.** { *; }
 -keep class androidx.core.graphics.Insets** { *; }

@@ -50,10 +50,10 @@ On Android the page opens in the browser the player has chosen, as a tab over th
 - **A made-up answer is worth nothing.** Any app on the phone can ask that port. Without the trip's challenge it is not taken, and with it Steam is asked whether it is true.
 - **Who is given the page** is asked for with an address that is nobody's, so an app that claims the provider's addresses does not get it.
 - **Coming back** closes the tab and has the app in front. Where the system does not allow that, the last page has a link, **Back to the game**, which names this app by its id and carries nothing.
-- **The app may be away for long**, as when the player goes to Steam's own app for a code. Android then freezes it: the browser's request waits in the system, and is answered as soon as the player is back in the browser. If Android has ended the app, the player logs in again. There is no service that keeps the app awake, as Android asks for a notification for one and for a reason on Google Play.
+- **The app runs on behind the browser,** by `LoginService`, a foreground service from the page's opening to its answer. Without one Android freezes the app, on a Galaxy A54 after 54 to 70 seconds, and the answer is lost. It is of the kind `shortService`, which Android ends after 3 minutes and Google Play [wants no declaration for](https://support.google.com/googleplay/android-developer/answer/16559646). Its notification is seen before Android 13 alone: the app does not ask to send any. If Android has ended the app, the player logs in again.
 - **PayPal's page is never opened** (`PAYS_ON_PAGES`), whatever a server says, as Google Play allows an app [its own billing alone](../android.md#purchases).
 
-`Pages.java` is the system's side. **Proposed:** the way back, and no service.
+`Pages.java` is the system's side. **Proposed:** the way back, and the service.
 
 ### The phone's picker
 

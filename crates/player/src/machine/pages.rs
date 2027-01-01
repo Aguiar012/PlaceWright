@@ -94,6 +94,7 @@ impl Pages for SystemPages {
     }
 
     fn open(&mut self, address: &str) -> Result<(), String> {
+        system::stay_awake(true);
         system::open(address)
     }
 
@@ -102,7 +103,9 @@ impl Pages for SystemPages {
     }
 
     fn stop(&mut self) {
-        self.waiting = None;
+        if self.waiting.take().is_some() {
+            system::stay_awake(false);
+        }
     }
 
     fn come_back(&mut self) {
@@ -140,6 +143,9 @@ mod system {
     /// The window comes before the browser by itself once the player is logged in.
     pub fn come_back() {}
 
+    /// A program behind another runs on.
+    pub fn stay_awake(_: bool) {}
+
     pub fn link_back() -> String {
         String::new()
     }
@@ -174,6 +180,19 @@ mod system {
         });
         if !matches!(asked, Some(Ok(()))) {
             log::say("the app cannot come before the browser");
+        }
+    }
+
+    /// Has the system let the app run on behind the browser, or no longer. It would freeze it
+    /// in about a minute, and the page's answer would reach nobody.
+    pub fn stay_awake(awake: bool) {
+        let asked = hand::with_activity(|env, activity| {
+            let of = jni_sig!((boolean) -> void);
+            env.call_method(activity, jni_str!("stayAwake"), of, &[awake.into()])
+                .map(drop)
+        });
+        if !matches!(asked, Some(Ok(()))) {
+            log::say("the app cannot be kept running behind the browser");
         }
     }
 
