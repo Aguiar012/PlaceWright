@@ -1,0 +1,24 @@
+[package]
+name = "placewright-apk"
+description = "Makes a game's Android outputs, a signed APK and a signed app bundle for Google Play, from a prebuilt template, with no Android tools."
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+placewright-native.workspace = true
+placewright-pack.workspace = true
+base64.workspace = true
+crc32fast.workspace = true
+getrandom = { workspace = true, features = ["sys_rng"] }
+miniz_oxide.workspace = true
+rcgen.workspace = true
+ring.workspace = true
+rsa.workspace = true
+# The form keys and certificates are kept in files as.
+rustls.workspace = true
+
+[lints]
+workspace = true
