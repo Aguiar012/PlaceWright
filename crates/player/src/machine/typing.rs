@@ -2,13 +2,14 @@
 //! that composes text, and the on-screen keyboard. The interface says what it needs
 //! ([`Entry`]); this asks the window and the system for it.
 
-use placewright_gui::{Clipboard, Edit, Entry};
+use placewright_gui::{Clipboard, Edit, Entry, Typed};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, KeyEvent};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::Window;
 
 use super::clipboard::SystemClipboard;
+use super::hand::{self, Kept, Like};
 
 /// What is to be asked of the window and the system.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,6 +69,10 @@ pub struct TextEntry {
     keyboard: keyboard::Keyboard,
     /// What of the window the on-screen keyboard was last told to cover.
     covered: Option<[f32; 4]>,
+    /// The system's own copy of the text, on a device held in the hand.
+    kept: Kept,
+    /// Whether the keyboard has come up for the box that is typed in.
+    was_up: bool,
 }
 
 impl TextEntry {
@@ -89,6 +94,36 @@ impl TextEntry {
         if !self.quiet {
             self.keyboard.ask(window, up);
         }
+    }
+
+    /// What the player made of the text on a keyboard that keeps it itself, since this was
+    /// last asked.
+    pub fn take_typed(&mut self) -> Option<Typed> {
+        self.kept.take()
+    }
+
+    /// Whether the player put away the keyboard of a device held in the hand, and so is done
+    /// typing. It says so once.
+    pub fn is_put_away(&mut self) -> bool {
+        let up = hand::covered() > 0.0;
+        let typing = self.served.is_some_and(|entry| entry.editable);
+        let gone = self.was_up && !up && typing;
+        self.was_up = up && typing;
+        gone
+    }
+
+    /// The same for a screen of our own, whose box that is typed in now is `like` this, if
+    /// there is one. `fresh` says that it was not typed in before.
+    pub fn serve_screen(&mut self, now: Option<(Like, Typed)>, fresh: bool) -> bool {
+        if let Some((like, typed)) = &now {
+            self.kept.keep(*like, Some(typed), fresh);
+        } else {
+            self.kept = Kept::default();
+        }
+        let up = hand::covered() > 0.0;
+        let gone = self.was_up && !up && now.is_some();
+        self.was_up = up && now.is_some();
+        gone
     }
 
     pub fn modifiers(&mut self, now: ModifiersState) {
@@ -139,18 +174,31 @@ impl TextEntry {
         }
     }
 
-    /// After a frame: serves the box that is typed in now. `scale` is how many of the
+    /// After a frame: serves the box that is typed in `now`, which has the text `typed`.
+    /// `scale` is how many of the
     /// window's pixels one of the interface's is. Returns what the on-screen keyboard
     /// covers of the window, in the interface's pixels, where that changed.
     pub fn serve(
         &mut self,
         now: Option<Entry>,
+        typed: Option<Typed>,
         window: &Window,
         scale: f32,
     ) -> Option<Option<[f32; 4]>> {
         self.dropped = false;
         if self.quiet {
             return None;
+        }
+        if let Some(entry) = now.filter(|entry| entry.editable) {
+            let like = Like {
+                kind: entry.kind,
+                return_key: entry.return_key,
+                multi_line: entry.multi_line,
+            };
+            let fresh = self.served.map(|served| served.id) != Some(entry.id);
+            self.kept.keep(like, typed.as_ref(), fresh);
+        } else {
+            self.kept = Kept::default();
         }
         for order in orders(self.served.as_ref(), now.as_ref(), self.composing) {
             match order {
@@ -239,9 +287,33 @@ mod keyboard {
     }
 }
 
+/// The keyboard of a device held in the hand, which covers the window from its bottom up.
+#[cfg(target_os = "android")]
+mod keyboard {
+    use winit::window::Window;
+
+    use crate::machine::hand;
+
+    #[derive(Default)]
+    pub struct Keyboard;
+
+    impl Keyboard {
+        pub fn ask(&mut self, _: &Window, up: bool) {
+            hand::show_keyboard(up);
+        }
+
+        pub fn covers(&self, window: &Window, scale: f32) -> Option<[f32; 4]> {
+            let size = window.inner_size();
+            let [wide, high] = [size.width as f32, size.height as f32];
+            let covered = hand::covered().min(high);
+            (covered > 0.0).then(|| [0.0, high - covered, wide, covered].map(|n| n / scale))
+        }
+    }
+}
+
 /// Elsewhere the desktop itself brings its keyboard up, for a window that lets an input
 /// method in, and tells of nothing.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 mod keyboard {
     use winit::window::Window;
 

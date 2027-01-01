@@ -28,6 +28,7 @@ use crate::dev::replay::Replay;
 use crate::dev::timings::{self, Timings};
 use crate::machine::gamepads::Gamepads;
 use crate::machine::pages::SystemPages;
+use crate::machine::program::IN_HAND;
 use crate::machine::typing::TextEntry;
 use crate::machine::{graphics, log, memory};
 use crate::screens::menu::{self, Menu};
@@ -423,7 +424,11 @@ impl App {
     /// Fills the screen the window is on, or goes back to the window it was. A window
     /// kept off the screen stays as it is.
     pub fn toggle_fullscreen(&self) {
-        let Some(view) = self.view.as_ref().filter(|_| !self.setup.hidden) else {
+        let Some(view) = self
+            .view
+            .as_ref()
+            .filter(|_| !self.setup.hidden && !IN_HAND)
+        else {
             return;
         };
         let to = match view.window.fullscreen() {

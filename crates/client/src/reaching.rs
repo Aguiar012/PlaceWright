@@ -13,6 +13,7 @@ impl Client {
         let model = self.runtime.model().borrow();
         let size = camera.and_then(|camera| model.read(camera.instance).pair("ViewportSize"));
         View {
+            beyond: self.runtime.beyond(),
             size: size.unwrap_or_default(),
             camera: camera.map(|camera| Camera {
                 cframe: camera.cframe,

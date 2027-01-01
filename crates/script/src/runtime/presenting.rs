@@ -291,6 +291,19 @@ impl Runtime {
         camera::set_viewport_size(&self.shared, size);
     }
 
+    /// Says how far the picture goes on beyond the viewport's size, in the interface's
+    /// pixels, left, above, right and below: beside a camera in a phone's screen. The
+    /// viewport, the pointer and the interface keep clear of that, and only a `ScreenGui`
+    /// whose `ScreenInsets` is `None` is as large as the picture.
+    pub fn set_beyond(&self, beyond: [f32; 4]) {
+        self.shared.camera.beyond.set(beyond);
+    }
+
+    /// What [`set_beyond`](Self::set_beyond) last said.
+    pub fn beyond(&self) -> [f32; 4] {
+        self.shared.camera.beyond.get()
+    }
+
     /// The current camera as the host draws it: `Workspace.CurrentCamera` with its
     /// `CFrame` and `FieldOfView`. `None` if the workspace has no current camera.
     pub fn camera(&self) -> Option<CameraView> {

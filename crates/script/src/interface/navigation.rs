@@ -626,7 +626,8 @@ fn select(_: &Lua, s: &Shared, _: InstanceId, args: &Args) -> mlua::Result<Multi
     nothing()
 }
 
-/// The screen here has no cutouts, so the areas differ by the bar at the top alone.
+/// The areas differ by the bar at the top, and by what of the picture is beside a camera in
+/// the screen.
 fn get_inset_area(lua: &Lua, s: &Shared, _: InstanceId, args: &Args) -> mlua::Result<MultiValue> {
     let kind = item(args, 1, "ScreenInsets")?;
     let [wide, high] = screen(&s.model.borrow());
@@ -642,9 +643,13 @@ fn get_inset_area(lua: &Lua, s: &Shared, _: InstanceId, args: &Args) -> mlua::Re
         3 => (-INSET, 0.0),
         _ => (-INSET, bottom),
     };
+    let [beside, above, past, below] = match kind {
+        0 => s.camera.beyond.get(),
+        _ => [0.0; 4],
+    };
     let area = Rect {
-        min: [left, top],
-        max: [wide, bottom],
+        min: [left - beside, top - above],
+        max: [wide + past, bottom + below],
     };
     one(lua, s, &Value::Rect(area))
 }

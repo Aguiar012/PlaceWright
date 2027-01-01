@@ -4,7 +4,7 @@
 use placewright_gui::Edit;
 use placewright_render::Pointer;
 use placewright_scene::cursors::ARROW;
-use placewright_script::{InputEvent, MouseButton as Button};
+use placewright_script::{InputEvent, Key, MouseButton as Button};
 use placewright_view::{Display, WorldView};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -15,6 +15,7 @@ use crate::dev::fly_camera::Control;
 use crate::dev::replay::{self, Action, Replay};
 use crate::dev::timings::Timings;
 use crate::machine::input;
+use crate::machine::program::IN_HAND;
 use crate::screens::menu::Menu;
 use crate::screens::ui::Ui;
 use crate::window::view::View;
@@ -38,14 +39,38 @@ impl Game {
         placewright_view::edit(&self.client.runtime, menu_open, edit);
     }
 
+    /// Before the scripts' frame: takes in what was typed on a keyboard that keeps the text
+    /// itself. The player who puts that away has left the box.
+    pub fn take_typed(&mut self, menu: &Option<Menu>) {
+        if let Some(typed) = self.typing.take_typed() {
+            self.edit(menu, Edit::Whole(typed));
+        }
+        if self.typing.is_put_away() && self.client.runtime.is_typing() {
+            for event in [InputEvent::KeyDown, InputEvent::KeyUp] {
+                self.client.runtime.push_input(event(Key::Escape));
+            }
+        }
+    }
+
     /// After the scripts' frame: asks the system for what the text box that is typed in
     /// needs, and tells the game of the on-screen keyboard.
     pub fn serve_typing(&mut self, view: &View) {
         let runtime = &self.client.runtime;
-        let entry = runtime.gui().entry();
-        let covers = self.typing.serve(entry, &view.window, view.display.scale());
+        let (entry, typed) = {
+            let gui = runtime.gui();
+            (gui.entry(), gui.typed_text().filter(|_| IN_HAND))
+        };
+        let scale = view.display.scale() / view.share;
+        let covers = self.typing.serve(entry, typed, &view.window, scale);
         if let Some(covers) = covers {
-            runtime.gui().screen_keyboard = covers.is_some();
+            // The keyboard is told of from the window's corner, and the game counts from its own.
+            let corner = view.display.corner().map(|n| n / view.display.scale());
+            let covers =
+                covers.map(|[x, y, wide, high]| [x - corner[0], y - corner[1], wide, high]);
+            let mut gui = runtime.gui();
+            gui.screen_keyboard = covers.is_some();
+            gui.clear_of = covers.map(|[_, y, ..]| y).filter(|_| IN_HAND);
+            drop(gui);
             runtime.push_input(InputEvent::ScreenKeyboard(covers));
         }
     }

@@ -95,9 +95,19 @@ pub struct Menu {
     escape_is_ours: Option<bool>,
     /// The fingers that came down on the menu.
     fingers: Vec<u64>,
+    /// Whether it is on a device held in the hand, which has no keys to name and whose
+    /// screen a game always fills.
+    in_hand: bool,
 }
 
 impl Menu {
+    pub fn new(in_hand: bool) -> Menu {
+        Menu {
+            in_hand,
+            ..Menu::default()
+        }
+    }
+
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -175,12 +185,13 @@ impl Menu {
         }
     }
 
-    /// Draws the button, and the menu if it is open, over the whole of `ui`; `fullscreen`
-    /// is whether the window fills the screen, and `quality` how much detail is drawn.
+    /// Draws the button, and the menu if it is open, over the whole of `ui`; the game's
+    /// pixels are counted from `corner`, `fullscreen` is whether the window fills the screen, and `quality` how much detail is drawn.
     /// Returns what the player chose.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
+        corner: [f32; 2],
         fullscreen: bool,
         quality: Quality,
     ) -> Option<Choice> {
@@ -188,7 +199,7 @@ impl Menu {
         if self.open {
             ui.painter().rect_filled(whole, CornerRadius::ZERO, DIM);
         }
-        let pressed = self.allowed.button && self.button(ui);
+        let pressed = self.allowed.button && self.button(ui, corner);
         let mut choice = pressed.then_some(Choice::Toggle);
         if !self.open {
             return choice;
@@ -196,7 +207,8 @@ impl Menu {
         // Drawn smaller where the window has no room for it.
         let rows = [self.allowed.look, self.allowed.logoff];
         let more = ROW * rows.into_iter().filter(|has| *has).count() as f32;
-        let size = SIZE + Vec2::new(0.0, more);
+        let less = if self.in_hand { ROW } else { 0.0 };
+        let size = SIZE + Vec2::new(0.0, more - less);
         let room = (whole.size() - Vec2::splat(16.0)) / size;
         let k = room.x.min(room.y).clamp(0.1, 1.0);
         let all = Rect::from_center_size(whole.center(), size * k);
@@ -223,27 +235,30 @@ impl Menu {
         painter.rect_filled(line, CornerRadius::ZERO, TEXT);
 
         let round = CornerRadius::same((8.0 * k) as u8);
-        let row = part(0.0, 60.0, SIZE.x, 56.0);
-        let (response, lit) = pressable(ui, row, "core-menu-fullscreen");
-        painter.rect_filled(row, CornerRadius::same((8.0 * k) as u8), over(PANEL, lit));
-        let middle = row.center().y;
-        let left = Pos2::new(row.left() + 20.0 * k, middle);
-        let value = Pos2::new(row.right() - 130.0 * k, middle);
-        let words = Words::new(&painter, "Fullscreen", 18.0, Some("F11"), k);
-        // Up to the arrow on the left of the value.
-        let words = words.within(value.x - 110.0 * k - left.x);
-        words.draw(&painter, left);
-        let state = if fullscreen { "On" } else { "Off" };
-        painter.text(value, Align2::CENTER_CENTER, state, font(18.0), TEXT);
-        for side in [-1.0, 1.0] {
-            arrow(&painter, value, side, k, QUIET);
-        }
-        if response {
-            choice = Some(Choice::Fullscreen);
+        // A device held in the hand is always filled.
+        if !self.in_hand {
+            let row = part(0.0, 60.0, SIZE.x, 56.0);
+            let (response, lit) = pressable(ui, row, "core-menu-fullscreen");
+            painter.rect_filled(row, CornerRadius::same((8.0 * k) as u8), over(PANEL, lit));
+            let middle = row.center().y;
+            let left = Pos2::new(row.left() + 20.0 * k, middle);
+            let value = Pos2::new(row.right() - 130.0 * k, middle);
+            let words = Words::new(&painter, "Fullscreen", 18.0, Some("F11"), k);
+            // Up to the arrow on the left of the value.
+            let words = words.within(value.x - 110.0 * k - left.x);
+            words.draw(&painter, left);
+            let state = if fullscreen { "On" } else { "Off" };
+            painter.text(value, Align2::CENTER_CENTER, state, font(18.0), TEXT);
+            for side in [-1.0, 1.0] {
+                arrow(&painter, value, side, k, QUIET);
+            }
+            if response {
+                choice = Some(Choice::Fullscreen);
+            }
         }
 
         // Pressed on the left of its value it goes down, and on the right up.
-        let row = part(0.0, 124.0, SIZE.x, 56.0);
+        let row = part(0.0, 124.0 - less, SIZE.x, 56.0);
         painter.rect_filled(row, CornerRadius::same((8.0 * k) as u8), PANEL);
         let middle = row.center().y;
         let left = Pos2::new(row.left() + 20.0 * k, middle);
@@ -274,7 +289,7 @@ impl Menu {
         }
         painter.text(value, Align2::CENTER_CENTER, state, font(18.0), TEXT);
 
-        let mut top = 188.0;
+        let mut top = 188.0 - less;
         if self.allowed.look {
             let row = part(0.0, top, SIZE.x, 56.0);
             top += ROW;
@@ -310,10 +325,11 @@ impl Menu {
             painter.galley(at, words, TEXT);
         }
 
+        let escape = (!self.in_hand).then_some("Esc");
         let reset = ("core-menu-reset", "Reset", None, Choice::Reset);
         let mut choices = vec![
             ("core-menu-leave", "Leave", None, Choice::Leave),
-            ("core-menu-resume", "Resume", Some("Esc"), Choice::Resume),
+            ("core-menu-resume", "Resume", escape, Choice::Resume),
         ];
         if self.allowed.reset {
             choices.insert(1, reset);
@@ -322,7 +338,7 @@ impl Menu {
         let wide = (SIZE.x - 16.0 * (many - 1.0)) / many;
         for (index, (id, words, hint, chosen)) in choices.into_iter().enumerate() {
             let left = index as f32 * (wide + 16.0);
-            let rect = part(left, 204.0 + more, wide, 60.0);
+            let rect = part(left, 204.0 + more - less, wide, 60.0);
             if labelled(ui, rect, id, (words, 20.0, hint), k) {
                 choice = Some(chosen);
             }
@@ -331,9 +347,9 @@ impl Menu {
     }
 
     /// The round button with the mark. Whether it was clicked.
-    fn button(&mut self, ui: &mut egui::Ui) -> bool {
+    fn button(&mut self, ui: &mut egui::Ui, corner: [f32; 2]) -> bool {
         let pixel = 1.0 / ui.ctx().pixels_per_point();
-        let [left, top] = BUTTON_AT;
+        let [left, top] = [0, 1].map(|axis| corner[axis] + BUTTON_AT[axis]);
         let rect = Rect::from_min_size(Pos2::new(left, top), Vec2::splat(BUTTON));
         let (clicked, lit) = pressable(ui, rect, "core-menu-button");
         // A pixel of the mark is a pixel of the picture, so its edges stay sharp.
@@ -607,11 +623,29 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let mut full =
-                context.run_ui(input, |ui| chosen = chosen.or(menu.show(ui, true, quality)));
+            let mut full = context.run_ui(input, |ui| {
+                chosen = chosen.or(menu.show(ui, [0.0; 2], true, quality))
+            });
             full.textures_delta.clear();
         }
         chosen
+    }
+
+    #[test]
+    fn in_the_hand_it_has_no_row_for_a_screen_that_is_always_filled() {
+        let mut menu = Menu::new(true);
+        menu.toggle();
+        let size = [1280.0, 720.0];
+        let chosen = |menu: &mut Menu, down: f32| {
+            click(menu, size, Pos2::new(640.0 + 190.0 + 62.0, 360.0 + down))
+        };
+        let mut all = Vec::new();
+        for down in (-100..=100).step_by(4) {
+            all.extend(chosen(&mut menu, down as f32));
+        }
+        all.dedup();
+        let up = Quality::Automatic.beside(true);
+        assert_eq!(all, [Choice::Quality(up), Choice::Resume]);
     }
 
     #[test]
@@ -673,7 +707,7 @@ mod tests {
                 ..Default::default()
             };
             let mut full = context.run_ui(input, |ui| {
-                menu.show(ui, true, Quality::Automatic);
+                menu.show(ui, [0.0; 2], true, Quality::Automatic);
             });
             full.textures_delta.clear();
             shapes = full.shapes;

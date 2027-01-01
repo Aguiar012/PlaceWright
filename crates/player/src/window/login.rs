@@ -1,6 +1,7 @@
 //! The login screen in the window: shown once the game's files have come, until the player
 //! has a login to join with; and logging off, which comes back to it.
 
+use placewright_gui::{ReturnKey, TextKind};
 use placewright_roles::{EnterAs, LoginAsk, LoginReply};
 use placewright_script::{InputEvent, MouseButton};
 use placewright_simulation::pace::Pace;
@@ -13,6 +14,8 @@ use winit::window::CursorIcon;
 use super::app::{App, Phase};
 use super::view::capture;
 use crate::dev::replay::{Action, Loss};
+use crate::machine::hand::{self, Like};
+use crate::machine::program::IN_HAND;
 use crate::screens::login::{self, Choice};
 use crate::screens::ui::Ui;
 use crate::session::game::Game;
@@ -167,16 +170,30 @@ impl App {
         let size = view.size();
         let name = &self.setup.name;
         let (shown, form) = log_in.shown();
+        if let Some(typed) = self.keyboard.take_typed() {
+            form.take(view.ui.context(), &typed);
+        }
+        let was = form.typed(view.ui.context()).map(|(id, ..)| id);
+        let covered = Some(hand::covered()).filter(|covered| *covered > 0.0);
+        let covered = covered
+            .map(|covered| (size[1] as f32 - covered * view.share).max(0.0) / view.ui.scale());
         let typed = view.ui.is_typed_in();
         let choice = view.ui.draw(view.renderer.as_mut(), size, time, |ui| {
-            login::draw(ui, name, logins, &shown, form)
+            login::draw(ui, covered, name, logins, &shown, form)
         });
         if let (Some(text), Some(clipboard)) = (view.ui.take_copied(), &mut self.clipboard) {
             clipboard.put(&text);
         }
+        let now = form.typed(view.ui.context());
+        let fresh = now.as_ref().map(|(id, ..)| *id) != was;
+        let now = now.map(|(_, kind, typed)| (like(kind), typed));
+        if self.keyboard.serve_screen(now.filter(|_| IN_HAND), fresh) {
+            // The player put the keyboard away.
+            view.ui.key(egui::Key::Escape);
+        }
         // A finger has no keyboard of its own.
         let types = view.ui.is_typed_in();
-        if types != typed && (!types || view.ui.is_touched()) {
+        if (types != typed || types && fresh) && (!types || view.ui.is_touched()) {
             self.keyboard.ask_keyboard(&view.window, types);
         }
         view.renderer.render(&empty_frame());
@@ -259,6 +276,15 @@ impl App {
             self.hear_sign_off();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+}
+
+/// What a box of the screen asks of a keyboard.
+fn like(kind: TextKind) -> Like {
+    Like {
+        kind,
+        return_key: ReturnKey::Done,
+        multi_line: false,
     }
 }
 

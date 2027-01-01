@@ -5,6 +5,7 @@ pub(crate) mod audio;
 pub(crate) mod clipboard;
 pub(crate) mod gamepads;
 pub(crate) mod graphics;
+pub(crate) mod hand;
 pub(crate) mod haste;
 pub(crate) mod input;
 pub(crate) mod life;

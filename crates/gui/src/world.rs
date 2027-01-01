@@ -13,8 +13,12 @@ use crate::INSET;
 /// What the player sees through: the window, and the camera if there is one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
-    /// The window's size in the interface's pixels.
+    /// The window's size in the interface's pixels, less what is `beyond` it.
     pub size: [f32; 2],
+    /// How far the picture goes on beyond that, left, above, right and below: beside a
+    /// camera in a phone's screen, where nothing of the interface is to be. Pixels are
+    /// counted from the corner of `size`.
+    pub beyond: [f32; 4],
     pub camera: Option<Camera>,
 }
 
@@ -30,6 +34,18 @@ pub struct Camera {
 }
 
 impl View {
+    /// The size of the whole picture.
+    fn whole(&self) -> [f32; 2] {
+        let [left, top, right, bottom] = self.beyond;
+        [self.size[0] + left + right, self.size[1] + top + bottom]
+    }
+
+    /// The pixel in the middle of the whole picture, which the camera looks at.
+    fn middle(&self) -> [f32; 2] {
+        let whole = self.whole();
+        [0, 1].map(|axis| whole[axis] / 2.0 - self.beyond[axis])
+    }
+
     /// How many studs a pixel is across and down, `depth` studs in front of the camera.
     fn studs_per_pixel(&self, camera: &Camera, depth: f32) -> [f32; 2] {
         let half = match camera.parallel {
@@ -38,7 +54,7 @@ impl View {
         };
         camera
             .takes_in
-            .map(|n| 2.0 * half * n / self.size[1].max(1.0))
+            .map(|n| 2.0 * half * n / self.whole()[1].max(1.0))
     }
 
     /// The way the player looks through a pixel of the window: from the camera, as far
@@ -46,8 +62,9 @@ impl View {
     pub fn ray(&self, pixel: [f32; 2]) -> Option<([f32; 3], [f32; 3])> {
         let camera = self.camera?;
         let unit = self.studs_per_pixel(&camera, 1.0);
-        let across = (pixel[0] - self.size[0] / 2.0) * unit[0];
-        let up = -(pixel[1] - self.size[1] / 2.0) * unit[1];
+        let middle = self.middle();
+        let across = (pixel[0] - middle[0]) * unit[0];
+        let up = -(pixel[1] - middle[1]) * unit[1];
         let at = camera.cframe;
         Some(match camera.parallel {
             Some(_) => (at.point_to_world([across, up, 0.0]), at.look_vector()),
@@ -66,10 +83,8 @@ impl View {
             return None;
         }
         let step = self.studs_per_pixel(&camera, depth);
-        Some([
-            self.size[0] / 2.0 + to[0] / step[0],
-            self.size[1] / 2.0 - to[1] / step[1],
-        ])
+        let middle = self.middle();
+        Some([middle[0] + to[0] / step[0], middle[1] - to[1] / step[1]])
     }
 }
 
@@ -258,7 +273,9 @@ fn screen(insets: u32, view: &View) -> Located {
         // Clear of the top bar, or only beside its buttons.
         2 => ([width, (height - INSET).max(0.0)], place, 0.0),
         3 => ([width, INSET.min(height)], place, 0.0),
-        _ => (view.size, place, 0.0),
+        1 => (view.size, place, 0.0),
+        // The whole picture, with a camera in it or not.
+        _ => (view.whole(), place, 0.0),
     }
 }
 
@@ -379,10 +396,8 @@ fn billboard(
     }
     let step = view.studs_per_pixel(&camera, depth);
     // On whole pixels of the window, so that its words are sharp.
-    let middle = [
-        view.size[0] / 2.0 + to[0] / step[0],
-        view.size[1] / 2.0 - to[1] / step[1],
-    ];
+    let eye = view.middle();
+    let middle = [eye[0] + to[0] / step[0], eye[1] - to[1] / step[1]];
     let corner = [
         middle[0] + (size_offset[0] - 0.5) * pixels[0],
         middle[1] - (size_offset[1] + 0.5) * pixels[1],
@@ -392,8 +407,8 @@ fn billboard(
         return Some((pixels, Where::Screen { offset: corner }, distance));
     }
     let from_middle = [
-        (corner[0] - view.size[0] / 2.0) * step[0],
-        -(corner[1] - view.size[1] / 2.0) * step[1],
+        (corner[0] - eye[0]) * step[0],
+        -(corner[1] - eye[1]) * step[1],
         -depth,
     ];
     let place = Where::World {

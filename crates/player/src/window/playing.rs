@@ -53,7 +53,8 @@ impl App {
             (Vec::new(), false)
         };
         let menu_open = self.menu.as_ref().is_some_and(Menu::is_open);
-        game.tell_window(menu_open, view.window.fullscreen().is_some());
+        game.tell_window(menu_open, view.is_fullscreen());
+        game.take_typed(&self.menu);
         let clock = || began.elapsed().as_secs_f64();
         let length = if game.shown && !self.restoring.is_going_on() {
             PLAYING_WORK

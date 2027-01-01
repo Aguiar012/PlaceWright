@@ -83,6 +83,16 @@ impl Ui {
         self.context.egui_wants_keyboard_input()
     }
 
+    /// What the screens are laid out with, for one whose boxes the system types in itself.
+    pub fn context(&self) -> &egui::Context {
+        &self.context
+    }
+
+    /// How many of the picture's pixels a point of layout is.
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
     /// Whether the player last pointed with a finger.
     pub fn is_touched(&self) -> bool {
         self.touched

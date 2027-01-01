@@ -61,6 +61,7 @@ impl World {
             player,
             screen,
             view: View {
+                beyond: [0.0; 4],
                 size: [800.0, 600.0 + INSET],
                 camera: None,
             },

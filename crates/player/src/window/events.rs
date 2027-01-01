@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use placewright_render::{Attached, Renderer, Threaded, WgpuRenderer};
+use placewright_script::{InputEvent, Key};
 use placewright_view::Display;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
@@ -17,8 +18,9 @@ use super::app::{App, Phase};
 use super::away::UNSEEN_FRAME;
 use super::view::{picture_size, Cursor, View};
 use crate::machine::graphics;
+use crate::machine::hand::Press;
 use crate::machine::program::IN_HAND;
-use crate::machine::{log, memory};
+use crate::machine::{hand, log, memory};
 use crate::screens::screen::Choice;
 use crate::screens::ui::Ui;
 
@@ -60,6 +62,34 @@ impl App {
         match IN_HAND {
             true => Display::in_hand(scale),
             false => Display::new(scale),
+        }
+    }
+
+    /// The same with what of the window is no place for an interface now.
+    fn fitted(&self, scale: f64) -> Display {
+        let share = self.share(scale);
+        let beyond = hand::beyond().map(|side| side * share);
+        self.display(scale).with_beyond(beyond)
+    }
+
+    /// Follows how the device is held, and what of its screen is safe then; and has it held
+    /// as the game asks.
+    fn follow_hand(&mut self) {
+        const SENSOR: u32 = 4;
+        let asked = self
+            .game_mut()
+            .map_or(SENSOR, |game| game.client.runtime.screen_orientation());
+        hand::turn(self.setup.options.orientation(asked));
+        let Some(view) = &self.view else {
+            return;
+        };
+        let display = self.fitted(view.window.scale_factor());
+        if display != view.display {
+            if let Some(view) = &mut self.view {
+                view.display = display;
+            }
+            self.menu_drawn = None;
+            self.tell_size();
         }
     }
 
@@ -114,7 +144,7 @@ impl App {
         };
         self.graphics = None;
         let (renderer, beside) = self.renderer(*attached, &window);
-        let display = self.display(window.scale_factor());
+        let display = self.fitted(window.scale_factor());
         let cursors = Cursor::all(event_loop, display);
         let ui = Ui::new(display.scale());
         self.view = Some(View {
@@ -159,6 +189,43 @@ impl App {
             (true, true) => None,
         });
         (renderer, beside)
+    }
+}
+
+impl App {
+    /// Does what one of the buttons of a fault does.
+    fn choose(&mut self, choice: Choice, event_loop: &ActiveEventLoop) {
+        if !matches!(self.phase, Phase::Failed { .. }) {
+            return;
+        }
+        if let Phase::Failed { words, fault, game } =
+            std::mem::replace(&mut self.phase, Phase::Opening)
+        {
+            self.phase = self.chosen(Some(choice), words, fault, game, event_loop);
+        }
+    }
+
+    /// Takes in what no key tells of. Back does what Escape does: it leaves the box that is
+    /// typed in, or opens or closes the core menu, or is the game's where that is hidden, and
+    /// closes a fault.
+    fn pressed(&mut self, press: Press, event_loop: &ActiveEventLoop) {
+        let (key, drawn) = match press {
+            Press::Back => (Key::Escape, egui::Key::Escape),
+            Press::Return => (Key::Return, egui::Key::Enter),
+        };
+        match &mut self.phase {
+            Phase::Playing(game) if game.shown => {
+                game.hear(&mut self.menu, InputEvent::KeyDown(key));
+                game.hear(&mut self.menu, InputEvent::KeyUp(key));
+            }
+            Phase::LogIn(_) => {
+                if let Some(view) = &mut self.view {
+                    view.ui.key(drawn);
+                }
+            }
+            Phase::Failed { .. } if press == Press::Back => self.choose(Choice::Close, event_loop),
+            _ => {}
+        }
     }
 }
 
@@ -215,7 +282,7 @@ impl ApplicationHandler for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = &event {
-            let display = self.display(*scale_factor);
+            let display = self.fitted(*scale_factor);
             let share = self.share(*scale_factor);
             if let Some(view) = self.view.as_mut() {
                 view.display = display;
@@ -276,11 +343,7 @@ impl ApplicationHandler for App {
                     PhysicalKey::Code(KeyCode::Escape) => Choice::Close,
                     _ => return,
                 };
-                if let Phase::Failed { words, fault, game } =
-                    std::mem::replace(&mut self.phase, Phase::Opening)
-                {
-                    self.phase = self.chosen(Some(choice), words, fault, game, event_loop);
-                }
+                self.choose(choice, event_loop);
                 return;
             }
             _ => {}
@@ -318,6 +381,10 @@ impl ApplicationHandler for App {
             return;
         }
         let started = Instant::now();
+        self.follow_hand();
+        for press in hand::take_presses() {
+            self.pressed(press, event_loop);
+        }
         self.run_frame(event_loop);
         // The window is shown once its first frame is drawn.
         if !self.visible {

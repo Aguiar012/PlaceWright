@@ -92,6 +92,7 @@ impl GuiPainter {
     fn paint_once(&mut self, gui: &mut Gui, images: &mut ImageFeed) -> Vec<GuiLayer> {
         let looks = gui.layers();
         let scale = gui.scale;
+        let corner = gui.corner();
         if self.scale != scale {
             self.scale = scale;
             self.held.clear();
@@ -106,13 +107,16 @@ impl GuiPainter {
             // that it is sharp at any scale.
             let by = if layer.on_screen { scale } else { 1.0 };
             let place = match layer.place {
-                Where::Screen { offset } => GuiPlace::Screen {
-                    offset: if by == 1.0 {
-                        offset
-                    } else {
-                        offset.map(|n| (n * by).round())
-                    },
-                },
+                Where::Screen { offset } => {
+                    let offset = [offset[0] + corner[0], offset[1] + corner[1]];
+                    GuiPlace::Screen {
+                        offset: if by == 1.0 {
+                            offset
+                        } else {
+                            offset.map(|n| (n * by).round())
+                        },
+                    }
+                }
                 Where::World {
                     origin,
                     right,

@@ -250,7 +250,7 @@ impl WorldView {
                 .as_mut()
                 .and_then(|images| images.size_of(&name));
             if let Some(size) = size {
-                let size = display.to_picture(size.map(|side| side as f32));
+                let size = size.map(|side| side as f32 * display.scale());
                 let at = display.to_picture(mouse.at());
                 return Some(Pointer {
                     image: name,

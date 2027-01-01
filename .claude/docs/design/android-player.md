@@ -2,6 +2,56 @@
 
 Part of the [headless core design](../core-design.md): what the player does on a phone that it does not do on a computer. [Android](../android.md) says what is built and how the app is made.
 
+1. [The screen](#the-screen): fullscreen, the camera in it and the way it is held
+2. [Back](#back)
+3. [Typing](#typing): the keyboard on the screen
+4. [Leaving the app and coming back](#leaving-the-app-and-coming-back)
+
+What the system tells and is asked is in `machine/hand.rs`, and in `PlayerActivity` where only Java can: a computer has none of it, so there the same functions say nothing.
+
+## The screen
+
+The game always fills it. The system's bars are hidden, and a swipe from an edge shows them over the game for a moment. `UserGameSettings:InFullScreen` is true, and the [core menu](core-menu.md#on-a-phone) has no row for it.
+
+**The camera in the screen.** The picture goes on beside it, and the interface keeps clear of it. `hand::beyond` asks Android each frame what of the window that is, left, above, right and below, and for a bar of the system's that is there to stay. `Display::with_beyond` has the game count its pixels from the corner of the rest:
+
+- `ViewportSize`, touches, `AbsolutePosition` and the default controls are all within the rest, as the public documentation has it for the device's safe area.
+- A `ScreenGui` whose `ScreenInsets` is `None` is as large as the whole picture, and `GetInsetArea` says so.
+- The camera looks at the middle of the whole picture, so nothing in the world jumps as the phone is turned round. `View` in `placewright-gui` and `Lens` in `placewright-script` turn a pixel into a ray by that.
+
+**The way it is held** is [`GameOptions::orientation`](core-menu.md#in-a-browser)'s to say, as in a browser: landscape, either way round, unless the game asks for something else. Android is asked each time that changes. With `options.landscape` off it is as the player holds the phone and as their own lock of it says.
+
+**Proposed:** the camera's middle, and the whole picture for `None` alone.
+
+## Back
+
+Back, a button or a swipe, is what Escape is on a computer, and never ends a game unasked. It puts away what is open first:
+
+1. The keyboard, which Android does itself, and with it the box that was typed in is left.
+2. The box that is typed in, with no keyboard up.
+3. The core menu, which it closes, or opens where it is closed.
+
+With [`options.hide-core-menu`](../packager.md#the-project-file) it is the game's: scripts hear `Escape`, as on a computer, and nothing else happens. The player leaves such an app by Home. On the login screen it leaves the box that is typed in, and on a fault it is **Close**.
+
+Android 13 and newer tell of Back by a callback, and older ones by a key, which `PlayerActivity` takes before `winit` does.
+
+## Typing
+
+A keyboard on a phone's screen keeps a copy of the text of its own and changes any of it: it corrects a word behind the caret, and marks each word as it is typed as one that it may still change. `winit` passes none of that on, so the player asks `GameActivity`'s text input itself.
+
+- **Before a frame** `Kept::take` looks whether the system's copy is another than it was, and hands it over whole as [`Edit::Whole`](gui.md#what-the-host-serves): the text, the caret, the selection and the part still being composed, which has a line under it.
+- **After a frame** `Kept::keep` tells the system of the box where that is not as the system has it: a box newly typed in, one a script wrote to, or a tap that moved the caret.
+- What is being composed is in `Text` as it is typed. Otherwise a script would hear of whole words alone, as the keyboard composes every one.
+- Android counts places in UTF-16 and the engine in bytes.
+- **Return** comes as an action and not as a key. In a box of one line it is `Return`, and one of many lines gets a line break in its text.
+- `TextInputType` and `ReturnKeyType` pick the keyboard.
+- **The box is kept in view.** `OnScreenKeyboardPosition` and `Size` say what the keyboard covers, and a box under it has the whole of the screen's interface shown higher, until it is 8 pixels clear. To scripts nothing moves. A game that moves its box clear itself has nothing moved.
+- A player who puts the keyboard away has left the box, as in a browser.
+- The [login screen](login-screen.md) is typed in the same way, and its form moves up.
+- `GameTextInput` writes what is typed to the system's log, passwords too. `keep.pro` has R8 take that out.
+
+**Proposed:** what is composed in `Text` at once, the interface shown higher, and the 8 pixels.
+
 ## Leaving the app and coming back
 
 A player leaves an app by Home, the app switcher, the screen lock or a call, and may come back at any time, or never. Android takes the window's surface away then, and may end the app with no word. On a computer a game that is not looked at plays on, and none of this happens.

@@ -90,11 +90,10 @@ The template is 73 MB, nearly all of it the library, which is as large as the Wi
 - It is a device [held in the hand](design/browser-client.md), as a phone's browser is: it has touch controls, at most two pixels to one of the game's, a lower quality level to start from, and at most [60 pictures a second](design/rendering.md#quality-levels).
 - The screen stays on while the game is in front.
 - **Leaving the app keeps the game**: a single-player game stands still with what it asked for saved, and the drawing is made again on return. [The player on Android](design/android-player.md) says how, and what the clocks show.
-- **Back leaves the app**, as Home does.
+- It fills the screen, in [landscape](design/android-player.md#the-screen) as the project says, with the interface clear of a camera in the screen. [Back](design/android-player.md#back) is Escape, and [the keyboard on the screen](design/android-player.md#typing) types in the game, the chat and the login.
 
 What Android still needs of it:
 
-- **The screen.** Fullscreen, landscape as [`options.landscape`](packager.md#the-project-file) says, room for a notch, and the Back button as Escape. The system's bar lies over the picture and covers part of the jump button. `winit` says nothing of the insets, so they are asked of `AndroidApp`.
 - **Gamepads.** `gilrs` has nothing for Android, so their input is read another way.
 - **The clipboard and the browser**, which `arboard` and a started process do not reach on Android. Until then what is copied stays in the game.
 - **Failures in words.** What goes wrong before there is a window is only in the log and in `logcat`, under `RustStdoutStderr`.

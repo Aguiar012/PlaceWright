@@ -4526,6 +4526,7 @@ dependencies = [
  "egui",
  "getrandom 0.4.4",
  "gilrs",
+ "jni",
  "log",
  "mimalloc",
  "placewright-assets",
