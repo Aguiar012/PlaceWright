@@ -483,6 +483,22 @@ fn deliver(model: &Model, room: &Room, answering: &mut Answering) {
     answering.pending = left;
 }
 
+/// Tells every player something from whoever hosts the game: a line of the system's in the
+/// chat, or where a player sees none, what [`take_announced`](crate::take_announced) gives.
+pub fn announce(model: &DataModel, text: &str) {
+    for player in players::all(model) {
+        let word = Word {
+            what: words::ANNOUNCED,
+            about: None,
+            details: Details {
+                numbers: Vec::new(),
+                texts: vec![text.to_owned()],
+            },
+        };
+        say(model, player, word);
+    }
+}
+
 /// Whether a channel is one that a team has.
 pub fn is_of_team(name: &str) -> bool {
     name.starts_with(TEAM)

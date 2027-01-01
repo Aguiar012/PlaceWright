@@ -2,24 +2,27 @@
 //! coordinator, starts and stops game servers when told, and tells the coordinator
 //! what they do. Its startup in `run.rs` hands it the launcher its servers run under.
 //!
-//! The main thread holds the launcher, which may take a while to start a server.
-//! The coordinator is reached on two threads of their own, so that it keeps hearing
-//! from the agent meanwhile: one asks for orders, waiting on the coordinator, which
-//! is also how the coordinator knows the agent is there; one tells it the news.
+//! The main thread holds the launcher, and waits for no server to start, so an order to
+//! one is carried out while another starts. The coordinator is reached on two threads of
+//! their own, so that it keeps hearing from the agent whatever that thread does: one asks
+//! for orders, waiting on the coordinator, which is also how the coordinator knows the
+//! agent is there; one tells it the news.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use placewright_http::agent::{
-    self, AgentClient, AgentError, AgentSecret, AgentServer, Do, Event, News, Order,
+    self, AgentClient, AgentError, AgentMachine, AgentSecret, AgentServer, Do, Event, News, Order,
 };
 use placewright_login::servers;
+use placewright_native::machine;
 use placewright_roles::{
     hex, Exit, GameId, LaunchError, Launcher, PlaceId, ServerId, ServerNotice, ServerReport,
-    ServerSpec, ServerState, TicketKey,
+    ServerSpec, ServerState, Started, TicketKey,
 };
 use placewright_server::lock;
 
@@ -34,6 +37,8 @@ pub struct Capacity {
     pub max_servers: usize,
     pub ports: Option<String>,
     pub host: Option<String>,
+    /// The game's save folder, whose disk it tells of.
+    pub save: PathBuf,
 }
 
 /// What the thread that asks for orders hands the main thread.
@@ -47,6 +52,14 @@ enum Heard {
     /// The coordinator refused the agent: there is no use asking again.
     Refused(String),
 }
+
+/// How often the coordinator is told how the machine and the game servers are doing, if
+/// there is nothing else to tell.
+const REPORT_EVERY: Duration = Duration::from_secs(1);
+
+/// What the main thread has the coordinator told: every server it runs, what has happened,
+/// and how busy the machine is.
+type Told = (Vec<AgentServer>, Vec<Event>, Option<AgentMachine>);
 
 /// The token of the agent's stay with the coordinator, while it has one.
 type Session = Arc<Mutex<Option<String>>>;
@@ -66,6 +79,7 @@ pub fn serve(
         capacity.max_servers
     );
     crate::commands::start::joining(&client.url());
+    let watched = machine::watch(&capacity.save);
     let session = Session::default();
     let quit = Arc::new(AtomicBool::new(false));
     let (hear, heard) = mpsc::channel();
@@ -76,7 +90,7 @@ pub fn serve(
             .spawn(move || ask_for_orders(&client, &secret, &capacity, &session, &quit, &hear))
             .map_err(|error| format!("cannot start the agent's thread: {error}"))?;
     }
-    let (tell, told) = mpsc::channel::<(Vec<AgentServer>, Vec<Event>)>();
+    let (tell, told) = mpsc::channel::<Told>();
     let teller = {
         let (client, session) = (client.clone(), Arc::clone(&session));
         std::thread::Builder::new()
@@ -94,6 +108,8 @@ pub fn serve(
     }
     let mut events = Vec::new();
     let mut told_servers = None;
+    let mut told_at = Instant::now();
+    let mut reports = Vec::new();
     let mut refused = None;
     while !stop.asked() {
         match heard.recv_timeout(Duration::from_millis(20)) {
@@ -129,6 +145,7 @@ pub fn serve(
             }
         }
         launcher.watch();
+        events.extend(launcher.begun().into_iter().map(started));
         events.extend(exits.borrow_mut().drain(..).map(Event::exited));
         while let Ok(notice) = notices.try_recv() {
             match notice {
@@ -159,13 +176,29 @@ pub fn serve(
                     number,
                     ask: servers::ask_word(&ask),
                 }),
+                ServerNotice::Done {
+                    game,
+                    server,
+                    number,
+                    done,
+                } => events.push(done_event(game, server, number, &done)),
+                ServerNotice::Load { game, server, load } => reports.push(Event::Report {
+                    game: game.0,
+                    server: server.0,
+                    report: servers::load_word(&load),
+                }),
                 other => eprintln!("warning: the agent does not know {other:?}"),
             }
         }
         let servers = listed(&*launcher);
-        if !events.is_empty() || told_servers.as_ref() != Some(&servers) {
-            let _ = tell.send((servers.clone(), std::mem::take(&mut events)));
+        // Reports wait to be told together.
+        let due = told_at.elapsed() >= REPORT_EVERY;
+        if due || !events.is_empty() || told_servers.as_ref() != Some(&servers) {
+            events.append(&mut reports);
+            let machine = watched.last().map(AgentMachine::from);
+            let _ = tell.send((servers.clone(), std::mem::take(&mut events), machine));
             told_servers = Some(servers);
+            told_at = Instant::now();
         }
     }
     quit.store(true, Ordering::Relaxed);
@@ -186,7 +219,7 @@ pub fn serve(
             exit: Exit::Stopped,
         })
     }));
-    let _ = tell.send((Vec::new(), events));
+    let _ = tell.send((Vec::new(), events, None));
     drop(tell);
     let _ = teller.join();
     match refused {
@@ -195,7 +228,39 @@ pub fn serve(
     }
 }
 
-/// Does what the coordinator ordered; a start is answered with an event.
+/// The news of a server begun that has started, or has not.
+fn started((_, server, result): Started) -> Event {
+    let server = server.0;
+    match result {
+        Ok(address) => Event::Started {
+            server,
+            address: address.0,
+        },
+        Err(error) => {
+            let full = error == LaunchError::Full;
+            if !full {
+                eprintln!("placewright-server: game server {server} did not start: {error}");
+            }
+            Event::NotStarted {
+                server,
+                full,
+                why: error.to_string(),
+            }
+        }
+    }
+}
+
+fn done_event(game: GameId, server: ServerId, number: u64, done: &Result<(), String>) -> Event {
+    Event::Done {
+        game: game.0,
+        server: server.0,
+        number,
+        done: servers::done_word(done),
+    }
+}
+
+/// Does what the coordinator ordered, waiting for nothing. What cannot be begun or handed
+/// on is answered with an event; the rest is answered later.
 fn carry_out(launcher: &mut dyn Launcher, order: Do) -> Option<Event> {
     match order {
         Do::Start {
@@ -223,25 +288,24 @@ fn carry_out(launcher: &mut dyn Launcher, order: Do) -> Option<Event> {
                 job,
                 private_server,
             };
-            Some(match launcher.start(&spec) {
-                Ok(address) => Event::Started {
-                    server,
-                    address: address.0,
-                },
-                Err(LaunchError::Full) => Event::NotStarted {
-                    server,
-                    full: true,
-                    why: LaunchError::Full.to_string(),
-                },
-                Err(error) => {
-                    eprintln!("placewright-server: game server {server} did not start: {error}");
-                    Event::NotStarted {
-                        server,
-                        full: false,
-                        why: error.to_string(),
-                    }
-                }
-            })
+            let begun = launcher.begin(&spec);
+            let (game, server) = (spec.game, spec.server);
+            begun.err().map(|why| started((game, server, Err(why))))
+        }
+        Do::Order {
+            game,
+            server,
+            number,
+            order,
+        } => {
+            let (game, server) = (GameId(game), ServerId(server));
+            let given = match servers::read_order(&order) {
+                Some(order) => launcher.order(game, server, number, &order),
+                None => Err("the order does not read".to_owned()),
+            };
+            given
+                .is_err()
+                .then(|| done_event(game, server, number, &given))
         }
         Do::Tell {
             game,
@@ -267,6 +331,7 @@ fn listed(launcher: &dyn Launcher) -> Vec<AgentServer> {
     launcher
         .servers()
         .into_iter()
+        .filter(|status| status.state != ServerState::Starting)
         .map(|status| AgentServer {
             game: status.game.0,
             place: status.place.0,
@@ -361,31 +426,39 @@ fn ask_for_orders(
     }
 }
 
+/// Adds events to those not told yet. Of a server's reports only the newest is kept, so
+/// that they do not pile up while the coordinator is not reached.
+fn add(events: &mut Vec<Event>, more: Vec<Event>) {
+    for event in more {
+        if let Event::Report { server, .. } = event {
+            events.retain(|old| !matches!(old, Event::Report { server: of, .. } if *of == server));
+        }
+        events.push(event);
+    }
+}
+
 /// Tells the coordinator each piece of news from the main thread, keeping what could
 /// not be told for the next try, until the main thread lets go.
-fn tell_news(
-    client: &AgentClient,
-    session: &Session,
-    told: &mpsc::Receiver<(Vec<AgentServer>, Vec<Event>)>,
-) {
+fn tell_news(client: &AgentClient, session: &Session, told: &mpsc::Receiver<Told>) {
     let mut servers = Vec::new();
     let mut events = Vec::new();
+    let mut machine = None;
     let mut untold = false;
     let mut open = true;
     while open || untold {
         let wait = if untold { RETRY_AFTER / 2 } else { RETRY_AFTER };
         match told.recv_timeout(wait) {
-            Ok((now, more)) => {
-                (servers, untold) = (now, true);
-                events.extend(more);
+            Ok((now, more, busy)) => {
+                (servers, machine, untold) = (now, busy, true);
+                add(&mut events, more);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => open = false,
         }
         // Everything waiting is told at once.
-        while let Ok((now, more)) = told.try_recv() {
-            servers = now;
-            events.extend(more);
+        while let Ok((now, more, busy)) = told.try_recv() {
+            (servers, machine) = (now, busy);
+            add(&mut events, more);
         }
         if !untold {
             continue;
@@ -400,6 +473,7 @@ fn tell_news(
             token,
             servers: servers.clone(),
             events: events.clone(),
+            machine,
         };
         match client.tell(&news) {
             Ok(()) | Err(AgentError::Forgotten | AgentError::Refused(_)) => {

@@ -7,6 +7,7 @@ local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
+local TextService = game:GetService("TextService")
 
 -- In pixels: a card, a row of buttons, the picture, and the space round and between them.
 local WIDTH, HEIGHT, BUTTONS, PICTURE = 240, 64, 34, 44
@@ -93,6 +94,14 @@ local function show(note)
 		UDim2.fromOffset(left, 29),
 		UDim2.fromOffset(wide, 30)
 	)
+	-- The engine's own, such as an announcement of the game's host, are read whole.
+	if note.PlaceWrightWhole then
+		local needs = TextService:GetTextSize(text.Text, 14, FONT, Vector2.new(wide, 10000))
+		local more = math.max(math.ceil(needs.Y) + 4 - 30, 0)
+		high += more
+		text.Size = UDim2.fromOffset(wide, 30 + more)
+		frame.Size = UDim2.fromOffset(WIDTH, high)
+	end
 	text.TextWrapped = true
 	text.TextTruncate = Enum.TextTruncate.AtEnd
 	text.TextYAlignment = Enum.TextYAlignment.Top

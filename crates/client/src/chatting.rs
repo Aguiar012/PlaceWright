@@ -6,6 +6,9 @@ use placewright_gui::Carries;
 
 use crate::Client;
 
+/// How long a notification of what the game's host announced stays, in seconds.
+const ANNOUNCED_FOR: f64 = 15.0;
+
 impl Client {
     /// Shows the chat of the frame, and has the player type in it who asked to.
     pub(crate) fn chat(&mut self, passed: f64) {
@@ -26,6 +29,10 @@ impl Client {
             }
         };
         let asks = self.chat.frame(self.runtime.model(), &seen, passed);
+        let announced = placewright_chat::take_announced(&self.runtime.model().borrow());
+        for text in &announced {
+            self.runtime.notify("Announcement", text, ANNOUNCED_FOR);
+        }
         let mut gui = self.runtime.gui();
         gui.taken_of_bar = seen.taken + asks.takes;
         self.chat_bar = asks.takes;

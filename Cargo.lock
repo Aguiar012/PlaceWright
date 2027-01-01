@@ -4417,8 +4417,10 @@ dependencies = [
  "placewright-players",
  "placewright-roles",
  "placewright-sound",
+ "rustix 1.1.6",
  "serde_json",
  "toml_edit",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
