@@ -493,7 +493,7 @@ const PLACE_FIELDS: [(&str, bool); 4] = [
     ("start", true),
     ("max-players", true),
 ];
-const OUTPUT_FIELDS: [(&str, bool); 22] = [
+const OUTPUT_FIELDS: [(&str, bool); 24] = [
     ("standalone", true),
     ("standalone-windows", true),
     ("standalone-linux", true),
