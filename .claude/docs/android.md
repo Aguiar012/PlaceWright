@@ -100,7 +100,7 @@ The library in the app has no symbols. `android-build.sh` keeps them in `target/
 adb logcat -d | ndk-stack -sym <unpacked>/arm64-v8a
 ```
 
-The Play Console takes the same zip, for the crashes that it gathers.
+Google Play takes the same zip, for the crashes that it gathers. An [upload](design/google-play.md#uploading-the-game) sends it along if it finds those of the library in the bundle.
 
 The template is 73 MB, and 64 with the `dist` profile, nearly all of it the library, which is as large as the Windows player. Half of the library is data.
 
@@ -213,7 +213,7 @@ Google Play asks for [its own billing](https://support.google.com/googleplay/and
 - **No page.** The app shows Google's own screen and gets a purchase token, which it sends to the server. The app's part is [a `DeviceStore`](design/google-play.md#the-apps-half) over Google's billing library.
 - **The server asks Google** whether the token is good before it gives anything, with the key of a Google service account: a secret, kept as PayPal's is. The purchase is then consumed, a pass's too, since what is owned is the game's own record.
 - **The single-player game** needs no relay. It checks [Google's signature on the purchase](design/google-play.md#a-game-played-alone) with the app's public key, and the app consumes it.
-- **Products** have to be in Google Play too. What [sends the project's list there](design/google-play.md#the-products-in-google-play), with starting prices worked out from Robux, is built, and [the wizard](wizard.md#android) calls it, with [a key of its own](design/google-play.md#the-key-that-makes-products) that no server has.
+- **Products** have to be in Google Play too. What [sends the project's list there](design/google-play.md#the-products-in-google-play), with starting prices worked out from Robux, is built, and [the wizard](wizard.md#android) calls it, with [a key of its own](design/google-play.md#the-key-that-uploads-and-makes-products) that no server has.
 - **An APK installed directly** sells to nobody but the [licence testers](https://developer.android.com/google/play/billing/test) the developer names in Play Console.
 
 The wizard [warns](wizard.md#who-cannot-buy) where the providers and the outputs chosen leave players unable to buy, and has a provider's stages of setting up only when an output uses it.

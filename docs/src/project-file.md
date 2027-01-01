@@ -65,7 +65,7 @@ For a game made for Android, which is [not ready for players yet](android.md).
 |---|---|---|
 | `standalone-app-id` | None | What Android and Google Play know the single-player game by, as `"com.studio.mygame"`. Needed with `standalone-android`. It can never change once published |
 | `client-app-id` | None | The same for the client, as `"com.studio.mygame.online"`. Needed with `client-android`, and different from the other, so that both fit on one phone |
-| `build-number` | `1` | Raise it with each release: Google Play takes each number once. Up to 2100000000 |
+| `build-number` | `1` | Raise it with each release: Google Play takes each number once. The wizard does it for you, and so does `build --free-number`. Up to 2100000000 |
 | `key` | `"android-key"` | The folder of the [signing key](outputs.md#the-android-signing-key) |
 | `key-sha256` | None | The SHA-256 fingerprint of that key. With it, a build stops rather than sign with another. The wizard fills it in |
 

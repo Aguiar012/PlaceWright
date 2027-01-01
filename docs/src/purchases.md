@@ -41,7 +41,7 @@ A service account is a login for a program. You make it in Google Cloud, and giv
 
 | Key | For | Its rights |
 |---|---|---|
-| Of an account for the wizard | Making your products in Google Play. It stays on your computer | **Admin (all permissions)**, for this app. Google takes products from no account with less |
+| Of an account for the wizard | Uploading your game and making your products in Google Play. It stays on your computer | **Admin (all permissions)**, for this app. Google takes products from no account with less |
 | Of another account, for your server | A hosted game: seeing that a purchase was paid | **View financial data** and **Manage orders and subscriptions**, and no more |
 | The app's licence key | The single-player game. It is no secret | It is on the app's **Monetization setup** page |
 

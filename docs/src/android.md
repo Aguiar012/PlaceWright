@@ -75,12 +75,23 @@ The wizard's **Android** step leads you through all of this, and keeps what you 
 
 1. In the [Play Console](https://play.google.com/console), choose [**Create app**](https://support.google.com/googleplay/android-developer/answer/9859152). Give the app id from your project file as the package name, and accept the terms of Play App Signing.
 2. Open **Test and release > Testing > Internal testing**. On **Testers**, make a list of email addresses, save it, and tick it: until then nobody gets the game.
-3. Make a release there and upload the `.aab`, not the `.apk`.
-4. Roll it out, and send your testers the link that **Testers** shows, as Google sends no email. Each opens it with the Google account you listed. For some hours after the first release the link may say that nothing is there.
+3. Make a release there and upload the `.aab`, not the `.apk`. Google takes an app's first file only this way.
+4. Choose **Next**, and then the last button, which Google calls **Start rollout** or **Save and publish**.
+5. Send your testers the link that **Testers** shows, as Google sends no email. Each opens it with the Google account you listed. For some hours after the first release the link may say that nothing is there.
 
-For each later upload, raise `build-number`: Play takes each number once. The wizard does it for you once you have ticked that a release is rolled out.
+### Upload every later version with one button
 
-Before everybody can have the game, Google asks for its store listing and the answers under **App content**, among them a privacy policy. A personal account made after 13 November 2023 must also run [a closed test](https://support.google.com/googleplay/android-developer/answer/14151465) with at least 12 testers for 14 days before Google lets the game be public.
+**This has not been tried with Google's real service yet.** Give the wizard [a key of yours](purchases.md#the-keys) once, in the stage **Key that uploads your game**. Then:
+
+1. Build. The wizard asks Google Play which build number is free, and takes that.
+2. Choose **Upload to your testers**. They have the new version within minutes as a rule. A lost connection is gone on from, and **Stop** leaves Google Play as it was.
+3. When your testers are content, and your game is public already, choose **Update the public game**. You see who has which version, choose every player or 1 in 10 at first, and confirm it.
+
+From a script, use [`placewright-cli upload`](command-line.md#upload-to-google-play). Without a key, upload each `.aab` by hand as above, and raise `build-number` for each: Play takes each number once.
+
+### Before everybody can have it
+
+Google asks for its store listing and the answers under **App content**, among them a privacy policy. A personal account made after 13 November 2023 must also run [a closed test](https://support.google.com/googleplay/android-developer/answer/14151465) with at least 12 testers for 14 days before Google lets the game be public.
 
 ### The two keys
 
@@ -97,4 +108,4 @@ With [Play App Signing](https://support.google.com/googleplay/android-developer/
 
 ### Reading crash reports
 
-Play's crash reports show bare addresses until you give it the engine's symbols. Each PlaceWright release has them, as `PlaceWright-<version>-android-symbols.zip` on the [Releases](https://github.com/PlaceWright/PlaceWright/releases) page. Take the one of the version you built with, and [upload it](https://support.google.com/googleplay/android-developer/answer/9848633) for each version of your game.
+Play's crash reports show bare addresses until you give it the engine's symbols. Each PlaceWright release has them, as `PlaceWright-<version>-android-symbols.zip` on the [Releases](https://github.com/PlaceWright/PlaceWright/releases) page. Take the one of the version you build with and put it, as it is, in the folder `runtimes/android` of PlaceWright. Each upload from the wizard or the command then sends it along. Or [upload it by hand](https://support.google.com/googleplay/android-developer/answer/9848633) for each version of your game.

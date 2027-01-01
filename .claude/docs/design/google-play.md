@@ -14,17 +14,17 @@ How a game sells through Google Play on Android: the provider `google-play` in `
 | `service-account` | A hosted game | **Secret**: the server's key, the whole text of the JSON file Google gives for a service account's key. `payments.toml`, or the environment as `PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT`; never the project file, a pack, a client or a log |
 | `licence-key` | The single-player game | The project file and the single-player game's pack. It is public: the half of a key that [Play Console shows](https://support.google.com/googleplay/android-developer/answer/186113) under Licensing on the app's Monetization setup page |
 
-To send the list there is [another key](#the-key-that-makes-products), which is no field of the project's.
+To upload the game and send the list there is [another key](#the-key-that-uploads-and-makes-products), which is no field of the project's.
 
 In `payments.toml` the JSON is one TOML text in `'...'`. On a command line it is the file's text in the variable: `PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT="$(cat key.json)"`, or `$env:PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT = Get-Content -Raw key.json`. In the wizard the developer chooses the file, and it keeps the four fields that are used (`service::Account::short`), on one line. It is the text and not the file's path, so that it goes the way of PayPal's secret everywhere. What is wrong with it is said without repeating any of it.
 
-`check` asks for a token with the key, and for the list of [voided purchases](https://developers.google.com/android-publisher/voided-purchases) of each app, which needs no purchase to ask by. It tells apart a key Google does not take, an API that is not turned on, an account that is not let in, an app that is not there, too many questions, and Google being out of order. Then it asks for what the server should not be let do, [to make products](#the-key-that-makes-products): a key that may is warned of, and holds nothing up. It cannot tell whether the account may consume: that shows at the first purchase. Nor can anyone be asked whether a licence key is the app's.
+`check` asks for a token with the key, and for the list of [voided purchases](https://developers.google.com/android-publisher/voided-purchases) of each app, which needs no purchase to ask by. It tells apart a key Google does not take, an API that is not turned on, an account that is not let in, an app that is not there, too many questions, and Google being out of order. Then it asks for what the server should not be let do, [to make products](#the-key-that-uploads-and-makes-products): a key that may is warned of, and holds nothing up. It cannot tell whether the account may consume: that shows at the first purchase. Nor can anyone be asked whether a licence key is the app's.
 
 A refusal says what to do next, the likeliest first. Of purchases, a 401, it may be Google's own delay, which can be hours after the account was let in. Of products, a 403, "Admin (all permissions)" is not ticked, or was not saved: in Play Console Apply alone keeps nothing, and the user's page has to be saved too. A 403 that says there were too many questions is neither.
 
-### The key that makes products
+### The key that uploads and makes products
 
-Google takes products from no account with less than "Admin (all permissions)" for the app; "Manage store presence" says that it covers them, and does not. So the developer's own computer has a key apart from the server's, of an account that is Admin of this one app (`STORE`, a `Store`). Only `catalog::send` and its check are given it. The check asks Google to [work out prices](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization/convertRegionPrices), which changes nothing and takes the same right.
+Google takes products from no account with less than "Admin (all permissions)" for the app; "Manage store presence" says that it covers them, and does not. So the developer's own computer has a key apart from the server's, of an account that is Admin of this one app (`STORE`, a `Store`). Only `catalog::send`, [the uploads](#uploading-the-game) and its check are given it. The check asks Google to [work out prices](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization/convertRegionPrices), which changes nothing and takes the same right.
 
 An Admin can also invite users to the developer account. So the file is kept as a password is, and the key can be deleted in Google Cloud when it is not needed.
 
@@ -89,7 +89,52 @@ Each product and pass has to be in Google Play before it can be sold. Its id is 
 - A name is cut to 55 characters and a description to 200; one with no description has its name there.
 - `Sent` lists what was made, changed, the same, off, and refused with why. One refused does not stop the rest.
 
-**What the API cannot do**, and the developer does in Play Console: make the app; upload its first bundle, with the billing library in it, which must be [on a track before products can be made](https://developer.android.com/google/play/billing/getting-ready); set up the payments profile; name licence testers; show the licence key; give a product its icon.
+**What the API cannot do**, and the developer does in Play Console: make the app; [upload its first bundle](#the-first-bundle), with the billing library in it, which must be [on a track before products can be made](https://developer.android.com/google/play/billing/getting-ready); set up the payments profile; name licence testers; show the licence key; give a product its icon.
+
+## Uploading the game
+
+`google_play::upload` puts a bundle in Google Play and releases it, by [edits](https://developers.google.com/android-publisher/edits) of the Android Publisher API. **Nothing of it has been tried with Google.** The addresses and names are those of the API's discovery document; the words of most refusals are known from public reports of them, and the stand-in answers with both.
+
+| Call | Does |
+|---|---|
+| `send(key, parcel, order, job)` | Uploads a bundle and releases it to the testers, to every player or to a part of them |
+| `promote(key, app, out, order, job)` | Gives the players what the testers have. Nothing is uploaded |
+| `standing(key, app, job)` | Who has which version, and whether the app is public |
+| `free_number(key, apps, wanted, job)` | The build number wanted, or the one after the highest that Google has |
+
+- **An edit is all or nothing.** It is opened, filled, validated and committed. One that is not committed is deleted, whatever ended it, so a stop or a fault leaves the app as it was. If the answer to the commit is lost, the tracks are read to see whether it was done. Google lets an account have one edit at a time, and ends it when the app is changed in Play Console.
+- **The file goes in pieces** from the disk, by [a resumable upload](https://developers.google.com/android-publisher/upload#resumable), each as large as the line takes in some seconds, from 256 KB to 16 MB. After a lost connection Google is asked what it has, and the rest is sent. Each call is tried 8 times, with a longer wait each time. A bundle that Google has already, by its SHA-256, is not sent again.
+- **Testers** are internal testing. Google's documentation calls that track `qa` and its answers `internal`: whichever of them the app has is taken.
+- **The public** is refused for an app with no production release that Google has accepted, asked by `tracks/production/releases`. A part is a staged rollout.
+- **What is new** is one text of 500 characters at most, in the language of the app's page.
+- **Symbols** go with a bundle if they are there and have the build id of its library (`outputs::parcel`), from the [release](../release.md#the-android-player) or the checkout the game was built with. Google not taking them stops nothing.
+- **No key, token or address of an upload is in any message.** The address of an upload lets anyone who has it go on with it. The token is sent to `googleapis.com` alone.
+
+| Google says | What the developer is told |
+|---|---|
+| The account may not | "Admin (all permissions)" is not ticked, or not saved |
+| The build number was used, or is lower than one that players have | To build again, with a higher one |
+| Signed with another key | To put the right key back, or to ask Google for a new upload key |
+| No such app | [The first time is by hand](#the-first-bundle); or the id is another |
+| The edit is gone | Something changed in Play Console meanwhile: to send it again |
+| Changes are in review | To wait, or to send it now. Without the developer's word a commit has `ERROR_IF_IN_REVIEW`, so that an upload to testers never ends the review of a public update |
+| Changes cannot be sent for review by themselves | Committed with `changesNotSentForReview`, and to be sent on the page Publishing overview |
+| Only a draft may be made | The release is made as one, to be rolled out in Play Console |
+
+### The first bundle
+
+Google's documentation says that the API works on an app only once a bundle of it was uploaded in Play Console. So the first is by hand. `send` tries it all the same, as Google refuses at its first question, before any of the file is sent: `Kind::FirstByHand`, which leads to the steps by hand. If Google takes it, the app is a draft, and so is the release.
+
+### Trying an upload
+
+With an app that has had its first bundle, and the wizard's key outside the repo:
+
+```sh
+placewright-cli build placewright.toml --free-number --key <key.json>
+placewright-cli upload placewright.toml --key <key.json> --notes "A trial"
+```
+
+To find out with Google: whether the first bundle is taken; what the testers' track is called; the words of each refusal; whether the symbols are taken; and how long it is until a phone has the update.
 
 ## The app's half
 

@@ -216,11 +216,23 @@ A field the packager does not know is not an error: it is noted with its line, k
 
 ```text
 placewright-cli check <placewright.toml | place>
-placewright-cli build <placewright.toml> [--out <folder>] [--runtimes <folder>]
+placewright-cli build <placewright.toml> [--out <folder>] [--runtimes <folder>] [--free-number [--key <file>]]
+placewright-cli upload <placewright.toml> [--key <file>] [--out <folder>] [--runtimes <folder>]
+                       [--notes <text>] [--public [--part <percent>]] [--anew]
 placewright-cli build-id
 ```
 
 `check` prints what the project file says (the game, where its key is and whether it is made, each place, the outputs; with a client or server, where players join, the hosting with the address its hosts join, and the server's save folder; for an output for Android its app id, the build number, and the signing key's folder with its fingerprints once it is made, and what Google Cloud needs for Google Login; the compression, the icon, the translations, the version, where players' saves go, the asset ids added by hand and left out, and a note for each field not acted on) and then each place's report; given a place file alone, it prints that place's report. The Baseplate's report lists its 84 instances in 55 services, the instances under each, no scripts, its eight references with the seven defaults mapped and the font set aside, and `unresolved: none`. It then says [which id each place has](#which-id-each-place-has), beside the project's own. After the places it lists [the project's assets](#the-games-own-assets), each once: its id, its kind, where it stands and every use. `build` prints each step to standard error, then a line `made <path>: <what>, build <id>` for each output and `skipped <output>: <why>` for each it could not make; `--out` defaults to `build` beside the project file, and `--runtimes` to `runtimes` beside the `placewright-cli` program. Both fail with the packager's words and exit 1. `build-id` prints the build id the runtimes must match.
+
+### Uploading to Google Play
+
+`upload` sends the bundles that a build left in the output folder [to Google Play](design/google-play.md#uploading-the-game), each to its own app, and releases them to the internal testers. For builds that no person is at. **Proposed.**
+
+- **The key** is that of [the wizard's account](wizard.md#two-keys-to-google-play), by `--key` or in `PLACEWRIGHT_GOOGLE_PLAY_UPLOAD_KEY`, which holds the file's text or its path. It is in no message, and no build has it.
+- **To the public** only with `--public`, for a game that is public already; `--part 10` gives it to 10 in 100 players.
+- **`--anew`** sends it while Google looks at an earlier change, which then begins again.
+- **What is being done** goes to standard error and what was released to standard output. An app that is refused is said with what to do, does not keep the other back, and makes the command exit 1. One that is stopped leaves an edit that is not committed, which changes nothing and runs out by itself.
+- **`build --free-number`** asks Google for a build number that is free and builds with that, if the project's is used. The project file stays as it is. Without an answer nothing is built.
 
 ## Baking
 

@@ -55,23 +55,33 @@ At the top is one question: **Publish on Google Play**, or **Just an APK to shar
 | The app at Google Play | Publishing | The developer account, Create app, and the address of the app's page | Each app's address is given, or it is ticked |
 | Google Login | Google Login | The project, branding and audience, the Desktop and the Web client, and the fields for their ids and secret | The fields are filled in and In production is ticked |
 | Getting paid | Selling | The payments profile, licence testers | Both are ticked |
-| Key that makes your products | Selling | [The wizard's key](#two-keys-to-google-play) | Google says that it may make products |
-| Key for your server, Key that checks purchases, or Keys | Selling | The server's key with a hosted game, the licence key with a single-player one | Google knows the server's key; a licence key is a key |
-| Try it from Google Play | Publishing | The bundle a build made, internal testing, its testers, and the link | Each is ticked, for each app |
+| Key that uploads your game | Publishing | [The wizard's key](#two-keys-to-google-play). A game that sells nothing can do without | Google says that it is an Admin's, or it is ticked that every build is uploaded by hand |
+| Key for your server, Key that checks purchases, or Keys | Selling | The server's key with a hosted game, the licence key with a single-player one | Google knows the server's key, which no build waits for; a licence key is a key |
+| Try it from Google Play | Publishing | [Upload](#uploading), what is new, the testers and the link; the upload by hand, folded shut where there is a key | Each is ticked, for each app. An upload ticks its own |
 | Google Login in the app | Google Login | A client of the type Android for each app and each key that signs it, with its lines to copy; the field for the SHA-1s of Play's own keys | Each client is ticked, and there is one of Play's for each app published |
 | Products in Google Play | Selling | Send, as in [Purchases](#setting-up) | It is sent as it is now |
 | Go public | Publishing | The store listing, the questions of App content, the closed test, production | Each is ticked |
+| Update the public game | The key, and a game ticked as public | [The update](#uploading) of what players have | Never: it says when an update is ready, and is no part of what is left |
 
 Selling here is through a provider with a [store of the device](design/purchases.md#a-store-of-the-device), for an output that uses it. Each field has one home: what such a provider is told is in this step and not in Purchases, and Google Login's ids are here and not in the Game step, as long as the game is made for Android. An older project opens with all of it in its place.
 
 - **Before a build and after.** A stage that waits says for what: After the build, After the release, After you have tried it. After a build the Build step says what of this one is left, with a button that leads here. Nothing waited for stops a build.
 - **Ids** are made up as `com.<the game's name>.game` and `.online` until the developer types others, and ticked before they are used, as they can never change.
-- **The build number** goes up by itself once a release is ticked, and after each build from then on, as Google Play takes each once.
+- **The build number** goes up by itself, as Google Play takes each once: with the key a build asks Google for one that is free before it makes anything, and the project keeps it; without, it goes up once a release is ticked, and after each build from then on. A build goes on with the number it has if Google cannot be asked.
 - **What is done by hand** is the developer's word, a tick, as nothing of Google's tells. The ticks, the answer, the addresses and the SHA-1s of Play's keys are kept on this computer, in `android/<game id>.txt` in the wizard's folder (`%APPDATA%/PlaceWright`, `$XDG_CONFIG_HOME/PlaceWright`), and never in the project file, which may be public. A tick is of an app id, a key or a SHA-1, and is gone when that is another.
 - **Addresses.** From the address of any page of an app in Play Console the buttons lead to that app's own pages. Without it they are Google's links that ask which app. Those of Google Cloud lead to the project that a key file names.
 - **A pasted SHA-1** is refused, with what was wanted, if it is a SHA-256 or is of the developer's own key. An id in the wrong one of Google Login's boxes is warned of.
 
 Links and names are as Google's public pages and its consoles had them. They move, so an instruction says what to look for on a page too.
+
+### Uploading
+
+`state/upload.rs` calls [`google_play::upload`](design/google-play.md#uploading-the-game) with the wizard's key.
+
+- **To the testers** is one button, in the stage and on the Build step's page after a build. It sends the bundle of each app that is built to that app, one after another, with a bar and Stop. It says that testers can have it within minutes, and after the very first release within some hours.
+- **To the public** is a stage of its own, and never the default. It asks Google who has which version and offers to give the players what the testers have: to every player, or to 1 in 10 at first and to everyone by the same button later. The button waits for a tick that names the game, the version and who gets it, which is let go when the choice changes.
+- **What Google refuses** stands under the stage's line with what to do next. An app's first bundle leads to the steps by hand, an earlier change in review to "Send it now", and a used number to the Build step.
+- A build and an upload do not run at once, and a bundle that is of another app id is not sent.
 
 ### Two keys to Google Play
 
@@ -79,7 +89,7 @@ Google takes products from no account with less than "Admin (all permissions)" f
 
 | Key | Its account may | Who has it |
 |---|---|---|
-| The wizard's, `placewright-wizard` | Everything, for this app | The wizard alone. It is no setting of the project (`Provider::store`, `Wizard::give_store_key`), so no project file, pack, `payments.toml`, environment variable, build or log can have it |
+| The wizard's, `placewright-wizard` | Everything, for this app | The wizard alone. It is no setting of the project (`Provider::store`, `Wizard::give_store_key`), so no project file, pack, `payments.toml`, build or log can have it. The command is given it [for an upload](packager.md#uploading-to-google-play) |
 | The server's, `game-server` | See and finish purchases | The game servers, as the provider's `service-account`. Only a hosted game is asked for it, and a project with one key from before has it here |
 
 The wizard warns when both are one account, and when the server's turns out to be let do more: whoever got into the server could then publish updates and change prices. What signs in with a key (`service::Google`) knows nothing of what the key is for.
@@ -96,7 +106,7 @@ The wizard warns when both are one account, and when the server's turns out to b
 
 ### What stops it
 
-As in [Purchases](#what-stops-the-step), Next says what to do and opens the stage: an app id or build number that will not do, in the packager's words (`project::check_android`); a signing key that is not the game's; Google Login's client id missing; and what a provider needs for anyone to pay. Everything else can wait.
+As in [Purchases](#what-stops-the-step), Next says what to do and opens the stage: an app id or build number that will not do, in the packager's words (`project::check_android`); a signing key that is not the game's; Google Login's client id missing; and what a provider needs for anyone to pay. Everything else can wait, and so can Google's word on the server's key: it can take some hours to let a new account in, and the build is the same after. The stage and the Build step say that it is still to come.
 
 **Proposed:** all of it but the step itself, the two keys, and that it is for someone who knows nothing of Android.
 
@@ -120,7 +130,7 @@ What is wrong has a name of a few words and a sentence or two with the reason an
 | Stage | There with | What it asks for | How it is checked |
 |---|---|---|---|
 | Each provider's account | An output it sells in | The fields it declares: of PayPal the mode, client id and secret; of Google Play [the app's id, the server's key and the licence key](design/google-play.md#what-the-developer-gives) | It is asked: PayPal for a token, Google for the purchases of each app |
-| Key that makes your products | A provider whose store holds the list, used by an output | [A key of the developer's own](#two-keys-to-google-play) | Google is asked to work out a price, which only such a key may |
+| Key that uploads your game | A provider whose store holds the list, used by an output | [A key of the developer's own](#two-keys-to-google-play) | Google is asked to work out a price, which only such a key may |
 | Names and prices from Roblox | Something to look up | The API keys of the Assets step and the experience's id | By Fetch itself, which counts the items, then downloads their icons |
 | Relay host | The single-player game for a computer, paid by a page | The [host](design/purchase-relay.md#the-hosts), Cloudflare or Deno Deploy, and its token. Cloudflare's account id is found by the check | The host is asked whether it takes the token |
 | Deploy the relay | The same | Nothing more | The relay is asked what it is once it is there |
@@ -206,6 +216,7 @@ No test opens a window.
 - `tests/all/assets.rs` drives the Assets step with a stand-in downloader, a cache of the test's own and keys in memory: listing, downloading, retrying, a second project served from the cache, attaching, dropping and clashing files, several keys, assets counted by owner, ids added by hand and possible ones left out, and no file written holding a key. It checks both key stores, the system's under a name of its own that is taken away after.
 - `tests/all/purchases.rs` drives the Purchases step with stand-ins for the catalogue, PayPal and the relay's hosts: there for [the fixture place](purchases-place.md) and not for a game that sells nothing; the warnings; the words for each fault of a fetch; icons fetched with the details, one that cannot be had, and those of a project not saved yet; no text that is only to be read, and the steps numbered from one; Next refused until the relay is deployed and as the project has it, or the single-player game sells nothing, and for a hosted game until PayPal knows the developer; the fields for each choice of outputs, with PayPal and with the fake provider, what was typed kept as the outputs change, and the step stopped while something is missing; a secret remembered for its client id and never in the project file; what was typed kept through scans and fetches; a slow fetch, during which the bar counts and the window still takes clicks; each stage checked, with a service that is down, one that says no and one that is slow and is stopped; and a relay deployed, deployed again after a price or the secret changed, stopped half way, and taken down at its host.
 - `tests/all/android_step.rs` goes through every mix of the single-player game and the client, publishing or not, Google Login or not and selling or not, and finds the right stages and no more. It opens an older project with its values in their places; finds ticks, addresses and SHA-1s remembered, and not in the project file; ids made up and build numbers raised; each key tried for what it is for; and the wizard's key in nothing that a build of a hosted game makes, nor in the project file, the log or the notes. It draws each stage before a build, after it and done, and the whole at 720 by 480, as `7-android-*.png`.
+- `tests/all/uploads.rs` builds bundles and uploads them to the stand-in of Google: each app to its own, the number taken before a build, the players' update, each refusal and where it leads, a build with no connection, the key in nothing that is said, and the screens from the Build step to the players.
 - `tests/all/android.rs` drives the signing key and the outputs: the boxes, the ids and what the packager refuses; the key made once and kept to, a project saved elsewhere, one copied by hand without its key, a folder that has a key already, and a new key only after the tick.
 - `tests/all/combinations.rs` goes through every choice of outputs and providers, 191 by 3, and finds the right warnings or none; it builds one of each kind, from a small stand-in for the Android player, and finds that the packager leaves out the same players. `every_combination_builds`, which is ignored as it takes some four minutes, builds all 573. It also sets up Google Play, against a stand-in for Google: the key file, which no text shows, the check, the list sent, and prices only after the tick.
 - `tests/all/build.rs` builds every combination of outputs the Outputs step offers, 32 with one machine and many for each that has the client or the server (the thirty-third, nothing, is refused with the packager's words), each on its own build thread at once, from runtimes of a few bytes, and finds every output made and nothing skipped. It gives a wizard all that a real build says, one thing at a time, and finds that how far it is never goes back, and reads the report's file after a build that skipped part and after one that failed. It also checks the choices the packager cannot build are not offered, a build refused until the project is saved and failing with the packager's words for runtimes of another build, and the icon, both save folders and the version kept in the file, a save folder or version that cannot be one stopping the Game step in the packager's words.

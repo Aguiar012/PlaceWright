@@ -31,7 +31,8 @@ placewright-cli help                      # every command and option
 | Command | Does |
 |---|---|
 | `check <placewright.toml or place>` | Reads the project and its places, or one place file, and says what they hold: scripts, each asset and where it stands, and what is missing |
-| `build <placewright.toml>` | Makes the outputs the project asks for. `--out <folder>` writes them elsewhere; `--runtimes <folder>` takes the runtimes from elsewhere |
+| `build <placewright.toml>` | Makes the outputs the project asks for. `--out <folder>` writes them elsewhere; `--runtimes <folder>` takes the runtimes from elsewhere. `--free-number` asks Google Play for a build number that is free |
+| `upload <placewright.toml>` | Sends what was built to [Google Play](#upload-to-google-play), to your testers |
 | `tree <place>` | Prints the place's instances. `--properties` adds their properties |
 | `run <place>` | Starts the place's scripts with no window and steps them 60 times, or `--steps N`. `--script <file.luau>` runs a script of yours too |
 | `serve <folder>` | Serves a folder over HTTP on this machine alone |
@@ -41,6 +42,25 @@ placewright-cli help                      # every command and option
 Assets are downloaded in the [wizard](wizard.md) alone. The command uses the files already in the [assets folder](assets.md#where-the-files-are).
 
 A game that sells things needs the payment provider's secret, which is never in the project file. `check` and `build` read it from the environment, as `PLACEWRIGHT_PAYPAL_SECRET` and, for a hosted game that sells through Google Play, `PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT`: the whole text of the key file Google gives you.
+
+## Upload to Google Play
+
+**This has not been tried with Google's real service yet.** For builds that run by themselves. The app must be in Google Play already, with [its first file uploaded by hand](android.md#publish-on-google-play).
+
+```sh
+placewright-cli build placewright.toml --free-number --key key.json
+placewright-cli upload placewright.toml --key key.json --notes "Faster cars"
+```
+
+The key is the JSON file of [the account with Admin on your app](purchases.md#the-keys). In place of `--key` you can set `PLACEWRIGHT_GOOGLE_PLAY_UPLOAD_KEY` to the file's text or its path. Keep it out of your repository.
+
+| Flag of `upload` | Does |
+|---|---|
+| `--notes <text>` | What is new, which players read. 500 characters at most |
+| `--public` | Releases to **every player**, and not to your testers. Only for a game that is public already |
+| `--public --part 10` | To 10 in 100 players at first. Run it again without `--part` for the others |
+| `--anew` | Sends it even while Google looks at an earlier change. Google then begins again |
+| `--out`, `--runtimes` | As for `build` |
 
 ## The server's commands
 
