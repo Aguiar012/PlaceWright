@@ -108,9 +108,11 @@ fn the_server_has_the_policy() {
     }
 }
 
-/// The game's menu opens the policy, once it has an address that a browser opens safely.
+/// The game's menu opens the policy, once it has an address that a browser opens safely. The
+/// copies players have are of the same build still.
 #[test]
 fn the_game_knows_the_address_of_its_policy() {
+    let mut builds = std::collections::BTreeSet::new();
     for (address, wanted) in [
         (
             "https://example.com/policy",
@@ -121,5 +123,7 @@ fn the_game_knows_the_address_of_its_policy() {
         let more = format!("{PAGE}privacy-policy = \"{address}\"\n");
         let built = common::bake(&project_of("address", "", &more));
         assert_eq!(built.game.index.privacy_policy.as_deref(), wanted);
+        builds.insert(built.game.index.build);
     }
+    assert_eq!(builds.len(), 1, "{builds:?}");
 }
