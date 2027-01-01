@@ -132,24 +132,15 @@ impl Hosted {
 
     /// Sends a request with just those headers.
     pub fn raw(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Answer {
-        self.try_raw(method, path, headers, body).unwrap()
-    }
-
-    /// As [`raw`](Self::raw); `None` if the panel goes away meanwhile.
-    fn try_raw(
-        &self,
-        method: &str,
-        path: &str,
-        headers: &[(&str, &str)],
-        body: &str,
-    ) -> Option<Answer> {
-        ask(self.panel, method, path, headers, body)
+        let answer = ask(self.panel, method, path, headers, body);
+        answer.unwrap_or_else(|why| panic!("{why}. The server said:\n{}", self.game.process.said()))
     }
 
     /// As [`get`](Self::get); `None` if the panel goes away meanwhile.
     pub fn try_get(&self, path: &str, cookie: &str) -> Option<Answer> {
         let host = self.panel.to_string();
-        self.try_raw("GET", path, &[("Host", &host), ("Cookie", cookie)], "")
+        let headers = [("Host", host.as_str()), ("Cookie", cookie)];
+        ask(self.panel, "GET", path, &headers, "").ok()
     }
 
     pub fn get(&self, path: &str, cookie: &str) -> Answer {
@@ -199,25 +190,32 @@ impl Hosted {
     }
 }
 
-/// Sends a request with just those headers to who listens there, over plain HTTP; `None` if
-/// it goes away meanwhile.
+/// Sends a request with just those headers to who listens there, over plain HTTP. What goes
+/// wrong is told with the step it went wrong at and what had come of the answer.
 pub fn ask(
     to: SocketAddr,
     method: &str,
     path: &str,
     headers: &[(&str, &str)],
     body: &str,
-) -> Option<Answer> {
-    let mut stream = TcpStream::connect(to).ok()?;
+) -> Result<Answer, String> {
+    let what = |step: &str, why: &dyn std::fmt::Display| format!("{method} {path}: {step}: {why}");
+    let mut stream = TcpStream::connect(to).map_err(|why| what("connecting", &why))?;
     let mut request = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
     for (name, value) in headers {
         request.push_str(&format!("{name}: {value}\r\n"));
     }
     request.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
-    stream.write_all(request.as_bytes()).ok()?;
+    let sent = stream.write_all(request.as_bytes());
+    sent.map_err(|why| what("sending", &why))?;
     let mut answer = Vec::new();
-    stream.read_to_end(&mut answer).ok()?;
+    let read = stream.read_to_end(&mut answer);
     let answer = String::from_utf8_lossy(&answer);
+    read.map_err(|why| what("reading", &format!("{why}, after {answer:?}")))?;
+    read_answer(&answer).ok_or_else(|| what("the answer", &format!("{answer:?}")))
+}
+
+fn read_answer(answer: &str) -> Option<Answer> {
     let (head, body) = answer.split_once("\r\n\r\n")?;
     let mut lines = head.lines();
     let status = lines.next()?.split(' ').nth(1)?;
