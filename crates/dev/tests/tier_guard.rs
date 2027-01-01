@@ -156,6 +156,18 @@ const RULES: &[Rule] = &[
                 why: "opens the admin panel's own SQLite file, which is no role",
             },
             Allow {
+                path: "crates/server/src/commands/panel.rs",
+                item: None,
+                why: "asks the coordinator of its own process to run the game for the admin \
+                      panel, which no role's trait has: every coordinator with a panel is this one",
+            },
+            Allow {
+                path: "crates/server/src/commands/samples.rs",
+                item: None,
+                why: "looks at the servers and machines of that same coordinator, for the admin \
+                      panel's charts",
+            },
+            Allow {
                 path: "crates/netstore/",
                 item: None,
                 why: "defines the Postgres data store and user records, and the Redis memory \
