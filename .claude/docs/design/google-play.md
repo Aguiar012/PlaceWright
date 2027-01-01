@@ -2,7 +2,7 @@
 
 How a game sells through Google Play on Android: the provider `google-play` in `crates/payments/src/google_play`. What becomes of an order is in [purchases](purchases.md), and what a [store of the device](purchases.md#a-store-of-the-device) is.
 
-**No purchase has been tried with Google.** Google has given a real service account an access token, answered a list of products that is empty with 204 and no body, and refused an account without the permission with 401 `permissionDenied`. What its library answers on a phone is [below](#seen-on-a-phone). Everything else here is from Google's public documentation, and the tests ask a stand-in made from that.
+**No purchase has been tried with Google.** Google has given a real service account an access token, answered a list of products that is empty with 204 and no body, refused an account without the permission with 401 `permissionDenied`, and taken a game's list: two products and two passes were made with prices for 174 countries and turned on, and sending them again changed nothing. It rounds prices to its own steps, so 3.00 dollars became 2.99. What its library answers on a phone is [below](#seen-on-a-phone). Everything else here is from Google's public documentation, and the tests ask a stand-in made from that.
 
 **Proposed:** everything in this doc.
 
