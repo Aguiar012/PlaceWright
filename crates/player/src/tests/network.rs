@@ -14,6 +14,7 @@ use placewright_http::api::Health;
 use placewright_http::{CoordinatorUrl, GameKey, GamePublicKey, HttpsClient, PUBLIC_FILE};
 use placewright_replication::close;
 use placewright_roles::{JoinAnswer, UserRecord, BUILD_ID};
+use placewright_testkit::network::Network;
 use placewright_testkit::process::{build_folder, folder, free_ports, kill, Process, PATIENCE};
 use placewright_testkit::remotes;
 use placewright_transport::routes::{Route, RouteChoice};
@@ -435,6 +436,45 @@ fn a_client_whose_udp_does_not_get_through_joins_over_a_websocket() {
     let connection = only.connector.connect(&address).unwrap();
     std::thread::sleep(Duration::from_millis(1500));
     assert!(!connection.is_closed() && connection.state() != ConnectionState::Open);
+}
+
+/// A player whose network changes, as a phone's does from Wi-Fi to mobile data, plays on over
+/// QUIC, and so does one who had none for some seconds.
+#[test]
+fn a_player_whose_network_changes_plays_on() {
+    let run = Run::start("moving", &[]);
+    let network = std::cell::OnceCell::new();
+    let through = |address: String| {
+        network
+            .get_or_init(|| Network::to(&address))
+            .address
+            .clone()
+    };
+    let only = JoinWays {
+        route: RouteChoice::Only(Route::Quic),
+        ..JoinWays::default()
+    };
+    let mut ada = join_by(&run, "Ada", only, &through);
+    let mut bob = join(&run, "Bob");
+    let name = ada.user.name.clone();
+    let network = network.get().unwrap();
+    play(&mut [&mut ada, &mut bob], 1.0);
+    for down in [0.0, 3.0] {
+        network.set_down(down > 0.0);
+        play(&mut [&mut ada, &mut bob], down);
+        network.change();
+        network.set_down(false);
+        // The other player sees them walk, so the server hears them from where they are now.
+        play(&mut [&mut ada, &mut bob], 0.5);
+        let before = seen(&bob, &name).unwrap();
+        ada.client.runtime.push_input(InputEvent::KeyDown(Key::W));
+        play(&mut [&mut ada, &mut bob], 1.0);
+        ada.client.runtime.push_input(InputEvent::KeyUp(Key::W));
+        play(&mut [&mut ada, &mut bob], 0.5);
+        let after = seen(&bob, &name).unwrap();
+        assert!(apart(before, after) > 5.0, "{before:?} {after:?}");
+    }
+    assert_eq!(run.health().servers[0].players, 2);
 }
 
 /// A game that is locked down is joined as any other where the coordinator holds the

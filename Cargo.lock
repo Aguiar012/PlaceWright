@@ -4622,6 +4622,7 @@ name = "placewright-quic"
 version = "0.1.2"
 dependencies = [
  "bytes",
+ "placewright-testkit",
  "placewright-transport",
  "quinn",
  "rcgen",

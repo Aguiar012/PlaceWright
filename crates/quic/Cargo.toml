@@ -20,6 +20,7 @@ tokio = { workspace = true, features = ["sync", "time", "macros", "net"] }
 
 [dev-dependencies]
 placewright-transport = { workspace = true, features = ["conformance"] }
+placewright-testkit.workspace = true
 
 [lints]
 workspace = true

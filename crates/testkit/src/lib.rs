@@ -13,6 +13,7 @@
 //! - [`tree`]: a tree of a test's own, instances in it and what they hold.
 //! - [`unions`]: unions as a place file keeps them.
 //! - [`links`]: connections that lose, count or end what they carry.
+//! - [`network`]: a network a client can be moved on and cut off from.
 
 pub mod animations;
 pub mod clothes;
@@ -21,6 +22,7 @@ pub mod files;
 pub mod keys;
 pub mod links;
 pub mod meshes;
+pub mod network;
 pub mod places;
 pub mod process;
 pub mod remotes;
