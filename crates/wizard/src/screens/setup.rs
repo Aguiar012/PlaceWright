@@ -3,15 +3,18 @@
 //! there and asks the service whether it is right. A stage that is done folds shut, and the
 //! next that is not opens.
 
+use std::path::PathBuf;
+
 use eframe::egui::{self, Ui};
-use placewright_payments::{hosts, providers, Field, Settings, Step};
+use placewright_payments::google_play::catalog::Prices;
+use placewright_payments::{hosts, Field, Provider, Settings, Step};
 
 use super::Dialogs;
-use crate::state::{plural, Stage, Stands, Wizard};
+use crate::state::{plural, sells_on, Stage, Stands, Wizard};
 use crate::style;
 
 /// How wide the names of the stages' settings are, their fields, and the stages' titles.
-pub(super) const NAMES: f32 = 160.0;
+pub(super) const NAMES: f32 = 176.0;
 const FIELD: f32 = 320.0;
 const TITLES: f32 = 330.0;
 
@@ -37,10 +40,40 @@ const CATALOG: &[Step] = &[
 
 /// What says that the single-player game sells nothing.
 const SELL_NOTHING: &str = "Sell nothing in the single-player game";
-const ALONE_HELP: &str = "In the single-player game players pay through a relay, which you put on \
-    a host below. What a player bought there is kept in their save, on their computer alone: a \
-    lost save or another computer does not bring it back. A game that sells nothing needs no \
-    relay, and tells a player who wants to buy that it is not for sale.";
+const ALONE_HELP: &str = "On a computer players of the single-player game pay through a relay, \
+    which you put on a host below. What a player bought is kept in their save, on that device \
+    alone: a lost save or another device does not bring it back. A game that sells nothing needs \
+    no relay, and tells a player who wants to buy that it is not for sale.";
+
+/// Who takes the players' money: one or more of those there are, each for the systems it
+/// sells on.
+pub(super) fn paid_through(ui: &mut Ui, wizard: &mut Wizard) {
+    let (offered, to_come) = (wizard.offered().to_vec(), wizard.to_come());
+    if offered.len() + to_come.len() < 2 {
+        return;
+    }
+    let all = offered.iter().chain(&to_come);
+    let all = all.map(|one| format!("{}: {}.", one.title(), sells_on(*one)));
+    let help = format!(
+        "Who takes your players' money and passes it on to you. Each player pays through the one \
+         that sells on what they play on. {}",
+        all.collect::<Vec<_>>().join(" ")
+    );
+    style::setting(ui, "Paid through", NAMES, &help, |ui, _| {
+        for one in offered {
+            let is_on = wizard.paid(one.name()).is_some();
+            let mut on = is_on;
+            ui.checkbox(&mut on, one.title()).on_hover_text(&help);
+            if on != is_on {
+                wizard.choose_provider(one, on);
+            }
+        }
+        for one in to_come {
+            let words = format!("{} (not available yet)", one.title());
+            ui.add_enabled(false, egui::Checkbox::new(&mut false, words));
+        }
+    });
+}
 
 /// Whether the single-player game sells anything.
 pub(super) fn alone(ui: &mut Ui, wizard: &mut Wizard) {
@@ -68,8 +101,13 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
     }
     let brought = ui.data(|data| data.get_temp::<(Stage, f64)>(bring));
     let brought = brought.filter(|(_, until)| now <= *until);
-    let undone = |stands: &&Stands| !matches!(stands, Stands::Done(_) | Stands::Given);
-    let next = stands.iter().position(|stands| undone(&stands));
+    let undone = |(stage, stands): (&Stage, &Stands)| match stands {
+        Stands::Done(_) => false,
+        // Nothing holds the developer up until the list is sent, so the stage has to say it.
+        Stands::Given => matches!(stage, Stage::Products(_)),
+        _ => true,
+    };
+    let next = stages.iter().zip(&stands).position(undone);
     let next = next.map(|at| stages[at]);
     let memory = ui.scope_id().with("next stage");
     let last = ui.data(|data| data.get_temp::<Option<Stage>>(memory));
@@ -97,12 +135,12 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
             ui,
             wizard,
             &style::StageLine {
-                name: stage_name(stage),
+                name: &stage_name(stage),
                 title: &title,
                 title_width: TITLES,
                 open,
             },
-            |ui| head(ui, &stands),
+            |ui| head(ui, stage, &stands),
             |ui, wizard| says(ui, wizard, stage, &stands),
             |ui, wizard| {
                 if let Stands::Done(said) = &stands {
@@ -111,10 +149,11 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
                     }
                 }
                 match stage {
-                    Stage::Provider => provider(ui, wizard, dialogs),
+                    Stage::Provider(name) => provider(ui, wizard, dialogs, name),
                     Stage::Catalog => catalog(ui, wizard, dialogs),
                     Stage::Host => host(ui, wizard, dialogs),
                     Stage::Relay => relay(ui, wizard, dialogs),
+                    Stage::Products(name) => products(ui, wizard, name),
                 }
             },
         );
@@ -126,19 +165,26 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
     }
 }
 
-fn stage_name(stage: Stage) -> &'static str {
+fn stage_name(stage: Stage) -> String {
     match stage {
-        Stage::Provider => "provider",
-        Stage::Catalog => "catalog",
-        Stage::Host => "host",
-        Stage::Relay => "relay",
+        Stage::Provider(name) => format!("provider {name}"),
+        Stage::Catalog => "catalog".to_owned(),
+        Stage::Host => "host".to_owned(),
+        Stage::Relay => "relay".to_owned(),
+        Stage::Products(name) => format!("products {name}"),
     }
+}
+
+fn provider_title(wizard: &Wizard, name: &str) -> &'static str {
+    let paid = wizard.paid(name);
+    paid.map_or("", |paid| paid.provider().title())
 }
 
 fn title(wizard: &Wizard, stage: Stage) -> String {
     let purchases = &wizard.project().purchases;
     match stage {
-        Stage::Provider => format!("{} account", purchases.provider().title()),
+        Stage::Provider(name) => format!("{} account", provider_title(wizard, name)),
+        Stage::Products(name) => format!("Products in {}", provider_title(wizard, name)),
         Stage::Catalog => "Names and prices from Roblox".to_owned(),
         Stage::Host => format!("Relay host: {}", purchases.relay.host().title()),
         Stage::Relay => "Deploy the relay".to_owned(),
@@ -146,9 +192,10 @@ fn title(wizard: &Wizard, stage: Stage) -> String {
 }
 
 /// How a stage stands, on its own line: a word or two, or the name of what is wrong.
-fn head(ui: &mut Ui, stands: &Stands) {
+fn head(ui: &mut Ui, stage: Stage, stands: &Stands) {
     match stands {
         Stands::ToDo => style::muted(ui, "To do"),
+        Stands::Given if matches!(stage, Stage::Products(_)) => style::muted(ui, "Not sent"),
         Stands::Given => style::muted(ui, "Not checked"),
         Stands::Behind => style::warning_text(ui, "Out of date"),
         Stands::Done(_) => style::done_text(ui, "Done"),
@@ -184,8 +231,15 @@ fn says(ui: &mut Ui, wizard: &mut Wizard, stage: Stage, stands: &Stands) {
             style::under_stage(ui, |ui| drop(style::error_text(ui, &fault.why)));
         }
         Stands::Behind => style::under_stage(ui, |ui| {
-            let why = "What you sell or a setting has changed since the relay was deployed. \
-                       Deploy it again.";
+            let why = match stage {
+                Stage::Products(_) => {
+                    "What you sell or a setting has changed since it was sent. Send it again."
+                }
+                _ => {
+                    "What you sell or a setting has changed since the relay was deployed. Deploy \
+                     it again."
+                }
+            };
             style::warning_text(ui, why);
         }),
         _ => {}
@@ -278,45 +332,157 @@ fn check(ui: &mut Ui, wizard: &mut Wizard, stage: Stage, title: &str) {
     }
 }
 
-/// Who takes the money, and what they need to be told for the outputs chosen: each field
-/// as the provider itself declares it. What was typed for an output no longer chosen is
-/// kept, and not shown.
-fn provider(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
-    let chosen = wizard.project().purchases.provider();
-    if providers().len() > 1 {
-        let help = "Who takes your players' money and passes it on to you.";
-        style::setting(ui, "Paid through", NAMES, help, |ui, _| {
-            let titles: Vec<_> = providers().iter().map(|one| one.title()).collect();
-            let at = providers()
-                .iter()
-                .position(|one| one.name() == chosen.name());
-            let at = style::select(ui, "Paid through", true, at.unwrap_or(0), &titles);
-            if let Some(at) = at {
-                wizard.set_provider(providers()[at]);
-            }
-        });
-    }
-    let uses = wizard.sells_in();
+/// What one who takes the money needs to be told for the outputs chosen: each field as the
+/// provider itself declares it. What was given for an output no longer chosen is kept, and
+/// not shown.
+fn provider(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, name: &'static str) {
+    let Some(chosen) = wizard.paid(name).map(|paid| paid.provider()) else {
+        return;
+    };
+    let fields = wizard.provider_fields(name);
+    // A choice comes first, as the steps go by it.
+    let (choices, texts): (Vec<_>, Vec<_>) =
+        fields.into_iter().partition(|one| !one.choices.is_empty());
+    provider_fields(ui, wizard, dialogs, chosen, &choices);
+    let told = wizard.paid(name).map(|paid| paid.settings.0.clone());
+    let told = with_choices(&choices, told.unwrap_or_default());
+    steps(ui, chosen.guide(), &told, dialogs);
+    provider_fields(ui, wizard, dialogs, chosen, &texts);
+    check(ui, wizard, Stage::Provider(name), chosen.title());
+}
+
+/// Those fields of a provider, and what was given for them.
+fn provider_fields(
+    ui: &mut Ui,
+    wizard: &mut Wizard,
+    dialogs: &mut dyn Dialogs,
+    chosen: &'static dyn Provider,
+    fields: &[&'static Field],
+) {
+    let name = chosen.name();
     let kept = format!(
         "It is kept {}, never in the project file.",
         wizard.secret_place()
     );
-    let fields: Vec<_> = wizard.project().purchases.fields(&uses).collect();
-    // A choice comes first, as the steps go by it.
-    let (choices, texts): (Vec<_>, Vec<_>) =
-        fields.into_iter().partition(|one| !one.choices.is_empty());
-    for (at, one) in choices.iter().chain(&texts).enumerate() {
-        if at == choices.len() {
-            let told = wizard.project().purchases.settings().0.clone();
-            let told = with_choices(&choices, told);
-            steps(ui, chosen.guide(), &told, dialogs);
+    for one in fields {
+        let told = wizard.paid(name).map(|paid| paid.settings.0.clone());
+        let told = told.unwrap_or_default();
+        if let Some(from_file) = chosen.key_file(one.key) {
+            let needed = one.is_for(&wizard.uses_of(name));
+            let what = match needed {
+                true => format!("A .{} file", from_file.ending),
+                false => format!("A .{} file, to send your products", from_file.ending),
+            };
+            let file = key_file(ui, one, (from_file.ending, &what), &kept, &told, dialogs);
+            match file {
+                // A refusal is shown by the notice it sets.
+                Some(Some(file)) => drop(wizard.give_key_file(name, one.key, &file)),
+                Some(None) => wizard.set_provider_field(name, one.key, ""),
+                None => {}
+            }
+        } else if let Some(given) = field(ui, one, &kept, &told) {
+            wizard.set_provider_field(name, one.key, &given);
         }
-        let told = wizard.project().purchases.settings();
-        if let Some(given) = field(ui, one, &kept, told) {
-            wizard.set_provider_field(one.key, &given);
+        if chosen.app_ids() == Some(one.key) {
+            other_apps(ui, wizard, name, one, &told);
         }
     }
-    check(ui, wizard, Stage::Provider, chosen.title());
+}
+
+/// A field given by a file: the file picked, or `Some(None)` to forget it. Nothing of what is
+/// in it is ever shown.
+fn key_file(
+    ui: &mut Ui,
+    field: &Field,
+    (ending, what): (&str, &str),
+    kept: &str,
+    told: &Settings,
+    dialogs: &mut dyn Dialogs,
+) -> Option<Option<PathBuf>> {
+    let mut given = None;
+    let help = format!("{} {kept}", field.help);
+    style::setting(ui, field.label, NAMES, &help, |ui, _| {
+        let is_given = field.given(told).is_some();
+        let text = match is_given {
+            true => "Choose another file...",
+            false => "Choose the file...",
+        };
+        let choose = style::secondary_button(ui, text, true);
+        if style::hover(choose, &help).clicked() {
+            given = dialogs.pick_key_file(field.label, ending).map(Some);
+        }
+        if is_given {
+            style::done_text(ui, "Given");
+            if style::ghost_button(ui, "Forget it").clicked() {
+                given = Some(None);
+            }
+        } else {
+            style::muted(ui, what);
+        }
+    });
+    given
+}
+
+/// Warns of app ids that are not those of the apps the project makes.
+fn other_apps(ui: &mut Ui, wizard: &mut Wizard, name: &str, field: &Field, told: &Settings) {
+    let given = told.get(field.key);
+    let Some(made) = wizard.apps_made().filter(|made| given != Some(made)) else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        let why = format!("The Outputs step makes `{made}`.");
+        style::warning_text(ui, &why);
+        if style::secondary_button(ui, "Use that", true).clicked() {
+            wizard.set_provider_field(name, field.key, &made);
+        }
+    });
+}
+
+/// Putting what is sold in a provider's store.
+fn products(ui: &mut Ui, wizard: &mut Wizard, name: &'static str) {
+    let Some(chosen) = wizard.paid(name).map(|paid| paid.provider()) else {
+        return;
+    };
+    let title = chosen.title();
+    let stage = Stage::Products(name);
+    let cannot = wizard.cannot_send(name);
+    let able = cannot.is_none() && wizard.setting_up().is_none();
+    let help = format!(
+        "{title} sells only what is there. This makes what is missing, with a price worked out \
+         from Robux for each country, and brings names and descriptions up to date. A price that \
+         is there stays, so change it in {title} itself."
+    );
+    ui.horizontal(|ui| {
+        let text = format!("Send to {title}");
+        let button = match wizard.stands(stage) {
+            Stands::Done(_) => style::secondary_button(ui, &text, able),
+            _ => style::primary_button(ui, &text, able),
+        };
+        if style::hover(button, &help).clicked() {
+            // A refusal is shown by the notice it sets.
+            let _ = wizard.send_products(name, Prices::Keep);
+        }
+        if let Some(why) = &cannot {
+            style::muted(ui, why);
+        }
+    });
+    style::fold(ui, &format!("Change the prices in {title}"), |ui| {
+        let why = format!(
+            "This sets every price in {title} anew, in every country, from the prices below. \
+             Players pay the new prices at once, and prices you set there yourself are lost."
+        );
+        style::warning_text(ui, &why);
+        let memory = ui.scope_id().with("prices may change");
+        let mut may = ui.data(|data| data.get_temp(memory).unwrap_or(false));
+        ui.checkbox(&mut may, "Change what players pay now");
+        let reset = style::secondary_button(ui, "Set every price anew", able && may);
+        if reset.clicked() {
+            // A refusal is shown by the notice it sets.
+            let _ = wizard.send_products(name, Prices::Reset);
+            may = false;
+        }
+        ui.data_mut(|data| data.insert_temp(memory, may));
+    });
 }
 
 /// What was given, with what is chosen by default said too.

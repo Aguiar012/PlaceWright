@@ -40,8 +40,8 @@ pub use fault::Fault;
 pub use guide::Step;
 pub use hosts::{host, hosts, Host};
 pub use provider::{
-    env_var, planned, provider, providers, serving, Field, Provider, Settings, Teller, Use,
-    DEFAULT_PROVIDER, PAGES,
+    env_var, planned, provider, providers, serving, Field, FromFile, Provider, Sends, Settings,
+    Teller, Use, DEFAULT_PROVIDER, PAGES,
 };
 pub use relay::Relay;
 pub use sales::{Item, Sales};

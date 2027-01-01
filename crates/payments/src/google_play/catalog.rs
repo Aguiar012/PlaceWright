@@ -168,7 +168,7 @@ struct Sender<'a> {
 impl Sender<'_> {
     fn good(&self, reply: Reply) -> Result<Value, Wrong> {
         match reply.status {
-            200 => Ok(said(&reply)),
+            200 | 204 => Ok(said(&reply)),
             400 | 409 => Err(Wrong::Item(Fault::new(
                 "Google Play refused it",
                 format!("Google Play says: {}", message(&reply)),

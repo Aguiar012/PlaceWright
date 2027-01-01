@@ -41,7 +41,7 @@ With `hosting = "agents"` it is two folders instead, `server/coordinator` and `s
 
 **This is not ready for players yet.** A game runs on a phone then, but leaving the app ends it, and Google Login and selling through Google Play do not work. A phone's browser plays a [hosted game](hosting.md) today.
 
-With `standalone-android` or `client-android` in the [project file](project-file.md#android), `android/` gets two files for each:
+With Android ticked in the wizard's **Outputs** step, or `standalone-android` or `client-android` in the [project file](project-file.md#android), `android/` gets two files for each:
 
 | File | What it is for |
 |---|---|
@@ -54,7 +54,9 @@ You need no Android tools. Phones need Android 10 or newer. [Android and Google 
 
 The first build for Android makes a key, in `android-key` beside your project, and every later build uses it. **Back this folder up.** Android takes an update only from the key that signed what is installed, so if you lose it, nobody who installed your APK can ever update it. Keep it private too, and never put it in a public repository: whoever has it can sign an update as you.
 
-`placewright-cli check` shows its fingerprints, which Google asks for. Google Play signs what it hands out with a key of its own, which [has others](android.md#the-two-keys).
+Once the project file has the key's fingerprint, as `key-sha256`, no build signs with another: if the key is gone or is not the same, the build stops and says so. The wizard puts it there by itself. Saving the project in another folder does not copy the key: both projects use it where it is.
+
+The wizard's **Outputs** step and `placewright-cli check` show its fingerprints, which Google asks for. Google Play signs what it hands out with a key of its own, which [has others](android.md#the-two-keys).
 
 ## The game key
 

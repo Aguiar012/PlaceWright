@@ -280,8 +280,32 @@ fn a_game_for_android_alone_makes_its_key_once_and_keeps_it() {
     assert_eq!(listed(), before);
     assert!(bytes == std::fs::read(&apk).unwrap());
 
-    // A damaged key is never made again.
     std::fs::write(&template, good).unwrap();
+
+    // Once the project says which key it is, another is not taken, and none is made.
+    project.android.key_sha256 = Some(prints.sha256.clone());
+    assert_eq!(project.check_android_key().unwrap(), Some(prints.clone()));
+    write(&project, &built, &runtimes).unwrap();
+    let text = project.to_toml();
+    assert!(
+        text.contains(&format!("key-sha256 = \"{}\"", prints.sha256)),
+        "{text}"
+    );
+    let other = SigningKey::generate("Other", 2048).unwrap();
+    std::fs::write(folder.join(PRIVATE_FILE), other.pem()).unwrap();
+    let why = write(&project, &built, &runtimes).err().unwrap();
+    assert!(why.contains("is another than the one"), "{why}");
+    std::fs::remove_file(folder.join(PRIVATE_FILE)).unwrap();
+    let why = write(&project, &built, &runtimes).err().unwrap();
+    assert!(
+        why.contains("is not there") && why.contains(&prints.sha256),
+        "{why}"
+    );
+    assert!(!folder.join(PRIVATE_FILE).exists());
+    assert!(bytes == std::fs::read(&apk).unwrap());
+    project.android.key_sha256 = None;
+
+    // A damaged key is never made again.
     std::fs::write(folder.join(PRIVATE_FILE), "damaged").unwrap();
     let why = write(&project, &built, &runtimes).err().unwrap();
     assert!(why.contains(PRIVATE_FILE), "{why}");

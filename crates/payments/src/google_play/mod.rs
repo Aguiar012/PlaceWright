@@ -6,7 +6,7 @@
 //! that key: what it believes is Google's signature on the purchase ([`alone`]), and the app
 //! consumes it. [`catalog`] puts what the game sells in Google Play.
 //!
-//! All of it is as Google's public documentation says. It has not been tried with Google.
+//! All of it is as Google's public documentation says. No purchase has been tried with Google.
 
 pub(crate) mod alone;
 pub mod catalog;
@@ -18,7 +18,7 @@ use placewright_roles::{hex, Begun, Bill, Goods, OrderId, Platform};
 use sha2::{Digest, Sha256};
 
 use crate::asks::Asks;
-use crate::{Fault, Field, Provider, Settings, Step, Teller, Use};
+use crate::{Fault, Field, FromFile, Provider, Sends, Settings, Step, Teller, Use};
 
 pub use alone::handed;
 
@@ -80,7 +80,7 @@ impl Provider for GooglePlay {
                 key: SERVICE_ACCOUNT,
                 label: "Google service account key",
                 hint: "{\"type\": \"service_account\", ...",
-                help: "The whole text of the JSON file Google gives you for a key of your \
+                help: "The JSON file Google gives you for a key of your \
                        service account. Whoever has it can see and refund your game's orders, \
                        so only your servers are given it: no player's files hold it, and nor \
                        does the project file.",
@@ -149,7 +149,7 @@ impl Provider for GooglePlay {
                 "Open users and permissions",
                 "https://play.google.com/console/users-and-permissions",
             ),
-            Step::plain("Give the whole text of the JSON file below."),
+            Step::plain("Choose the JSON file below."),
             Step::on(
                 "For the single-player game, copy the licence key under Licensing on the app's \
                  Monetization setup page.",
@@ -162,6 +162,21 @@ impl Provider for GooglePlay {
             ),
         ];
         STEPS
+    }
+
+    fn key_file(&self, key: &str) -> Option<FromFile> {
+        (key == SERVICE_ACCOUNT).then_some(FromFile {
+            ending: "json",
+            read: service::Account::short,
+        })
+    }
+
+    fn app_ids(&self) -> Option<&'static str> {
+        Some(APP_ID)
+    }
+
+    fn sends(&self) -> Option<Sends> {
+        Some(catalog::send)
     }
 
     fn check(&self, settings: &Settings, asks: &dyn Asks) -> Result<String, Fault> {

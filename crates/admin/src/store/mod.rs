@@ -2,6 +2,7 @@
 //! from another process while the game runs, so what it holds is read at each request and
 //! nothing of it is kept in memory.
 
+mod edits;
 mod login;
 mod record;
 mod sessions;
@@ -31,7 +32,8 @@ pub(crate) type Result<T> = std::result::Result<T, sqlx::Error>;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The tables, one step a version. A step that has been released is never changed.
-const STEPS: &[&str] = &["
+const STEPS: &[&str] = &[
+    "
 CREATE TABLE login (
     only INTEGER PRIMARY KEY CHECK (only = 1),
     name TEXT NOT NULL,
@@ -76,7 +78,15 @@ CREATE TABLE actions (
     action TEXT NOT NULL
 );
 CREATE INDEX actions_by_time ON actions (ms);
-"];
+",
+    "
+CREATE TABLE edits (
+    entry TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    PRIMARY KEY (entry, version)
+) WITHOUT ROWID;
+",
+];
 
 /// The panel's file.
 pub(crate) struct Store(Mutex<Connection>);

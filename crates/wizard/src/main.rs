@@ -66,6 +66,19 @@ impl Dialogs for NativeDialogs {
             .pick_folder()
     }
 
+    fn pick_key_folder(&mut self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title("Choose the folder of the Android signing key")
+            .pick_folder()
+    }
+
+    fn pick_key_file(&mut self, what: &str, ending: &str) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title(format!("Choose the file of the {what}"))
+            .add_filter(ending.to_uppercase(), &[ending])
+            .pick_file()
+    }
+
     fn open_folder(&mut self, folder: &Path) {
         let program = if cfg!(windows) {
             "explorer"

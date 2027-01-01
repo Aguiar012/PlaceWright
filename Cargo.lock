@@ -4141,6 +4141,7 @@ dependencies = [
  "getrandom 0.4.4",
  "placewright-http",
  "placewright-native",
+ "placewright-roles",
  "rustls",
  "serde",
  "serde_json",
@@ -4148,6 +4149,7 @@ dependencies = [
  "sqlx",
  "tokio",
  "tokio-rustls",
+ "url",
 ]
 
 [[package]]
@@ -4947,6 +4949,7 @@ dependencies = [
  "egui_kittest",
  "keyring",
  "modern-egui",
+ "placewright-apk",
  "placewright-download",
  "placewright-native",
  "placewright-pack",

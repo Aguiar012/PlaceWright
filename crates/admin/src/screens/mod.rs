@@ -14,6 +14,13 @@ mod settings;
 
 use axum::Router;
 
+#[allow(
+    unused_imports,
+    reason = "for the Overview screen, which is not built yet"
+)]
+pub(crate) use purchases::sales_since;
+pub(crate) use purchases::KeptTotals;
+
 use crate::panel::Shared;
 
 /// Every route that only someone signed in may ask.

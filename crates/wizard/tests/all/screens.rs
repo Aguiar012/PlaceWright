@@ -28,6 +28,8 @@ pub struct TestDialogs {
     runtimes: Option<PathBuf>,
     out: Option<PathBuf>,
     opened: Vec<PathBuf>,
+    pub key_folder: Option<PathBuf>,
+    pub key_file: Option<PathBuf>,
     pub pages: Vec<String>,
 }
 
@@ -52,6 +54,12 @@ impl Dialogs for TestDialogs {
     }
     fn pick_out(&mut self) -> Option<PathBuf> {
         self.out.clone()
+    }
+    fn pick_key_folder(&mut self) -> Option<PathBuf> {
+        self.key_folder.take()
+    }
+    fn pick_key_file(&mut self, _what: &str, _ending: &str) -> Option<PathBuf> {
+        self.key_file.take()
     }
     fn open_folder(&mut self, folder: &Path) {
         self.opened.push(folder.to_owned());

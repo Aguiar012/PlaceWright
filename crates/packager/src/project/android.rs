@@ -1,12 +1,14 @@
 //! The table `[android]`: what Android and Google Play know a game by, and where the key
 //! that signs it is kept.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use placewright_apk::{check_id, check_version_code, LARGEST_VERSION_CODE};
+use placewright_apk::{
+    check_id, check_version_code, Fingerprints, SigningKey, LARGEST_VERSION_CODE,
+};
 use toml_edit::{Table, TableLike};
 
-use super::{path_text, put, put_text, Checker, Note, Outputs, ProjectError};
+use super::{path_text, put, put_text, Checker, Note, Outputs, Project, ProjectError};
 
 /// Where the key that signs the game for Android is kept when the project does not say,
 /// from the project file's folder.
@@ -16,12 +18,14 @@ const STANDALONE_ID: &str = "standalone-app-id";
 const CLIENT_ID: &str = "client-app-id";
 const BUILD: &str = "build-number";
 const KEY: &str = "key";
+const KEY_SHA256: &str = "key-sha256";
 
-const FIELDS: [(&str, bool); 4] = [
+const FIELDS: [(&str, bool); 5] = [
     (STANDALONE_ID, true),
     (CLIENT_ID, true),
     (BUILD, true),
     (KEY, true),
+    (KEY_SHA256, true),
 ];
 
 /// What a game's outputs for Android are made with.
@@ -35,6 +39,9 @@ pub struct Android {
     pub build: u32,
     /// The folder of the key that signs both, from the project file's folder.
     pub key: PathBuf,
+    /// The SHA-256 fingerprint of the key the game is signed with, once it has one. No build
+    /// makes or takes another while it is said. There is nothing secret in it.
+    pub key_sha256: Option<String>,
 }
 
 impl Default for Android {
@@ -44,6 +51,7 @@ impl Default for Android {
             client_id: None,
             build: 1,
             key: PathBuf::from(DEFAULT_ANDROID_KEY_FOLDER),
+            key_sha256: None,
         }
     }
 }
@@ -113,6 +121,64 @@ pub fn check_android(android: &Android, outputs: &Outputs) -> Result<(), Wrong> 
     Ok(())
 }
 
+impl Project {
+    /// Where the key that signs the game for Android is kept.
+    pub fn android_key_folder(&self) -> PathBuf {
+        self.folder().join(&self.android.key)
+    }
+
+    /// What that key is known by at Google, or `None` while it is not made. Nothing is
+    /// written.
+    pub fn android_fingerprints(&self) -> Result<Option<Fingerprints>, String> {
+        fingerprints_in(&self.android_key_folder())
+    }
+
+    /// The same, if the key there is the one the project says it is signed with: why not,
+    /// if it is another or is gone. A build that went on would sign the game with a key
+    /// that no copy players have can be updated by.
+    pub fn check_android_key(&self) -> Result<Option<Fingerprints>, String> {
+        let there = self.android_fingerprints()?;
+        let Some(ours) = &self.android.key_sha256 else {
+            return Ok(there);
+        };
+        let what = match &there {
+            Some(there) if there.sha256.eq_ignore_ascii_case(ours) => {
+                return Ok(Some(there.clone()))
+            }
+            Some(_) => "is another than",
+            None => "is not there:",
+        };
+        let folder = self.android_key_folder();
+        Err(format!(
+            "the key that signs the game for Android, in `{}`, {what} the one the game is signed \
+             with, whose SHA-256 is {ours}. Signed with another, the game can never update the \
+             copies players have. Put the folder back from your backup, or say where it is with \
+             android.{KEY}. Only if the key is lost for good, take android.{KEY_SHA256} out",
+            folder.display()
+        ))
+    }
+}
+
+/// What the key in a folder is known by, or `None` where there is none.
+pub fn fingerprints_in(folder: &Path) -> Result<Option<Fingerprints>, String> {
+    let path = folder.join(placewright_apk::PRIVATE_FILE);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("cannot read `{}`: {error}", path.display())),
+    };
+    let key = SigningKey::from_pem(&text);
+    let key = key.map_err(|why| format!("cannot use `{}`: {why}", path.display()))?;
+    Ok(Some(key.fingerprints()))
+}
+
+/// Whether a text is a SHA-256 fingerprint, as `AB:CD:...`.
+fn is_sha256(text: &str) -> bool {
+    let pairs: Vec<_> = text.split(':').collect();
+    let is_pair = |pair: &&str| pair.len() == 2 && pair.bytes().all(|b| b.is_ascii_hexdigit());
+    pairs.len() == 32 && pairs.iter().all(is_pair)
+}
+
 impl Checker<'_> {
     pub(super) fn android(
         &self,
@@ -141,6 +207,14 @@ impl Checker<'_> {
             if let Some(key) = key {
                 android.key = PathBuf::from(key);
             }
+            let how = format!("the key's SHA-256 fingerprint, as {KEY_SHA256} = \"AB:CD:...\"");
+            if let Some(print) = self.string(table, within, KEY_SHA256, &how)? {
+                if !is_sha256(&print) {
+                    let why = format!("{within}.{KEY_SHA256} must be {how}");
+                    return Err(self.error(self.value_line(table, KEY_SHA256), &why));
+                }
+                android.key_sha256 = Some(print);
+            }
         }
         check_android(&android, outputs).map_err(|wrong| {
             let table = root.get(wrong.table).and_then(|item| item.as_table_like());
@@ -167,4 +241,5 @@ pub(super) fn write(root: &mut Table, android: &Android) {
     put(table, BUILD, android.build == usual.build, build.into());
     let key = path_text(&android.key);
     put(table, KEY, android.key == usual.key, key.as_str().into());
+    put_text(table, KEY_SHA256, android.key_sha256.as_deref());
 }

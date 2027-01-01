@@ -323,7 +323,7 @@ fn describe_android(project: &Project, text: &mut String) {
     }
     let _ = writeln!(text, "Android build number: {}", android.build);
     let folder = project.android_key_folder();
-    let stands = match project.android_fingerprints() {
+    let stands = match project.check_android_key() {
         Ok(Some(prints)) => format!(
             "made; back it up and keep it private)\n  SHA-1 {}\n  SHA-256 {}",
             prints.sha1, prints.sha256

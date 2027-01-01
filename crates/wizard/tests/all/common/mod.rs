@@ -3,10 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use placewright_download::{ApiKey, Cache, Catalog, Details, Downloader, Failure, OwnerId, Pace};
+use placewright_payments::google_play::stand_in::{self, Google};
+use placewright_payments::{Asks, Provider, Reply, Request};
 use placewright_roles::Goods;
+use placewright_testkit::keys::RsaKey;
 
 /// A small place file of our own: a workspace with one part.
 pub const SMALL_PLACE: &str = r#"<roblox version="4">
@@ -343,4 +346,69 @@ impl Downloader for Theirs {
     fn group_name(&self, _group: u64, _key: &ApiKey) -> Option<String> {
         Some("Made Up Games".to_owned())
     }
+}
+
+/// The keys of a made-up developer at Google: their service account's, and their app's.
+pub static ACCOUNT: LazyLock<RsaKey> = LazyLock::new(RsaKey::make);
+pub static LICENCE: LazyLock<RsaKey> = LazyLock::new(RsaKey::make);
+
+/// The ids of the two apps that the stand-in of Google Play has.
+pub const APPS: [&str; 2] = ["com.studio.mygame", "com.studio.mygame.online"];
+
+/// PayPal and the hosts of relays, with Google beside them.
+struct Web {
+    servers: placewright_payments::hosts::stand_in::Servers,
+    google: Google,
+}
+
+impl Asks for Web {
+    fn ask(&self, request: &Request) -> Result<Reply, String> {
+        match request.address.contains("googleapis.com/") {
+            true => self.google.ask(request),
+            false => self.servers.ask(request),
+        }
+    }
+}
+
+/// The wizard's services with Google among them, and that Google.
+pub fn with_google(fake: &Arc<Fake>, cache: &Path) -> (placewright_wizard::Services, Google) {
+    let google = Google::new(&APPS, &ACCOUNT.public(), |text| LICENCE.sign_sha1(text));
+    let web = Web {
+        servers: fake.servers.clone(),
+        google: google.clone(),
+    };
+    let mut services = fake.services(cache);
+    services.asks = Arc::new(web);
+    (services, google)
+}
+
+/// PayPal and Google Play, of which no game can choose the second yet.
+pub fn both() -> [&'static dyn Provider; 2] {
+    let paypal = placewright_payments::provider("paypal").unwrap();
+    [paypal, &placewright_payments::google_play::GooglePlay]
+}
+
+/// The file of the service account's key, as Google gives it.
+pub fn key_file(folder: &Path) -> PathBuf {
+    let path = folder.join("account.json");
+    std::fs::write(&path, stand_in::key_file(&ACCOUNT.pem())).unwrap();
+    path
+}
+
+/// Puts the small Android template of `crates/apk` among the runtimes.
+pub fn with_android(runtimes: &Path) {
+    use placewright_packager::outputs::{ANDROID, ANDROID_PLAYER};
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apk/tests/fixtures/template.zip");
+    let folder = runtimes.join(ANDROID);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::copy(from, folder.join(ANDROID_PLAYER)).unwrap();
+}
+
+/// Keeps a short signing key in a folder, as a long one takes seconds to make, and gives its
+/// SHA-256.
+pub fn signing_key(folder: &Path) -> String {
+    let key = placewright_apk::SigningKey::generate("Game", 2048).unwrap();
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::write(folder.join(placewright_apk::PRIVATE_FILE), key.pem()).unwrap();
+    key.fingerprints().sha256
 }
