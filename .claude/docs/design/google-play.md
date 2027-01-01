@@ -93,7 +93,7 @@ Each product and pass has to be in Google Play before it can be sold. Its id is 
 
 ## Uploading the game
 
-`google_play::upload` puts a bundle in Google Play and releases it, by [edits](https://developers.google.com/android-publisher/edits) of the Android Publisher API. **Nothing of it has been tried with Google.** The addresses and names are those of the API's discovery document; the words of most refusals are known from public reports of them, and the stand-in answers with both.
+`google_play::upload` puts a bundle in Google Play and releases it, by [edits](https://developers.google.com/android-publisher/edits) of the Android Publisher API. **A release to the internal testers has been made with Google**, with the symbols and a build number it said was free. An update for every player, a stop, and nearly every refusal have been tried with the stand-in alone. The addresses and names are those of the API's discovery document; the words of most refusals are known from public reports of them, and the stand-in answers with both.
 
 | Call | Does |
 |---|---|

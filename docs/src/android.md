@@ -85,7 +85,7 @@ The wizard's **Android** step leads you through all of this, and keeps what you 
 
 ### Upload every later version with one button
 
-**This has not been tried with Google's real service yet.** Give the wizard [a key of yours](purchases.md#the-keys) once, in the stage **Key that uploads your game**. Then:
+**This has been tried with Google's real service for internal testing, and not yet for a public release.** Give the wizard [a key of yours](purchases.md#the-keys) once, in the stage **Key that uploads your game**. Then:
 
 1. Build. The wizard asks Google Play which build number is free, and takes that.
 2. Choose **Upload to your testers**. They have the new version within minutes as a rule. A lost connection is gone on from, and **Stop** leaves Google Play as it was.
