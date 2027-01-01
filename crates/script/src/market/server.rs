@@ -9,8 +9,9 @@ use mlua::Lua;
 use placewright_core::word::Word;
 use placewright_core::InstanceId;
 use placewright_roles::{
-    orders_of, pass_key, Begun, Bill, Checkout, DataReply, DataRequest, DataResult, Goods, Heard,
-    ListKeys, Looked, Money, Offer, Order, OrderId, Platform, Version, Write, LEDGER, UNPAID_MS,
+    orders_of, pass_key, Begun, Bill, Checkout, DataError, DataReply, DataRequest, DataResult,
+    Goods, Heard, ListKeys, Looked, Money, Offer, Order, OrderId, Outcome, Platform, Sale, Version,
+    Write, LEDGER, UNPAID_MS,
 };
 
 use super::{finished, receipts, say, word, words, Kind};
@@ -75,6 +76,9 @@ pub(super) struct Open {
     pub(super) busy: bool,
     /// Whether it has been given or was given up, and is only to be removed.
     pub(super) given: bool,
+    /// Its line in the history of sales, until that is written. The order is not removed
+    /// before.
+    line: Option<Sale>,
     /// The version it was last read or written at.
     version: Version,
     /// Whether the player has paid and the money is on its way.
@@ -605,6 +609,7 @@ fn watch(shared: &Shared, player: InstanceId, id: &OrderId, order: Order, versio
         player,
         busy: false,
         given: false,
+        line: None,
         version,
         coming: false,
         since: now,
@@ -645,12 +650,59 @@ fn remove(shared: &Rc<Shared>, lua: &Lua, id: &OrderId) {
 }
 
 /// What an order is for has been given: it is no longer kept.
-pub(super) fn given(shared: &Rc<Shared>, lua: &Lua, id: &OrderId) {
+pub(super) fn given(shared: &Rc<Shared>, lua: &Lua, id: &OrderId, order: &Order) {
+    close(shared, lua, id, order, Outcome::Given);
+}
+
+/// An order is done with: writes its line in the history of sales, then removes it.
+fn close(shared: &Rc<Shared>, lua: &Lua, id: &OrderId, order: &Order, outcome: Outcome) {
+    let checkout = shared.market.server.checkout.borrow();
+    let is_test = checkout.as_ref().is_some_and(|one| one.is_test());
+    drop(checkout);
+    // Nobody was charged in a test, so it is no sale.
+    let line = (!is_test).then(|| {
+        let name = sold(shared, lua, order.goods, order.item).map(|sold| sold.name);
+        Sale::of(id, order, name, outcome, shared.stores.unix_ms())
+    });
     with_order(shared, id, |open| {
         open.given = true;
         open.busy = true;
+        open.line.clone_from(&line);
     });
-    remove(shared, lua, id);
+    finish(shared, lua, id, line);
+}
+
+/// Writes the line of an order that is done with, if it has one to write, and removes the
+/// order. A server that stops in between leaves the order, and the next finds the line.
+fn finish(shared: &Rc<Shared>, lua: &Lua, id: &OrderId, line: Option<Sale>) {
+    match line {
+        Some(line) => write_line(shared, lua, line, None),
+        None => remove(shared, lua, id),
+    }
+}
+
+fn write_line(shared: &Rc<Shared>, lua: &Lua, line: Sale, expected: Option<Version>) {
+    let request = line.request(expected);
+    ask_data(
+        shared,
+        lua,
+        request,
+        move |shared, lua, reply| match reply {
+            Err(DataError::Conflict(Some(there))) if line.over(&there) => {
+                write_line(shared, lua, line, Some(there.version));
+            }
+            // It may be there from a server that stopped before it removed the order.
+            Ok(_) | Err(DataError::Conflict(Some(_))) => {
+                with_order(shared, &line.id, |open| open.line = None);
+                remove(shared, lua, &line.id);
+            }
+            // Tried again when the order is next looked at.
+            Err(error) => {
+                warn(shared, "a sale could not be written down yet", error);
+                with_order(shared, &line.id, |open| open.busy = false);
+            }
+        },
+    );
 }
 
 /// An order is found to be paid: gives what it is for.
@@ -658,12 +710,12 @@ fn paid(shared: &Rc<Shared>, lua: &Lua, id: &OrderId) {
     let found = {
         let orders = shared.market.server.orders.borrow();
         let open = orders.iter().find(|open| open.id == *id);
-        open.map(|open| (open.player, open.order.goods, open.order.item))
+        open.map(|open| (open.player, open.order.clone()))
     };
-    let Some((player, goods, item)) = found else {
+    let Some((player, order)) = found else {
         return;
     };
-    match goods {
+    match order.goods {
         Goods::Product => {
             end_of(shared, player, id, true, "");
             // Those that were not taken before are offered again with it.
@@ -671,7 +723,7 @@ fn paid(shared: &Rc<Shared>, lua: &Lua, id: &OrderId) {
         }
         Goods::Pass => {
             with_order(shared, id, |open| open.busy = true);
-            let key = pass_key(id.game, id.user, item);
+            let key = pass_key(id.game, id.user, order.item);
             let write = Write {
                 user_ids: vec![id.user],
                 ..Write::new(id.unique.clone(), shared.stores.unix_ms())
@@ -685,7 +737,7 @@ fn paid(shared: &Rc<Shared>, lua: &Lua, id: &OrderId) {
                 move |shared, lua, reply| match reply {
                     Ok(_) => {
                         end_of(shared, player, &id, true, "");
-                        given(shared, lua, &id);
+                        given(shared, lua, &id, &order);
                     }
                     Err(error) => {
                         warn(shared, "a pass that is paid could not be given yet", error);
@@ -751,7 +803,7 @@ pub(super) fn step(shared: &Rc<Shared>, lua: &Lua) {
             open.looked_at = now;
             open.look_at = now + ((now - open.since) / 20.0).clamp(least, most);
             open.busy = true;
-            (open.id.clone(), open.player, open.given)
+            (open.id.clone(), open.player, open.given, open.line.clone())
         })
         .collect()
     };
@@ -765,9 +817,9 @@ pub(super) fn step(shared: &Rc<Shared>, lua: &Lua) {
     for (player, id) in late {
         end_of(shared, player, &id, false, TOO_LATE);
     }
-    for (id, player, is_given) in due {
+    for (id, player, is_given, line) in due {
         if is_given {
-            remove(shared, lua, &id);
+            finish(shared, lua, &id, line);
         } else {
             look(shared, lua, player, id);
         }
@@ -907,6 +959,7 @@ fn ask_orders(shared: &Rc<Shared>, lua: &Lua, player: InstanceId) {
     let (scope, prefix) = orders_of(user);
     let list = DataRequest::ListKeys(ListKeys {
         game: shared.stores.game(),
+        ordered: false,
         store: LEDGER.to_owned(),
         scope: Some(scope.to_owned()),
         prefix,
@@ -986,16 +1039,20 @@ fn looked(shared: &Rc<Shared>, lua: &Lua, id: OrderId, said: Looked) {
         return;
     };
     let rest = || with_order(shared, &id, |open| open.busy = false);
-    let over = |why: &str| {
+    let over = |why: &str, order: Option<&Order>| {
         warn(shared, &format!("the order {id} is not paid"), why);
-        remove(shared, lua, &id);
+        match order {
+            Some(order) => close(shared, lua, &id, order, Outcome::Declined(why.to_owned())),
+            None => remove(shared, lua, &id),
+        }
         end_of(shared, player, &id, false, NOT_PAID);
     };
     match said {
         Looked::Waiting => {
             let age = shared.stores.unix_ms().saturating_sub(order.made_ms);
             if age > UNPAID_MS {
-                return over("nobody paid it in time");
+                // Nobody tried to pay, so nothing was declined.
+                return over("nobody paid it in time", None);
             }
             rest();
         }
@@ -1014,7 +1071,7 @@ fn looked(shared: &Rc<Shared>, lua: &Lua, id: OrderId, said: Looked) {
             );
             rest();
         }
-        Looked::Over(why) => over(&why),
+        Looked::Over(why) => over(&why, Some(&order)),
         Looked::NotIts(why) => {
             let what = format!("what was handed in for the order {id} is refused");
             warn(shared, &what, why);
@@ -1040,7 +1097,9 @@ fn looked(shared: &Rc<Shared>, lua: &Lua, id: OrderId, said: Looked) {
                 };
                 if !amount.as_ref().is_some_and(is_all) {
                     let was = amount.map_or_else(|| "nothing".to_owned(), |was| was.to_string());
-                    return over(&format!("{was} was paid of {owed}"));
+                    let why = format!("{was} was paid of {owed}");
+                    order.paid = Some(receipt);
+                    return over(&why, Some(&order));
                 }
             }
             order.paid = Some(receipt);

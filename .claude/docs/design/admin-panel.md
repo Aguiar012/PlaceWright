@@ -2,7 +2,7 @@
 
 Part of the [headless core design](../core-design.md): a web page, served by the coordinator, from which the person who hosts a game watches it and runs it.
 
-**Not built.** It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. These are decided, and everything else in this doc is **Proposed**:
+**No page of it is built**; what it keeps and asks of the [bans](#bans), the [players](#players), [saved data](#saved-data) and [purchases](#purchases) is. It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. These are decided, and everything else in this doc is **Proposed**:
 
 - One panel is for one game: its coordinator, all its places and game servers, and every machine that hosts them.
 - It asks for a user name and a password. There is one admin.
@@ -90,23 +90,30 @@ Across machines an agent carries them as [orders and news](http-api.md#agents), 
 
 ### Bans
 
-A ban is a user id, until when, what the player is told and a note for the admin. It is kept with the [user records](identity.md), so coordinators that share `users-url` share bans. The coordinator refuses a banned user after the login and before a ticket, with the words and the time left; one who is playing is kicked.
+A ban is a user id, until when, what the player is told and a note for the admin. It is kept with the [user records](identity.md#bans), so coordinators that share `users-url` share bans at once. The coordinator refuses a banned user after the login and before a ticket, with the words and the time left. The panel kicks one who is playing: a ban is looked up at a join alone, so it does not end a game under way, a teleport within it, or a ticket given just before.
 
-A guest can make a new key and come back, so a ban may also hold for the address the player last came from, an IPv6 one being its /64. That shuts out everyone behind the same address, which the panel says, and it ends after 30 days at most.
+A guest can make a new key and come back, so a ban may also hold for the address the player last came from, an IPv6 one being its /64. That shuts out everyone behind the same address, which the panel says, and it ends after 30 days at most. Behind a forwarder that hides where players come from, that is everyone.
 
-This is also what [`Players:BanAsync`](../features/players.md) lacks. Once bans are kept it can work as Roblox documents it, on the same records.
+This is also what [`Players:BanAsync`](../features/players.md) lacks. It can work as Roblox documents it, on the same records.
+
+### Players
+
+Everyone who has come is in the [user records](identity.md#who-has-come), with when they first and last came, their last address, their ways to log in and how long they have played, found by name or id.
+
+**Not wired:** the coordinator does not yet say who left, so the time played stays 0.
 
 ### Saved data
 
 - With `run` the panel opens the game's [data store](data-store.md) itself, as one more server would. With `coordinator` it needs `data-url`, the database the hosts share; without it each host has data of its own, and the screen says so and shows none.
-- **Finding a player's entries** is a new request, `ListKeysOf`: the keys whose `user_ids` hold the user, and those whose text holds the id as a whole number, as `Player_1042`. A game that names no user ids and keys its data some other way is found by store and key.
-- **An edit is a `WriteIf`** at the version that was shown, so it never writes over what the game saved meanwhile; the admin is shown the newer value. What was there stays as an older version, even within the hour. The value must be JSON of the kind the [services write](store-services.md).
+- The panel asks on a thread of its own, which may wait: `placewright_native::worker::ask_and_wait`.
+- **Finding a player's entries** is the request [`ListKeysOf`](data-store.md#for-the-admin-panel): the keys whose `user_ids` hold the user, and those whose text holds the id as a whole number, as `Player_1042`. A game that names no user ids and keys its data some other way is found by store and key.
+- **An edit is a `WriteIf`** at the version that was shown, made with `Write::edit`, so it never writes over what the game saved meanwhile; the admin is shown the newer value. What was there stays as an older version, even within the hour. The value must be JSON of the kind the [services write](store-services.md).
 - **A player who is playing** has the value in the game's memory, and the game may save over the edit when they leave. The panel says so, and offers to kick the player and then save: it waits for the player to have left and for their server's writes to be done.
 - An ordered store keeps no older versions, so the panel's own record of the change holds the value it replaced.
 
 ### Purchases
 
-An [order](purchases.md#orders) is removed once what it is for is given, so there is no history to show. Each order that is given or declined leaves a line in a store no script can reach: who, what, how much, when, and the provider's name for the payment. Lines are kept for 2 years. Sales from before that is built are not known.
+An [order](purchases.md#orders) is removed once what it is for is given, and leaves a line in the [history of sales](purchases.md#the-history-of-sales). `ListSales` reads it, of everyone or of one player, and `SalesTotals` adds up a day's. `ListOrders` gives the orders that are still kept: those paid and not yet given, and those begun and not paid. Sales from before there was a history are not known.
 
 ### Settings
 

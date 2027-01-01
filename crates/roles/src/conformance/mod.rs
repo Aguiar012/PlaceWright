@@ -399,6 +399,9 @@ macro_rules! data_store_conformance {
             stores_are_listed_with_their_times,
             an_ordered_store_sorts_its_keys,
             an_ordered_store_keeps_no_older_version,
+            what_is_about_a_user_is_found,
+            an_edit_keeps_what_it_replaces,
+            sales_are_listed_and_kept_for_two_years,
         );
     };
     (@maybe $new:expr; $($check:ident,)*) => {

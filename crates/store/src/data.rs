@@ -1,8 +1,12 @@
 //! The data store's tables in SQLite. How each request is carried out on them is in
 //! `placewright-datasql`, which the Postgres store shares.
 
-use placewright_datasql::{carry_out, expired_ms, written_key, Bound, Query, Sweep, Tables};
-use placewright_roles::{DataError, DataKey, DataRequest, DataResult, Info};
+use placewright_datasql::{
+    carry_out, expired_ms, sales_expired_ms, written_key, Bound, Query, Sweep, Tables,
+};
+use placewright_roles::{
+    DataError, DataKey, DataRequest, DataResult, GameId, Info, SALES, SALES_SCOPE,
+};
 use sqlx::sqlite::{SqliteArguments, SqliteRow};
 use sqlx::{AssertSqlSafe, Connection, Row, Sqlite, SqliteConnection};
 
@@ -91,9 +95,9 @@ impl Records {
         connection: &mut SqliteConnection,
         request: DataRequest,
     ) -> DataResult {
-        if let Some(now_ms) = self.sweeps.due(&request) {
+        if let Some((now_ms, game)) = self.sweeps.due(&request) {
             self.sweeps.swept(now_ms);
-            sweep(connection, now_ms).await;
+            sweep(connection, now_ms, game).await;
         }
         let result = if written_key(&request).is_some() {
             in_transaction(connection, request).await
@@ -106,7 +110,7 @@ impl Records {
 
 /// Removes what has expired. Nothing depends on it but the file's size, so a failure is
 /// left for the next time.
-async fn sweep(connection: &mut SqliteConnection, now_ms: u64) {
+async fn sweep(connection: &mut SqliteConnection, now_ms: u64, game: GameId) {
     for sql in [
         "DELETE FROM old_versions WHERE replaced_ms <= ?",
         "DELETE FROM records WHERE value IS NULL AND updated_ms <= ?",
@@ -116,6 +120,16 @@ async fn sweep(connection: &mut SqliteConnection, now_ms: u64) {
             .execute(&mut *connection)
             .await;
     }
+    let _ = sqlx::query(
+        "DELETE FROM records
+         WHERE ordered = 1 AND game = ? AND store = ? AND scope = ? AND rank <= ?",
+    )
+    .bind(game.0 as i64)
+    .bind(SALES)
+    .bind(SALES_SCOPE)
+    .bind(sales_expired_ms(now_ms))
+    .execute(&mut *connection)
+    .await;
 }
 
 /// Carries out a write in a transaction that takes the file's write lock at once, so
@@ -138,13 +152,15 @@ async fn in_transaction(
 /// The tables of an open file.
 struct InFile<'c>(&'c mut SqliteConnection);
 
-fn ready(query: Query) -> sqlx::query::Query<'static, Sqlite, SqliteArguments> {
+pub(crate) fn ready(query: Query) -> sqlx::query::Query<'static, Sqlite, SqliteArguments> {
     let (sql, bound) = query.into_parts();
     let query = sqlx::query(AssertSqlSafe(sql));
     bound.into_iter().fold(query, |query, value| match value {
         Bound::Number(number) => query.bind(number),
         Bound::Flag(flag) => query.bind(flag),
         Bound::Text(text) => query.bind(text),
+        Bound::MaybeNumber(number) => query.bind(number),
+        Bound::MaybeText(text) => query.bind(text),
     })
 }
 
@@ -155,6 +171,7 @@ impl Tables for InFile<'_> {
     // Written as the partial index has it, or SQLite does not use the index.
     const ORDERED: &'static str = "ordered = 1";
     const STANDARD: &'static str = "ordered = 0";
+    const IS_ORDERED: &'static str = "ordered";
 
     async fn rows(&mut self, query: Query) -> Result<Vec<SqliteRow>, sqlx::Error> {
         ready(query).fetch_all(&mut *self.0).await
@@ -203,6 +220,16 @@ impl Tables for InFile<'_> {
     fn starts_with(query: &mut Query, column: &str, prefix: &str) {
         query.push("substr(").push(column).push(", 1, length(");
         query.bind(prefix).push(")) = ").bind(prefix);
+    }
+
+    fn holds_user(query: &mut Query, user: i64) {
+        query.push("instr(',' || user_ids || ',', ");
+        query.bind(format!(",{user},").as_str()).push(") > 0");
+    }
+
+    fn has_number(query: &mut Query, number: i64) {
+        query.push("(' ' || key || ' ') GLOB ");
+        query.bind(format!("*[^0-9]{number}[^0-9]*").as_str());
     }
 
     fn number(row: &SqliteRow, column: &str) -> Result<i64, sqlx::Error> {

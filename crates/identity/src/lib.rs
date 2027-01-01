@@ -30,10 +30,11 @@ pub use attempts::{
 pub use outside::{Https, Outside};
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 use placewright_roles::{
-    Challenge, Credential, GameId, Identity, Login, LoginError, LoginRefusal, UserRecord,
-    UserRecords, CHALLENGE_LEN,
+    Barred, Challenge, Credential, GameId, Identity, Login, LoginError, LoginRefusal, Network,
+    UserAsk, UserId, UserRecord, UserRecords, CHALLENGE_LEN,
 };
 
 /// How long a challenge may be answered, from the moment it is given out, in
@@ -142,5 +143,18 @@ impl Identity for GuestIdentity {
         self.records
             .user_for(&Credential::GuestKey(proof.key))
             .map_err(LoginError::Failed)
+    }
+
+    fn barred(&mut self, user: UserId, from: Option<IpAddr>) -> Result<Option<Barred>, LoginError> {
+        let now_ms = (self.clock)();
+        let ban = self.records.barred(user, from.map(Network::of), now_ms);
+        let ban = ban.map_err(LoginError::Failed)?;
+        Ok(ban.map(|ban| ban.barred(user, now_ms)))
+    }
+
+    fn came(&mut self, user: UserId, from: Option<IpAddr>) {
+        let now_ms = (self.clock)();
+        let from = from.map(Network::of);
+        self.records.note(UserAsk::Came { user, from, now_ms });
     }
 }

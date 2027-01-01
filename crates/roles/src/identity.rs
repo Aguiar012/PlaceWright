@@ -10,7 +10,10 @@ use std::collections::HashMap;
 use std::fmt;
 use std::net::IpAddr;
 
-use crate::{GameId, Logins, RequestId, SessionToken, SignIn, SignedIn, UserId};
+use crate::{
+    Ban, Barred, FindPeople, GameId, ListBans, Logins, Network, NewBan, Person, RequestId,
+    SessionToken, SignIn, SignedIn, UserId,
+};
 
 /// The bytes of a [`Challenge`].
 pub const CHALLENGE_LEN: usize = 32;
@@ -249,6 +252,19 @@ pub trait Identity {
         let _ = token;
         Err(LoginError::Unsupported)
     }
+
+    /// What a user who has logged in is told if they may not come in from the address `from`,
+    /// if there is one: they are banned, or that address is. By default nobody is.
+    fn barred(&mut self, user: UserId, from: Option<IpAddr>) -> Result<Option<Barred>, LoginError> {
+        let _ = (user, from);
+        Ok(None)
+    }
+
+    /// A user was given a game server, and came from `from`. Nothing waits for it to be
+    /// noted.
+    fn came(&mut self, user: UserId, from: Option<IpAddr>) {
+        let _ = (user, from);
+    }
 }
 
 /// One fixed user, for a game played alone: every local login is that user.
@@ -320,6 +336,36 @@ pub enum UserAsk {
     },
     /// Forgets a session.
     End { session: SessionHash },
+    /// Bans a user, in place of any ban they have, and drops the bans that are over. Answered
+    /// with the ban, or with none if there is no such user.
+    Ban(NewBan),
+    /// Ends a user's ban. Answered with it, if it still held.
+    Lift { user: UserId, now_ms: u64 },
+    /// The ban that holds for a user, or for everyone at the network `from`; their own before
+    /// another's.
+    Barred {
+        user: UserId,
+        from: Option<Network>,
+        now_ms: u64,
+    },
+    /// Lists the bans that hold.
+    Bans(ListBans),
+    /// Notes that a user was given a game server, and where they came from if that is known.
+    Came {
+        user: UserId,
+        from: Option<Network>,
+        now_ms: u64,
+    },
+    /// Notes that a user has left a game server, and how much longer they have now played.
+    Played {
+        user: UserId,
+        now_ms: u64,
+        played_ms: u64,
+    },
+    /// One user as the admin sees them.
+    Person(UserId),
+    /// Lists users.
+    People(FindPeople),
 }
 
 /// The answer to a [`UserAsk`].
@@ -329,12 +375,17 @@ pub enum UserReply {
     User(Option<UserRecord>),
     /// A user and its password's hash.
     Password(UserRecord, String),
+    /// A ban, or none.
+    Ban(Option<Ban>),
+    /// Bans, each with its user.
+    Bans(Vec<(UserRecord, Ban)>),
+    People(Vec<Person>),
     Done,
 }
 
 /// The user records an identity provider keeps, each with its credentials, and the
 /// sessions of those signed in. A store that crosses a thread or a network waits behind
-/// this; it is asked only at login, never in a game's frame.
+/// this; it is asked at login and by the admin's panel, never in a game's frame.
 pub trait UserRecords {
     /// Does one thing asked, in one step: two logins with the same new credential at
     /// once still get one user, and two registrations of one email one account.
@@ -361,6 +412,76 @@ pub trait UserRecords {
             _ => Err("the user records gave no user".to_owned()),
         }
     }
+
+    /// Does one thing asked whose answer nobody needs. Records with a thread of their own do
+    /// not hold up the caller for it.
+    fn note(&mut self, ask: UserAsk) {
+        let _ = self.ask(ask);
+    }
+
+    /// Bans a user. Gives the ban, or none if there is no such user.
+    fn ban(&mut self, ban: NewBan) -> Result<Option<Ban>, String> {
+        ban.check()?;
+        self.ask(UserAsk::Ban(ban)).and_then(a_ban)
+    }
+
+    /// Ends a user's ban, and gives it if it still held.
+    fn lift(&mut self, user: UserId, now_ms: u64) -> Result<Option<Ban>, String> {
+        self.ask(UserAsk::Lift { user, now_ms }).and_then(a_ban)
+    }
+
+    /// The ban that holds for a user, or for everyone at the network `from`.
+    fn barred(
+        &mut self,
+        user: UserId,
+        from: Option<Network>,
+        now_ms: u64,
+    ) -> Result<Option<Ban>, String> {
+        let ask = UserAsk::Barred { user, from, now_ms };
+        self.ask(ask).and_then(a_ban)
+    }
+
+    /// The bans that hold, each with its user.
+    fn bans(&mut self, list: ListBans) -> Result<Vec<(UserRecord, Ban)>, String> {
+        match self.ask(UserAsk::Bans(list))? {
+            UserReply::Bans(bans) => Ok(bans),
+            _ => Err(ANOTHER.to_owned()),
+        }
+    }
+
+    /// One user as the admin sees them, if there is such a user.
+    fn person(&mut self, user: UserId) -> Result<Option<Person>, String> {
+        match self.ask(UserAsk::Person(user))? {
+            UserReply::People(people) => Ok(people.into_iter().next()),
+            _ => Err(ANOTHER.to_owned()),
+        }
+    }
+
+    /// The users a search finds.
+    fn people(&mut self, find: FindPeople) -> Result<Vec<Person>, String> {
+        match self.ask(UserAsk::People(find))? {
+            UserReply::People(people) => Ok(people),
+            _ => Err(ANOTHER.to_owned()),
+        }
+    }
+}
+
+const ANOTHER: &str = "the user records gave another answer";
+
+fn a_ban(reply: UserReply) -> Result<Option<Ban>, String> {
+    match reply {
+        UserReply::Ban(ban) => Ok(ban),
+        _ => Err(ANOTHER.to_owned()),
+    }
+}
+
+/// What is kept of a user beside their name.
+#[derive(Clone, Copy, Debug, Default)]
+struct Seen {
+    first_ms: Option<u64>,
+    last_ms: Option<u64>,
+    address: Option<Network>,
+    played_ms: u64,
 }
 
 /// User records in a map, gone when it is dropped. Ids count up from 1.
@@ -370,6 +491,8 @@ pub struct MemoryUserRecords {
     credentials: HashMap<Credential, UserId>,
     passwords: HashMap<String, String>,
     sessions: HashMap<SessionHash, (UserId, u64)>,
+    seen: HashMap<UserId, Seen>,
+    bans: HashMap<UserId, Ban>,
 }
 
 impl MemoryUserRecords {
@@ -392,6 +515,51 @@ impl MemoryUserRecords {
         self.users.push(record.clone());
         self.credentials.insert(credential, user);
         record
+    }
+
+    fn known(&self, user: UserId) -> Option<&UserRecord> {
+        self.users.iter().find(|record| record.user == user)
+    }
+
+    fn as_seen(&self, user: &UserRecord) -> Person {
+        let seen = self.seen.get(&user.user).copied().unwrap_or_default();
+        let own = self.credentials.iter().filter(|(_, of)| **of == user.user);
+        let mut ways: Vec<_> = own.map(|(one, _)| one.kind().to_owned()).collect();
+        ways.sort();
+        Person {
+            user: user.clone(),
+            first_ms: seen.first_ms,
+            last_ms: seen.last_ms,
+            address: seen.address,
+            ways,
+            played_ms: seen.played_ms,
+        }
+    }
+
+    fn found(&self, find: &FindPeople) -> Vec<Person> {
+        let text = find.text.to_ascii_lowercase();
+        let has = |name: &str| name.to_ascii_lowercase().contains(&text);
+        let found = self.users.iter().filter(|user| {
+            has(&user.name) || has(&user.display_name) || find.id() == Some(user.user.0)
+        });
+        let mut found: Vec<_> = found.map(|user| self.as_seen(user)).collect();
+        found.retain(|one| find.after.is_none_or(|after| one.place() < after));
+        found.sort_by_key(|one| std::cmp::Reverse(one.place()));
+        found.truncate(find.limit as usize);
+        found
+    }
+
+    fn held(&self, list: &ListBans) -> Vec<(UserRecord, Ban)> {
+        let place = |ban: &Ban| (ban.made_ms, ban.user);
+        let held = self.bans.values().filter(|ban| {
+            ban.holds(list.now_ms) && list.after.is_none_or(|after| place(ban) < after)
+        });
+        let mut held: Vec<_> = held.cloned().collect();
+        held.sort_by_key(|ban| std::cmp::Reverse(place(ban)));
+        held.truncate(list.limit as usize);
+        held.into_iter()
+            .filter_map(|ban| Some((self.known(ban.user)?.clone(), ban)))
+            .collect()
     }
 }
 
@@ -453,6 +621,56 @@ impl UserRecords for MemoryUserRecords {
                 self.sessions.remove(&session);
                 UserReply::Done
             }
+            UserAsk::Ban(ban) => {
+                self.bans.retain(|_, old| old.holds(ban.now_ms));
+                if self.known(ban.user).is_none() {
+                    return Ok(UserReply::Ban(None));
+                }
+                let address = self.seen.get(&ban.user).and_then(|seen| seen.address);
+                let ban = ban.made(address);
+                self.bans.insert(ban.user, ban.clone());
+                UserReply::Ban(Some(ban))
+            }
+            UserAsk::Lift { user, now_ms } => {
+                let lifted = self.bans.remove(&user);
+                UserReply::Ban(lifted.filter(|ban| ban.holds(now_ms)))
+            }
+            UserAsk::Barred { user, from, now_ms } => {
+                let own = self.bans.get(&user).filter(|ban| ban.holds(now_ms));
+                let at = |from| {
+                    let held = self.bans.values().filter(|ban| ban.holds_at(from, now_ms));
+                    held.max_by_key(|ban| ban.address_until_ms())
+                };
+                UserReply::Ban(own.or_else(|| from.and_then(at)).cloned())
+            }
+            UserAsk::Bans(list) => UserReply::Bans(self.held(&list)),
+            UserAsk::Came { user, from, now_ms } => {
+                if self.known(user).is_some() {
+                    let seen = self.seen.entry(user).or_default();
+                    seen.first_ms.get_or_insert(now_ms);
+                    seen.last_ms = seen.last_ms.max(Some(now_ms));
+                    seen.address = from.or(seen.address);
+                }
+                UserReply::Done
+            }
+            UserAsk::Played {
+                user,
+                now_ms,
+                played_ms,
+            } => {
+                if self.known(user).is_some() {
+                    let seen = self.seen.entry(user).or_default();
+                    seen.first_ms.get_or_insert(now_ms);
+                    seen.last_ms = seen.last_ms.max(Some(now_ms));
+                    seen.played_ms = seen.played_ms.saturating_add(played_ms);
+                }
+                UserReply::Done
+            }
+            UserAsk::Person(user) => {
+                let found = self.known(user).map(|user| self.as_seen(user));
+                UserReply::People(found.into_iter().collect())
+            }
+            UserAsk::People(find) => UserReply::People(self.found(&find)),
         })
     }
 }
