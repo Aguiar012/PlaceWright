@@ -23,8 +23,8 @@
 #
 # With --dist the player and the server are those of dist.sh: as fast as the compiler
 # makes them, at many times the build time, as a release ships. The Linux ones of --linux
-# are then optimised as one program too, with no profile, and so is the Android one. DIST_ARGS holds options to hand
-# to dist.sh.
+# and the Android one are then optimised as one program too, with no profile. DIST_ARGS
+# holds options to hand to dist.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 target="${CARGO_TARGET_DIR:-target}"

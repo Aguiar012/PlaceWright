@@ -72,7 +72,7 @@ With [Play App Signing](https://support.google.com/googleplay/android-developer/
 | The upload key | You: it is the one in `android-key` | The AAB you upload, and your APK |
 | The app signing key | Google | What players install from Play |
 
-- **Each has its own fingerprints.** `placewright-cli check` shows those of yours. Play's are on the **Play app signing** page of the Play Console. Where a service asks for your app's fingerprint, give it both keys'.
+- **Each has its own fingerprints.** `placewright-cli check` shows those of yours. Play's are on the **Play app signing** page of the Play Console. Where a service asks for your app's fingerprint, give it both keys'. Play may show its own as a classical and a post-quantum key: Google says to give every fingerprint shown.
 - **A copy from Play and one from your APK cannot update each other,** as their keys differ. A player who changes from one to the other loses the saves on the phone.
 - **If you lose the upload key,** Google can reset it for Play. Nothing can for the APKs you gave out.
 

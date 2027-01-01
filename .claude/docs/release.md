@@ -64,7 +64,7 @@ What each is worth, as the player's own work for a frame in the constraints plac
 
 ### The Android player
 
-A release holds the template that every game's Android outputs are made from, `runtimes/android/placewright-player.zip`, [built](android.md#building-the-app) by `fill-runtimes.sh --android`, and with `--dist` with the `dist` profile. @@SIZES@@ The installer takes it in with the rest of the folder.
+A release holds the template that every game's Android outputs are made from, `runtimes/android/placewright-player.zip`, [built](android.md#building-the-app) by `fill-runtimes.sh --android`, and with `--dist` with the `dist` profile. It adds 42 MB to the release, and the symbols are 48 MB. The build takes some 10 minutes on four processors and 8 GB of memory. What the profile gains in frames on a phone is not measured. The installer takes it in with the rest of the folder.
 
 - **It is not signed.** Each game's own key signs what the packager makes of it, as the Windows player is left for the game's developer to sign.
 - **Its symbols are apart**, in `PlaceWright-<version>-android-symbols.zip` beside the release and on its GitHub page: see [reading a crash](android.md#reading-a-crash).
@@ -148,7 +148,7 @@ What the foundation asks of a project, from its [terms](https://signpath.org/ter
 
 `PLACEWRIGHT_REQUIRE_GRAPHICS`, set in CI, makes a test that finds no window or graphics adapter fail; without it such a test says `SKIPPED` and why.
 
-A job of its own, `android`, runs `scripts/check-android.sh --app` on `ubuntu-latest` beside those two: it [lints the Android player, builds its app and has Google's tools check an APK and a bundle](android.md#building-the-app) of it, with the quick profile. @@CITIME@@ The runner's image has the SDK, NDK and JDK at our versions; `scripts/android-tools.sh` downloads what it may come to lack, each checked against its SHA-256.
+A job of its own, `android`, runs `scripts/check-android.sh --app` on `ubuntu-latest` beside those two: it [lints the Android player, builds its app and has Google's tools check an APK and a bundle](android.md#building-the-app) of it, with the quick profile. It takes some 9 minutes on four processors, at the same time as the others. The runner's image has the SDK, NDK and JDK at our versions; `scripts/android-tools.sh` downloads what it may come to lack, each checked against its SHA-256.
 
 To run what CI runs on one machine:
 

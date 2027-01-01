@@ -96,7 +96,7 @@ adb logcat -d | ndk-stack -sym <unpacked>/arm64-v8a
 
 The Play Console takes the same zip, for the crashes that it gathers.
 
-The template is 73 MB, nearly all of it the library, which is as large as the Windows player. Half of the library is data.
+The template is 73 MB, and 64 with the `dist` profile, nearly all of it the library, which is as large as the Windows player. Half of the library is data.
 
 ## The player
 
