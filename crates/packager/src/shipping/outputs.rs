@@ -46,7 +46,7 @@
 
 mod android;
 
-pub use android::bundles;
+pub use android::{bundles, parcel};
 
 use std::fmt::Write as _;
 use std::io::Write as _;

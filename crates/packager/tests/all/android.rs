@@ -146,6 +146,17 @@ fn a_game_for_every_platform_has_an_apk_and_a_bundle_of_each_and_no_secret() {
             assert_eq!(layer.rgba[..4], [200, 30, 10, 255]);
         }
     }
+    // Each bundle says which app it is of. This template's library came with no symbols.
+    let [alone, client] = outputs::bundles(&project, &out);
+    for (file, app) in [
+        (&alone, "com.studio.mygame"),
+        (&client, "com.studio.mygame.online"),
+    ] {
+        let parcel = outputs::parcel(file, &runtimes).unwrap();
+        assert_eq!((parcel.app.as_str(), parcel.number), (app, 7));
+        assert_eq!((parcel.version.as_str(), &parcel.file), ("1.0", file));
+        assert_eq!(parcel.symbols, None);
+    }
     // The client for computers is given out with nothing of Android's.
     assert!(unzip(&out.join("Test-client.zip"))
         .keys()

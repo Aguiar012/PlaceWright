@@ -15,6 +15,7 @@ mod key;
 mod make;
 mod manifest;
 mod proto;
+mod read;
 mod signing;
 mod zip;
 
@@ -22,6 +23,7 @@ pub use check::{check_id, check_version_code, LARGEST_VERSION_CODE};
 pub use icon::SMALLEST as SMALLEST_ICON;
 pub use key::{Fingerprints, SigningKey, CERTIFICATE_FILE, PRIVATE_FILE};
 pub use make::{write_aab, write_apk, PACK, PIECES};
+pub use read::{fits, read_bundle, BundleInfo};
 
 /// What Android and Google Play know a game by.
 #[derive(Clone, Copy, Debug)]

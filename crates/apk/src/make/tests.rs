@@ -1,3 +1,4 @@
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -231,6 +232,12 @@ fn a_bundle_holds_a_small_pack_in_its_own_module() {
     assert!(zip.need("base/assets/game.pwpack.pieces").is_err());
     assert!(zip.need("base/dex/classes.dex").is_ok());
     assert!(holds(&zip.need("base/native.pb").unwrap(), "lib/arm64-v8a"));
+    let info = crate::read_bundle(&out).unwrap();
+    assert_eq!(
+        (info.id.as_str(), info.version_code),
+        ("com.studio.mygame", 77)
+    );
+    assert_eq!(info.version_name, "1.2.3");
     assert!(holds(&zip.need("BundleConfig.pb").unwrap(), "assets/**"));
 
     let manifest = zip.need("base/manifest/AndroidManifest.xml").unwrap();
@@ -413,4 +420,52 @@ fn a_key_is_made_once_and_kept() {
     let error = SigningKey::from_pem(&mixed).err().unwrap();
     assert!(error.contains("for another key"), "{error}");
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+fn finish(zip: Writer) {
+    let (mut file, end) = zip.finish().unwrap();
+    file.write_all(&end.central).unwrap();
+    file.write_all(&end.record(end.entries).unwrap()).unwrap();
+}
+
+#[test]
+fn symbols_are_told_by_the_build_of_their_library() {
+    let (root, _) = folder("symbols", 1_000);
+    let library = |build: u8| {
+        let note = [4, 0, 0, 0, 20, 0, 0, 0, 3, 0, 0, 0];
+        [&[7; 800][..], &note, b"GNU\0", &[build; 20], &[5; 90_000]].concat()
+    };
+    // The template again, with a library that says its build.
+    let made = root.join("template.zip");
+    let mut from = Template::open(&template()).unwrap();
+    let mut zip = Writer::new(&made, File::create(&made).unwrap());
+    for (name, record) in from.under("") {
+        match name.ends_with(".so") {
+            true => zip.deflate(&name, &library(1)).unwrap(),
+            false => zip.keep(&name, &from.read(&record).unwrap()).unwrap(),
+        }
+    }
+    finish(zip);
+    let (out, pack, icon) = (root.join("game.aab"), root.join("pack"), icon());
+    write_aab(&made, &game(&pack, &icon), key(), &out).unwrap();
+    for (build, fit) in [(1, true), (2, false)] {
+        let symbols = root.join(format!("{build}-symbols.zip"));
+        let mut zip = Writer::new(&symbols, File::create(&symbols).unwrap());
+        zip.deflate("arm64-v8a/libproof.so", &library(build))
+            .unwrap();
+        finish(zip);
+        assert_eq!(crate::fits(&symbols, &out), fit);
+    }
+    assert!(!crate::fits(&root.join("none.zip"), &out));
+
+    // What is no bundle is said to be none.
+    for bytes in [&b"no zip"[..], &std::fs::read(&made).unwrap()] {
+        std::fs::write(&out, bytes).unwrap();
+        let why = crate::read_bundle(&out).unwrap_err();
+        assert!(why.contains("is not a whole bundle"), "{why}");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+    assert!(crate::read_bundle(&out)
+        .unwrap_err()
+        .contains("cannot read"));
 }

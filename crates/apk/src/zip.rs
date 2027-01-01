@@ -114,6 +114,24 @@ impl Template {
         })
     }
 
+    /// The first bytes of an entry, as many as there are up to `most`, without the rest being
+    /// read.
+    pub fn start(&mut self, record: &Record, most: u32) -> Result<Vec<u8>, String> {
+        let part = Record {
+            packed: record.packed.min(most),
+            ..record.clone()
+        };
+        let packed = self.packed(&part);
+        let packed = packed.map_err(|error| cannot_read(&self.path, &error))?;
+        if record.method == STORED {
+            return Ok(packed);
+        }
+        let most = most.min(record.len) as usize;
+        let unpacked = miniz_oxide::inflate::decompress_to_vec_with_limit(&packed, most);
+        // It ends before its end, which is what was asked for.
+        Ok(unpacked.unwrap_or_else(|ended| ended.output))
+    }
+
     fn packed(&mut self, record: &Record) -> io::Result<Vec<u8>> {
         // The local header's name and extra field may be longer than the directory's.
         self.file.seek(SeekFrom::Start(u64::from(record.at) + 26))?;

@@ -4,9 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
-use placewright_apk::{write_aab, write_apk, App, Game, SigningKey};
+use placewright_apk::{fits, read_bundle, write_aab, write_apk, App, Game, SigningKey};
 use placewright_assets::disk;
 use placewright_pack::Pack;
+use placewright_payments::google_play::upload::Parcel;
 
 use super::{Runtimes, Teller, Written, ANDROID, JOIN_FILE, NOTICES, PLAYER, STANDALONE_FOLDER};
 use crate::build::Built;
@@ -31,6 +32,42 @@ pub fn bundles(project: &Project, out: &Path) -> [PathBuf; 2] {
         let file = format!("{}-{name}.aab", project.file_name());
         out.join(ANDROID).join(file)
     })
+}
+
+/// A bundle as it is sent to Google Play: what it says of itself, and the symbols of its
+/// library if they are there.
+pub fn parcel(bundle: &Path, runtimes: &Runtimes) -> Result<Parcel, String> {
+    let info = read_bundle(bundle)?;
+    Ok(Parcel {
+        app: info.id,
+        number: info.version_code,
+        version: info.version_name,
+        file: bundle.to_owned(),
+        symbols: runtimes.symbols().into_iter().find(|zip| fits(zip, bundle)),
+    })
+}
+
+/// What ends the name of a release's zip of symbols, which is beside the release's folder or is
+/// put in it. `scripts/android-build.sh` leaves those of a checkout under the plain name.
+const SYMBOLS: &str = "symbols.zip";
+
+impl Runtimes {
+    /// The zips that may hold the symbols of the Android player: with its template, beside the
+    /// runtimes, beside the folder they are in, and in a checkout's `android` folder.
+    fn symbols(&self) -> Vec<PathBuf> {
+        let folder = std::path::absolute(&self.folder).unwrap_or_else(|_| self.folder.clone());
+        let mut places = vec![folder.join(ANDROID)];
+        for above in folder.ancestors().skip(1).take(2) {
+            places.extend([above.to_owned(), above.join(ANDROID)]);
+        }
+        let mut found = Vec::new();
+        for place in places {
+            let files = std::fs::read_dir(place).into_iter().flatten().flatten();
+            let named = files.filter(|file| file.file_name().to_string_lossy().ends_with(SYMBOLS));
+            found.extend(named.map(|file| file.path()));
+        }
+        found
+    }
 }
 
 /// What ends the names of the client's files.
@@ -194,4 +231,32 @@ fn clear(folder: &Path, made: &[String]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symbols_are_looked_for_where_a_release_and_a_checkout_have_them() {
+        let root = std::env::temp_dir().join(format!("placewright-symbols-{}", std::process::id()));
+        let runtimes = Runtimes {
+            folder: root.join("dist/PlaceWright-1/runtimes"),
+        };
+        let zips = [
+            "dist/PlaceWright-1/runtimes/android/symbols.zip",
+            "dist/PlaceWright-1/PlaceWright-1-android-symbols.zip",
+            "dist/PlaceWright-1-android-symbols.zip",
+            "dist/android/symbols.zip",
+        ];
+        for zip in zips {
+            let zip = root.join(zip);
+            std::fs::create_dir_all(zip.parent().unwrap()).unwrap();
+            std::fs::write(&zip, "").unwrap();
+            std::fs::write(zip.with_file_name("other.zip"), "").unwrap();
+        }
+        assert_eq!(runtimes.symbols(), zips.map(|zip| root.join(zip)));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(runtimes.symbols().is_empty());
+    }
 }
