@@ -59,7 +59,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | [google-play.md](design/google-play.md) | Working on purchases on Android: Google Play's billing on the server and in the single-player game, what the app has still to do, or the products in Play Console |
 | [purchases.md](design/purchases.md) | Working on `MarketplaceService`, orders, prices, the prompt, PayPal, or adding a payment provider |
 | [server-executable.md](design/server-executable.md) | Working on `placewright-server`, its `run` command or the launcher's control lines |
-| [admin-panel.md](design/admin-panel.md) | Working on the web panel a host runs their game from: its screens, its login, bans, or asking a game server to do something. Partly proposed; its login, Admin access, Performance, Log, Player data and Purchases are built |
+| [admin-panel.md](design/admin-panel.md) | Working on the web panel a host runs their game from: its screens, its login, bans, or asking a game server to do something. Partly proposed; all its screens are built |
 | [http-api.md](design/http-api.md) | Working on the coordinator's HTTP API or the game key |
 | [tier-guard.md](design/tier-guard.md) | Working on the tier check guard test, or on code it flags |
 | [client-and-server.md](design/client-and-server.md) | Working on replication: which side does what, the messages, joining a server, leaving, a frame of both sides |
