@@ -510,7 +510,9 @@ fn a_payment_that_never_comes_gives_nothing_and_is_forgotten() {
     let eve = mall.on_android("Evelyn");
     mall.until("it is over", |mall| mall.said("is not paid") == 1);
     // That is said before the order is removed, and a server stopped in between asks again.
-    mall.until("it is no longer kept", |mall| mall.store.stages().is_empty());
+    mall.until("it is no longer kept", |mall| {
+        mall.store.stages().is_empty()
+    });
     mall.restart();
     let asked = mall.shop.asked();
     mall.on_android("Evelyn");
