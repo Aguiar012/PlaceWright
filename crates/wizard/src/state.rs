@@ -50,9 +50,12 @@ fn made_for(made: bool, windows: bool, linux: bool) -> (bool, bool) {
     (made && windows, made && linux)
 }
 
-/// The project's three fields for an output made for these platforms. With neither,
-/// the file says the output is not made and no more.
-fn make_for(windows: bool, linux: bool) -> (bool, bool, bool) {
+/// The project's three fields for an output made for these platforms, and for `android` if
+/// it was. With none, the file says the output is not made and no more.
+fn make_for(windows: bool, linux: bool, android: bool) -> (bool, bool, bool) {
+    if android {
+        return (true, windows, linux);
+    }
     (windows || linux, windows || !linux, linux || !windows)
 }
 
@@ -626,7 +629,9 @@ impl Wizard {
     /// made, and no pack is attached to it.
     pub fn set_standalone_platforms(&mut self, windows: bool, linux: bool) {
         self.set_outputs(|o| {
-            (o.standalone, o.standalone_windows, o.standalone_linux) = make_for(windows, linux);
+            let android = o.for_android().0;
+            (o.standalone, o.standalone_windows, o.standalone_linux) =
+                make_for(windows, linux, android);
             o.attach &= o.standalone;
         });
     }
@@ -640,7 +645,8 @@ impl Wizard {
     /// Has the client made for these platforms; for neither, it is not made.
     pub fn set_client_platforms(&mut self, windows: bool, linux: bool) {
         self.set_outputs(|o| {
-            (o.client, o.client_windows, o.client_linux) = make_for(windows, linux);
+            let android = o.for_android().1;
+            (o.client, o.client_windows, o.client_linux) = make_for(windows, linux, android);
         });
     }
 
@@ -654,7 +660,7 @@ impl Wizard {
     /// is the browser client, which it serves.
     pub fn set_server_platforms(&mut self, windows: bool, linux: bool) {
         self.set_outputs(|o| {
-            (o.server, o.server_windows, o.server_linux) = make_for(windows, linux);
+            (o.server, o.server_windows, o.server_linux) = make_for(windows, linux, false);
             o.browser &= o.server;
         });
     }
@@ -1099,6 +1105,9 @@ impl Wizard {
                 let outputs = &self.project.outputs;
                 if let Err((_, why)) = project::check_outputs(outputs) {
                     return Some(capitalise(why));
+                }
+                if let Err(wrong) = project::check_android(&self.project.android, outputs) {
+                    return Some(capitalise(&wrong.message));
                 }
                 let many = outputs.server && self.project.hosting == Hosting::Agents;
                 let players = match &self.project.coordinator {

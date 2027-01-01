@@ -1,6 +1,6 @@
 # Android outputs: the APK and the bundle
 
-How `placewright-apk` makes a game's two Android outputs from a prebuilt template, in Rust alone: an APK to install directly and a bundle (AAB) to upload to Google Play. What Android is to PlaceWright is in [Android](../android.md). The packager does not call this crate yet.
+How `placewright-apk` makes a game's two Android outputs from a prebuilt template, in Rust alone: an APK to install directly and a bundle (AAB) to upload to Google Play. What Android is to PlaceWright is in [Android](../android.md). The [packager](../packager.md#the-outputs) calls it.
 
 **Proposed:** everything here.
 
@@ -23,7 +23,7 @@ How `placewright-apk` makes a game's two Android outputs from a prebuilt templat
 | `SigningKey::fingerprints()` | The SHA-1 and SHA-256 of its certificate, which the developer registers with Google |
 | `check_id`, `check_version_code` | The checks of an app id and a version code, for a form to use as it is filled in; `write_apk` and `write_aab` make them too |
 
-A `Game` is an `App` (id, label, version code, version name, icon as PNG), the path of its pack as one file, and small files for the player, such as `join.toml`. An output is written beside its place and moved there once whole. A pack is copied a piece at a time; the largest thing held in memory is one file of the template. The same input and key give the same bytes.
+A `Game` is an `App` (id, label, version code, version name, icon as PNG if it has one), the path of its pack as one file, and small files for the player, such as `join.toml`. An output is written beside its place and moved there once whole. A pack is copied a piece at a time; the largest thing held in memory is one file of the template. The same input and key give the same bytes.
 
 ## The template
 
@@ -78,7 +78,7 @@ Play takes [500 MB for a module, 1.5 GB for an asset pack and 4 GB for all that 
 
 ## The icon
 
-One square PNG, of at least 16 pixels a side; 512 is sharp on every phone. The template's `android:icon` is an adaptive icon, two layers of which a phone shows the middle two thirds at most, cut to a shape of its own. The game's picture fills those two thirds of the front layer, the resource `icon_foreground`, and its edge runs on to the layer's sides; where the picture is clear, the template's back layer shows. A circle cuts the picture's corners off. A PNG among the forms of `android:icon` itself is replaced by the whole picture, for tools that read no adaptive icon.
+One square PNG, of at least 16 pixels a side; 512 is sharp on every phone. A game with none keeps the template's pictures. The template's `android:icon` is an adaptive icon, two layers of which a phone shows the middle two thirds at most, cut to a shape of its own. The game's picture fills those two thirds of the front layer, the resource `icon_foreground`, and its edge runs on to the layer's sides; where the picture is clear, the template's back layer shows. A circle cuts the picture's corners off. A PNG among the forms of `android:icon` itself is replaced by the whole picture, for tools that read no adaptive icon.
 
 ## Signing
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fills the packager's runtimes folder from release builds on this machine:
-#   bash scripts/fill-runtimes.sh [--dist] [--linux] [--web]
+#   bash scripts/fill-runtimes.sh [--dist] [--linux] [--web] [--android]
 #
 # Writes <target>/release/runtimes, beside the release `placewright-cli`, which is where
 # `placewright-cli build` looks for them (or give it --runtimes):
@@ -10,6 +10,9 @@
 #                                    on old and new distributions; needs Docker. On Linux
 #                                    without it, built here, for systems as new as this one
 #   web/                             with --web, the browser client's files (build-web.sh)
+#   android/placewright-player.zip   with --android, the template of the Android player: the
+#                                    app that android-build.sh makes, by android-template.py;
+#                                    needs the Android tools that android-env.sh names
 #   build                            the build id they are, which the packager checks
 #   THIRD-PARTY-NOTICES.txt          the licences of what they are made with, which the
 #                                    packager puts in each game (notices.py; needs Python 3)
@@ -30,14 +33,21 @@ out="$target/release/runtimes"
 dist=0
 linux=0
 web=0
+android=0
 for arg in "$@"; do
     case "$arg" in
         --dist) dist=1 ;;
         --linux) linux=1 ;;
         --web) web=1 ;;
+        --android) android=1 ;;
         *) echo "fill-runtimes: unknown option $arg" >&2; exit 2 ;;
     esac
 done
+
+if [[ "$android" == 1 && ! -f scripts/android-build.sh ]]; then
+    echo "fill-runtimes: --android needs scripts/android-build.sh, which is not in this checkout" >&2
+    exit 1
+fi
 
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) here=windows ;;
@@ -71,7 +81,7 @@ if [[ -f "$out/build" && "$(cat "$out/build")" != "$id" ]]; then
     else
         rm -rf "$out/windows-x86_64"
     fi
-    rm -rf "$out/web"
+    rm -rf "$out/web" "$out/android"
 fi
 echo "$id" > "$out/build"
 
@@ -99,6 +109,18 @@ if [[ "$web" == 1 ]]; then
     bash scripts/build-web.sh
     rm -rf "$out/web"
     cp -r "$target/web" "$out/web"
+fi
+
+if [[ "$android" == 1 ]]; then
+    # It sets compilers for the app, which no other build here may have.
+    (
+        # It builds into target/, wherever the rest goes.
+        env -u CARGO_TARGET_DIR bash scripts/android-build.sh
+        source scripts/android-env.sh
+        mkdir -p "$out/android"
+        "$python" scripts/android-template.py target/android/template.apk \
+            "$out/android/placewright-player.zip" --aapt2 "$ANDROID_BUILD_TOOLS/aapt2"
+    )
 fi
 
 echo "fill-runtimes: $out, build $(cat "$out/build")" >&2

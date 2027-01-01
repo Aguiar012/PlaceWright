@@ -6,6 +6,7 @@
 |---|---|
 | `single-player/windows/`, `single-player/linux/` | Give players the zip for their system, `<Game>-single-player-windows.zip` or `<Game>-single-player-linux.zip` |
 | `client/` | Give players of your hosted game `<Game>-client.zip`. Opening the program for their system joins your server |
+| `android/` | [Not ready for players yet](#android) |
 | `server/` | Copy it to your server machine and [start it there](hosting.md). **Keep it and its zip to yourself:** it holds the private half of your game key |
 
 `build-report.txt`, written by the wizard, lists what was made, what was skipped and which assets are missing.
@@ -35,6 +36,27 @@ The client and server must come from the same build. A player with an older clie
 It holds the server for Windows and for Linux, the server's pack, `server.toml` with its settings, `README.txt`, the game key and, if you asked for the browser client, `web/`.
 
 With `hosting = "agents"` it is two folders instead, `server/coordinator` and `server/host`, for a [game spread over several machines](hosting.md#several-machines).
+
+## Android
+
+**This does not give you a game that runs yet.** The Android player is still being made. This version comes without it, so a build skips the Android outputs and says so. Google Login on a phone and selling through Google Play are not built either. A phone's [browser](hosting.md) plays a hosted game today.
+
+With `standalone-android` or `client-android` in the [project file](project-file.md#android), and the Android player among the runtimes, `android/` gets two files for each:
+
+| File | What it is for |
+|---|---|
+| `<Game>-single-player.apk`, `<Game>-client.apk` | Installing directly on a phone |
+| `<Game>-single-player.aab`, `<Game>-client.aab` | Uploading to Google Play |
+
+You need no Android tools. Phones need Android 10 or newer.
+
+Google is bringing in a rule, country by country, for apps installed from outside Google Play: they must be registered by a developer Google has verified, or players go through extra steps.
+
+### The Android signing key
+
+The first build for Android makes a key, in `android-key` beside your project, and every later build uses it. **Back this folder up.** Android takes an update only from the key that signed what is installed, so if you lose it, nobody who installed your APK can ever update it. Keep it private too, and never put it in a public repository: whoever has it can sign an update as you.
+
+`placewright-cli check` shows its fingerprints, which Google asks for. Google Play signs what it hands out with a key of its own, which has others.
 
 ## The game key
 

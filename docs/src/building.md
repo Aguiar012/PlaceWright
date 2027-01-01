@@ -10,7 +10,7 @@ cargo run -p placewright-cli -- help         # the command
 bash scripts/fill-runtimes.sh                # the runtimes that games are built from
 ```
 
-`fill-runtimes.sh` also needs Python 3. `--web` adds the browser client, which needs the [WASI SDK](https://github.com/WebAssembly/wasi-sdk) in `WASI_SDK_PATH`. `--linux` adds the Linux programs, built in [Docker](https://www.docker.com) so that they run on [old and new distributions](install.md#linux).
+`fill-runtimes.sh` also needs Python 3. `--web` adds the browser client, which needs the [WASI SDK](https://github.com/WebAssembly/wasi-sdk) in `WASI_SDK_PATH`. `--linux` adds the Linux programs, built in [Docker](https://www.docker.com) so that they run on [old and new distributions](install.md#linux). `--android` is for the Android player, which is not in the repository yet.
 
 ## Checks and releases
 

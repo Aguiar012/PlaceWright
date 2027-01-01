@@ -1,5 +1,6 @@
 //! The packager's tests, in one program: each file is a module.
 
+mod android;
 mod assets;
 mod common;
 mod defaults;

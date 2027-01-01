@@ -6,6 +6,7 @@
 //! fields this version does not know among them. The wizard changes a project that
 //! way.
 
+mod android;
 mod purchases;
 mod relay;
 
@@ -14,6 +15,8 @@ use std::fmt;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+pub use android::{check_android, Android, DEFAULT_ANDROID_KEY_FOLDER};
+use placewright_apk::{Fingerprints, SigningKey};
 pub use placewright_pack::{GameOptions, Logins, Saves};
 use placewright_payments::{Provider, Use};
 use placewright_roles::Platform;
@@ -108,6 +111,8 @@ pub struct Project {
     pub places: Vec<PlaceEntry>,
     /// Which outputs to build.
     pub outputs: Outputs,
+    /// What the outputs for Android are made with.
+    pub android: Android,
     /// The address players' clients join the hosted game at, `https://host:port`:
     /// written into the client output's join file. The client output needs it.
     pub coordinator: Option<String>,
@@ -226,15 +231,18 @@ impl Default for Avatar {
 pub struct Outputs {
     /// The single-player game: one program holding every role.
     pub standalone: bool,
-    /// The platforms the single-player game is made for: `standalone-windows` and
-    /// `standalone-linux`.
+    /// The platforms the single-player game is made for: `standalone-windows`,
+    /// `standalone-linux` and `standalone-android`.
     pub standalone_windows: bool,
     pub standalone_linux: bool,
+    pub standalone_android: bool,
     /// The client for players of a hosted game.
     pub client: bool,
-    /// The platforms the client is made for: `client-windows` and `client-linux`.
+    /// The platforms the client is made for: `client-windows`, `client-linux` and
+    /// `client-android`.
     pub client_windows: bool,
     pub client_linux: bool,
+    pub client_android: bool,
     /// The server executables and the server pack.
     pub server: bool,
     /// The platforms the server is made for: `server-windows` and `server-linux`.
@@ -258,13 +266,30 @@ impl Outputs {
             .collect()
     }
 
+    /// Whether the single-player game is made for a computer, and the client is.
+    pub fn for_computers(&self) -> (bool, bool) {
+        (
+            self.standalone && (self.standalone_windows || self.standalone_linux),
+            self.client && (self.client_windows || self.client_linux),
+        )
+    }
+
+    /// Whether the single-player game is made for Android, and the client is.
+    pub fn for_android(&self) -> (bool, bool) {
+        (
+            self.standalone && self.standalone_android,
+            self.client && self.client_android,
+        )
+    }
+
     /// What the players of these play on. Those of a server alone are not known: their
     /// client is made elsewhere.
     pub fn platforms(&self) -> Vec<Platform> {
-        let desktop = self.standalone || self.client;
+        let either = |(alone, client)| alone || client;
         let all = [
-            (desktop, Platform::Desktop),
+            (either(self.for_computers()), Platform::Desktop),
             (self.browser, Platform::Browser),
+            (either(self.for_android()), Platform::Android),
         ];
         all.into_iter()
             .filter_map(|(on, platform)| on.then_some(platform))
@@ -278,9 +303,11 @@ impl Default for Outputs {
             standalone: true,
             standalone_windows: true,
             standalone_linux: true,
+            standalone_android: false,
             client: false,
             client_windows: true,
             client_linux: true,
+            client_android: false,
             server: false,
             server_windows: true,
             server_linux: true,
@@ -456,13 +483,15 @@ const PLACE_FIELDS: [(&str, bool); 4] = [
     ("start", true),
     ("max-players", true),
 ];
-const OUTPUT_FIELDS: [(&str, bool); 20] = [
+const OUTPUT_FIELDS: [(&str, bool); 22] = [
     ("standalone", true),
     ("standalone-windows", true),
     ("standalone-linux", true),
+    ("standalone-android", true),
     ("client", true),
     ("client-windows", true),
     ("client-linux", true),
+    ("client-android", true),
     ("server", true),
     ("server-windows", true),
     ("server-linux", true),
@@ -512,10 +541,11 @@ const AVATAR_FIELDS: [(&str, bool); 10] = [
     ("pants", true),
     ("accessories", true),
 ];
-const TABLES: [(&str, bool); 8] = [
+const TABLES: [(&str, bool); 9] = [
     ("game", true),
     ("places", true),
     ("outputs", true),
+    ("android", true),
     ("assets", true),
     ("options", true),
     ("login", true),
@@ -746,9 +776,11 @@ fn parse_with(
             standalone: flag("standalone", outputs.standalone)?,
             standalone_windows: flag("standalone-windows", outputs.standalone_windows)?,
             standalone_linux: flag("standalone-linux", outputs.standalone_linux)?,
+            standalone_android: flag("standalone-android", outputs.standalone_android)?,
             client: flag("client", outputs.client)?,
             client_windows: flag("client-windows", outputs.client_windows)?,
             client_linux: flag("client-linux", outputs.client_linux)?,
+            client_android: flag("client-android", outputs.client_android)?,
             server: flag("server", outputs.server)?,
             server_windows: flag("server-windows", outputs.server_windows)?,
             server_linux: flag("server-linux", outputs.server_linux)?,
@@ -823,6 +855,8 @@ fn parse_with(
         };
         return Err(checker.error(line, message));
     }
+
+    let android = checker.android(root, &outputs, &mut notes)?;
 
     let mut assets = None;
     let mut ffmpeg = None;
@@ -927,6 +961,7 @@ fn parse_with(
         version,
         places,
         outputs,
+        android,
         coordinator,
         hosting,
         compression,
@@ -956,18 +991,22 @@ pub fn check_outputs(outputs: &Outputs) -> Result<(), (Option<&'static str>, &'s
              is false. Set standalone = true, or remove attach",
         ));
     }
-    if outputs.standalone && !(outputs.standalone_windows || outputs.standalone_linux) {
+    if outputs.standalone
+        && !(outputs.standalone_windows || outputs.standalone_linux || outputs.standalone_android)
+    {
         return Err((
             Some("standalone"),
-            "standalone = true makes the single-player game, but standalone-windows and \
-             standalone-linux are both false. Set one of them to true, or standalone = false",
+            "standalone = true makes the single-player game, but standalone-windows, \
+             standalone-linux and standalone-android are all false. Set one of them to true, or \
+             standalone = false",
         ));
     }
-    if outputs.client && !(outputs.client_windows || outputs.client_linux) {
+    if outputs.client && !(outputs.client_windows || outputs.client_linux || outputs.client_android)
+    {
         return Err((
             Some("client"),
-            "client = true makes the client, but client-windows and client-linux are both \
-             false. Set one of them to true, or client = false",
+            "client = true makes the client, but client-windows, client-linux and \
+             client-android are all false. Set one of them to true, or client = false",
         ));
     }
     if outputs.server && !(outputs.server_windows || outputs.server_linux) {
@@ -1188,6 +1227,7 @@ impl Project {
             version: None,
             places: Vec::new(),
             outputs: Outputs::default(),
+            android: Android::default(),
             coordinator: None,
             hosting: Hosting::Run,
             compression: Compress::default(),
@@ -1220,6 +1260,25 @@ impl Project {
     /// Where the game key is kept.
     pub fn key_folder(&self) -> PathBuf {
         self.folder().join(&self.key)
+    }
+
+    /// Where the key that signs the game for Android is kept.
+    pub fn android_key_folder(&self) -> PathBuf {
+        self.folder().join(&self.android.key)
+    }
+
+    /// What that key is known by at Google, or `None` while it is not made. Nothing is
+    /// written.
+    pub fn android_fingerprints(&self) -> Result<Option<Fingerprints>, String> {
+        let path = self
+            .android_key_folder()
+            .join(placewright_apk::PRIVATE_FILE);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        };
+        Ok(Some(SigningKey::from_pem(&text)?.fingerprints()))
     }
 
     /// Where the files for the project's assets are.
@@ -1364,9 +1423,15 @@ impl Project {
                 d.standalone_windows,
             ),
             ("standalone-linux", o.standalone_linux, d.standalone_linux),
+            (
+                "standalone-android",
+                o.standalone_android,
+                d.standalone_android,
+            ),
             ("client", o.client, d.client),
             ("client-windows", o.client_windows, d.client_windows),
             ("client-linux", o.client_linux, d.client_linux),
+            ("client-android", o.client_android, d.client_android),
             ("server", o.server, d.server),
             ("server-windows", o.server_windows, d.server_windows),
             ("server-linux", o.server_linux, d.server_linux),
@@ -1409,6 +1474,7 @@ impl Project {
                 }
             }
         }
+        android::write(root, &self.android);
         let assets = path_text(&self.assets);
         let listed =
             !self.extra_ids.is_empty() || !self.skipped_ids.is_empty() || self.ffmpeg.is_some();

@@ -62,8 +62,8 @@ pub fn check_version_code(code: u32) -> Result<(), String> {
     ))
 }
 
-/// Checks everything about a game but its pack; gives its icon, read.
-pub fn check(game: &Game) -> Result<Icon, String> {
+/// Checks everything about a game but its pack; gives its icon, read, if it has one.
+pub fn check(game: &Game) -> Result<Option<Icon>, String> {
     let app = &game.app;
     check_id(app.id)?;
     check_version_code(app.version_code)?;
@@ -90,7 +90,7 @@ pub fn check(game: &Game) -> Result<Icon, String> {
             ));
         }
     }
-    Icon::read(app.icon)
+    app.icon.map(Icon::read).transpose()
 }
 
 #[cfg(test)]

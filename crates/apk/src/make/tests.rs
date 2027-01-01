@@ -42,7 +42,7 @@ fn game<'a>(pack: &'a Path, icon: &'a [u8]) -> Game<'a> {
             label: "My Gamé",
             version_code: 77,
             version_name: "1.2.3",
-            icon,
+            icon: Some(icon),
         },
         pack,
         files: &[("join.toml", b"join = 1\n")],
@@ -124,6 +124,22 @@ fn an_apk_is_the_games_and_what_is_read_in_place_lies_right() {
         assert_eq!((picture.width, picture.height), (side, side));
         assert_eq!(picture.rgba[..4], [200, 30, 10, 255]);
     }
+
+    // A game with no icon of its own has the template's.
+    let plain = root.join("plain.apk");
+    let mut bare = game(&from, &icon);
+    bare.app.icon = None;
+    write_apk(&template(), &bare, key(), &plain).unwrap();
+    let mut plain_zip = Template::open(&plain).unwrap();
+    let mut own = Template::open(&template()).unwrap();
+    for path in [
+        "res/drawable-xxxhdpi-v4/icon_foreground.png",
+        "res/mipmap-xxxhdpi-v4/icon.png",
+    ] {
+        let kept = plain_zip.need(path).unwrap();
+        assert!(kept == own.need(&format!("apk/{path}")).unwrap(), "{path}");
+    }
+    std::fs::remove_file(&plain).unwrap();
 
     // The same game and key give the same bytes, and nothing else is left.
     let second = root.join("second.apk");

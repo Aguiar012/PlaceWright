@@ -164,8 +164,8 @@ fn filled_from(runtimes: &Path) -> Option<PathBuf> {
 }
 
 /// In a source checkout, builds the runtimes again from the source as it is now, so
-/// that they are never older than it: cargo builds only what has changed. The Linux
-/// runtimes and the browser client's files, which take much longer, are made again
+/// that they are never older than it: cargo builds only what has changed. The Linux and
+/// Android runtimes and the browser client's files, which take much longer, are made again
 /// only when the folder holds them and they are of another build. Elsewhere, and for
 /// a runtimes folder that was chosen, it does nothing.
 pub fn refresh_runtimes(runtimes: &Runtimes, say: &mut dyn FnMut(Said)) -> Result<(), String> {
@@ -185,6 +185,9 @@ pub fn refresh_runtimes(runtimes: &Runtimes, say: &mut dyn FnMut(Said)) -> Resul
         }
         if runtimes.folder.join(outputs::WEB).is_dir() {
             command.arg("--web");
+        }
+        if runtimes.folder.join(outputs::ANDROID).is_dir() {
+            command.arg("--android");
         }
     }
     let doing = "building the runtimes from this source checkout: scripts/fill-runtimes.sh";
