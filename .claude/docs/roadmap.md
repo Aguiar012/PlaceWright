@@ -228,7 +228,7 @@ Slices. Slices 4 to 7 need only 1 to 3, and can be built in any order.
 6. **Settings and restart.** **Check:** a saved field keeps the file's comments; a file the server cannot start with is undone by itself, and the panel says why.
 7. **Saved data and purchases.** Finding a player's entries, edits, older versions, and the history of sales. **Check:** an edit never writes over a newer save; a product bought and given is in the history.
 8. **Release.** The packager's `server.toml` and `README.txt`, hosting, and the documentation site. **Check:** the exit test below.
-- **Progress:** slices 1 and 2 are built, with the coordinator's half of slice 3: kick, announce, start, drain and stop, and the lists of servers, machines and crashes; and slice 7 but for kicking a player before an edit. The storage of slice 4 is: bans, which the coordinator refuses players by, and who has come. It has no page yet, and the time played waits for the coordinator to say who left.
+- **Progress:** slices 1 and 2 are built, with the coordinator's half of slice 3: kick, announce, start, drain and stop, and the lists of servers, machines and crashes; slice 6; and slice 7 but for kicking a player before an edit. The storage of slice 4 is: bans, which the coordinator refuses players by, and who has come. It has no page yet, and the time played waits for the coordinator to say who left.
 - **Exit test:** on a public demo, with the panel opened over SSH and then through the proxy, every action of every screen is done once from a computer and once from a phone.
 
 ## Tracks that run alongside

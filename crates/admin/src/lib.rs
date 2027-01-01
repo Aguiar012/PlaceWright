@@ -38,6 +38,7 @@
 mod address;
 mod ask;
 mod attempts;
+mod config;
 mod guard;
 mod json;
 mod kept;
@@ -54,7 +55,8 @@ mod set;
 mod sign_in;
 mod store;
 
-pub use ask::{Ask, Game, Reply};
+pub use ask::{Ask, Game, Reply, Restart};
+pub use config::{put_back, Check, Config, ConfigFile, Live, OnMachine, PutBack, Restarted};
 pub use kept::{Kept, Opens};
 pub use own::own_origin;
 pub use panel::{Front, Options, Panel};
