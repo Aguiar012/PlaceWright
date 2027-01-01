@@ -383,9 +383,20 @@ fn provider(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, name: &
     let guide = chosen.guide().iter().filter(|step| {
         step.is_for(&told) && step.is_for_use(&uses) && !(on_android && step.of_store)
     });
+    let guide: Vec<_> = guide.collect();
     let mut all = Steps::default();
+    let (mut given, mut is_named) = (Vec::new(), false);
     for step in guide {
         guided(ui, wizard, dialogs, &mut all, step);
+        let gives = texts.iter().filter(|one| step.gives == Some(one.key));
+        let gives: Vec<_> = gives.copied().collect();
+        provider_fields(ui, wizard, dialogs, chosen, &gives);
+        given.extend(gives.iter().map(|one| one.key));
+        if step.names_account {
+            let told = wizard.paid(name).map(|paid| paid.settings.0.clone());
+            account(ui, chosen.account(&told.unwrap_or_default()));
+            is_named = true;
+        }
     }
     style::space_group(ui);
     // The apps' ids are given in a stage of their own, and asked for again only if they differ.
@@ -395,17 +406,30 @@ fn provider(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, name: &
             .and_then(|paid| paid.settings.get(one.key));
         on_android && chosen.app_ids() == Some(one.key) && given == wizard.apps_made().as_ref()
     };
-    let texts: Vec<_> = texts.iter().filter(|one| !is_known(one)).copied().collect();
+    let left = texts.iter().filter(|one| !given.contains(&one.key));
+    let texts: Vec<_> = left.filter(|one| !is_known(one)).copied().collect();
     provider_fields(ui, wizard, dialogs, chosen, &texts);
     let told = wizard.paid(name).map(|paid| paid.settings.0.clone());
-    if let Some(account) = chosen.account(&told.unwrap_or_default()) {
-        style::copy_line(ui, "Email address", NAMES, &account);
+    let named = chosen.account(&told.unwrap_or_default());
+    if named.is_some() && !is_named {
+        account(ui, named);
     }
     if let Some(why) = wizard.shares_store_key(name) {
         style::warning_text(ui, why);
     }
     if !wizard.asks_nothing(name) {
         check(ui, wizard, Stage::Provider(name), chosen.title());
+    }
+}
+
+/// The account that a key is of, to be copied to where it is let in.
+fn account(ui: &mut Ui, account: Option<String>) {
+    match account {
+        Some(account) => style::copy_line(ui, "Email address", NAMES, &account),
+        None => drop(style::muted(
+            ui,
+            "The email is here once the file is chosen.",
+        )),
     }
 }
 
@@ -506,6 +530,13 @@ fn products(ui: &mut Ui, wizard: &mut Wizard, name: &'static str) {
          from Robux for each country, and brings names and descriptions up to date. A price that \
          is there stays, so change it in {title} itself."
     );
+    if !wizard.stages().contains(&stage) {
+        let text = format!(
+            "This puts everything listed in the Purchases step in {title}, with its name and \
+             price."
+        );
+        style::text(ui, &text);
+    }
     ui.horizontal(|ui| {
         let text = format!("Send to {title}");
         let button = match wizard.stands(stage) {
@@ -578,14 +609,8 @@ fn store_key(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, name: 
     }
     for step in store.invite {
         guided(ui, wizard, dialogs, &mut all, step);
-        if step.page.is_some() {
-            match wizard.store_account(name) {
-                Some(account) => style::copy_line(ui, "Email address", NAMES, &account),
-                None => drop(style::muted(
-                    ui,
-                    "The email is here once the file is chosen.",
-                )),
-            }
+        if step.names_account {
+            account(ui, wizard.store_account(name));
         }
     }
     style::warning_text(ui, store.care);

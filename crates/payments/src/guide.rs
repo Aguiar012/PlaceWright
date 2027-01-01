@@ -17,6 +17,11 @@ pub struct Step {
     /// Whether it is of the app in the provider's store and not of the provider's account with
     /// the game: the wizard's Android step leads through those apart.
     pub of_store: bool,
+    /// The field that what it gives is for, by the field's key: one that is best filled in
+    /// right after it.
+    pub gives: Option<&'static str>,
+    /// Whether it wants the name of the account that the key given is of.
+    pub names_account: bool,
 }
 
 impl Step {
@@ -27,6 +32,8 @@ impl Step {
             when: None,
             needed: &[],
             of_store: false,
+            gives: None,
+            names_account: false,
         }
     }
 
@@ -37,6 +44,8 @@ impl Step {
             when: None,
             needed: &[],
             of_store: false,
+            gives: None,
+            names_account: false,
         }
     }
 
@@ -52,6 +61,16 @@ impl Step {
 
     pub const fn of_store(mut self) -> Step {
         self.of_store = true;
+        self
+    }
+
+    pub const fn gives(mut self, key: &'static str) -> Step {
+        self.gives = Some(key);
+        self
+    }
+
+    pub const fn names_account(mut self) -> Step {
+        self.names_account = true;
         self
     }
 

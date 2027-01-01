@@ -565,7 +565,7 @@ fn what_is_sold_is_sent_to_google_play_and_its_prices_stay_until_told() {
     wizard.set_standalone_platforms(false, false);
     wizard.set_android(true, false);
     let stage = Stage::Products(GOOGLE);
-    assert_eq!(wizard.stands(stage), Stands::ToDo);
+    assert!(matches!(wizard.stands(stage), Stands::Later(_)));
     assert!(wizard.send_products(GOOGLE, Prices::Keep).is_err());
     give_google(&mut wizard, &folder);
     assert!(matches!(wizard.stands(stage), Stands::Later(_)));

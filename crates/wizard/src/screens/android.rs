@@ -42,8 +42,8 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
     style::space_group(ui);
     style::card(ui, |ui| {
         let place = wizard.notes_place();
-        ui.horizontal_wrapped(|ui| {
-            style::text(ui, &wizard.android_left());
+        ui.horizontal(|ui| {
+            style::card_title(ui, "Step by step");
             let help = format!(
                 "Do the stages from top to bottom. The one to do now is open, and one that is \
                  done folds shut. Nothing tells us what you did on Google's pages, so you tick it \
@@ -52,6 +52,7 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
             );
             style::help_mark(ui, &help);
         });
+        style::text(ui, &wizard.android_left());
         ui.separator();
         let stages = wizard.android_stages();
         super::setup::show(ui, wizard, dialogs, stages);

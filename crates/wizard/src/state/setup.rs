@@ -358,13 +358,12 @@ impl Wizard {
     fn products_stand(&self, name: &str) -> Stands {
         let listed = self.setup.listed.as_ref().filter(|last| last.of == name);
         let Some(last) = listed else {
+            let is_early = self.is_set_up_on_android(name) && self.waits_for_a_release();
             return match self.cannot_send(name) {
+                _ if is_early && self.was_sent(name).is_none() => Stands::Later(AFTER_RELEASE),
                 Some(_) => Stands::ToDo,
                 None if self.was_sent(name) == Some(true) => Stands::Done(String::new()),
                 None if self.was_sent(name) == Some(false) => Stands::Behind,
-                None if self.is_set_up_on_android(name) && self.waits_for_a_release() => {
-                    Stands::Later(AFTER_RELEASE)
-                }
                 None => Stands::Given,
             };
         };

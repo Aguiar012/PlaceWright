@@ -75,9 +75,10 @@ const STORE: Store = Store {
             "Choose Invite new users, and copy this email into the box for the address:",
             "Open Users and permissions",
             USERS,
-        ),
+        )
+        .names_account(),
         Step::plain(
-            "Under App permissions choose Add app, and this app. Tick `Admin (all permissions)` \
+            "Under App permissions choose Add app, and your game, or both if it has two apps. Tick `Admin (all permissions)` \
              and choose Apply. Google warns you about it: that is as it should be, for this \
              account is your own, and Google takes products from none with less.",
         ),
@@ -228,13 +229,14 @@ impl Provider for GooglePlay {
             )
             .of_store(),
             Step::on(
-                "Look for Licensing, and copy the long text that starts with `MII` into the box \
-                 for the licence key below. If you see a Get started button instead, you are on \
+                "Look for Licensing, and copy the long text that starts with `MII` into this \
+                 box. If you see a Get started button instead, you are on \
                  another page: open Monetize with Play, then Monetization setup.",
                 "Open Monetization setup",
                 "https://play.google.com/console/developers/app/monetization-setup",
             )
-            .needed_for(&[Use::Alone]),
+            .needed_for(&[Use::Alone])
+            .gives(LICENCE_KEY),
             Step::on(
                 "In the same Google Cloud project as for the key before, choose Create service \
                  account, call it `game-server`, and choose Done. It is then in the list.",
@@ -244,18 +246,19 @@ impl Provider for GooglePlay {
             .needed_for(&[Use::Hosted]),
             Step::plain(
                 "Click it in the list, then Keys, Add key, Create new key, JSON, Create. Move the \
-                 file that is downloaded to a private folder, and choose it below.",
+                 file that is downloaded to a private folder, and choose it here:",
             )
-            .needed_for(&[Use::Hosted]),
+            .needed_for(&[Use::Hosted])
+            .gives(SERVICE_ACCOUNT),
             Step::on(
-                "Choose Invite new users, and copy the email below, which is there once the file \
-                 is chosen, into the box for the address.",
+                "Choose Invite new users, and copy this email into the box for the address:",
                 "Open Users and permissions",
                 USERS,
             )
-            .needed_for(&[Use::Hosted]),
+            .needed_for(&[Use::Hosted])
+            .names_account(),
             Step::plain(
-                "Under App permissions choose Add app, and this app. Tick `View financial data` \
+                "Under App permissions choose Add app, and your game. Tick `View financial data` \
                  and `Manage orders and subscriptions`, and nothing else. Choose Apply, and then \
                  Invite user, or Save if the account was there before: Apply alone keeps nothing.",
             )
