@@ -6,10 +6,15 @@ use std::path::Path;
 use placewright_download::NamedKey;
 use placewright_pack::Hash;
 use placewright_packager::project::Paid;
-use placewright_payments::{planned, providers, Field, FromFile, Provider, Settings, Use};
+use placewright_payments::{
+    planned, provider, providers, Field, FromFile, Provider, Settings, Store, Use,
+};
 use placewright_roles::Platform;
 
 use super::{Notice, Wizard};
+
+/// The store that a phone with Android has its games from.
+pub(super) const PLAY: &str = "google-play";
 
 /// The most bytes of a file that holds a secret.
 const LARGEST_KEY_FILE: u64 = 64 * 1024;
@@ -215,6 +220,24 @@ impl Wizard {
         }
     }
 
+    /// The store that the developer's own key is for: of a provider that something is sold
+    /// through, and Google Play for a game that is to be there, whether it sells or not.
+    pub fn store_of(&self, name: &str) -> Option<(&'static dyn Provider, &'static Store)> {
+        let is_there = name == PLAY && self.is_on_android() && self.publishes_on_play();
+        let sells = self.store_used(name).is_some();
+        let provider = provider(name).filter(|_| sells || is_there)?;
+        Some((provider, provider.store()?))
+    }
+
+    /// The ids of the apps that key is for.
+    pub(super) fn apps_of(&self, name: &str) -> Option<String> {
+        let given = self.paid(name).and_then(|paid| {
+            let key = paid.provider().app_ids()?;
+            paid.settings.get(key).cloned()
+        });
+        given.or_else(|| self.apps_made().filter(|_| name == PLAY))
+    }
+
     /// The developer's own key to a provider's store. It is no setting of the project's: no
     /// build is made with it, and nothing but sending and its check is given it.
     pub(super) fn store_key(&self, name: &str) -> Option<&str> {
@@ -227,16 +250,13 @@ impl Wizard {
 
     /// What the store knows that key's account by, which is no secret.
     pub fn store_account(&self, name: &str) -> Option<String> {
-        let store = self.paid(name)?.provider().store()?;
+        let store = provider(name)?.store()?;
         (store.account)(self.store_key(name)?)
     }
 
     /// Takes that key from its file; `None` forgets it.
     pub fn give_store_key(&mut self, name: &str, path: Option<&Path>) -> Result<(), String> {
-        let Some(provider) = self.paid(name).map(Paid::provider) else {
-            return Ok(());
-        };
-        let Some(store) = provider.store() else {
+        let Some((provider, store)) = self.store_of(name) else {
             return Ok(());
         };
         let given = match path {
@@ -264,10 +284,9 @@ impl Wizard {
     }
 
     /// The name that key is remembered under: each game of a developer's has one of its own.
-    fn store_key_name(paid: &Paid) -> Option<String> {
-        let provider = paid.provider();
+    fn store_key_name(&self, provider: &dyn Provider) -> Option<String> {
         let store = provider.store()?;
-        let apps = paid.settings.get(provider.app_ids()?)?;
+        let apps = self.apps_of(provider.name())?;
         let hash = Hash::of(apps.as_bytes()).to_string();
         Some(format!(
             "{} {} {}",
@@ -277,27 +296,36 @@ impl Wizard {
         ))
     }
 
-    fn recall_store_keys(&mut self) {
+    /// The providers whose stores this game may have such a key for.
+    fn with_stores(&self) -> Vec<&'static dyn Provider> {
+        let through = self.project.purchases.through().iter();
+        let mut all: Vec<_> = through.map(Paid::provider).collect();
+        let has_play = all.iter().any(|one| one.name() == PLAY);
+        all.extend(provider(PLAY).filter(|_| self.is_on_android() && !has_play));
+        all
+    }
+
+    pub(super) fn recall_store_keys(&mut self) {
         if self.shop.typed_store_keys {
             return;
         }
-        for paid in self.project.purchases.through() {
-            let name = Wizard::store_key_name(paid);
+        for provider in self.with_stores() {
+            let name = self.store_key_name(provider);
             let mut kept = self.assets.secrets.iter();
             // One of an app that had another id is as good.
             if let Some(kept) = kept.find(|kept| Some(&kept.name) == name.as_ref()) {
                 let key = kept.key.expose().to_owned();
-                self.shop.store_keys.insert(paid.provider().name(), key);
+                self.shop.store_keys.insert(provider.name(), key);
             }
         }
     }
 
     pub(super) fn remember_store_keys(&mut self) {
-        let through = self.project.purchases.through().iter();
-        let all: Vec<_> = through
-            .filter_map(|paid| {
-                let given = self.store_key(paid.provider().name()).map(str::to_owned);
-                Some((Wizard::store_key_name(paid)?, given))
+        let stores = self.with_stores().into_iter();
+        let all: Vec<_> = stores
+            .filter_map(|provider| {
+                let given = self.store_key(provider.name()).map(str::to_owned);
+                Some((self.store_key_name(provider)?, given))
             })
             .collect();
         let is_typed = std::mem::take(&mut self.shop.typed_store_keys);
@@ -317,7 +345,7 @@ impl Wizard {
             };
             if let Err(why) = result {
                 self.notice = Some(Notice::Refused(format!(
-                    "The key that makes products is not remembered: {why}."
+                    "The key that uploads your game is not remembered: {why}."
                 )));
             }
         }

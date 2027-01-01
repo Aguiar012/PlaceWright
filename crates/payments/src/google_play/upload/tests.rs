@@ -405,7 +405,7 @@ fn the_first_bundle_of_an_app_is_led_to_the_way_by_hand() {
     let google = StandIn::new(&[], &ACCOUNT.public(), |_| String::new());
     let refused = send_well(&google, &parcel("upload-first", 1), &TESTERS).unwrap_err();
     assert_eq!(refused.kind, Kind::FirstByHand);
-    assert!(refused.fault.warns && refused.fault.why.contains("steps below"));
+    assert!(refused.fault.warns && refused.fault.why.contains("by hand"));
     assert_eq!(google.bytes_taken(), 0);
 }
 

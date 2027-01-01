@@ -9,6 +9,7 @@ mod pack;
 mod project;
 mod run;
 mod tree;
+mod upload;
 
 use std::fmt;
 use std::io::{self, Write};
@@ -42,13 +43,28 @@ commands:
                                 scripts, and each asset reference with what
                                 stands for it in a pack
   build <placewright.toml> [--out <folder>] [--runtimes <folder>]
+      [--free-number [--key <file>]]
                                 bake the project's places and the engine's own
                                 assets into packs, and make the outputs it asks
                                 for from them and the prebuilt runtimes, under
                                 <folder> (default: build beside the project).
                                 The runtimes are looked for in runtimes beside
                                 this program unless --runtimes names a folder;
-                                an output whose runtime is missing is skipped
+                                an output whose runtime is missing is skipped.
+                                --free-number asks Google Play for a build number
+                                that is free, if it has the project's or a higher
+                                one; the project file stays as it is
+  upload <placewright.toml> [--key <file>] [--out <folder>] [--runtimes <folder>]
+      [--notes <text>] [--public [--part <percent>]] [--anew]
+                                send the built bundles to Google Play, each to
+                                its own app, and release them to its internal
+                                testers; --public releases to every player
+                                instead, or with --part to so many in 100 of
+                                them. --notes is what is new, for who gets it.
+                                --anew sends it even while Google looks at an
+                                earlier change, which then begins again. The key
+                                is the JSON file of the account with Admin on
+                                the app, or PLACEWRIGHT_GOOGLE_PLAY_UPLOAD_KEY
   build-id                      print this build's id, which the runtimes and
                                 every pack this packager makes must match
   serve <folder> [--port N]     serve a folder over HTTP on 127.0.0.1 until
@@ -116,6 +132,7 @@ fn run(args: &[String]) -> Result<(), CliError> {
         "serve" => pack::serve(rest),
         "check" => project::check(rest),
         "build" => project::build(rest),
+        "upload" => upload::command(rest),
         "build-id" => print(&format!("{}\n", placewright_roles::BUILD_ID)),
         "help" | "--help" | "-h" => print(&format!("{USAGE}\n")),
         "--version" | "-V" => print(&format!("placewright {}\n", env!("CARGO_PKG_VERSION"))),

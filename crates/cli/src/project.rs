@@ -1,7 +1,8 @@
 //! `placewright-cli check <placewright.toml | place>`: reads a project file, or a place
 //! file alone, and says what it found.
 //!
-//! `placewright-cli build <placewright.toml> [--out <folder>] [--runtimes <folder>]`: bakes
+//! `placewright-cli build <placewright.toml> [--out <folder>] [--runtimes <folder>]
+//! [--free-number [--key <file>]]`: bakes
 //! the project's packs and makes its outputs from them and the prebuilt runtimes.
 //!
 //! Both are faces on `placewright-packager`, which does the work.
@@ -29,6 +30,9 @@ fn is_project(path: &Path) -> bool {
 struct Folders {
     out: Option<PathBuf>,
     runtimes: Option<PathBuf>,
+    /// Whether Google Play is asked for a build number that is free, and with which key.
+    free_number: bool,
+    key: Option<String>,
 }
 
 /// Takes the one path a command needs, and `--out` and `--runtimes` where the
@@ -52,15 +56,24 @@ fn arguments(
                     folders.runtimes = folder;
                 }
             }
+            "--free-number" if allow_out => folders.free_number = true,
+            "--key" if allow_out => {
+                let key = flags::value(&mut rest, &format!("{command}: `--key` needs a file"))?;
+                folders.key = Some(key.to_owned());
+            }
             other => flags::path(&format!("{command}: "), &mut path, other)?,
         }
+    }
+    if folders.key.is_some() && !folders.free_number {
+        let why = format!("{command}: `--key` is for `--free-number`");
+        return Err(CliError::usage(why));
     }
     let path =
         path.ok_or_else(|| CliError::usage(format!("{command}: give a {}", project::FILE_NAME)))?;
     Ok((PathBuf::from(path), folders))
 }
 
-fn read_project(path: &Path) -> Result<Project, CliError> {
+pub(crate) fn read_project(path: &Path) -> Result<Project, CliError> {
     project::read(path).map_err(|error| CliError::failed(error.to_string()))
 }
 
@@ -355,6 +368,17 @@ pub(crate) fn build(args: &[String]) -> Result<(), CliError> {
         None => Runtimes::beside_this_program(),
     };
     runtimes.check(BUILD_ID).map_err(CliError::failed)?;
+    if folders.free_number {
+        let key = crate::upload::key(folders.key.as_deref())?;
+        let free = crate::upload::free_number(&project, &key)?;
+        if free != project.android.build {
+            eprintln!(
+                "Google Play has build {}: this one is number {free}",
+                free - 1
+            );
+            project.android.build = free;
+        }
+    }
     let mut say = |progress: Progress<'_>| {
         if progress.is_begun() {
             eprintln!("{progress}");

@@ -46,6 +46,18 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, 
         }
         let is_made = matches!(&ended, Some(ended) if ended.result.is_ok());
         if is_made && wizard.is_on_android() && !wizard.is_building() {
+            if wizard.cannot_upload().is_none() {
+                let able = wizard.setting_up().is_none();
+                let help = "Sends it to Google Play and releases it to the testers you named \
+                            there. Nobody else gets it.";
+                let upload = style::primary_button(ui, "Upload to your testers", able);
+                if style::hover(upload, help).clicked() {
+                    wizard.upload_from_build();
+                }
+            }
+            if let Some(note) = wizard.unconfirmed_on_android() {
+                style::warning_text(ui, &note);
+            }
             let left = wizard.android_left();
             super::android::to_android(ui, wizard, &format!("Android. {left}"));
         }

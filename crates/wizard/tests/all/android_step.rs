@@ -61,7 +61,7 @@ impl Kind {
 }
 
 /// A saved game for Android alone, which sells two things, with a stand-in of Google.
-fn game(folder: &Path) -> (Wizard, Google) {
+pub fn game(folder: &Path) -> (Wizard, Google) {
     let fake = common::Fake::new(&[]);
     let (services, google) = common::with_google(&fake, &folder.join("cache"));
     let mut wizard = Wizard::new();
@@ -87,11 +87,11 @@ fn game(folder: &Path) -> (Wizard, Google) {
     (wizard, google)
 }
 
-fn save(wizard: &mut Wizard, folder: &Path) {
+pub fn save(wizard: &mut Wizard, folder: &Path) {
     wizard.save_as(&folder.join(FILE_NAME)).unwrap();
 }
 
-fn wait(wizard: &mut Wizard) {
+pub fn wait(wizard: &mut Wizard) {
     let started = Instant::now();
     while wizard.poll_setup() {
         assert!(started.elapsed().as_secs() < 60, "it did not end");
@@ -144,7 +144,7 @@ fn each_game_has_the_stages_it_needs_and_no_others() {
             (on_play, Stage::PlayApp),
             (kind.login, Stage::GoogleClients),
             (kind.sells, Stage::Payout),
-            (kind.sells, Stage::StoreKey(GOOGLE)),
+            (on_play, Stage::StoreKey(GOOGLE)),
             (kind.sells, Stage::Provider(GOOGLE)),
             (on_play, Stage::PlayTest),
             (kind.login, Stage::AndroidClients),
@@ -476,7 +476,7 @@ fn no_build_has_the_key_that_makes_products() {
     assert_eq!(server, ["server/payments.toml"]);
 }
 
-fn frames_until_idle(harness: &mut Harness<'_, State>) {
+pub fn frames_until_idle(harness: &mut Harness<'_, State>) {
     let started = Instant::now();
     while harness.state().0.setting_up().is_some() {
         assert!(started.elapsed().as_secs() < 60, "it did not end");
@@ -486,7 +486,7 @@ fn frames_until_idle(harness: &mut Harness<'_, State>) {
     harness.run();
 }
 
-fn has(harness: &Harness<'_, State>, words: &str) -> bool {
+pub fn has(harness: &Harness<'_, State>, words: &str) -> bool {
     harness.query_all_by_label_contains(words).next().is_some()
 }
 
@@ -604,7 +604,14 @@ fn every_stage_is_drawn_before_and_after_it_is_done() {
     }
     assert_eq!(wizard.android_left(), "Everything here is done.");
     for stage in wizard.android_stages() {
-        assert!(matches!(wizard.stands(stage), Stands::Done(_)), "{stage:?}");
+        let stands = wizard.stands(stage);
+        match stage {
+            // There is always another update, and it nags for none.
+            Stage::PublicUpdate => {
+                assert_eq!(stands, Stands::Later("When you have an update"));
+            }
+            _ => assert!(matches!(stands, Stands::Done(_)), "{stage:?}"),
+        }
     }
     draw_stages(wizard, "done");
 }
@@ -644,7 +651,7 @@ fn a_developer_goes_through_the_step_by_hand() {
     harness.run();
     assert!(has(&harness, "so it has to be there"));
     if !has(&harness, "Choose the file...") {
-        let title = "4. Key that makes your products";
+        let title = "4. Key that uploads your game";
         harness.get_all_by_label(title).next().unwrap().click();
         harness.run();
     }

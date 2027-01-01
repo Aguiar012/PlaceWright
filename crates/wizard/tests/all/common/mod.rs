@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use placewright_download::{ApiKey, Cache, Catalog, Details, Downloader, Failure, OwnerId, Pace};
 use placewright_payments::google_play::stand_in::{self, Google};
-use placewright_payments::{Asks, Provider, Reply, Request};
+use placewright_payments::{Asks, Piece, Provider, Reply, Request, Took};
 use placewright_roles::Goods;
 use placewright_testkit::keys::RsaKey;
 
@@ -369,11 +369,29 @@ impl Asks for Web {
             false => self.servers.ask(request),
         }
     }
+
+    fn send(&self, piece: &Piece<'_>) -> Result<Took, String> {
+        self.google.send(piece)
+    }
+}
+
+/// What a bundle that was really built says of itself, for the stand-in of Google.
+fn read_bundle(bytes: &[u8]) -> Option<(String, u32, String)> {
+    static READ: AtomicUsize = AtomicUsize::new(0);
+    let name = format!("read-{}.aab", READ.fetch_add(1, Ordering::SeqCst));
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let path = path.join(format!("{}-{name}", std::process::id()));
+    std::fs::write(&path, bytes).unwrap();
+    let info = placewright_apk::read_bundle(&path);
+    std::fs::remove_file(&path).unwrap();
+    let info = info.ok()?;
+    Some((info.id, info.version_code, String::new()))
 }
 
 /// The wizard's services with Google among them, and that Google.
 pub fn with_google(fake: &Arc<Fake>, cache: &Path) -> (placewright_wizard::Services, Google) {
     let google = Google::new(&APPS, &ACCOUNT.public(), |text| LICENCE.sign_sha1(text));
+    google.reads_bundles(read_bundle);
     let web = Web {
         servers: fake.servers.clone(),
         google: google.clone(),

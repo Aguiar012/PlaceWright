@@ -9,9 +9,12 @@ use placewright_download::{Fetching, NamedKey};
 use placewright_packager::project::{Deployed, Paid, Standing};
 use placewright_payments::google_play::catalog::{Prices, Sent, LANGUAGE};
 use placewright_payments::hosts::Job;
-use placewright_payments::{Asks, Fault, Field, Host, Item, Sales, Settings, Store, Use};
+use placewright_payments::{
+    provider, Asks, Fault, Field, Host, Item, Provider, Sales, Settings, Store, Use,
+};
 
-use super::play::AFTER_RELEASE;
+use super::play::{Tick, AFTER_RELEASE};
+use super::upload::OfApp;
 use super::{plural, Notice, Wizard};
 
 /// Said where nothing on the list is for sale.
@@ -46,6 +49,8 @@ pub enum Stage {
     AndroidClients,
     /// What Google asks for before everybody may have the game.
     GoPublic,
+    /// Updates for every player of a game that is public.
+    PublicUpdate,
 }
 
 /// How a stage stands.
@@ -77,21 +82,22 @@ impl Stands {
 }
 
 /// What a service said of what it was asked with.
-struct Checked {
+pub(super) struct Checked {
     of: &'static str,
     told: Settings,
     said: Result<String, Fault>,
 }
 
-enum Said {
+pub(super) enum Said {
     Doing(String, f32),
     Checked(Checked, Settings),
     Deployed(Result<Deployed, Fault>),
     Sent(Listed),
+    OfApp(OfApp),
 }
 
 /// What came of putting the list in a provider's store, and what it was done with.
-struct Listed {
+pub(super) struct Listed {
     of: &'static str,
     told: Settings,
     sales: Sales,
@@ -246,7 +252,8 @@ impl Wizard {
             Stage::GoogleClients => "Google Login".to_owned(),
             Stage::AndroidClients => "Google Login in the app".to_owned(),
             Stage::GoPublic => "Go public".to_owned(),
-            Stage::StoreKey(_) => "Key that makes your products".to_owned(),
+            Stage::PublicUpdate => "Update the public game".to_owned(),
+            Stage::StoreKey(_) => "Key that uploads your game".to_owned(),
             Stage::Provider(name) if self.is_set_up_on_android(name) => {
                 let uses = self.uses_of(name);
                 let has = |one| uses.contains(&one);
@@ -289,12 +296,16 @@ impl Wizard {
             | Stage::GoogleClients
             | Stage::AndroidClients
             | Stage::GoPublic
+            | Stage::PublicUpdate
             | Stage::Payout => self.android_stands(stage),
             Stage::Products(name) => self.products_stand(name),
             Stage::StoreKey(name) => {
                 let key = self.store_key(name);
-                let given = match (self.store_used(name), key) {
-                    (Some(store), Some(key)) => (store.key.check)(key)
+                if key.is_none() && self.uploads_by_hand(name) {
+                    return Stands::Done("You upload the game yourself.".to_owned());
+                }
+                let given = match (self.store_of(name), key) {
+                    (Some((_, store)), Some(key)) => (store.key.check)(key)
                         .map(|()| true)
                         .map_err(|why| Fault::new("Key not valid", format!("The key {why}."))),
                     _ => Ok(false),
@@ -353,6 +364,11 @@ impl Wizard {
         self.is_set_up_on_android(name) && !self.uses_of(name).contains(&Use::Hosted)
     }
 
+    /// Whether the developer does without the key, which only a game that sells nothing can.
+    pub fn uploads_by_hand(&self, name: &str) -> bool {
+        self.store_used(name).is_none() && self.is_ticked(&Tick::ByHand)
+    }
+
     /// How what is sold stands in a provider's store, as far as is known: what was put there
     /// before the project was opened is not.
     fn products_stand(&self, name: &str) -> Stands {
@@ -404,10 +420,9 @@ impl Wizard {
         match stage {
             // What is sent is sent to these apps, whatever it is sent with.
             Stage::Products(name) | Stage::StoreKey(name) => {
-                let apps = self.paid(name).and_then(|paid| {
-                    let key = paid.provider().app_ids()?;
-                    Some((key.to_owned(), paid.settings.get(key)?.clone()))
-                });
+                let key = provider(name).and_then(Provider::app_ids);
+                let apps = key.zip(self.apps_of(name));
+                let apps = apps.map(|(key, apps)| (key.to_owned(), apps));
                 let mut told: Settings = apps.into_iter().collect();
                 if let (Stage::StoreKey(_), Some(key)) = (stage, self.store_key(name)) {
                     told.insert("key".to_owned(), key.to_owned());
@@ -508,7 +523,7 @@ impl Wizard {
         Some((work.stage, &work.doing.0, work.doing.1, work.stopping))
     }
 
-    fn asks(&mut self) -> Result<Arc<dyn Asks>, String> {
+    pub(super) fn asks(&mut self) -> Result<Arc<dyn Asks>, String> {
         if self.setup.work.is_some() {
             return self.refuse("Something is being checked already.".to_owned());
         }
@@ -518,7 +533,7 @@ impl Wizard {
         }
     }
 
-    fn begin(&mut self, stage: Stage, doing: String, running: Fetching<Said>) {
+    pub(super) fn begin(&mut self, stage: Stage, doing: String, running: Fetching<Said>) {
         self.notice = None;
         self.setup.work = Some(Work {
             stage,
@@ -539,14 +554,14 @@ impl Wizard {
         let before = told.clone();
         let host = self.project.purchases.relay.host();
         let provider = match stage {
-            Stage::Provider(name) | Stage::StoreKey(name) => self.paid(name).map(Paid::provider),
+            Stage::Provider(name) | Stage::StoreKey(name) => provider(name),
             _ => None,
         };
         let store = match stage {
-            Stage::StoreKey(name) => self.store_used(name).zip(self.store_key(name)),
+            Stage::StoreKey(name) => self.store_of(name).zip(self.store_key(name)),
             _ => None,
         };
-        let store = store.map(|(store, key)| (store, key.to_owned()));
+        let store = store.map(|((_, store), key)| (store, key.to_owned()));
         let (of, title) = match provider {
             Some(provider) => (provider.name(), provider.title()),
             None => (host.name(), host.title()),
@@ -602,7 +617,7 @@ impl Wizard {
     pub fn cannot_send(&self, name: &str) -> Option<String> {
         self.store_used(name)?;
         if self.store_key(name).is_none() {
-            return Some("Give the key that makes your products first.".to_owned());
+            return Some("Give the key that uploads your game first.".to_owned());
         }
         if self
             .told(Stage::Products(self.paid(name)?.provider().name()))
@@ -703,7 +718,11 @@ impl Wizard {
         };
         work.running.stop();
         work.stopping = true;
-        if !matches!(work.stage, Stage::Relay | Stage::Products(_)) {
+        let ends_itself = matches!(
+            work.stage,
+            Stage::Relay | Stage::Products(_) | Stage::PlayTest | Stage::PublicUpdate
+        );
+        if !ends_itself {
             self.setup.work = None;
         }
     }
@@ -728,6 +747,7 @@ impl Wizard {
                     self.remember_sent(listed.of, &listed.sales, listed.said.as_ref());
                     self.setup.listed = Some(listed);
                 }
+                Said::OfApp(said) => self.take_of_app(said),
             }
         }
         if over {

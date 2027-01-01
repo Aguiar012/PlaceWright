@@ -114,8 +114,9 @@ fn first_by_hand(app: &str) -> Refused {
             "The first time is by hand",
             format!(
                 "Google Play does not know `{app}` from here yet. It takes the first file of an \
-                 app only from you, in Play Console: do the steps below once. After that this \
-                 button does it. If you did them before, compare the app id with Play Console's."
+                 app only from you, in Play Console: put it on Internal testing there by hand, \
+                 once. After that it is sent from here. If you did that before, compare the app id \
+                 with Play Console's."
             ),
         ),
     )

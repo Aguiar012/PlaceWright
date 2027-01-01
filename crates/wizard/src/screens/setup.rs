@@ -10,7 +10,7 @@ use placewright_payments::google_play::catalog::Prices;
 use placewright_payments::{hosts, Field, Provider, Settings, Step, Use};
 
 use super::Dialogs;
-use crate::state::{plural, sells_on, App, Stage, Stands, Wizard};
+use crate::state::{plural, sells_on, App, Stage, Stands, Tick, Wizard};
 use crate::style;
 
 /// How wide the names of the stages' settings are, their fields, and the stages' titles.
@@ -144,7 +144,8 @@ pub(super) fn show(
         };
         let is_asked = match stage {
             Stage::Provider(name) => !wizard.asks_nothing(name),
-            Stage::Host | Stage::StoreKey(_) => true,
+            Stage::StoreKey(name) => wizard.has_store_key(name),
+            Stage::Host => true,
             _ => false,
         };
         let line = style::stage(
@@ -418,6 +419,13 @@ fn provider(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, name: &
         style::warning_text(ui, why);
     }
     if !wizard.asks_nothing(name) {
+        if on_android && wizard.stands(Stage::Provider(name)) == Stands::Given {
+            style::muted(
+                ui,
+                "Go on without waiting for this: the game can be built before Google lets the \
+                 account in, which can take some hours.",
+            );
+        }
         check(ui, wizard, Stage::Provider(name), chosen.title());
     }
 }
@@ -580,18 +588,20 @@ fn products(ui: &mut Ui, wizard: &mut Wizard, name: &'static str) {
 /// The developer's own key to a provider's store: how to come by it, its file, and what its
 /// account has to be let do.
 fn store_key(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, name: &'static str) {
-    let Some((chosen, store)) = wizard
-        .paid(name)
-        .map(|paid| paid.provider())
-        .zip(wizard.store_used(name))
-    else {
+    let Some((chosen, store)) = wizard.store_of(name) else {
         return;
     };
-    let text = format!(
-        "With this key PlaceWright makes your products in {} for you, and you type none of them \
-         there.",
-        chosen.title()
-    );
+    let (title, sells) = (chosen.title(), wizard.store_used(name).is_some());
+    let text = match sells {
+        true => format!(
+            "With this key PlaceWright uploads your game to {title} for you, and makes what you \
+             sell there. You give it once."
+        ),
+        false => format!(
+            "With this key PlaceWright uploads your game to {title} for you, and every update \
+             after it. You give it once."
+        ),
+    };
     style::text(ui, &text);
     let mut all = Steps::default();
     for step in store.guide {
@@ -617,7 +627,11 @@ fn store_key(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, name: 
         }
     }
     style::warning_text(ui, store.care);
-    check(ui, wizard, Stage::StoreKey(name), chosen.title());
+    check(ui, wizard, Stage::StoreKey(name), title);
+    if !sells && !has {
+        let what = "I do without it, and upload every build myself";
+        super::android::tick(ui, wizard, &Tick::ByHand, what);
+    }
 }
 
 /// One step of a guide, with its page as it is for this developer.

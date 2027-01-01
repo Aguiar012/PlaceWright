@@ -33,12 +33,13 @@ const USERS: &str = "https://play.google.com/console/developers/users-and-permis
 
 const ACCOUNTS: &str = "https://console.cloud.google.com/iam-admin/serviceaccounts";
 
-/// Google Play takes products from no account with less than every permission for the app, so
-/// the developer's own has a key apart from the server's.
+/// What the developer's own key is for: uploading the game and making its products. Google Play
+/// takes products from no account with less than every permission for the app, so it is apart
+/// from the server's.
 const STORE: Store = Store {
     key: Field {
         key: "store-service-account",
-        label: "Key that makes products",
+        label: "Key for uploads",
         hint: "{\"type\": \"service_account\", ...",
         help: "The JSON file of the account that may change your app in Google Play. Only this \
                window uses it. No build, server or player is ever given it.",
@@ -100,7 +101,7 @@ const STORE: Store = Store {
             }
         }
         Ok(format!(
-            "This key may make the products of {}.",
+            "This key may upload and change {}.",
             apps.join(" and ")
         ))
     },

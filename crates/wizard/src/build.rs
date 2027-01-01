@@ -90,6 +90,8 @@ pub enum Said {
     At(Stage, String),
     /// A line of its log.
     Line(String),
+    /// The build number it has, as Google Play has the one it was to have.
+    Number(u32),
 }
 
 /// Builds a project's outputs into `out` from the runtimes, saying each step to
@@ -411,6 +413,7 @@ pub struct Running {
     name: String,
     out: PathBuf,
     track: Track,
+    number: Option<u32>,
 }
 
 impl Running {
@@ -437,6 +440,7 @@ impl Running {
             name,
             out,
             track: Track::new(),
+            number: None,
         }
     }
 
@@ -447,6 +451,7 @@ impl Running {
             match self.messages.try_recv() {
                 Ok(Message::Said(Said::At(stage, doing))) => self.track.at(stage, doing),
                 Ok(Message::Said(Said::Line(line))) => log.push(line),
+                Ok(Message::Said(Said::Number(number))) => self.number = Some(number),
                 Ok(Message::Done(result)) => break *result,
                 Err(TryRecvError::Empty) => return None,
                 // The thread ended with no result: it panicked.
@@ -463,6 +468,11 @@ impl Running {
             result,
             took: self.track.elapsed(),
         })
+    }
+
+    /// The build number it took instead of the project's, told once.
+    pub fn take_number(&mut self) -> Option<u32> {
+        self.number.take()
     }
 
     /// How far the build is.

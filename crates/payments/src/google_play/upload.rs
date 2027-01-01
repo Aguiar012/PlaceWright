@@ -146,6 +146,14 @@ pub struct Standing {
     pub is_public: bool,
 }
 
+impl Standing {
+    /// What the testers have and the players do not.
+    pub fn update(&self) -> Option<&Out> {
+        let has = self.public.as_ref().map_or(0, |out| out.number);
+        self.testers.as_ref().filter(|out| out.number > has)
+    }
+}
+
 /// At work on one app.
 struct Work<'a> {
     google: Google<&'a dyn Asks>,

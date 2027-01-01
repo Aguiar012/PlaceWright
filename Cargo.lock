@@ -4257,6 +4257,7 @@ dependencies = [
  "placewright-native",
  "placewright-pack",
  "placewright-packager",
+ "placewright-payments",
  "placewright-place",
  "placewright-roles",
  "placewright-script",

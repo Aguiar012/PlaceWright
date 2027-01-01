@@ -12,6 +12,7 @@ use placewright_packager::{outputs, project};
 use placewright_payments::google_play::catalog::Sent;
 use placewright_payments::{Fault, Sales};
 
+use super::providers::PLAY;
 use super::{absolute, capitalise, Notice, Stage, Stands, Wizard};
 
 /// What a stage waits for before there is anything to do in it.
@@ -65,6 +66,8 @@ pub enum Tick {
     ClosedTest(App),
     /// It was sent to Google for everybody to have.
     Public(App),
+    /// The developer uploads a game that sells nothing without a key.
+    ByHand,
 }
 
 /// A client of the type Android to be made in Google Cloud.
@@ -257,6 +260,7 @@ impl Wizard {
 
     pub fn set_publishes_on_play(&mut self, on: bool) {
         self.change_notes(|notes| notes.on_play = on);
+        self.recall_store_keys();
     }
 
     /// Whether Google Login is set up in the Android step and not in the Game step.
@@ -281,11 +285,14 @@ impl Wizard {
             stages.extend(one.store().map(|_| Stage::StoreKey(one.name())));
             stages.push(Stage::Provider(one.name()));
         }
+        let has_key = stages.contains(&Stage::StoreKey(PLAY));
+        stages.extend((on_play && !has_key).then_some(Stage::StoreKey(PLAY)));
         stages.extend(on_play.then_some(Stage::PlayTest));
         stages.extend(login.then_some(Stage::AndroidClients));
         let sends = sells.iter().filter(|one| one.store().is_some());
         stages.extend(sends.map(|one| Stage::Products(one.name())));
         stages.extend(on_play.then_some(Stage::GoPublic));
+        stages.extend(self.updates_public().then_some(Stage::PublicUpdate));
         stages
     }
 
@@ -301,7 +308,11 @@ impl Wizard {
                     .map(|app| ticked(Tick::Made(*app)))
                     .collect::<Vec<_>>(),
             ),
+            Stage::PublicUpdate => self.public_stands(),
             Stage::PlayTest => {
+                if let Some(fault) = self.upload_fault() {
+                    return Stands::Wrong(fault.clone());
+                }
                 let waits = |app: &App| !self.tried(*app)[0] && !self.is_built(*app);
                 let mut left = apps
                     .iter()
@@ -489,6 +500,7 @@ impl Wizard {
             Tick::Questions(app) => of("questions", *app),
             Tick::ClosedTest(app) => of("closed-test", *app),
             Tick::Public(app) => of("public", *app),
+            Tick::ByHand => Some("by-hand".to_owned()),
         }
     }
 
@@ -512,7 +524,16 @@ impl Wizard {
         });
         // Google Play took that number, and takes each once.
         if matches!(tick, Tick::Released(app) if on && self.is_built(*app)) {
-            self.raise_build_number();
+            self.raise_build_number(self.project.android.build);
+        }
+    }
+
+    /// Ticks by itself that an app was released to its testers.
+    pub(super) fn remember_released(&mut self, app: App) {
+        if let Some(name) = self.tick_name(&Tick::Released(app)) {
+            self.change_notes(|notes| {
+                notes.ticks.insert(name);
+            });
         }
     }
 
@@ -522,14 +543,21 @@ impl Wizard {
         let apps = self.apps();
         let mut apps = apps.iter();
         if apps.any(|(app, _)| self.is_ticked(&Tick::Released(*app))) {
-            self.raise_build_number();
+            self.raise_build_number(self.project.android.build);
         }
     }
 
-    fn raise_build_number(&mut self) {
+    /// Has the next build have a higher number than this one, which is used.
+    pub(super) fn raise_build_number(&mut self, used: u32) {
+        if self.project.android.build <= used {
+            self.keep_build_number(used.saturating_add(1));
+        }
+    }
+
+    /// Takes the number of the next build, and saves it if nothing else is to be saved.
+    pub(super) fn keep_build_number(&mut self, number: u32) {
         let was_saved = !self.changed && self.saved.is_some();
-        let next = self.project.android.build.saturating_add(1);
-        self.set_build_number(next);
+        self.set_build_number(number);
         if was_saved {
             let notice = self.notice.take();
             // One that cannot be written says so.
@@ -605,9 +633,7 @@ impl Wizard {
     }
 
     fn sent_to(&self, name: &str) -> String {
-        let paid = self.paid(name);
-        let apps = paid.and_then(|paid| paid.settings.get(paid.provider().app_ids()?));
-        apps.cloned().unwrap_or_default()
+        self.apps_of(name).unwrap_or_default()
     }
 
     fn sent_hash(&self, name: &str, sales: &Sales) -> String {
@@ -712,7 +738,7 @@ impl Wizard {
             let store = self.store_account(paid.provider().name());
             store.or_else(|| paid.provider().account(&paid.settings))
         });
-        let account = accounts.next()?;
+        let account = accounts.next().or_else(|| self.store_account(PLAY))?;
         let project = account.split_once('@')?.1;
         let project = project.strip_suffix(".iam.gserviceaccount.com")?;
         let is_id = |b: u8| b.is_ascii_alphanumeric() || b == b'-';

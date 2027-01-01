@@ -10,3 +10,4 @@ mod place_ids;
 mod purchases;
 mod screens;
 mod state;
+mod uploads;

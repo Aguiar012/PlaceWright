@@ -680,3 +680,44 @@ fn check_says_what_android_is_given() {
         assert!(text.contains(line), "`{line}` missing from:\n{text}");
     }
 }
+
+/// Nothing is asked of Google here: what stops it before that is said, and nothing of a key.
+#[test]
+fn upload_says_what_it_lacks() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-upload");
+    std::fs::create_dir_all(&folder).unwrap();
+    let project = folder.join("placewright.toml");
+    std::fs::write(folder.join("a.rbxlx"), SMALL_PLACE).unwrap();
+    let text =
+        "[game]\nname = \"Test\"\n\n[[places]]\nid = 1\nfile = \"a.rbxlx\"\nstart = true\n\n\
+                [outputs]\nstandalone = true\nstandalone-android = true\n\n[android]\n\
+                standalone-app-id = \"com.studio.mygame\"\n";
+    std::fs::write(&project, text).unwrap();
+    let project = project.to_str().unwrap();
+    let upload = |args: &[&str], key: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_placewright-cli"));
+        command.env_remove("PLACEWRIGHT_GOOGLE_PLAY_UPLOAD_KEY");
+        if let Some(key) = key {
+            command.env("PLACEWRIGHT_GOOGLE_PLAY_UPLOAD_KEY", key);
+        }
+        let output = command.args(args).output().unwrap();
+        assert!(!output.status.success());
+        stderr(&output)
+    };
+    let why = upload(&["upload", project], None);
+    assert!(why.contains("give the key that uploads"), "{why}");
+    for odd in ["{\"private_key\": \"hidden\"}", "hidden"] {
+        let why = upload(&["upload", project], Some(odd));
+        assert!(!why.contains("hidden"), "{why}");
+    }
+    let key = placewright_testkit::keys::RsaKey::make().pem();
+    let key = placewright_payments::google_play::stand_in::key_file(&key);
+    let why = upload(&["upload", project], Some(&key));
+    assert!(why.contains("build the project first"), "{why}");
+    let file = folder.join("key.json");
+    std::fs::write(&file, &key).unwrap();
+    let why = upload(&["upload", project, "--key", file.to_str().unwrap()], None);
+    assert!(why.contains("build the project first"), "{why}");
+    let why = upload(&["upload", project, "--part", "10"], Some(&key));
+    assert!(why.contains("give `--public` with it"), "{why}");
+}

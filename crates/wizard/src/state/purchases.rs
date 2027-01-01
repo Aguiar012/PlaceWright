@@ -11,7 +11,7 @@ use placewright_packager::project::{
     check_currency, check_worth, Paid, Purchases, Standing, MOST_SALE_NAME,
 };
 use placewright_packager::purchases::{self, Evidence};
-use placewright_payments::{Fault, Field, Item, Settings, Use};
+use placewright_payments::{Fault, Field, Item, Provider, Settings, Use};
 use placewright_roles::Goods;
 
 use super::looked;
@@ -475,6 +475,10 @@ impl Wizard {
                 return Some(of(paid, why));
             }
         }
+        if on_android {
+            // Google can take a day to let a new account in, and the build is the same after.
+            return None;
+        }
         let relayed = self.relayed().map(|paid| paid.provider().name());
         for paid in &here {
             let name = paid.provider().name();
@@ -495,6 +499,23 @@ impl Wizard {
             return Some(of(paid, why));
         }
         None
+    }
+
+    /// What the store of a phone has still to say of the key that the servers are given, where
+    /// the game is built without that.
+    pub fn unconfirmed_on_android(&self) -> Option<String> {
+        let mut here = self.providers_on_android().map(Paid::provider);
+        let is_open = |one: &&dyn Provider| {
+            let stands = self.stands(Stage::Provider(one.name()));
+            let asks = !self.asks_nothing(one.name());
+            asks && !matches!(stands, Stands::Done(_) | Stands::ToDo)
+        };
+        let title = here.find(is_open)?.title();
+        Some(format!(
+            "{title} has not confirmed the key for your server yet. It can take some hours after \
+             you invite its account. Check it again later, in the Android step: until then nobody \
+             can buy in the hosted game. You need not build again for it."
+        ))
     }
 
     /// What is to be done about the relay before the single-player game can sell.

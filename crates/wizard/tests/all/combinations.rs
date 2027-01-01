@@ -331,13 +331,6 @@ fn every_output(
         let is_unused = paypal && !on_computers && on_phones && !for_any;
         assert_eq!(has("browsers alone"), is_unused, "{what}: {warnings}");
 
-        // Google Play was asked about the apps made then: for others it is asked again.
-        let asks = wizard.problem(Step::Android);
-        let asks = asks.or_else(|| wizard.problem(Step::Purchases));
-        if asks.is_some_and(|why| why.starts_with("Check the Google Play account first")) {
-            wizard.check_stage(Stage::Provider(GOOGLE)).unwrap();
-            wait(&mut wizard);
-        }
         for step in [Step::Outputs, Step::Purchases, Step::Android] {
             assert_eq!(wizard.problem(step), None, "{what}");
         }
@@ -448,17 +441,20 @@ fn what_is_asked_for_goes_by_the_outputs_each_provider_serves() {
         on_android.retain(|stage| [google, products, key].contains(stage));
         assert_eq!((wizard.stages(), on_android), stages, "{made:?}");
     }
-    // Hosted, Google is asked about the account as PayPal is.
+    // Hosted, Google is given the account's key, and the build waits for no answer of its.
     let problem = |wizard: &Wizard| {
         assert_eq!(wizard.problem(Step::Purchases), None);
         wizard.problem(Step::Android).unwrap_or_default()
     };
     assert!(problem(&wizard).starts_with("Give the Google service account key"));
     give_google(&mut wizard, &folder);
-    assert!(problem(&wizard).starts_with("Check the Google Play account"));
+    assert_eq!(problem(&wizard), "");
+    assert_eq!(wizard.stands(google), Stands::Given);
+    let note = wizard.unconfirmed_on_android().unwrap();
+    assert!(note.contains("has not confirmed the key for your server"));
     wizard.check_stage(google).unwrap();
     wait(&mut wizard);
-    assert_eq!(problem(&wizard), "");
+    assert_eq!(wizard.unconfirmed_on_android(), None);
     // Alone it needs no account, only what Google's word is told by.
     Made {
         alone: phone,

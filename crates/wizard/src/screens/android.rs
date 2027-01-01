@@ -3,10 +3,13 @@
 
 use eframe::egui::{self, Ui};
 use placewright_packager::project::Fingerprints;
+use placewright_payments::google_play::upload::{
+    Kind, Left, Out, Refused, Released, Standing, To, MOST_NOTES,
+};
 
 use super::setup::{page, Steps, FIELD, NAMES};
 use super::Dialogs;
-use crate::state::{capitalise, AndroidClient, App, Stage, Step, Tick, Wizard};
+use crate::state::{capitalise, AndroidClient, App, Stage, Step, Tick, Wizard, FIRST_PART};
 use crate::style;
 
 const ID_WIDTH: f32 = 260.0;
@@ -30,6 +33,7 @@ const CONTENT: &str = "https://play.google.com/console/app/app-content/summary";
 const CLOSED_TEST: &str = "https://play.google.com/console/developers/app/closed-testing";
 const DASHBOARD: &str = "https://play.google.com/console/developers/app/app-dashboard";
 const PRODUCTION: &str = "https://play.google.com/console/developers/app/tracks/production";
+const PUBLISHING: &str = "https://play.google.com/console/developers/app/publishing";
 const NEW_PROJECT: &str = "https://console.cloud.google.com/projectcreate";
 const BRANDING: &str = "https://console.cloud.google.com/auth/branding";
 const AUDIENCE: &str = "https://console.cloud.google.com/auth/audience";
@@ -114,11 +118,12 @@ pub(super) fn stage(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs,
         Stage::AndroidClients => android_clients(ui, wizard, dialogs),
         Stage::Payout => payout(ui, wizard, dialogs),
         Stage::GoPublic => go_public(ui, wizard, dialogs),
+        Stage::PublicUpdate => public_update(ui, wizard, dialogs),
         _ => {}
     }
 }
 
-fn tick(ui: &mut Ui, wizard: &mut Wizard, tick: &Tick, what: &str) {
+pub(super) fn tick(ui: &mut Ui, wizard: &mut Wizard, tick: &Tick, what: &str) {
     let was = wizard.is_ticked(tick);
     let mut on = was;
     ui.checkbox(&mut on, what);
@@ -181,8 +186,9 @@ fn app(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     style::fold(ui, "Build number", |ui| {
         let mut build = wizard.project().android.build;
         let help = "Google Play takes each number once, and a phone installs no lower one over a \
-                    higher. Once you have ticked that a release is rolled out, it goes up by \
-                    itself after each build. Players see the version, in the Game step.";
+                    higher. It goes up by itself: with the key that uploads your game, a build \
+                    asks Google Play which number is free. Players see the version, in the Game \
+                    step.";
         style::setting(ui, "Next build", NAMES, help, |ui, label| {
             let number = egui::DragValue::new(&mut build).speed(0.1);
             ui.add(number).labelled_by(label.id).on_hover_text(help);
@@ -276,53 +282,68 @@ fn console_page(ui: &mut Ui, wizard: &mut Wizard, app: App) {
     }
 }
 
-/// The first release, to testers.
+/// A release to testers: with the key one button, and without it by hand.
 fn play_test(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     style::text(
         ui,
         "Before everybody can have the game, you and people you name install it from Google Play. \
          Google calls this internal testing.",
     );
+    let sends = wizard.can_upload();
+    if sends {
+        whats_new(ui, wizard);
+        let cannot = wizard.cannot_upload();
+        ui.horizontal(|ui| {
+            let able = cannot.is_none() && wizard.setting_up().is_none();
+            let help = "Sends the last build to Google Play and releases it to the testers you \
+                        named there. Nobody else gets it.";
+            let is_sent = wizard.apps().iter().all(|(app, _)| {
+                let came = wizard.uploaded(*app);
+                came.is_some_and(Result::is_ok)
+            });
+            let text = "Upload to your testers";
+            let button = match is_sent {
+                true => style::secondary_button(ui, text, able),
+                false => style::primary_button(ui, text, able),
+            };
+            if style::hover(button, help).clicked() {
+                // A refusal is shown by the notice it sets.
+                let _ = wizard.upload(false);
+            }
+            if let Some(why) = &cannot {
+                style::muted(ui, why);
+            }
+        });
+        if wizard.apps().len() > 1 {
+            ui.separator();
+        }
+    } else {
+        style::muted(
+            ui,
+            "With the key of the stage above, PlaceWright does the upload for you. Without it:",
+        );
+    }
     for_each_app(ui, wizard, |ui, wizard, app| {
         let mut steps = Steps::default();
-        let (file, built) = (wizard.bundle(app), wizard.is_built(app));
+        let came = wizard.uploaded(app).cloned();
+        let by_hand = matches!(&came, Some(Err(refused)) if refused.kind == Kind::FirstByHand);
+        if let Some(came) = &came {
+            came_of(ui, wizard, dialogs, app, came);
+        }
+        if !sends || by_hand {
+            upload_by_hand(ui, wizard, dialogs, &mut steps, app);
+        } else {
+            style::fold(ui, "Upload it by hand", |ui| {
+                upload_by_hand(ui, wizard, dialogs, &mut Steps::default(), app);
+            });
+        }
         steps.say(
             ui,
-            match built {
-                true => "This is the file for Google Play, which the build made:",
-                false => "Build the game in the last step. It makes this file for Google Play:",
-            },
-        );
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            if style::secondary_button(ui, "Open its folder", built).clicked() {
-                dialogs.open_folder(file.parent().unwrap_or(&file));
-            }
-            style::path_line(ui, &file);
-        });
-        steps.say(
-            ui,
-            "Choose Create new release. A page with a place for files opens.",
+            "Open the tab Testers and choose Create email list. Add the address of the Google \
+             account on your phone, and those of your testers, and save.",
         );
         let address = wizard.own_page(TESTING, Some(app));
-        page(ui, dialogs, "Open Internal testing", &address);
-        steps.say(
-            ui,
-            "Drop the file there, and wait until it is in the list. Warnings about a deobfuscation \
-             file and debug symbols do no harm.",
-        );
-        steps.say(ui, "Choose Next, and then Start rollout.");
-        tick(
-            ui,
-            wizard,
-            &Tick::Released(app),
-            "The release is rolled out",
-        );
-        steps.say(
-            ui,
-            "On the first page open the tab Testers and choose Create email list. Add the address \
-             of the Google account on your phone, and those of your testers, and save.",
-        );
+        page(ui, dialogs, "Open the testers", &address);
         steps.say(
             ui,
             "Tick the new list, and save again. Until a list is ticked nobody gets the game.",
@@ -346,6 +367,310 @@ fn play_test(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
              again later. The name ends in (unreviewed) until Google has looked at the game.",
         );
     });
+}
+
+/// How the last build is put in Google Play without the key.
+fn upload_by_hand(
+    ui: &mut Ui,
+    wizard: &mut Wizard,
+    dialogs: &mut dyn Dialogs,
+    steps: &mut Steps,
+    app: App,
+) {
+    let (file, built) = (wizard.bundle(app), wizard.is_built(app));
+    steps.say(
+        ui,
+        match built {
+            true => "This is the file for Google Play, which the build made:",
+            false => "Build the game in the last step. It makes this file for Google Play:",
+        },
+    );
+    ui.horizontal(|ui| {
+        ui.add_space(16.0);
+        if style::secondary_button(ui, "Open its folder", built).clicked() {
+            dialogs.open_folder(file.parent().unwrap_or(&file));
+        }
+        style::path_line(ui, &file);
+    });
+    steps.say(
+        ui,
+        "Choose Create new release. A page with a place for files opens.",
+    );
+    let address = wizard.own_page(TESTING, Some(app));
+    page(ui, dialogs, "Open Internal testing", &address);
+    steps.say(
+        ui,
+        "Drop the file there, and wait until it is in the list. Warnings about a deobfuscation \
+         file and debug symbols do no harm.",
+    );
+    steps.say(ui, LAST_BUTTON);
+    tick(
+        ui,
+        wizard,
+        &Tick::Released(app),
+        "The release is rolled out",
+    );
+}
+
+/// What lets a release out, which Google's pages do not call the same everywhere.
+const LAST_BUTTON: &str = "Choose Next, and on the page after it the last button, at the bottom \
+    right. Google calls it Start rollout, or Save and publish. Confirm it if Google asks.";
+
+/// What is new in the release, which its players read.
+fn whats_new(ui: &mut Ui, wizard: &mut Wizard) {
+    let help = format!(
+        "What players read about this release in Google Play, in the language of the game's page. \
+         {MOST_NOTES} characters at most. Leave it empty if there is nothing to say."
+    );
+    let mut notes = wizard.release_notes().to_owned();
+    style::setting(ui, "What is new", NAMES, &help, |ui, label| {
+        let field = egui::TextEdit::multiline(&mut notes)
+            .hint_text("Optional")
+            .desired_rows(2)
+            .desired_width(FIELD);
+        let field = ui.add(field).labelled_by(label.id);
+        if style::hover(field, &help).changed() {
+            wizard.set_release_notes(notes);
+        }
+    });
+}
+
+/// What came of sending an app, where there is more to it than what is wrong: the stage's own
+/// line says that.
+fn came_of(
+    ui: &mut Ui,
+    wizard: &mut Wizard,
+    dialogs: &mut dyn Dialogs,
+    app: App,
+    came: &Result<Released, Refused>,
+) {
+    let released = match came {
+        Ok(released) => released,
+        Err(refused) => {
+            match refused.kind {
+                Kind::Number => to_build(ui, wizard),
+                Kind::Stopped => drop(style::muted(ui, &refused.fault.why)),
+                Kind::FirstByHand => drop(style::warning_text(ui, &refused.fault.why)),
+                Kind::InReview => {
+                    style::warning_text(ui, &refused.fault.why);
+                    let able = wizard.cannot_upload().is_none() && wizard.setting_up().is_none();
+                    if style::secondary_button(ui, "Send it now", able).clicked() {
+                        // A refusal is shown by the notice it sets.
+                        let _ = wizard.upload(true);
+                    }
+                }
+                Kind::Other => {}
+            }
+            return;
+        }
+    };
+    let name = &released.name;
+    match released.left {
+        Left::Nothing => drop(style::done_text(
+            ui,
+            &format!(
+                "Google Play has {name}. Your testers can have it within minutes, and after the \
+                 very first release within some hours."
+            ),
+        )),
+        Left::RollOut => {
+            style::warning_text(
+                ui,
+                &format!(
+                    "Google Play has {name}, and waits for you to let it out: until the app's first \
+                     release it takes that from nobody else. On this page open the draft {name}. \
+                     {LAST_BUTTON}"
+                ),
+            );
+            let address = wizard.own_page(TESTING, Some(app));
+            page(ui, dialogs, "Open Internal testing", &address);
+            tick(
+                ui,
+                wizard,
+                &Tick::Released(app),
+                "The release is rolled out",
+            );
+        }
+        Left::SendForReview => send_for_review(ui, wizard, dialogs, app, name),
+    }
+    symbols(ui, released);
+}
+
+fn send_for_review(ui: &mut Ui, wizard: &Wizard, dialogs: &mut dyn Dialogs, app: App, name: &str) {
+    style::warning_text(
+        ui,
+        &format!(
+            "Google Play has {name}, and wants you to send it for review yourself. On this page \
+             choose the button that sends the changes for review."
+        ),
+    );
+    let address = wizard.own_page(PUBLISHING, Some(app));
+    page(ui, dialogs, "Open Publishing overview", &address);
+}
+
+fn symbols(ui: &mut Ui, released: &Released) {
+    if let Some(why) = &released.no_symbols {
+        style::muted(
+            ui,
+            &format!(
+                "The release is there, but Google did not take the symbols that a crash is read \
+                 with: {why}"
+            ),
+        );
+    }
+}
+
+/// Leads to the build, which takes a number that is free.
+fn to_build(ui: &mut Ui, wizard: &mut Wizard) {
+    style::muted(
+        ui,
+        "The next build takes a number that is free, by itself. Build the game, and upload that.",
+    );
+    let able = wizard.can_reach(Step::Build);
+    if style::secondary_button(ui, "Go to Build", able).clicked() {
+        wizard.go(Step::Build);
+    }
+}
+
+/// Updates for every player, of a game that is public already: what the testers have.
+fn public_update(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
+    style::text(
+        ui,
+        "When your testers are content with a version, give it to your players here. They get \
+         what your testers have, and nothing is uploaded again.",
+    );
+    let idle = wizard.setting_up().is_none();
+    let asked = wizard
+        .apps()
+        .iter()
+        .any(|(app, _)| wizard.who_has(*app).is_some());
+    let text = "See who has which version";
+    let button = match asked {
+        true => style::secondary_button(ui, text, idle),
+        false => style::primary_button(ui, text, idle),
+    };
+    if button.clicked() {
+        // A refusal is shown by the notice it sets.
+        let _ = wizard.ask_who_has();
+    }
+    for_each_app(ui, wizard, |ui, wizard, app| {
+        if let Some(Ok(standing)) = wizard.who_has(app).cloned() {
+            app_update(ui, wizard, app, &standing);
+        }
+        match wizard.updated(app).cloned() {
+            Some(Ok(released)) => {
+                let name = &released.name;
+                match released.left {
+                    Left::SendForReview => send_for_review(ui, wizard, dialogs, app, name),
+                    _ => drop(style::done_text(
+                        ui,
+                        &format!(
+                            "Google has {name} for your players. It looks at it first, which takes \
+                             some hours and at times some days, and then phones update by \
+                             themselves."
+                        ),
+                    )),
+                }
+            }
+            Some(Err(refused)) if refused.kind == Kind::InReview => {
+                style::warning_text(ui, &refused.fault.why);
+            }
+            Some(Err(refused)) if refused.kind == Kind::Stopped => {
+                style::muted(ui, &refused.fault.why);
+            }
+            _ => {}
+        }
+    });
+}
+
+/// Who has which version of one app, and giving the players the newer one.
+fn app_update(ui: &mut Ui, wizard: &mut Wizard, app: App, standing: &Standing) {
+    let have = |out: &Option<Out>| match out {
+        Some(Out {
+            name,
+            part: Some(part),
+            ..
+        }) => format!("{name}, for {part} in 100 of them"),
+        Some(out) => out.name.clone(),
+        None => "nothing".to_owned(),
+    };
+    style::text(
+        ui,
+        &format!("Your testers have {}.", have(&standing.testers)),
+    );
+    if !standing.is_public {
+        style::warning_text(
+            ui,
+            "Google has not let this game out to everybody yet. The first time is in Play Console, \
+             as the stage above says. After that its updates are sent from here.",
+        );
+        return;
+    }
+    style::text(
+        ui,
+        &format!("Your players have {}.", have(&standing.public)),
+    );
+    let begun = standing.public.as_ref().filter(|out| out.part.is_some());
+    let (out, begun) = match (standing.update(), begun) {
+        (Some(out), _) => (out.clone(), false),
+        (None, Some(out))
+            if standing.testers.as_ref().map(|has| has.number) == Some(out.number) =>
+        {
+            (out.clone(), true)
+        }
+        _ => {
+            style::muted(
+                ui,
+                "There is nothing newer to give them. Build the game and upload it to your testers \
+                 first.",
+            );
+            return;
+        }
+    };
+    let memory = ui.scope_id().with(("who gets it", out.number, begun));
+    let chosen = ui.data(|data| data.get_temp::<(bool, bool)>(memory));
+    let (mut everyone, mut may) = chosen.unwrap_or((true, false));
+    if !begun {
+        whats_new(ui, wizard);
+        let was = everyone;
+        let help = "With a part first, a fault in the game meets few players. Come back after a \
+                    day or two and give it to everyone.";
+        style::setting(ui, "Who gets it", NAMES, help, |ui, _| {
+            ui.radio_value(&mut everyone, true, "Every player");
+            ui.radio_value(&mut everyone, false, "1 in 10 players at first");
+        });
+        // What was confirmed is of the other choice.
+        may &= was == everyone;
+    }
+    let (game, name) = (wizard.project().name.clone(), &out.name);
+    let what = match everyone {
+        true => format!("Yes: every player of {game} gets {name}"),
+        false => format!("Yes: 1 in 10 players of {game} get {name}, and everyone later"),
+    };
+    ui.checkbox(&mut may, what);
+    style::muted(
+        ui,
+        "An update cannot be taken back. A newer one can be sent after it.",
+    );
+    let able = may && wizard.setting_up().is_none();
+    let to = match everyone {
+        true => To::Public,
+        false => To::Some(FIRST_PART),
+    };
+    let in_review = matches!(
+        wizard.updated(app),
+        Some(Err(refused)) if refused.kind == Kind::InReview
+    );
+    let text = match in_review {
+        true => "Send it now",
+        false => "Update the public game",
+    };
+    if style::primary_button(ui, text, able).clicked() {
+        // A refusal is shown by the notice it sets.
+        let _ = wizard.update_public(app, to, in_review);
+        may = false;
+    }
+    ui.data_mut(|data| data.insert_temp(memory, (everyone, may)));
 }
 
 /// What Google asks for before everybody may have the game.
@@ -412,7 +737,8 @@ fn go_public(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         steps.say(
             ui,
             "On Production make a release, as you did for your testers. Google looks at it, and \
-             then everybody can install the game.",
+             then everybody can install the game. Updates are sent from here after that, once \
+             the last box is ticked and the key that uploads is given.",
         );
         open(ui, wizard, "Open Production", PRODUCTION);
         tick(

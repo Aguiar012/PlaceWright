@@ -13,6 +13,7 @@ mod play;
 mod providers;
 mod purchases;
 mod setup;
+mod upload;
 
 use std::path::{Path, PathBuf};
 
@@ -40,6 +41,8 @@ use purchases::Shop;
 pub use purchases::{LookUp, Sold};
 use setup::Setup;
 pub use setup::{Stage, Stands};
+use upload::Uploads;
+pub use upload::FIRST as FIRST_PART;
 
 /// How the single-player game is made, if it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,6 +184,8 @@ pub struct Wizard {
     providers: Vec<&'static dyn Provider>,
     /// What the outputs for Android are made with.
     phone: Phone,
+    /// What came of sending the game to Google Play.
+    uploads: Uploads,
     /// The places being read now, if any are.
     reading: Option<Reading>,
     /// Whether long work is done on threads of its own.
@@ -231,6 +236,7 @@ impl Wizard {
             setup: Setup::default(),
             providers: providers().to_vec(),
             phone: Phone::default(),
+            uploads: Uploads::default(),
             reading: None,
             off_thread: false,
             looking: None,
@@ -489,6 +495,7 @@ impl Wizard {
         self.recall_secrets();
         self.trust_providers();
         self.phone = Phone::default();
+        self.uploads = Uploads::default();
         self.follow_app_ids();
         self.recall_notes();
         self.look_at_key();
@@ -1274,12 +1281,20 @@ impl Wizard {
         if self.saved.is_none() || self.changed {
             return self.refuse("save the project before building it".to_owned());
         }
-        let project = self.project.clone();
+        if matches!(self.setting_up(), Some((Stage::PlayTest, ..))) {
+            return self.refuse("wait until the game is uploaded, or stop that".to_owned());
+        }
+        let mut project = self.project.clone();
+        let numbers = self.numbers();
+        self.forget_uploads();
         let folder = self.runtimes.clone();
         let runtimes = placewright_packager::outputs::Runtimes { folder };
         let (out, effort) = (self.out_folder(), self.effort);
         self.run_as_build(move |say| {
             build::refresh_runtimes(&runtimes, say)?;
+            if let Some(numbers) = &numbers {
+                project.android.build = numbers.free(project.android.build, say);
+            }
             build::run(&project, &runtimes, &out, effort, say)
         });
         Ok(())
@@ -1304,7 +1319,11 @@ impl Wizard {
         let Some(running) = &mut self.running else {
             return false;
         };
-        match running.poll(&mut self.log) {
+        let ended = running.poll(&mut self.log);
+        if let Some(number) = running.take_number() {
+            self.keep_build_number(number);
+        }
+        match ended {
             None => true,
             Some(ended) => {
                 self.running = None;
