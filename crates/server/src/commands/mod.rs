@@ -5,6 +5,7 @@ pub(crate) mod agent;
 pub(crate) mod flags;
 pub(crate) mod pack;
 pub(crate) mod panel;
+pub(crate) mod panel_data;
 pub(crate) mod place;
 pub(crate) mod run;
 pub(crate) mod start;
