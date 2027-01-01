@@ -344,6 +344,23 @@ fn serve_queues(shared: &Rc<Shared>, asked: Option<usize>) -> bool {
     last_went
 }
 
+/// Sends all that waits, whatever its budget and its key have left.
+pub(super) fn send_all(shared: &Rc<Shared>) {
+    let waiting: Vec<Ask> = {
+        let mut queues = shared.stores.data.queues.borrow_mut();
+        queues.iter_mut().flat_map(std::mem::take).collect()
+    };
+    for ask in waiting {
+        send(shared, ask.request, ask.then);
+    }
+}
+
+/// Whether no request waits, for its turn or for its answer.
+pub(super) fn is_idle(shared: &Shared) -> bool {
+    let data = &shared.stores.data;
+    data.waiting.borrow().is_empty() && data.queues.borrow().iter().all(VecDeque::is_empty)
+}
+
 // ----- Arguments -----
 
 /// A store's name or scope, in the words Roblox uses.

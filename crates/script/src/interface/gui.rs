@@ -131,6 +131,7 @@ fn view(shared: &Shared) -> View {
     });
     View {
         size: size.unwrap_or_default(),
+        beyond: shared.camera.beyond.get(),
         camera: camera.map(|camera| Camera {
             cframe: camera.cframe,
             field_of_view: camera.field_of_view,

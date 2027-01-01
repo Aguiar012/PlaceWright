@@ -4,11 +4,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::support::{open, px, World};
+use crate::support::{dim2, open, px, World};
 use placewright_core::input::{InputEvent, Key, MouseButton, TouchPhase};
 use placewright_core::value::CFrame;
 use placewright_core::{InstanceId, Value};
-use placewright_gui::{Camera, Clipboard, Edit, Held, ReturnKey, TextKind, INSET};
+use placewright_gui::{Camera, Clipboard, Edit, Held, ReturnKey, TextKind, Typed, Where, INSET};
 
 const PLAIN: Held = Held {
     shift: false,
@@ -429,4 +429,80 @@ fn the_caret_of_a_box_in_the_world_is_where_the_camera_sees_it() {
     let middle = [400.0, 300.0 + INSET / 2.0];
     assert!((x - middle[0]).abs() < 60.0, "{x}");
     assert!((y + high / 2.0 - middle[1]).abs() < 3.0, "{y} {high}");
+}
+
+#[test]
+fn a_keyboard_that_keeps_the_text_has_it_changed_anywhere() {
+    let (mut w, id) = typing("teh cat", &[]);
+    let typed = |text: &str, caret, composing| Typed {
+        text: text.to_owned(),
+        caret,
+        anchor: None,
+        composing,
+    };
+    // A word is corrected with the caret at the end, and the next one is under way.
+    assert!(make(
+        &mut w,
+        Edit::Whole(typed("the cat sa", 10, Some((8, 10))))
+    ));
+    assert_eq!(w.text(id, "Text"), "the cat sa");
+    assert_eq!(places(&w, id), (11, -1));
+    let (_, caret) = shown(&mut w);
+    assert_eq!(caret.composed.len(), 1, "the word under way has a line");
+    let now = w.gui.typed_text().unwrap();
+    assert_eq!(now, typed("the cat sa", 10, Some((8, 10))));
+    // What a script makes of it is what the keyboard is then told.
+    w.set(id, "Text", Value::string("THE"));
+    w.refresh();
+    assert_eq!(w.gui.typed_text().unwrap().text, "THE");
+    // A line break is no letter of a box of one line, nor is a place past the end one.
+    assert!(make(&mut w, Edit::Whole(typed("a\nb", 99, None))));
+    assert_eq!(w.text(id, "Text"), "a b");
+    assert_eq!(places(&w, id), (4, -1));
+}
+
+#[test]
+fn a_box_under_the_keyboard_is_shown_above_it() {
+    let (mut w, id) = typing("words", &[("Position", px(0, 500))]);
+    let offset = |w: &World| match w.gui.layers()[0].place {
+        Where::Screen { offset } => offset,
+        _ => panic!("it is on the screen"),
+    };
+    assert_eq!(offset(&w), [0.0, INSET]);
+    // The keyboard begins at 400. The box ends at 540 below the bar, which is 58 high.
+    w.gui.clear_of = Some(400.0);
+    w.refresh();
+    w.refresh();
+    assert_eq!(offset(&w), [0.0, INSET - (540.0 + INSET + 8.0 - 400.0)]);
+    // To a script nothing moved, and it stays there from frame to frame.
+    assert_eq!(w.lies(id), [0.0, 500.0, 300.0, 40.0]);
+    w.refresh();
+    assert_eq!(offset(&w)[1], 400.0 - 8.0 - 540.0);
+    w.gui.release_now(&mut w.model, false);
+    w.refresh();
+    w.refresh();
+    assert_eq!(offset(&w), [0.0, INSET]);
+    // One clear of it stays where it is.
+    w.set(id, "Position", px(0, 100));
+    w.gui.capture(&mut w.model, id);
+    w.refresh();
+    w.refresh();
+    assert_eq!(offset(&w), [0.0, INSET]);
+}
+
+#[test]
+fn only_a_screen_with_no_insets_goes_beside_a_camera_in_the_screen() {
+    let mut w = World::new();
+    w.view.beyond = [40.0, 10.0, 0.0, 20.0];
+    let screen = w.screen;
+    let all = w.put(screen, "Frame", &[("Size", dim2(1.0, 0, 1.0, 0))]);
+    for (insets, lies) in [
+        (2, [0.0, 0.0, 800.0, 600.0]),
+        (1, [0.0, -INSET, 800.0, 600.0 + INSET]),
+        (0, [-40.0, -INSET - 10.0, 840.0, 630.0 + INSET]),
+    ] {
+        let insets = w.item("ScreenInsets", insets);
+        w.set(screen, "ScreenInsets", insets);
+        assert_eq!(w.lies(all), lies);
+    }
 }

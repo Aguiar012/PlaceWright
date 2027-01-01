@@ -7,7 +7,7 @@ use placewright_core::input::{InputEvent, Key};
 use placewright_core::{DataModel, InstanceId, Value};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::entry::{Edit, Entry};
+use crate::entry::{Edit, Entry, Typed};
 use crate::input::{Carries, Fire, Target};
 use crate::style::{Kind, Typing};
 use crate::tree::{Where, Words};
@@ -30,6 +30,8 @@ pub(crate) struct Session {
     /// What `CursorPosition` and `SelectionStart` were last set to from here.
     told: (i64, i64),
     composed: Option<Composed>,
+    /// What of the text a system that keeps it itself may still change.
+    marked: Option<(usize, usize)>,
     /// Which session it is, and how many times a finger asked for the keyboard in it.
     session: u64,
     taps: u32,
@@ -167,6 +169,7 @@ impl Gui {
             selecting: false,
             told: (0, 0),
             composed: None,
+            marked: None,
             session: self.sessions,
             taps: u32::from(self.by_finger),
         });
@@ -396,6 +399,7 @@ impl Gui {
         if let Some(typing) = &mut self.typing {
             typing.caret = range.start + new.len();
             typing.anchor = None;
+            typing.marked = None;
             let _ = model.set(typing.id, "Text", Value::string(changed));
         }
         self.follow(model);
@@ -446,8 +450,28 @@ impl Gui {
                     self.replace(model, range, "");
                 }
             }
+            Edit::Whole(typed) => self.take_whole(model, &text, &typed, style.multi_line),
         }
         true
+    }
+
+    /// Makes the box's text, its caret and its selection what the system has them as.
+    fn take_whole(&mut self, model: &mut DataModel, text: &str, typed: &Typed, multi_line: bool) {
+        let new = fitted(&typed.text, multi_line);
+        if let Some(id) = self.focused().filter(|_| *new != *text) {
+            let _ = model.set(id, "Text", Value::string(new));
+            self.follow(model);
+        }
+        let Some((index, text, _)) = self.focused().and_then(|id| self.typing_style(id)) else {
+            return;
+        };
+        if let Some(typing) = &mut self.typing {
+            let place = |at: usize| settled(&text, at);
+            typing.caret = place(typed.caret);
+            typing.anchor = typed.anchor.map(place);
+            typing.marked = typed.composing.map(|(from, to)| (place(from), place(to)));
+        }
+        self.typed(model, index);
     }
 
     /// Shows what an input method is composing, in place of what is selected.
@@ -498,6 +522,43 @@ impl Gui {
             typing.session = self.sessions;
             self.insert(model, &composed.text);
         }
+    }
+
+    /// The text of the box being typed in and where its caret is, for a host whose system
+    /// keeps its own copy of them.
+    pub fn typed_text(&self) -> Option<Typed> {
+        let typing = self.typing.as_ref()?;
+        let (_, text, _) = self.typing_style(typing.id)?;
+        Some(Typed {
+            caret: settled(&text, typing.caret),
+            anchor: self.selection().and(typing.anchor),
+            composing: typing.marked,
+            text: text.to_string(),
+        })
+    }
+
+    /// How much higher than where it is the interface has to be shown for the box being typed
+    /// in, or its caret if that is all there is room for, to be clear of the keyboard.
+    pub(crate) fn lift_for_keyboard(&self) -> f32 {
+        let (Some(from), Some(typing)) = (self.clear_of, &self.typing) else {
+            return 0.0;
+        };
+        let Some(index) = self.tree.find(typing.id) else {
+            return 0.0;
+        };
+        let node = self.tree.get(index);
+        let Where::Screen { offset } = self.tree.layer(node.layer).place else {
+            return 0.0;
+        };
+        // Where things are with nothing lifted.
+        let top = node.place.position[1] + offset[1] + self.lift;
+        let high = node.place.size[1];
+        let mut bottom = top + high;
+        if high + 2.0 * CLEAR > from {
+            let caret = self.caret_in_window(index, typing);
+            bottom = caret.map_or(bottom, |[_, y, _, high]| y + high + self.lift);
+        }
+        (bottom + CLEAR - from).max(0.0)
     }
 
     /// Whether an input method is composing something in the box being typed in, so that
@@ -831,6 +892,10 @@ impl Gui {
         };
         let selected = self.selection().filter(|_| !words.placeholder);
         let mut composed = Vec::new();
+        if let Some((from, to)) = typing.marked.filter(|_| !words.placeholder) {
+            let lines = stretch(from..to).into_iter();
+            composed.extend(lines.map(|[l, _, r, b]| [l, b - CARET, r, b]));
+        }
         if let Some(own) = &typing.composed {
             let from = typing.caret;
             let mut under = |range: Range<usize>, thick: f32| {
@@ -852,6 +917,9 @@ impl Gui {
 
 /// How wide the caret is, in pixels.
 const CARET: f32 = 1.0;
+
+/// How far above the on-screen keyboard the box being typed in is shown, in pixels.
+const CLEAR: f32 = 8.0;
 
 /// A place in a box's text as one in the words it shows, which may be a placeholder.
 fn shown_at(words: &Words, at: usize) -> usize {

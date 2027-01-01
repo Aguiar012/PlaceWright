@@ -79,6 +79,7 @@ What a build needs:
 - **`-z defs`**, so a missing symbol fails the build and not the start.
 - **Pages of 16 KB**: the library's segments are aligned to them, as Play asks.
 - **R8's keep rules** in `keep.pro`. `GameActivity`'s native half finds classes by name, `WindowInsetsCompat` and `Insets` among them, and R8 removes what only it uses.
+- **Nothing of AndroidX but what is in the two libraries.** `keep.pro` hides what R8 says of missing classes, so code that needs another library, as `WindowInsetsControllerCompat` needs `androidx.collection`, builds and then ends the app at its start. `PlayerActivity` asks Android itself for the bars.
 - **Every resource id of AndroidX `core`**, made from its `R.txt`: its code reads ids of resources that the app leaves out.
 
 The template is 73 MB, nearly all of it the library, which is as large as the Windows player. Half of the library is data.
@@ -89,12 +90,11 @@ The template is 73 MB, nearly all of it the library, which is as large as the Wi
 
 - It is a device [held in the hand](design/browser-client.md), as a phone's browser is: it has touch controls, at most two pixels to one of the game's, a lower quality level to start from, and at most [60 pictures a second](design/rendering.md#quality-levels).
 - The screen stays on while the game is in front.
-- **Leaving the app ends the game**: the window is taken away, the store is closed and the process ends. Coming back starts the game anew with its saves. Back leaves it too.
+- **Leaving the app keeps the game**: a single-player game stands still with what it asked for saved, and the drawing is made again on return. [The player on Android](design/android-player.md) says how, and what the clocks show.
+- It fills the screen, in [landscape](design/android-player.md#the-screen) as the project says, with the interface clear of a camera in the screen. [Back](design/android-player.md#back) is Escape, and [the keyboard on the screen](design/android-player.md#typing) types in the game, the chat and the login.
 
 What Android still needs of it:
 
-- **Leaving and coming back.** Android takes the window away whenever the player leaves the app, and may end the app then with no word. `suspended` in `window/events.rs` is where the player hears of it; `winit` passes on neither `onStart` nor `onStop`. Saves are to be written before that, the single-player game and its sound pause, and the drawing is made again on return.
-- **The screen.** Fullscreen, landscape as [`options.landscape`](packager.md#the-project-file) says, room for a notch, and the Back button as Escape. The system's bar lies over the picture and covers part of the jump button. `winit` says nothing of the insets, so they are asked of `AndroidApp`.
 - **Gamepads.** `gilrs` has nothing for Android, so their input is read another way.
 - **The clipboard and the browser**, which `arboard` and a started process do not reach on Android. Until then what is copied stays in the game.
 - **Failures in words.** What goes wrong before there is a window is only in the log and in `logcat`, under `RustStdoutStderr`.
@@ -114,7 +114,16 @@ A Galaxy A54 (Mali-G68, 8 cores, 120 Hz, Android 16), with a release build, the 
 | Memory in all (PSS) | 388 MB | 695 to 722 MB |
 | Of it, graphics | 166 MB | 380 to 405 MB |
 
-Car Driving is at the edge of what the phone draws at 60: of five runs of one place, two stayed at 60 and three went to [an even 30](design/rendering.md#quality-levels). Hours of play, a phone that has grown hot and one with less memory are not measured.
+Car Driving is at the edge of what the phone draws at 60: of five runs of one place, two stayed at 60 and three went to [an even 30](design/rendering.md#quality-levels). **Coming back.** The process is the same after 20 returns, half by Home and half by the app switcher, and the drawing is whole again in 1.3 s. PSS 5 seconds after a return:
+
+| | Before | 1st | 10th | 20th |
+|---|---|---|---|---|
+| Baseplate | 367 MB | 380 MB | 396 MB | 406 MB |
+| Car Driving | 709 MB | 782 MB | 764 MB | 766 MB |
+
+The Baseplate levels off: 20 more returns end at 409 MB, and what it holds while its player is away stays between 185 and 198 MB.
+
+Hours of play, a phone that has grown hot and one with less memory are not measured.
 
 **Graphics memory** is taken in small blocks on Android (`MEMORY` in `crates/render/src/device/graphics.rs`). In the large ones `wgpu` takes otherwise, Baseplate has 244 MB and Car Driving 427 to 472, at the same speed.
 

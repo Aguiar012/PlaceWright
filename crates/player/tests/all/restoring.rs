@@ -6,9 +6,8 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use placewright_pack::image::Rgba;
 use placewright_testkit::places;
-use placewright_testkit::process::{self, pixel};
+use placewright_testkit::process::{self, apart, pixel};
 
 /// Plays the place of assets, 640 by 360, with what `input` records.
 fn play(dir: &Path, input: &str) -> Option<Output> {
@@ -26,17 +25,6 @@ fn play(dir: &Path, input: &str) -> Option<Output> {
         .arg("--input")
         .arg(&recorded);
     process::drawn(&mut player, std::env::var_os)
-}
-
-/// How many of the pixels of two pictures are plainly not the same.
-fn apart(a: &Rgba, b: &Rgba) -> usize {
-    assert_eq!([a.width, a.height], [b.width, b.height]);
-    let differs = |x, y| {
-        let (a, b) = (pixel(a, x, y), pixel(b, x, y));
-        a.iter().zip(b).any(|(a, b)| a.abs_diff(b) > 24)
-    };
-    let row = |y| (0..a.width).filter(|x| differs(*x, y)).count();
-    (0..a.height).map(row).sum()
 }
 
 #[test]

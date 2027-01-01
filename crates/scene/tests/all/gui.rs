@@ -76,6 +76,7 @@ impl World {
 
     fn paint(&mut self) -> Vec<GuiLayer> {
         let view = View {
+            beyond: [0.0; 4],
             size: [800.0, 600.0],
             camera: None,
         };

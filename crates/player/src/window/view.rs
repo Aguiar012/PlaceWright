@@ -9,6 +9,7 @@ use winit::dpi::PhysicalPosition;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{CursorGrabMode, CustomCursor, Window};
 
+use crate::machine::program::IN_HAND;
 use crate::screens::ui::Ui;
 
 /// The window and what draws to it. The renderer is declared first so that it is
@@ -47,11 +48,15 @@ impl View {
         picture_size(&self.window, self.share)
     }
 
+    /// Whether it fills the screen, as an app does on a device held in the hand.
+    pub fn is_fullscreen(&self) -> bool {
+        IN_HAND || self.window.fullscreen().is_some()
+    }
+
     /// Its middle, in the game's pixels from its top left.
     pub fn middle(&self) -> [f32; 2] {
         let [width, height] = self.size();
-        let size = self.display.to_game([width as f32, height as f32]);
-        size.map(|side| side / 2.0)
+        (self.display).to_game([width as f32 / 2.0, height as f32 / 2.0])
     }
 
     /// Keeps the pointer in the window, or lets it go. A platform that cannot hold it

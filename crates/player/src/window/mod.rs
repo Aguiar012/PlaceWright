@@ -2,6 +2,7 @@
 //! that drive it.
 
 pub(crate) mod app;
+pub(crate) mod away;
 mod drawing;
 pub(crate) mod events;
 mod loading;

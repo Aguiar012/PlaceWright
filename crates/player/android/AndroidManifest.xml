@@ -21,6 +21,7 @@
         android:appCategory="game"
         android:extractNativeLibs="false"
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
 
         <!-- It is never made again for a change of the screen or the keyboard, as its game

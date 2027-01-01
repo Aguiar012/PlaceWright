@@ -249,7 +249,7 @@ impl CoordinatorLink for Held {
 #[test]
 fn a_coordinator_on_its_own_thread_never_holds_up_the_window() {
     let (release, released) = std::sync::mpsc::channel();
-    let mut link = roles::LinkThread::start(move || {
+    let mut link = roles::LinkThread::start_by(&Default::default(), move || {
         Ok(Box::new(Held {
             release: released,
             answered: false,

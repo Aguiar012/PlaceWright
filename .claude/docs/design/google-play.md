@@ -110,7 +110,7 @@ What the Android player is still to have: a `DeviceStore` over the Google Play B
 2. Upload a bundle with the billing library in it to the internal testing track, and take part in the test on the phone.
 3. Under Settings, License testing, add the phone's Google account. A [licence tester](https://developer.android.com/google/play/billing/test) pays with test cards, one of which is pending for some minutes, and may use a copy that was installed directly. Nobody else can buy in such a copy.
 4. In Google Cloud: a project, the [Google Play Android Developer API](https://console.developers.google.com/apis/api/androidpublisher.googleapis.com/) turned on, a service account, and a JSON key of it, kept outside the repo.
-5. In Play Console, Users and permissions: [invite the service account's email](https://developers.google.com/android-publisher/getting_started) with "View financial data, orders, and cancellation survey responses", "Manage orders and subscriptions" and "Manage store presence".
+5. In Play Console, Users and permissions: [invite the service account's email](https://developers.google.com/android-publisher/getting_started) with "View financial data" (for the whole account it is called "View financial data, orders, and cancellation survey responses"), "Manage orders and subscriptions" and "Manage store presence".
 6. The licence key from Monetization setup.
 7. Run the check, send the list, then buy.
 

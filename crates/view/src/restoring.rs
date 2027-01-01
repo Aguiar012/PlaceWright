@@ -41,8 +41,16 @@ enum State {
     /// It is there.
     #[default]
     Whole,
-    /// A device is to be made, or is being made, the next try at this time.
-    Making { since: f64, next: f64, failed: u32 },
+    /// The host let go of it and makes no other yet: nobody can see the picture.
+    Away,
+    /// A device is to be made, or is being made, the next try at this time. `since` is from
+    /// when there is no picture, and `tried` from when this one is asked for.
+    Making {
+        since: f64,
+        tried: f64,
+        next: f64,
+        failed: u32,
+    },
     /// Another renderer is there, and is given what it lacks. `drawn` is from when it can draw
     /// a picture, and `whole` whether the last look found nothing missing.
     Filling {
@@ -59,15 +67,34 @@ impl Restoring {
         self.lost.push(now);
         // One lost while the picture comes back is of the same wait for whoever watches.
         let since = match self.now {
-            State::Whole => now,
+            State::Whole | State::Away => now,
             State::Making { since, .. } | State::Filling { since, .. } => since,
         };
         self.now = State::Making {
             since,
+            tried: now,
             next: now,
             failed: 0,
         };
         self.lost.len() <= MOST
+    }
+
+    /// The host let go of its renderer as nobody can see the picture, until they are
+    /// [`back`](Self::back). That is no loss, however often it is.
+    pub fn away(&mut self) {
+        self.now = State::Away;
+    }
+
+    /// The picture can be seen again: a device is to be made.
+    pub fn back(&mut self, now: f64) {
+        if self.now == State::Away {
+            self.now = State::Making {
+                since: now,
+                tried: now,
+                next: now,
+                failed: 0,
+            };
+        }
     }
 
     /// Whether there is no renderer, and it is time to begin making one.
@@ -77,7 +104,7 @@ impl Restoring {
 
     /// Whether there is no renderer.
     pub fn is_making(&self) -> bool {
-        matches!(self.now, State::Making { .. })
+        matches!(self.now, State::Making { .. } | State::Away)
     }
 
     /// Whether the picture is not whole yet, for the host to cover.
@@ -88,13 +115,18 @@ impl Restoring {
     /// No device could be made. Says whether it is to be tried again, once that is
     /// [due](Self::is_due), or the host is to give up.
     pub fn failed(&mut self, now: f64) -> bool {
-        let last = self.lost.last().copied().unwrap_or(now);
-        let State::Making { next, failed, .. } = &mut self.now else {
+        let State::Making {
+            tried,
+            next,
+            failed,
+            ..
+        } = &mut self.now
+        else {
             return false;
         };
         *next = now + TRIED_EVERY;
         *failed += 1;
-        now - last < TRIED_FOR || *failed < TRIES
+        now - *tried < TRIED_FOR || *failed < TRIES
     }
 
     /// Another renderer is there.
@@ -182,6 +214,30 @@ mod tests {
             assert!(restoring.lost(f64::from(now) * 25.0));
             restoring.made();
         }
+    }
+
+    #[test]
+    fn leaving_again_and_again_gives_nothing_up() {
+        let mut restoring = Restoring::default();
+        for now in 0..20 {
+            let now = f64::from(now);
+            restoring.away();
+            assert!(restoring.is_making() && !restoring.is_due(now));
+            restoring.back(now + 0.5);
+            assert!(restoring.is_due(now + 0.5));
+            restoring.made();
+            assert_eq!(restoring.step(true, 0, now + 0.6), None);
+            let took = restoring.step(true, 0, now + 0.7).unwrap();
+            assert!((took - 0.2).abs() < 1e-9);
+            // Nobody was away.
+            restoring.back(now);
+            assert!(!restoring.is_going_on());
+        }
+        // A device that cannot be made is no more waited for than another.
+        restoring.away();
+        restoring.back(100.0);
+        assert!(restoring.failed(100.1) && restoring.failed(109.0));
+        assert!(!restoring.failed(110.1));
     }
 
     #[test]

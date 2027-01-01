@@ -1,11 +1,26 @@
 //! Whether the machine runs short of memory, and how much the game takes.
 
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 /// The machine is short of memory with less than this free, in bytes. **Proposed.**
 const LEAST_FREE: u64 = 512 * 1024 * 1024;
 
+/// It is taken to be short for this long after the system said so. **Proposed.**
+const WARNED_FOR: Duration = Duration::from_secs(30);
+
+static WARNED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Hears that the system says it runs short.
+pub fn warned() {
+    *WARNED.lock().unwrap_or_else(|held| held.into_inner()) = Some(Instant::now());
+}
+
 /// Whether the machine runs short of memory, as far as the system says.
 pub fn is_low() -> bool {
-    free().is_some_and(|free| free < LEAST_FREE)
+    let warned = *WARNED.lock().unwrap_or_else(|held| held.into_inner());
+    warned.is_some_and(|at| at.elapsed() < WARNED_FOR)
+        || free().is_some_and(|free| free < LEAST_FREE)
 }
 
 /// The bytes of the machine's memory nothing uses.

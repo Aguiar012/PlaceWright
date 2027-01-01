@@ -101,7 +101,7 @@ Each line is Built, Partial or Not built, as in the feature list. The lists hold
 | `Focused`, `FocusLost` | Built | |
 | `ShowNativeInput` | Partial | [Changes nothing](../design/gui.md#the-on-screen-keyboard) |
 | `ReturnPressedFromOnScreenKeyboard` | Built | |
-| `TextInputType`, `ReturnKeyType` | Partial | In a browser; a password is drawn as it is. Not for a game's scripts |
+| `TextInputType`, `ReturnKeyType` | Partial | In a browser and on Android; a password is drawn as it is. Not for a game's scripts |
 
 ## Images
 
@@ -134,8 +134,8 @@ Each line is Built, Partial or Not built, as in the feature list. The lists hold
 |---|---|---|
 | `Enabled`, `ResetOnSpawn`, `ZIndexBehavior` | Built | |
 | `ScreenGui.DisplayOrder`, `IgnoreGuiInset` | Built | |
-| `ScreenGui.ScreenInsets` | Built | There are no notches to keep clear of, so `DeviceSafeInsets` and `None` are alike |
-| `ClipToDeviceSafeArea`, `SafeAreaCompatibility` | Built | With no notches there is nothing for either to change |
+| `ScreenGui.ScreenInsets` | Built | They differ on a phone with a camera in its screen: only `None` goes beside it. Elsewhere `DeviceSafeInsets` and `None` are alike |
+| `ClipToDeviceSafeArea`, `SafeAreaCompatibility` | Partial | Kept, and neither changes anything: on a phone with a camera in its screen, what reaches beside it is shown there, and a background that fills the safe area ends at it |
 | `SurfaceGui` and `BillboardGui`: `Adornee`, `Active`, `AlwaysOnTop`, `Brightness`, `LightInfluence`, `MaxDistance`, `ClipsDescendants` | Built | |
 | `SurfaceGui`: `Face`, `CanvasSize`, `SizingMode`, `PixelsPerStud`, `ZOffset` | Built | |
 | `SurfaceGui.ToolPunchThroughDistance` | Built | |
@@ -244,7 +244,7 @@ Each line is Built, Partial or Not built, as in the feature list. The lists hold
 | `StarterGui.VirtualCursorMode` | Built | [The gamepad's pointer](input.md#gamepadservice). A script may not set it, as in Roblox |
 | `StarterGui.ProcessUserInput` | Platform | Refused to scripts, as Roblox does |
 | `PlayerGui:GetGuiObjectsAtPosition` | Built | |
-| `PlayerGui.ScreenOrientation` | Built | A phone's browser is held that way while the page fills the screen, where the browser can. `Sensor` is landscape unless the [project](../packager.md#the-project-file) turns that off |
+| `PlayerGui.ScreenOrientation` | Built | A phone is held that way in the Android app, and in a browser while the page fills the screen, where the browser can. `Sensor` is landscape unless the [project](../packager.md#the-project-file) turns that off |
 | `PlayerGui`: `CurrentScreenOrientation`, `SelectionImageObject` | Built | |
 | `PlayerGui`: `SetTopbarTransparency`, `GetTopbarTransparency`, `TopbarTransparencyChangedSignal` | Built | Kept and told. The bar is always clear |
 | `GuiService:GetGuiInset` | Built | 58 pixels at the top |

@@ -46,6 +46,20 @@ pub enum Edit {
     Paste(String),
     /// What is selected was cut: the host has it from [`Gui::selected`].
     Cut,
+    /// The system keeps the text of the box itself, and has made it this. What it may still
+    /// change is in `Text` too: a phone's keyboard marks every word so as it is typed.
+    Whole(Typed),
+}
+
+/// The text of a box, and where its caret is. Places are in bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Typed {
+    pub text: String,
+    pub caret: usize,
+    /// The other end of what is selected, if anything is.
+    pub anchor: Option<usize>,
+    /// What an input method may still make something else of.
+    pub composing: Option<(usize, usize)>,
 }
 
 macro_rules! numbered {

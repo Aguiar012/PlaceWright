@@ -186,6 +186,11 @@ impl Sounds {
         }
     }
 
+    /// Has the output fall silent where it is, or play on from there.
+    pub(crate) fn pause(&mut self, paused: bool) {
+        self.output.pause(paused);
+    }
+
     fn ask(&mut self, content: &str) {
         if self.asked.insert(content.to_owned()) {
             self.loader.request(content);

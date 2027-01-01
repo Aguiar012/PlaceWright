@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use placewright_native::clock::GameClock;
 use placewright_native::{files, loose, machine, stderr};
 use placewright_netstore::{PostgresDataStore, RedisMemoryStore, RedisMessaging, DEFAULT_PREFIX};
 use placewright_pack::Loader;
@@ -391,9 +392,18 @@ pub fn run(options: &Options) -> Result<(), String> {
             level => output(level, text),
         }
     };
-    let mut served = Served::start(model, listener, door, stores, sink, &scripts, || {
-        failed.set(true)
-    })?;
+    let began = Instant::now();
+    let clock = GameClock::default();
+    let mut served = Served::start(
+        model,
+        listener,
+        door,
+        stores,
+        sink,
+        &scripts,
+        &clock,
+        || failed.set(true),
+    )?;
     if let Some(till) = till {
         let cashier = till.open(|_| Box::<placewright_payments::Internet>::default())?;
         served.server.runtime().set_checkout(Box::new(cashier));
@@ -435,7 +445,7 @@ pub fn run(options: &Options) -> Result<(), String> {
         let steps = served.server.runtime().step_count();
         stop.asked()
             || options.steps.is_some_and(|most| steps >= most)
-            || limit.is_some_and(|limit| served.started.elapsed() >= limit)
+            || limit.is_some_and(|limit| began.elapsed() >= limit)
     });
     let steps = served.server.runtime().step_count();
     // Dropping the server closes its stores, carrying out what they were asked.

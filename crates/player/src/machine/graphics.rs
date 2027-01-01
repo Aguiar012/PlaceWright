@@ -8,6 +8,7 @@
 
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::Instant;
 
 use placewright_render::{
@@ -41,6 +42,7 @@ pub struct Coming {
     /// Where the window's surface is sent, until it is.
     surface: Option<Sender<(WindowSurface, [u32; 2])>>,
     sent: Receiver<Result<Sent, String>>,
+    thread: JoinHandle<()>,
 }
 
 /// The device as [`Coming::take`] finds it.
@@ -61,7 +63,7 @@ impl Coming {
         } = asked;
         let (surface, given) = mpsc::channel::<(WindowSurface, [u32; 2])>();
         let (send, sent) = mpsc::channel();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("graphics".to_owned())
             .spawn(move || {
                 let instance = Instance::new();
@@ -95,7 +97,22 @@ impl Coming {
             instance: None,
             surface: Some(surface),
             sent,
+            thread,
         })
+    }
+
+    /// Wants no device any more, and waits until the thread has let go of the window's surface.
+    pub fn stop(self) {
+        let Coming {
+            surface,
+            sent,
+            thread,
+            ..
+        } = self;
+        drop(surface);
+        // One that panicked holds nothing either.
+        let _ = thread.join();
+        drop(sent);
     }
 
     /// Takes what the thread has sent, making the surface of `window`, for a picture of this

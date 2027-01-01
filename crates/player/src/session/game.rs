@@ -1,7 +1,8 @@
 //! The game the window is in: the client, its frames and the pictures of them.
 
-use std::time::Instant;
+use std::time::Duration;
 
+use placewright_native::clock::GameClock;
 use placewright_render::{Camera, Frame, Quality};
 use placewright_roles::{ServerId, UserId};
 use placewright_script::{InputEvent, MouseBehavior};
@@ -24,8 +25,8 @@ pub struct Game {
     pub user: UserId,
     /// What is kept between its frames to run and draw them.
     pub world: WorldView,
-    /// The client's clock started here.
-    pub started: Instant,
+    /// What the game's clock read when the client was made, which its own counts from.
+    pub started: f64,
     /// What its frames are run by.
     pub clock: FrameClock,
     pub camera: FlyCamera,
@@ -37,6 +38,8 @@ pub struct Game {
     /// Whether the graphics device is to be lost, as the recording asked, and if so whether
     /// with a panic.
     pub loses: Option<crate::dev::replay::Loss>,
+    /// For how long the player is to leave the app, as the recording asked.
+    pub leaves: Option<Duration>,
     /// The runtime's time when the world was shown, which the recording counts from.
     pub shown_at: f64,
     /// Where the pointer is, in pixels from the window's top left.
@@ -68,17 +71,22 @@ pub struct Game {
 const MEMORY_ASKED_EVERY: f64 = 2.0;
 
 impl Game {
-    /// Runs the client's frame and the steps that are due, and says what to draw.
-    /// The work spread over frames stops once `budget` is spent.
+    /// Runs the client's frame and the steps that are due by `clock`, and says what to draw.
+    /// Where that stands still so does the client. The work spread over frames stops once
+    /// `budget` is spent.
     pub fn step(
         &mut self,
         view: &mut View,
         focused: bool,
+        clock: &GameClock,
         budget: &Budget,
         timings: &mut Timings,
     ) -> Result<Frame, String> {
-        let real = self.started.elapsed().as_secs_f64();
-        let now = self.clock.next(real, self.shown);
+        let stands = clock.stands();
+        let now = match stands {
+            true => self.clock.last(),
+            false => self.clock.next(clock.seconds() - self.started, self.shown),
+        };
         let delta = std::mem::take(&mut self.motion);
         if delta != [0.0, 0.0] {
             self.client.runtime.push_input(InputEvent::MouseMove {
@@ -90,8 +98,12 @@ impl Game {
             self.memory_asked = now;
             self.client.set_low_memory(memory::is_low());
         }
-        let passed = self.world.step(&mut self.client, now, budget, timings)?;
-        self.camera.advance(passed as f32);
+        if stands {
+            self.world.stand(&self.client);
+        } else {
+            let passed = self.world.step(&mut self.client, now, budget, timings)?;
+            self.camera.advance(passed as f32);
+        }
         self.serve_typing(view);
         let shot = Shot {
             pointer: self.apply_pointer_mode(view, focused),

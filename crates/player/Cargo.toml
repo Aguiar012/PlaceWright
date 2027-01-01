@@ -56,6 +56,7 @@ arboard.workspace = true
 # The app's side of Android, which `winit` brings: its activity with the on-screen keyboard.
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { workspace = true, features = ["android-game-activity"] }
+jni.workspace = true
 # What each thread keeps is found as a library loaded into a running program must find it.
 mimalloc = { workspace = true, features = ["local_dynamic_tls"] }
 

@@ -37,7 +37,7 @@ A game server's replicator takes its tree's journal; the interface takes the cli
 A layer is a `ScreenGui` in the local player's `PlayerGui` or in `CoreGui`, or a `SurfaceGui` or `BillboardGui` in either or in `Workspace`. A layer that is not `Enabled` is not laid out.
 
 - **Order.** World layers come before screen ones, the farthest first and those `AlwaysOnTop` last. Screen layers go by `DisplayOrder` and then by their order in the tree, those in `CoreGui` over all of those in `PlayerGui` whatever either's `DisplayOrder`, as on Roblox. A press goes to the uppermost first. In `CoreGui` are the engine's own: the [chat](chat.md) and its button, what the [default scripts](client-scripts.md#the-default-scripts) show, the panel for a [player's look](appearance.md#a-players-own-look) and the words of a pause. The [core menu](core-menu.md) is over the whole picture. The touch controls and `ContextActionService`'s buttons are in `PlayerGui`, as on Roblox, and go by their `DisplayOrder`.
-- **The top bar.** Pixels count from 58 below the window's top. `ScreenInsets` `CoreUISafeInsets` gives the room below that bar, `DeviceSafeInsets` and `None` the whole window with its top at -58, and `TopbarSafeInsets` the bar itself, right of its buttons: the [core menu's](core-menu.md), the [chat's](chat.md) and the [player list's](client-scripts.md#the-list-of-players). With all three it begins at 164, as in Studio, and `GuiService.TopbarInset` says the same and tells of each change. `GuiService:GetGuiInset` gives 0, 58 and 0, 0.
+- **The top bar.** Pixels count from 58 below the window's top. `ScreenInsets` `CoreUISafeInsets` gives the room below that bar, `DeviceSafeInsets` the whole window with its top at -58, `None` that and what is beside [a camera in the screen](android-player.md#the-screen), and `TopbarSafeInsets` the bar itself, right of its buttons: the [core menu's](core-menu.md), the [chat's](chat.md) and the [player list's](client-scripts.md#the-list-of-players). With all three it begins at 164, as in Studio, and `GuiService.TopbarInset` says the same and tells of each change. `GuiService:GetGuiInset` gives 0, 58 and 0, 0.
 - **The display's scale.** A GUI's pixel is as many of the window's as the display is set to show things larger, 1.75 at 175%, as in Studio. All the game sees is in its own pixels: `ViewportSize`, rounded up to whole ones, the pointer and fingers. `Display` in `placewright-view` turns one into the other for both hosts, and the painter paints in the window's pixels, so edges and letters are sharp. A `SurfaceGui` keeps its own pixels.
 - **`SurfaceGui`.** On the face of its `Adornee`, or else its parent, 0.01 studs or so off it, and seen from the front only. `SizingMode` `FixedSize` stretches `CanvasSize` over the face; `PixelsPerStud` takes the size from the face.
 - **`BillboardGui`.** Its size's scale is in studs and its offset in pixels. It is put on whole pixels of the window, so its words stay sharp at every distance. `AlwaysOnTop` makes it a layer over the picture, under every `ScreenGui`.
@@ -200,7 +200,7 @@ No service here has an ad to give. An `AdGui` in `Workspace` shows its `Fallback
 
 ## The way a screen is held
 
-`PlayerGui.ScreenOrientation` follows `StarterGui`'s until a script sets it. The browser page asks for portrait or landscape of a phone while it fills the screen, the only time a browser allows it, and for `Sensor` does as [the project's `landscape`](core-menu.md#in-a-browser) says. **Proposed:** the three landscape items ask for the same.
+`PlayerGui.ScreenOrientation` follows `StarterGui`'s until a script sets it. A browser page asks for portrait or landscape of a phone while it fills the screen, the only time a browser allows it, and the Android app always; both for `Sensor` do as [the project's `landscape`](core-menu.md#in-a-browser) says. **Proposed:** the three landscape items ask for the same.
 
 ## Typing
 
@@ -214,7 +214,7 @@ A `TextBox` takes the focus when pressed, when tapped, or by `CaptureFocus`, and
 
 ### What the host serves
 
-`Gui` holds the state of typing, and a host serves it, natively and in a browser alike. After each frame it reads `Gui::entry()`: the box, its caret in the window, the keyboard it asks for, and a `session` that changes when the box took or dropped what was being composed. What the system does to the text, other than by keys, it hands over with `Gui::hand(Edit)`: `Compose`, `Commit`, `Paste` or `Cut`. That returns an `InputEvent` to push, so an edit keeps its place among the keys.
+`Gui` holds the state of typing, and a host serves it, natively and in a browser alike. After each frame it reads `Gui::entry()`: the box, its caret in the window, the keyboard it asks for, and a `session` that changes when the box took or dropped what was being composed. What the system does to the text, other than by keys, it hands over with `Gui::hand(Edit)`: `Compose`, `Commit`, `Paste` or `Cut`, or `Whole` where the system keeps the text itself, as on [Android](android-player.md#typing); `typed_text` then says what it is to be told. That returns an `InputEvent` to push, so an edit keeps its place among the keys.
 
 **Proposed:** that event is `InputEvent::EDIT`, a `Text` of a character that is no text, so nothing between the host and the interface has to know of it.
 
@@ -233,9 +233,9 @@ What an input method composes is drawn at the caret with a line under it, thicke
 
 ### The on-screen keyboard
 
-It comes up when a finger taps a box, and again when it taps the box being typed in. In a browser it is the [phone's](browser-client.md#input), and natively that of Windows; a Linux desktop brings its own up. Putting it away natively leaves the box as it is.
+It comes up when a finger taps a box, and again when it taps the box being typed in. In a browser it is the [phone's](browser-client.md#input), and natively that of Windows or [Android](android-player.md#typing); a Linux desktop brings its own up. Putting it away on a computer leaves the box as it is.
 
-- `TextInputType` and `ReturnKeyType` pick the keyboard in a browser. A game's scripts cannot set either in Roblox. The native player's system gives no such choice. What is typed as a password is drawn as it is.
+- `TextInputType` and `ReturnKeyType` pick the keyboard in a browser and on Android. A game's scripts cannot set either in Roblox. Windows gives no such choice. What is typed as a password is drawn as it is.
 - `ReturnPressedFromOnScreenKeyboard` fires for Return while the keyboard is up, before `FocusLost`. Return on a real keyboard at that time cannot be told from it.
 - **Proposed:** `ShowNativeInput` is kept and changes nothing: the system's keyboard comes up either way, and what is typed shows in the box.
 

@@ -9,3 +9,9 @@
 -dontwarn kotlin.**
 -dontwarn org.jspecify.**
 -dontwarn com.google.**
+# The library for the keyboard writes what is typed to the system's log, passwords too.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

@@ -67,6 +67,7 @@ The design is in topic files in [design/](design/). Read the one the task needs;
 | [characters-over-the-wire.md](design/characters-over-the-wire.md) | Working on a client's own character across the boundary, movement limits, loose parts or other players' characters |
 | [remotes.md](design/remotes.md) | Working on remote events and functions, bindables, kicking a player, the ping, or `game.Loaded` and the default loading screen |
 | [android-outputs.md](design/android-outputs.md) | Working on the APK or the bundle for Google Play: the template they are made from, where the player finds the pack, the signing key, or checking them with Google's tools |
+| [android-player.md](design/android-player.md) | Working on what the player does on a phone: its screen and the camera in it, Back, the keyboard on the screen, leaving the app and coming back, or the clock a whole game counts by |
 | [to-verify.md](design/to-verify.md) | Checking behaviour against Studio; it lists what is still to verify, by number |
 | [known-gaps.md](design/known-gaps.md) | Planning work or meeting a limit; it lists what is not built yet, by number |
 
