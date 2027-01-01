@@ -3,7 +3,7 @@
 What your game sells for Robux on Roblox, it can sell for real money here. Your scripts stay the same: `MarketplaceService`'s prompts, `ProcessReceipt`, `UserOwnsGamePassAsync` and `GetProductInfo` work for developer products and game passes. Players pay through PayPal on a computer and in a browser, and through Google Play in a game on [Android](android.md). The money goes to your account with them.
 
 > [!WARNING]
-> **Payments have not been tried with PayPal's or Google Play's real service yet.** Test in PayPal's sandbox and with a Google Play licence tester, then with a payment of your own, before any player pays.
+> **Payments have not been tried with PayPal's real service yet, and with Google Play's only in a single-player game with Google's test cards.** Test in PayPal's sandbox and with a Google Play licence tester, then with a payment of your own, before any player pays.
 
 A price is its price in Robux times what you say one Robux is worth: at the default, 0.01 USD, 300 Robux is $3.00. On Android, players see Google Play's own price in their currency.
 

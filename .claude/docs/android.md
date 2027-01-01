@@ -1,6 +1,6 @@
 # Android
 
-How a game is built for Android phones and tablets: the single-player game and the client, as an APK and for Google Play. Of it are built the player, which runs on a phone; [the app](#building-the-app) it is in; [the two outputs](#the-outputs), which the packager makes of that app and a game; [who a player pays through](#purchases); [Google Play's billing](design/google-play.md), which has not been tried with a real purchase; and [the wizard's side](wizard.md#android) of it all. The slices are in [the roadmap](roadmap.md#m11-android-xl).
+How a game is built for Android phones and tablets: the single-player game and the client, as an APK and for Google Play. Of it are built the player, which runs on a phone; [the app](#building-the-app) it is in; [the two outputs](#the-outputs), which the packager makes of that app and a game; [who a player pays through](#purchases); [Google Play's billing](design/google-play.md), which has sold in single player with Google's test cards; and [the wizard's side](wizard.md#android) of it all. The slices are in [the roadmap](roadmap.md#m11-android-xl).
 
 **Proposed:** everything in this doc but these, which are decided:
 
@@ -226,7 +226,7 @@ This is built, and tried with stand-ins in Google Play's place: [who a player pa
 
 Google Play asks for [its own billing](https://support.google.com/googleplay/android-developer/answer/9858738?hl=en) for digital goods, except in some countries under programmes a developer joins. Those are not planned for.
 
-[Google Play](design/google-play.md) is a provider with [a store of the device](design/purchases.md#a-store-of-the-device). It is built, and has not been tried with a real purchase:
+[Google Play](design/google-play.md) is a provider with [a store of the device](design/purchases.md#a-store-of-the-device). It is built; single player has sold with Google's test cards, and a hosted game has not:
 
 - **No page.** The app shows Google's own screen and gets a purchase token, which it sends to the server. The app's part is [a `DeviceStore`](design/google-play.md#the-apps-half) over Google's billing library.
 - **The server asks Google** whether the token is good before it gives anything, with the key of a Google service account: a secret, kept as PayPal's is. The purchase is then consumed, a pass's too, since what is owned is the game's own record.

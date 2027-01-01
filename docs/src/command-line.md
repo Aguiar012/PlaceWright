@@ -45,7 +45,7 @@ A game that sells things needs the payment provider's secret, which is never in 
 
 ## Upload to Google Play
 
-**This has not been tried with Google's real service yet.** For builds that run by themselves. The app must be in Google Play already, with [its first file uploaded by hand](android.md#publish-on-google-play).
+**This has been tried with Google's real service for internal testing, and not yet for a public release.** For builds that run by themselves. The app must be in Google Play already, with [its first file uploaded by hand](android.md#publish-on-google-play).
 
 ```sh
 placewright-cli build placewright.toml --free-number --key key.json
