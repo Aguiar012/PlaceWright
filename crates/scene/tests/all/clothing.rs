@@ -1,7 +1,7 @@
 //! Shirts, trousers and body meshes on the limbs of characters.
 
 use placewright_core::{DataModel, InstanceId, Value};
-use placewright_render::{Block, Face, Tiling};
+use placewright_render::{Block, Face, Finish, Tiling};
 use placewright_scene::blocks;
 use placewright_testkit::tree::{self, child, named};
 
@@ -120,6 +120,31 @@ fn only_a_character_wears_clothes_and_a_mesh_takes_a_limbs_place() {
     let humanoid = model.find_first_child(body, "Humanoid").unwrap().unwrap();
     model.destroy(humanoid).unwrap();
     assert!(blocks(&model)[0].surfaces.is_empty());
+}
+
+#[test]
+fn no_studs_show_on_the_limbs_of_a_character() {
+    let limbs = [("Left Arm", [1.0, 2.0, 1.0]), ("Crate", [2.0, 2.0, 2.0])];
+    let (mut model, body) = character(&limbs);
+    for (name, _) in limbs {
+        let part = model.find_first_child(body, name).unwrap().unwrap();
+        let item = model.class_db().enum_item("SurfaceType", "Studs").unwrap();
+        let studs = Value::enum_item("SurfaceType", item.value);
+        model.set(part, "TopSurface", studs).unwrap();
+    }
+    let top = |model: &DataModel| -> Vec<Finish> {
+        let blocks = blocks(model);
+        blocks
+            .iter()
+            .map(|on| on.finish[Face::Top.index()])
+            .collect()
+    };
+    // What a character holds that is no limb keeps them.
+    assert_eq!(top(&model), [Finish::Smooth, Finish::Studs]);
+    // Without a humanoid the same part is a brick like any other.
+    let humanoid = model.find_first_child_of_class(body, "Humanoid");
+    model.destroy(humanoid.unwrap().unwrap()).unwrap();
+    assert_eq!(top(&model), [Finish::Studs, Finish::Studs]);
 }
 
 #[test]

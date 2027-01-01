@@ -135,6 +135,12 @@ pub(crate) fn wearer(model: &DataModel, part: InstanceId) -> Option<InstanceId> 
     humanoid.ok()?.map(|_| character)
 }
 
+/// Whether a part is a limb of a character. A body is smooth: whatever surface types its
+/// limbs have, no studs show on them.
+pub(crate) fn on_body(model: &DataModel, part: InstanceId) -> bool {
+    model.name(part).is_ok_and(|name| is_limb(&name)) && wearer(model, part).is_some()
+}
+
 /// Where a part is within its limb's height: the share above it, and its own.
 fn share(model: &DataModel, character: InstanceId, limb: &Limb, at: usize) -> (f32, f32) {
     let heights = limb.parts.iter().map(|name| {
