@@ -4,9 +4,10 @@
 #   bash scripts/release-local.sh [--publish] [<commit>]
 #
 # Builds <commit> (HEAD unless said), never the files being worked on, in a worktree of
-# its own, .claude/worktrees/release, whose build folder stays for the next release. Four
+# its own, .claude/worktrees/release, whose build folder stays for the next release. Five
 # parts build at the same time, each with a quarter of the processors:
 #   windows   release.sh --folder-only, the programs played and built twice by dist.sh
+#   programs  the wizard and the command, which release.sh then finds built
 #   linux     linux-build.sh trained, the same in a container, then tried on each system
 #   web       build-web.sh
 #   android   the Android player's template and its symbols
@@ -81,6 +82,13 @@ export CARGO_BUILD_JOBS=$(($(nproc) / 4 > 0 ? $(nproc) / 4 : 1))
 windows() {
     DIST_ARGS="--need-profile --locked" bash scripts/release.sh --folder-only --no-web
 }
+programs() {
+    # With the flags release.sh gives them, or it would build them again.
+    export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static"
+    cargo build --release -p placewright-cli
+    cargo build --release -p placewright-wizard -p placewright-cli
+    cargo build --release -p placewright-wizard --example stamp
+}
 linux() {
     VOLUME=placewright-release bash scripts/linux-build.sh trained "$given/linux"
     python scripts/linux-needs.py "$given"/linux/placewright-*
@@ -98,7 +106,7 @@ android() {
 
 SECONDS=0
 minutes() { printf '%d:%02d' $(($1 / 60)) $(($1 % 60)); }
-parts=(windows linux web android)
+parts=(windows programs linux web android)
 running=()
 for part in "${parts[@]}"; do
     # A shell of its own, so that it stops at its first failure.
