@@ -35,7 +35,7 @@ mod sales;
 pub mod stand_in;
 mod till;
 
-pub use asks::{Asks, Internet, Method, Reply, Request};
+pub use asks::{Asks, Internet, Method, Piece, Reply, Request, Took};
 pub use fault::Fault;
 pub use guide::Step;
 pub use hosts::{host, hosts, Host};

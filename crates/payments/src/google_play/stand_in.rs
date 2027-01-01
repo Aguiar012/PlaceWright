@@ -4,6 +4,8 @@
 //! What its documentation does not say, this makes up, and nothing may lean on: the words of
 //! a refusal, and what becomes of a purchase that is consumed twice.
 
+mod edits;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -15,7 +17,9 @@ use serde_json::{json, Value};
 use super::service::{API, GRANT, SCOPE, TOKENS};
 use super::{alone, APP_ID, LICENCE_KEY, SERVICE_ACCOUNT};
 use crate::fake_store::Goes;
-use crate::{Asks, Method, Reply, Request, Settings};
+use crate::{Asks, Method, Piece, Reply, Request, Settings, Took};
+
+pub use edits::{marked, Shelf};
 
 /// The service accounts it knows: the game server's, which may see purchases, and the
 /// developer's own, which may do everything. Both have keys of one private half.
@@ -100,6 +104,7 @@ struct State {
     refuses: BTreeSet<String>,
     /// Every write of a product: what it was of, and the fields written.
     writes: Vec<(String, String)>,
+    edits: edits::Edits,
 }
 
 /// Google. See the module.
@@ -421,7 +426,7 @@ impl State {
                     None => refusal(404, "notFound", "No such method."),
                 }
             }
-            (Method::Put, _) => refusal(404, "notFound", "No such method."),
+            (Method::Put | Method::Delete, _) => refusal(404, "notFound", "No such method."),
         }
     }
 
@@ -601,6 +606,14 @@ impl Asks for Google {
             let message = format!("No application was found for the given package name {app}.");
             return reply(refusal(404, "applicationNotFound", &message));
         }
+        let is_of_releases = path.starts_with("edits") || path.starts_with("tracks/");
+        if is_of_releases && !products {
+            let message = "The caller does not have permission";
+            return reply(refusal(403, "permissionDenied", message));
+        }
+        if is_of_releases {
+            return reply(state.edits.answer(request.method, app, path, &request.body));
+        }
         let of_purchases = path.starts_with("purchases/");
         if of_purchases && !purchases {
             let message = "The current user has insufficient permissions.";
@@ -615,6 +628,48 @@ impl Asks for Google {
             return state.consume(app, path).and_then(reply);
         }
         reply(state.answer(request.method, app, path, &request.body))
+    }
+
+    fn send(&self, piece: &Piece<'_>) -> Result<Took, String> {
+        let is_file = piece.address.contains("/upload/");
+        if !is_file {
+            let body = String::from_utf8(piece.body.to_vec());
+            return Ok(Took {
+                reply: self.ask(&Request {
+                    method: piece.method,
+                    address: piece.address.to_owned(),
+                    headers: piece.headers.to_vec(),
+                    body: body.map_err(|_| "this is no text".to_owned())?,
+                })?,
+                location: None,
+                range: None,
+            });
+        }
+        let mut state = self.state();
+        state.asked += 1;
+        if state.down {
+            return Err("the connection was closed".to_owned());
+        }
+        let by = piece
+            .headers
+            .iter()
+            .find(|(name, _)| *name == "Authorization");
+        let token = by.and_then(|(_, by)| by.strip_prefix("Bearer "));
+        let email = token.and_then(|token| state.tokens.get(token));
+        let may = email.and_then(|email| state.may.get(email).copied());
+        let refused = match may {
+            None => Some(refusal(401, "authError", "Invalid Credentials")),
+            Some((_, false)) => Some(refusal(
+                403,
+                "permissionDenied",
+                "The caller does not have permission",
+            )),
+            Some(_) => None,
+        };
+        Ok(match refused {
+            Some(refused) => edits::took(refused),
+            None => state.edits.take_file(piece),
+        })
     }
 }
 

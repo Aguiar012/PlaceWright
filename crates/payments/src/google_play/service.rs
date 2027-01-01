@@ -10,7 +10,7 @@ use ring::rand::SystemRandom;
 use ring::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
 use serde_json::{json, Value};
 
-use crate::asks::{Asks, Method, Reply, Request};
+use crate::asks::{Asks, Method, Piece, Reply, Request, Took};
 use crate::Fault;
 
 pub(super) const TOKENS: &str = "https://oauth2.googleapis.com/token";
@@ -18,6 +18,9 @@ pub(super) const SCOPE: &str = "https://www.googleapis.com/auth/androidpublisher
 pub(super) const GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 pub(super) const API: &str =
     "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/";
+/// The same for files.
+pub(super) const UPLOADS: &str =
+    "https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/";
 
 /// How long the word that is signed is good, in seconds: Google takes an hour at most.
 const WORD_LASTS: u64 = 3600;
@@ -160,6 +163,7 @@ fn is_refused(reply: &Reply) -> bool {
 pub(super) enum Of {
     Purchases,
     Products,
+    Releases,
 }
 
 impl<A: Asks> Google<A> {
@@ -256,6 +260,37 @@ impl<A: Asks> Google<A> {
         }
     }
 
+    /// Makes a call that may take its time, or sends a piece of a file. `address` is all of
+    /// one of Google's own, as anything else would be given the token too.
+    pub fn send(
+        &mut self,
+        method: Method,
+        address: &str,
+        headers: &[(&'static str, String)],
+        body: &[u8],
+        wait: Duration,
+    ) -> Result<Took, Fault> {
+        let mut retried = false;
+        loop {
+            let mut headers = headers.to_vec();
+            headers.push(("Authorization", format!("Bearer {}", self.token()?)));
+            let took = self.asks.send(&Piece {
+                method,
+                address,
+                headers: &headers,
+                body,
+                wait,
+            });
+            let took = took.map_err(|why| Fault::not_reached("Google Play", &why))?;
+            if took.reply.status == 401 && !retried {
+                retried = true;
+                self.token = None;
+                continue;
+            }
+            return Ok(took);
+        }
+    }
+
     /// What an answer that is no success says is wrong.
     pub fn fault(&self, reply: &Reply, app: &str, of: Of) -> Fault {
         let (reason, email) = (reason(reply), &self.account.email);
@@ -342,13 +377,14 @@ impl<A: Asks> Google<A> {
                      the app, and saved."
                 ),
             ),
-            Of::Products => Fault::new(
+            Of::Products | Of::Releases => Fault::new(
                 "Admin is not on",
                 format!(
-                    "Google Play takes no products of `{app}` from `{email}`. Open Users and \
+                    "Google Play takes no {} of `{app}` from `{email}`. Open Users and \
                      permissions, and the address in its list. See that \"Admin (all \
                      permissions)\" is ticked for the app, choose Apply, and then Save: Apply \
-                     alone keeps nothing. Then check again in a few minutes."
+                     alone keeps nothing. Then check again in a few minutes.",
+                    if of == Of::Products { "products" } else { "uploads" }
                 ),
             ),
         }

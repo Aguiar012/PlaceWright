@@ -13,6 +13,7 @@ pub mod catalog;
 mod service;
 pub mod stand_in;
 mod teller;
+pub mod upload;
 
 use placewright_roles::{hex, Begun, Bill, Goods, OrderId, Platform};
 use sha2::{Digest, Sha256};
