@@ -6,7 +6,7 @@ Choose one or more ways, in the wizard's Game step or under [`[login]`](project-
 |---|---|---|
 | Guest Key, the default | Gives nothing. A key kept on their computer says who they are | Nothing |
 | Steam Login | Logs in on Steam's page, in their browser | Nothing |
-| Google Login | Logs in on Google's page, in their browser | A Google client, below |
+| Google Login | Logs in on Google's page, in their browser. On Android they pick one of the phone's Google accounts over the game | Google clients, below |
 | Email/Password | Registers an email, a name and a password with your game | Nothing |
 
 - With Guest Key alone there is no login screen.
@@ -26,7 +26,7 @@ A server's ways to log in are settings in its `server.toml`. Edit them there or 
 login = ["guest", "email"]   # any of "guest", "steam", "google" and "email"
 ```
 
-Google Login also needs `google-client`, `google-client-secret` and, for the browser client, `google-web-client`, which are beside it in the file.
+Google Login also needs `google-client`, `google-client-secret` and, for players in a browser or on Android, `google-web-client`, which are beside it in the file.
 
 - A player who is already logged in stays logged in when you turn their way off, until they log off or have not played for 30 days. A guest does not.
 - An account belongs to its way. Turn a way off and its players cannot log in to that account again until you turn it back on.
@@ -39,7 +39,34 @@ In the [Google Cloud console](https://console.cloud.google.com/):
 
 1. Make a project, and fill in the branding and audience of Google Auth Platform. While the app is in testing, only the test users you list can log in, so publish it when you are ready.
 2. Make a client of the type **Desktop app**. Its id is `google-client`, and its secret is `google-client-secret`.
-3. For the browser client, make a second one of the type **Web application**. Give your game's address, such as `https://play.example.com:50000/`, as an authorised redirect URI. Its id is `google-web-client`.
+3. For the browser client and for Android, make a second one of the type **Web application**. Its id is `google-web-client`. For the browser client, give it your game's address, such as `https://play.example.com:50000/`, as an authorised redirect URI.
+4. For Android, [register each app](#for-android) too.
+
+Make them all in one project of Google Cloud: then one Google account is the same player in the desktop client, the browser and on Android.
+
+### For Android
+
+Google lets an app log players in only if it knows the app's id and the key the app is signed with. In the same project, make a client of the type **Android** for each pair:
+
+| The player has | App id | SHA-1 |
+|---|---|---|
+| Your APK | `client-app-id` or `standalone-app-id` of [`[android]`](project-file.md#android) | Your key's |
+| The game from Google Play | The same | Play's, and there may be more than one |
+
+1. Build for Android once, so that your key is made.
+2. Run `placewright-cli check placewright.toml`. It shows each app id and your key's SHA-1. The wizard's **Outputs** step shows the SHA-1 too, under **Fingerprints, for Google**.
+3. Make the Android client: choose **Android** as its type, paste the app id as the package name, and paste the SHA-1.
+4. If the game is on Google Play, open **Play app signing** in the [Play Console](https://play.google.com/console) and make another Android client for each SHA-1 it shows under the app signing key.
+
+The ids of the Android clients go nowhere: only `google-web-client` is in your project. A new client may take some minutes to work, and up to some hours.
+
+If something is missing, the player is told so and can log in another way:
+
+- **No Google button on Android:** `google-web-client` is not set. `check` and the wizard say so as well.
+- **"Google does not let this app log you in":** the app id or the SHA-1 is not registered, or is in another project than the web client.
+- **"Google Login needs Google Play services":** the device has none, as an Amazon Fire tablet.
+
+Leave yourself another way to log in, such as Guest Key, for devices without Google's services.
 
 The secret is written in the project file and in the server's `server.toml`, so keep both out of public repositories.
 

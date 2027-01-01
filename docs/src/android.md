@@ -2,7 +2,7 @@
 
 **Games on Android are not ready for players yet.** A game runs on a phone, but:
 
-- Google Login and Steam Login do not work;
+- Google Login has not been tried with a real account, and Steam Login does not work;
 - nothing can be sold in it.
 
 Of Google Play, one game has gone through internal testing, and was installed from Play. What this page says beyond that is from Google's own pages.
@@ -57,6 +57,18 @@ A phone can end an app at any time after its player has left it, so save as the 
 - **`PlayerRemoving` and `BindToClose` do not run then,** since the player may come straight back. They run when the player chooses Leave in the menu. A game that saves only in those loses what came after its last save if Android ends the app.
 - **The client of a hosted game stays connected** while Android lets it run. If the connection is lost, the player is told and can try again.
 
+## When the phone changes its network
+
+This is for the client of a hosted game:
+
+| What happens | Over UDP, the usual way | Over a WebSocket, where UDP does not get through |
+|---|---|---|
+| Wi-Fi to mobile data, or back | The game goes on | The player is told that the connection was lost, and **Retry** joins again |
+| No network for less than 10 seconds | The game goes on | The game goes on after a few seconds without, on the same network |
+| No network for longer | The player is told, and **Retry** joins again | The same |
+
+So let in [UDP to your server](hosting.md#ports), and mobile players stay in the game as they move about.
+
 ## Upload to Google Play
 
 You need a [Play Console account](https://support.google.com/googleplay/android-developer/answer/6112435), which costs $25 once. Start with [internal testing](https://support.google.com/googleplay/android-developer/answer/9845334), which gives the game to up to 100 people you name:
@@ -79,7 +91,7 @@ With [Play App Signing](https://support.google.com/googleplay/android-developer/
 | The upload key | You: it is the one in `android-key` | The AAB you upload, and your APK |
 | The app signing key | Google | What players install from Play |
 
-- **Each has its own fingerprints.** The wizard's **Outputs** step and `placewright-cli check` show those of yours. Play's are on the **Play app signing** page of the Play Console. Where a service asks for your app's fingerprint, give it both keys'. Play may show its own as a classical and a post-quantum key: Google says to give every fingerprint shown.
+- **Each has its own fingerprints.** The wizard's **Outputs** step and `placewright-cli check` show those of yours. Play's are on the **Play app signing** page of the Play Console. Where a service asks for your app's fingerprint, as [Google Login](login.md#for-android) does, give it both keys'. Play may show its own as a classical and a post-quantum key: Google says to give every fingerprint shown.
 - **A copy from Play and one from your APK cannot update each other,** as their keys differ. A player who changes from one to the other loses the saves on the phone.
 - **If you lose the upload key,** Google can reset it for Play. Nothing can for the APKs you gave out.
 

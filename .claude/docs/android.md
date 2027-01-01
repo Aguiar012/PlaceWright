@@ -54,7 +54,7 @@ The sources are in `crates/player/android`. A game's app is the template with th
 | `AndroidManifest.xml` | Binary XML. Package `dev.placewright.template`, label `Game`, `versionCode` 1, `versionName` 0.0.0.0. Every class is named in full, so the package can change alone | The app id, name, build number and version |
 | `res/mipmap-anydpi-v21/icon.xml`, `res/drawable-xxxhdpi-v4/icon_foreground.png`, `res/mipmap-xxxhdpi-v4/icon.png` | The icon, `@mipmap/icon`, a placeholder of our own: [two layers](design/android-outputs.md#the-icon), and whole | The game's picture as the front layer and as the whole; the back layer stays |
 | `resources.arsc` | Stored and aligned to 4 bytes, as Android 11 and newer ask | The app id |
-| `classes.dex` | `dev.placewright.player.PlayerActivity`, Google's `GameActivity` and what that needs of AndroidX | Left as it is |
+| `classes.dex` | `dev.placewright.player.PlayerActivity`, Google's `GameActivity`, [the account picker](#login), and what those need of AndroidX and of Google Play services | Left as it is |
 | `lib/arm64-v8a/libplacewright_player.so` | The player, stored and aligned to 16 KB, as Android reads it where it lies | Left as it is |
 | `assets/game.pwpack` | The game's pack. It has to be stored: a compressed one is refused | Put in; in a large bundle, [in pieces](design/android-outputs.md#how-the-player-finds-the-pack) |
 | `assets/join.toml` | Where a client joins. The single-player game has none | Put in for the client |
@@ -65,7 +65,7 @@ The sources are in `crates/player/android`. A game's app is the template with th
 - **Command line.** There is none, so the player reads one argument a line from `files/arguments.txt`, which only the app, or a developer through `run-as` in an app open to a debugger, can write.
 - **A process for each start.** The event loop can be made once in a process, so `PlayerActivity` ends the process when it closes.
 - **Backups** of the app's data by Android are off (`allowBackup`), as a store copied while it is open may be damaged.
-- **AndroidX.** `GameActivity` 4.4.0, the version `android-activity` 0.6.2 is made for, extends `AppCompatActivity`. Ours is a class of that name which is a plain `Activity`, in place of the whole AppCompat library. AndroidX's `core` is in whole or in part, as R8 leaves it. Both libraries are under Apache 2.0, which the [notices](release.md#the-notices) name.
+- **AndroidX.** `GameActivity` 4.4.0, the version `android-activity` 0.6.2 is made for, extends `AppCompatActivity`. Ours is a class of that name which is a plain `Activity`, in place of the whole AppCompat library. AndroidX's `core` is in whole or in part, as R8 leaves it. Both are under Apache 2.0. The libraries of [the picker](#what-the-picker-adds) are under Apache 2.0 or Google's own terms for the Android SDK; the [notices](release.md#the-notices) name them all.
 
 ## Building the app
 
@@ -80,10 +80,10 @@ What a build needs:
 - **Pages of 16 KB**: the library's segments are aligned to them, as Play asks.
 - **A build id** in the library, by which its [symbols](#reading-a-crash) are told from another build's.
 - **R8's keep rules** in `keep.pro`. `GameActivity`'s native half finds classes by name, `WindowInsetsCompat` and `Insets` among them, and R8 removes what only it uses.
-- **Nothing of AndroidX but what is in the two libraries.** `keep.pro` hides what R8 says of missing classes, so code that needs another library, as `WindowInsetsControllerCompat` needs `androidx.collection`, builds and then ends the app at its start. `PlayerActivity` asks Android itself for the bars.
-- **Every resource id of AndroidX `core`**, made from its `R.txt`: its code reads ids of resources that the app leaves out.
+- **Every library by hand.** What a library asks for is not fetched by itself. `keep.pro` names the classes that may be missing, each of them out of reach for the app, and R8 fails the build on any other.
+- **Every resource id of the libraries**, made from each one's `R.txt`: their code reads ids of resources that the app leaves out. Of their words only those Play services shows itself are taken, in English (`worded`).
 
-Another of Google's libraries goes in the list `aars` in the script, which says what else it needs.
+Another of Google's libraries goes in the list `aars` in the script, or `plain` for a JAR, each pinned by its SHA-256. The script says what else it needs.
 
 `bash scripts/check-android.sh` lints the player for Android, and `scripts/check.sh` runs it where the tools are. With `--app` it also builds the app with the quick profile and has Google's tools check an APK and a bundle made of it, which CI does on every push. A release's library is built with [the `dist` profile](release.md#the-android-player).
 
@@ -158,10 +158,34 @@ Blocks of one byte a pixel would take the 84 MB of Car Driving's images and terr
 | Way | On Android |
 |---|---|
 | Guest Key, Email/Password | As elsewhere |
-| Google Login | The system's account picker, which gives an ID token for `google-web-client` with the challenge as its nonce. This is what the browser client sends, so a player is the same user in a hosted game on every platform |
+| Google Login | [The system's account picker](#google-logins-picker) |
 | Steam Login | Needs a way back into the app from the browser |
 
-The desktop's way for Google, an address of the same machine, is [blocked for Android apps](https://developers.google.com/identity/protocols/oauth2/resources/loopback-migration). The developer registers the app id with the fingerprint of each key that signs it, Play's included.
+### Google Login's picker
+
+The player picks an account of the phone's over the game, by Android's [Credential Manager](https://developer.android.com/identity/sign-in/credential-manager-siwg) with Google's button flow (`GetSignInWithGoogleOption`), which shows every account and lets one be added. It gives an ID token for `google-web-client` with the identity role's challenge, in hex, as its nonce. This is what the browser client sends, so the server takes it with no change and a player is the same user on every platform. The desktop's way, an address of the same machine, is [blocked for Android apps](https://developers.google.com/identity/protocols/oauth2/resources/loopback-migration).
+
+`GoogleLogin.java` asks the system, `machine/google.rs` is the player's side of it, and [the login screen](design/login-screen.md#the-phones-picker) is where it is used. Neither logs the token, the nonce or Google's own words, which may name the player. The log has the kind of failure and its number.
+
+What a developer registers is [an Android client for each app id and key](design/login-screen.md#what-a-developer-sets-up), Play's key included.
+
+### What the picker adds
+
+`classes.dex` is 266 KB with it and 55 KB without: about 0.1 MB more to download. What each library's code is of that, once R8 has taken out the rest:
+
+| Library | KB | Licence |
+|---|---|---|
+| Play services `base` 18.5.0 | 62 | Google's for the Android SDK |
+| Play services `basement` 18.5.0 | 46 | The same |
+| `androidx.collection` 1.4.2, which `core` needs too | 27 | Apache-2.0 |
+| `androidx.credentials` 1.6.0 and its Play services half | 25 | Apache-2.0 |
+| Kotlin's standard library 2.1.20 | 13 | Apache-2.0 |
+| Play services `auth` 21.1.1 | 12 | Google's |
+| Play services `identity-credentials` 16.0.0-alpha08, the version `credentials` asks for | 7 | Google's |
+| Play services `tasks` 18.2.0 | 5 | Google's |
+| `googleid` 1.2.1 | 2 | Google's |
+
+The rest is glue that R8 makes. On Android 14 and newer the library asks the system. Before that it asks Play services itself, which is most of the code.
 
 ## Purchases
 
@@ -204,5 +228,5 @@ The wizard [warns](wizard.md#who-cannot-buy) where the providers and the outputs
 |---|---|
 | Slice 1 | A phone to test on. The Android SDK, its NDK and a JDK are installed on the development machine |
 | Slice 4 | A Play Console account in good standing; an app made there for testing, with the id `baseplate.placewright.test` |
-| Slice 5 | The app's fingerprints registered for Google Login |
+| Slice 5 | The clients of Google Login made in Google Cloud, [for each app id and key](design/login-screen.md#what-a-developer-sets-up); an account picked on the phone; and a change from Wi-Fi to mobile data in a hosted game |
 | Slice 7 | A payments profile, a licence tester, and a service account's key, kept outside the repo: [in order](design/google-play.md#trying-it) |
