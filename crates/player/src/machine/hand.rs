@@ -155,6 +155,9 @@ mod phone {
 
     // Of `ActivityInfo`. The first is what the manifest says.
     const SENSOR_LANDSCAPE: i32 = 6;
+    /// With the bottom of the device on the right of the screen, and on its left.
+    const LANDSCAPE: i32 = 0;
+    const REVERSE_LANDSCAPE: i32 = 8;
     const PORTRAIT: i32 = 1;
     const USER: i32 = 2;
 
@@ -194,11 +197,12 @@ mod phone {
         std::mem::take(&mut *presses())
     }
 
-    /// Has the screen held as a `ScreenOrientation` of this number says. Landscape is either
-    /// way round, whichever of its items is asked for, as in a browser.
+    /// Has the screen held as a `ScreenOrientation` of this number says.
     pub fn turn(orientation: u32) {
         let way = match orientation {
-            0..=2 => SENSOR_LANDSCAPE,
+            0 => REVERSE_LANDSCAPE,
+            1 => LANDSCAPE,
+            2 => SENSOR_LANDSCAPE,
             3 => PORTRAIT,
             // As the player holds it, and as their own lock of it says.
             _ => USER,

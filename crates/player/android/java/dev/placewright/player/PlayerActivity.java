@@ -4,11 +4,11 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
 import android.view.KeyEvent;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.window.OnBackInvokedDispatcher;
-import androidx.core.view.WindowCompat;
-import androidx.core.view.WindowInsetsCompat;
-import androidx.core.view.WindowInsetsControllerCompat;
 import com.google.androidgamesdk.GameActivity;
 
 /** The game's only screen. It loads the player's library, which does the rest. */
@@ -46,13 +46,29 @@ public final class PlayerActivity extends GameActivity {
         }
     }
 
-    /** Hides the system's bars. A swipe from an edge shows them for a moment. */
+    /**
+     * Hides the system's bars. A swipe from an edge shows them for a moment. The system is asked
+     * itself: AndroidX's class for this needs a library that is not in the app.
+     */
+    @SuppressWarnings("deprecation")
     private void hideBars() {
-        WindowInsetsControllerCompat bars =
-                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-        bars.setSystemBarsBehavior(
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-        bars.hide(WindowInsetsCompat.Type.systemBars());
+        View view = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController bars = view.getWindowInsetsController();
+            if (bars != null) {
+                bars.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                bars.hide(WindowInsets.Type.systemBars());
+            }
+            return;
+        }
+        view.setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
     }
 
     /** What was over the game, such as a question of the system's, may have brought them back. */

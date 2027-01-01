@@ -283,8 +283,9 @@ impl Window {
         round(model, suggests, 8.0);
         put(model, Some(suggests), "UIListLayout", "Column", &[])?;
 
-        // The button: a bubble with three dots in it.
-        let whole = put(model, Some(core), "ScreenGui", "ChatButton", &layer(0, 0))?;
+        // The button: a bubble with three dots in it. Clear of a camera in the screen, as the
+        // rest of the top bar is.
+        let whole = put(model, Some(core), "ScreenGui", "ChatButton", &layer(0, 1))?;
         let button = [
             line.clone(),
             hidden,

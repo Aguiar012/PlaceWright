@@ -178,6 +178,7 @@ impl App {
         let covered = covered
             .map(|covered| (size[1] as f32 - covered * view.share).max(0.0) / view.ui.scale());
         let typed = view.ui.is_typed_in();
+        let tapped = view.ui.take_tapped();
         let choice = view.ui.draw(view.renderer.as_mut(), size, time, |ui| {
             login::draw(ui, covered, name, logins, &shown, form)
         });
@@ -193,7 +194,9 @@ impl App {
         }
         // A finger has no keyboard of its own.
         let types = view.ui.is_typed_in();
-        if (types != typed || types && fresh) && (!types || view.ui.is_touched()) {
+        // A tap in the box that is typed in already brings it back.
+        let asks = types != typed || types && (fresh || tapped);
+        if asks && (!types || view.ui.is_touched()) {
             self.keyboard.ask_keyboard(&view.window, types);
         }
         view.renderer.render(&empty_frame());

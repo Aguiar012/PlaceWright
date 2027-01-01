@@ -79,6 +79,7 @@ What a build needs:
 - **`-z defs`**, so a missing symbol fails the build and not the start.
 - **Pages of 16 KB**: the library's segments are aligned to them, as Play asks.
 - **R8's keep rules** in `keep.pro`. `GameActivity`'s native half finds classes by name, `WindowInsetsCompat` and `Insets` among them, and R8 removes what only it uses.
+- **Nothing of AndroidX but what is in the two libraries.** `keep.pro` hides what R8 says of missing classes, so code that needs another library, as `WindowInsetsControllerCompat` needs `androidx.collection`, builds and then ends the app at its start. `PlayerActivity` asks Android itself for the bars.
 - **Every resource id of AndroidX `core`**, made from its `R.txt`: its code reads ids of resources that the app leaves out.
 
 The template is 73 MB, nearly all of it the library, which is as large as the Windows player. Half of the library is data.
@@ -113,7 +114,16 @@ A Galaxy A54 (Mali-G68, 8 cores, 120 Hz, Android 16), with a release build, the 
 | Memory in all (PSS) | 388 MB | 695 to 722 MB |
 | Of it, graphics | 166 MB | 380 to 405 MB |
 
-Car Driving is at the edge of what the phone draws at 60: of five runs of one place, two stayed at 60 and three went to [an even 30](design/rendering.md#quality-levels). Hours of play, a phone that has grown hot and one with less memory are not measured.
+Car Driving is at the edge of what the phone draws at 60: of five runs of one place, two stayed at 60 and three went to [an even 30](design/rendering.md#quality-levels). **Coming back.** The process is the same after 20 returns, half by Home and half by the app switcher, and the drawing is whole again in 1.3 s. PSS 5 seconds after a return:
+
+| | Before | 1st | 10th | 20th |
+|---|---|---|---|---|
+| Baseplate | 367 MB | 380 MB | 396 MB | 406 MB |
+| Car Driving | 709 MB | 782 MB | 764 MB | 766 MB |
+
+The Baseplate levels off: 20 more returns end at 409 MB, and what it holds while its player is away stays between 185 and 198 MB.
+
+Hours of play, a phone that has grown hot and one with less memory are not measured.
 
 **Graphics memory** is taken in small blocks on Android (`MEMORY` in `crates/render/src/device/graphics.rs`). In the large ones `wgpu` takes otherwise, Baseplate has 244 MB and Car Driving 427 to 472, at the same speed.
 

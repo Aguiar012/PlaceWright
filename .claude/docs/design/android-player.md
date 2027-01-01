@@ -6,6 +6,7 @@ Part of the [headless core design](../core-design.md): what the player does on a
 2. [Back](#back)
 3. [Typing](#typing): the keyboard on the screen
 4. [Leaving the app and coming back](#leaving-the-app-and-coming-back)
+5. [Seen on a phone](#seen-on-a-phone): what was tried, and what was not
 
 What the system tells and is asked is in `machine/hand.rs`, and in `PlayerActivity` where only Java can: a computer has none of it, so there the same functions say nothing.
 
@@ -19,7 +20,7 @@ The game always fills it. The system's bars are hidden, and a swipe from an edge
 - A `ScreenGui` whose `ScreenInsets` is `None` is as large as the whole picture, and `GetInsetArea` says so.
 - The camera looks at the middle of the whole picture, so nothing in the world jumps as the phone is turned round. `View` in `placewright-gui` and `Lens` in `placewright-script` turn a pixel into a ray by that.
 
-**The way it is held** is [`GameOptions::orientation`](core-menu.md#in-a-browser)'s to say, as in a browser: landscape, either way round, unless the game asks for something else. Android is asked each time that changes. With `options.landscape` off it is as the player holds the phone and as their own lock of it says.
+**The way it is held** is [`GameOptions::orientation`](core-menu.md#in-a-browser)'s to say, as in a browser: landscape, either way round, unless the game asks for something else. `LandscapeLeft` has the bottom of the phone on the left and `LandscapeRight` on the right, and neither turns with the phone. Android is asked each time that changes. With `options.landscape` off it is as the player holds the phone and as their own lock of it says.
 
 **Proposed:** the camera's middle, and the whole picture for `None` alone.
 
@@ -47,7 +48,7 @@ A keyboard on a phone's screen keeps a copy of the text of its own and changes a
 - `TextInputType` and `ReturnKeyType` pick the keyboard.
 - **The box is kept in view.** `OnScreenKeyboardPosition` and `Size` say what the keyboard covers, and a box under it has the whole of the screen's interface shown higher, until it is 8 pixels clear. To scripts nothing moves. A game that moves its box clear itself has nothing moved.
 - A player who puts the keyboard away has left the box, as in a browser.
-- The [login screen](login-screen.md) is typed in the same way, and its form moves up.
+- The [login screen](login-screen.md) is typed in the same way, and its form moves up. The keyboard comes with the first tap in a box, and a tap brings back one that was put away.
 - `GameTextInput` writes what is typed to the system's log, passwords too. `keep.pro` has R8 take that out.
 
 **Proposed:** what is composed in `Text` at once, the interface shown higher, and the 8 pixels.
@@ -95,8 +96,25 @@ So a game that saves only as its player leaves loses what was done since its las
 
 ### Little memory
 
-When Android says that memory is short, Luau's garbage is collected, and for 30 seconds the client says that it is [short of memory](streaming.md), so a place with streaming sends it less. The drawing, which takes the most, is already gone while the player is away.
+When Android says that memory is short, Luau's garbage is collected, and for 30 seconds the client says that it is [short of memory](streaming.md), so a place with streaming sends it less. Android says the same to every app its player leaves. That collects the garbage too, and does not count as short of memory. The drawing, which takes the most, is already gone while the player is away.
 
 **Proposed:** everything in this section.
 
 A recorded [`leave`](rendering.md#recorded-input) has the player leave for some seconds on any machine, which `crates/player/tests/all/away.rs` checks the clocks, the saves and the picture with.
+
+## Seen on a phone
+
+On a Galaxy A54 with Android 16 and the navigation bar of three buttons:
+
+- **The bar** is hidden in landscape either way round and in portrait, the picture goes across the whole screen, and the jump button is whole. It is hidden again after a swipe, after coming back and after the keyboard has gone. While the keyboard is up Android shows it, and the interface keeps clear of it.
+- **Leaving** for 20 returns in the Baseplate and in Car Driving, seated in a car: the place, the clocks and the picture are as they were, and [memory](../android.md#measured-on-a-phone) levels off. A process ended while its player was away starts again with the value saved in its last second. **Leave** runs `PlayerRemoving` and `BindToClose`.
+- **A hosted game**, joined over a WebSocket: after 30 seconds away the connection is still there. With the server gone the player comes back to the words for a lost connection, and **Retry** joins again.
+- **Typing** in boxes, the chat and the login: a word corrected, an emoji, a caret set in the middle, many lines, Return and Back.
+- **The GUI place and the interaction place**, each both ways round: buttons, tabs, a dialog, a click detector, a prompt and a drag.
+
+Not tried: the screen lock, a call, headphones pulled out while away, an app swiped away in the switcher, a phone with Android 12 or older, one with gestures in place of the bar, and hours away.
+
+What was found and is left as it is:
+
+- A tap in the lower left, where [the thumbstick](client-scripts.md#the-control-script) comes up, reaches no click detector: its area takes it. The player turns the camera to tap what is there.
+- An emoji that is typed is in `Text` and is drawn as an empty box.

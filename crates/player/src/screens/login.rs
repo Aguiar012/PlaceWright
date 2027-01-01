@@ -36,6 +36,9 @@ pub struct Form {
     pub password: String,
     /// Whether its first box is still to be given the keyboard.
     fresh: bool,
+    /// The box that Enter goes on to. It has the keyboard from the next frame, as it would
+    /// take the same Enter as its own.
+    next: Option<&'static str>,
 }
 
 impl Default for Form {
@@ -46,6 +49,7 @@ impl Default for Form {
             name: String::new(),
             password: String::new(),
             fresh: true,
+            next: None,
         }
     }
 }
@@ -56,6 +60,15 @@ const NAME: &str = "login-name";
 const PASSWORD: &str = "login-password";
 
 impl Form {
+    /// Has Enter go on to the `next` box while there is no password yet. Whether it does.
+    fn goes_on(&mut self, next: &'static str) -> bool {
+        let goes = self.password.is_empty();
+        if goes {
+            self.next = Some(next);
+        }
+        goes
+    }
+
     /// The box that has the keyboard, what it is for and its words.
     fn focused(&mut self, context: &egui::Context) -> Option<(Id, TextKind, &mut String)> {
         let has = context.memory(|memory| memory.focused())?;
@@ -161,6 +174,9 @@ pub fn draw(
     shown: &Shown,
     form: &mut Form,
 ) -> Option<Choice> {
+    if let Some(next) = form.next.take() {
+        ui.memory_mut(|memory| memory.request_focus(Id::unique(next)));
+    }
     let whole = ui.max_rect();
     let painter = ui.painter().clone();
     painter.rect_filled(whole, CornerRadius::ZERO, BACKGROUND);
@@ -209,11 +225,12 @@ pub fn draw(
                 if std::mem::take(&mut form.fresh) {
                     edit.request_focus();
                 }
-                entered |= enters(ui, &edit);
+                let next = if form.registering { NAME } else { PASSWORD };
+                entered |= enters(ui, &edit) && !form.goes_on(next);
             }
             Row::Name => {
                 let edit = field(ui, line, NAME, "User name", &mut form.name, false);
-                entered |= enters(ui, &edit);
+                entered |= enters(ui, &edit) && !form.goes_on(PASSWORD);
             }
             Row::Password => {
                 let words = &mut form.password;
@@ -509,6 +526,22 @@ mod tests {
         assert_eq!(form.email, "ada@example.com");
         assert_eq!(form.password, "correct horse");
         assert!(!form.registering);
+    }
+
+    #[test]
+    fn enter_goes_on_to_a_password_not_yet_typed() {
+        let logins = only(|logins| logins.email = true);
+        let mut form = Form::default();
+        let text = |words: &str| Event::Text(words.to_owned());
+        let turns = vec![
+            vec![],
+            vec![text("a@b.c")],
+            vec![key(Key::Enter)],
+            vec![text("secret12")],
+        ];
+        let chosen = run(&logins, &Shown::Choosing(""), &mut form, turns);
+        assert!(chosen.is_empty());
+        assert_eq!((&*form.email, &*form.password), ("a@b.c", "secret12"));
     }
 
     #[test]

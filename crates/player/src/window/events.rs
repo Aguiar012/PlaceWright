@@ -19,6 +19,7 @@ use super::away::UNSEEN_FRAME;
 use super::view::{picture_size, Cursor, View};
 use crate::machine::graphics;
 use crate::machine::hand::Press;
+use crate::machine::life::{self, Said};
 use crate::machine::program::IN_HAND;
 use crate::machine::{hand, log, memory};
 use crate::screens::screen::Choice;
@@ -450,16 +451,20 @@ impl ApplicationHandler for App {
     }
 
     /// The system runs short of memory. What the scripts hold no more is let go of at once,
-    /// and the server is asked for less of the world with the next frames.
+    /// and the server is asked for less of the world with the next frames. Android says the
+    /// same to every app the player leaves, which tells nothing of how much there is.
     fn memory_warning(&mut self, _: &ActiveEventLoop) {
-        memory::warned();
+        let left = self.away.is() || self.away.window_taken || life::said() == Said::Away;
+        if !left {
+            memory::warned();
+        }
         let before = memory::used();
         if let Some(game) = self.game_mut() {
             game.client.runtime.collect_garbage();
         }
         let megabytes = |used: Option<u64>| used.unwrap_or(0) >> 20;
         log::note(&format!(
-            "the system is short of memory: {} MB in use, {} MB after letting go",
+            "the system asks for memory: {} MB in use, {} MB after letting go",
             megabytes(before),
             megabytes(memory::used())
         ));
