@@ -6,6 +6,7 @@
 //!   a [`DataStore`](placewright_roles::DataStore), a [`MemoryStore`](placewright_roles::MemoryStore) or
 //!   [`Messaging`](placewright_roles::Messaging). [`StoreWorker`] is the first two's.
 //! - [`UserWorker`] is the caller's side of [`UserRecords`], whose calls wait.
+//! - [`ask_and_wait`] is for a thread that may wait for a data store.
 //!
 //! What a thread runs on, such as a `tokio` runtime, is its own business: nothing here
 //! knows of one, so the caller's side works inside a runtime as well as outside.
@@ -14,10 +15,11 @@ use std::collections::VecDeque;
 use std::io;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use placewright_roles::{
-    DataError, DataResult, MemoryError, MessagingError, MessagingEvent, RequestId, UserAsk,
-    UserRecords, UserReply,
+    DataError, DataRequest, DataResult, DataStore, MemoryError, MessagingError, MessagingEvent,
+    RequestId, UserAsk, UserRecords, UserReply,
 };
 
 /// How a worker's thread says whether it could open what it works on.
@@ -266,7 +268,21 @@ impl<Q: Send + 'static, A: Answer + Send + 'static> RequestWorker<Q, A> {
     }
 }
 
-type UserJob = (UserAsk, Sender<Result<UserReply, String>>);
+/// Asks a store for one thing and waits for it, on a thread that may wait and that alone asks
+/// this store: the answers to whatever else was asked of it are dropped.
+pub fn ask_and_wait<S: DataStore + ?Sized>(store: &mut S, request: DataRequest) -> DataResult {
+    let id = store.request(request);
+    loop {
+        let answers = store.poll().into_iter();
+        if let Some((_, answer)) = { answers }.find(|(answered, _)| *answered == id) {
+            return answer;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// What is asked and where the answer goes, if anyone waits for it.
+type UserJob = (UserAsk, Option<Sender<Result<UserReply, String>>>);
 
 /// The caller's side of user records kept by a thread. A call waits for its answer.
 pub struct UserWorker(Worker<UserJob>);
@@ -278,7 +294,12 @@ impl UserRequests {
     /// Answers each call in turn until the records are dropped.
     pub fn answer_each(self, mut carry_out: impl FnMut(UserAsk) -> Result<UserReply, String>) {
         while let Ok((ask, reply)) = self.0.recv() {
-            let _ = reply.send(carry_out(ask));
+            let answer = carry_out(ask);
+            match (reply, answer) {
+                (Some(reply), answer) => drop(reply.send(answer)),
+                (None, Err(why)) => eprintln!("warning: a player's visit was not noted: {why}"),
+                (None, Ok(_)) => {}
+            }
         }
     }
 }
@@ -297,10 +318,14 @@ impl UserRecords for UserWorker {
     fn ask(&mut self, ask: UserAsk) -> Result<UserReply, String> {
         let (reply, answer) = mpsc::channel();
         // A job the thread will not do is dropped with its reply, which ends the wait.
-        self.0.hand((ask, reply));
+        self.0.hand((ask, Some(reply)));
         answer
             .recv()
             .map_err(|_| "the user records' thread stopped".to_owned())?
+    }
+
+    fn note(&mut self, ask: UserAsk) {
+        self.0.hand((ask, None));
     }
 }
 

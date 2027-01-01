@@ -8,16 +8,21 @@
 //! expire. What has expired is never read, and is removed once in a while, when
 //! [`Sweep`] says so.
 //!
+//! [`people`] does the same for what the user records keep of players beside their logins.
+//!
 //! This crate links no database, so a program that links one store has no other's
 //! client in it. The design is in `.claude/docs/design/data-store.md`.
 
+mod people;
 mod query;
 
 use placewright_roles::{
-    kept_until, DataError, DataKey, DataReply, DataRequest, DataResult, Entry, Info, ListKeys,
-    ListStores, ListVersions, Sorted, StoreInfo, Version, VersionInfo, Write, KEPT_MS,
+    kept_until, DataError, DataKey, DataReply, DataRequest, DataResult, Entry, FoundKey, GameId,
+    Info, ListKeys, ListKeysOf, ListStores, ListVersions, Sorted, StoreInfo, Version, VersionInfo,
+    Write, KEPT_MS, LONGEST_NAME, SALES_KEPT_MS,
 };
 
+pub use people::{only_reads, people, People};
 pub use query::{Bound, Query};
 
 /// A database's tables, on one connection.
@@ -30,6 +35,8 @@ pub trait Tables {
     const ORDERED: &'static str;
     /// The condition that a row is of a standard store.
     const STANDARD: &'static str;
+    /// The value of a row's `ordered`, as a number: 0 or 1.
+    const IS_ORDERED: &'static str;
 
     /// Every row a query gives.
     async fn rows(&mut self, query: Query) -> Result<Vec<Self::Row>, Self::Error>;
@@ -49,6 +56,13 @@ pub trait Tables {
 
     /// Adds the condition that a column's text starts with `prefix`, compared by bytes.
     fn starts_with(query: &mut Query, column: &str, prefix: &str);
+
+    /// Adds the condition that the column `user_ids` holds a user.
+    fn holds_user(query: &mut Query, user: i64);
+
+    /// Adds the condition that the column `key` has a whole number in it, with no digit before
+    /// it or after it.
+    fn has_number(query: &mut Query, number: i64);
 
     fn number(row: &Self::Row, column: &str) -> Result<i64, Self::Error>;
     /// A number that may be null.
@@ -70,14 +84,17 @@ pub struct Sweep {
 }
 
 impl Sweep {
-    /// The time of a write that what has expired is to be removed with, if that was not
-    /// done lately.
-    pub fn due(&self, request: &DataRequest) -> Option<u64> {
-        let (DataRequest::Set(_, write) | DataRequest::WriteIf { write, .. }) = request else {
+    /// The time of a write that what has expired is to be removed with, and the game it is
+    /// of, if that was not done lately.
+    pub fn due(&self, request: &DataRequest) -> Option<(u64, GameId)> {
+        let (DataRequest::Set(key, write) | DataRequest::WriteIf { key, write, .. }) = request
+        else {
             return None;
         };
         let due = |swept: u64| write.now_ms >= swept.saturating_add(SWEEP_MS);
-        self.swept_ms.is_none_or(due).then_some(write.now_ms)
+        self.swept_ms
+            .is_none_or(due)
+            .then_some((write.now_ms, key.game))
     }
 
     /// It is being removed, at a write's time.
@@ -89,6 +106,13 @@ impl Sweep {
 /// The time up to which what was replaced or removed has expired.
 pub fn expired_ms(now_ms: u64) -> i64 {
     now_ms.saturating_sub(KEPT_MS) as i64
+}
+
+/// The time up to which the lines of sales have expired. They are the entries of the ordered
+/// store [`SALES`](placewright_roles::SALES) in the scope
+/// [`SALES_SCOPE`](placewright_roles::SALES_SCOPE), whose rank is their time.
+pub fn sales_expired_ms(now_ms: u64) -> i64 {
+    now_ms.saturating_sub(SALES_KEPT_MS) as i64
 }
 
 /// The key a request writes. Such a request must run in a transaction in which nobody
@@ -156,8 +180,19 @@ pub async fn carry_out<T: Tables>(
         }
         DataRequest::ListVersions(list) => DataReply::Versions(versions(tables, list).await?),
         DataRequest::ListKeys(list) => DataReply::Keys(keys(tables, list).await?),
+        DataRequest::ListEntries(list) => DataReply::Entries(entries(tables, list).await?),
         DataRequest::ListStores(list) => DataReply::Stores(stores(tables, list).await?),
-        DataRequest::Sorted(list) => DataReply::Sorted(sorted(tables, list).await?),
+        DataRequest::Sorted(list) => {
+            let rows = sorted(tables, list, "key, rank").await?;
+            let rows = rows.iter();
+            let each = rows.map(|row| Ok((T::text(row, "key")?, T::number(row, "rank")?)));
+            DataReply::Sorted(each.collect::<Result<_, _>>()?)
+        }
+        DataRequest::SortedEntries(list) => {
+            let rows = sorted(tables, list, "*").await?;
+            DataReply::Entries(entries_of::<T>(&rows, "key")?)
+        }
+        DataRequest::ListKeysOf(list) => DataReply::Found(keys_of(tables, list).await?),
     }))
 }
 
@@ -240,8 +275,8 @@ async fn put<T: Tables>(
         updated_ms: now_ms,
     };
     if let Some(before) = before {
-        let marked = value.is_none() || before.value.is_none();
-        if kept_until(key.ordered, marked, before.info.updated_ms, now_ms).is_some() {
+        let always = write.keep || value.is_none() || before.value.is_none();
+        if kept_until(key.ordered, always, before.info.updated_ms, now_ms).is_some() {
             let mut query = Query::new(
                 "INSERT INTO old_versions (game, ordered, store, scope, key, value, version,
                      user_ids, metadata, created_ms, updated_ms, replaced_ms)
@@ -385,14 +420,28 @@ fn direction(ascending: bool) -> (&'static str, &'static str) {
     }
 }
 
-/// Starts a query on the latest version of a game's standard keys that are listed.
-fn listed<T: Tables>(what: &str, game: i64, now_ms: u64) -> Query {
+/// Starts a query on the latest version of a game's keys that are listed.
+fn listed(what: &str, game: GameId, now_ms: u64) -> Query {
     let mut query = Query::new(what);
-    query.push(" FROM records WHERE game = ").bind(game);
-    query.push(" AND ").push(T::STANDARD);
+    query.push(" FROM records WHERE game = ");
+    query.bind(game.0 as i64);
     query.push(" AND (value IS NOT NULL OR updated_ms > ");
     query.bind(expired_ms(now_ms)).push(")");
     query
+}
+
+/// The condition that a row is of an ordered store, or of a standard one.
+fn kind<T: Tables>(ordered: bool) -> &'static str {
+    match ordered {
+        true => T::ORDERED,
+        false => T::STANDARD,
+    }
+}
+
+/// Adds the condition that a store is not the engine's own.
+fn not_engines(query: &mut Query) {
+    query.push(" AND length(store) <= ");
+    query.bind(LONGEST_NAME as i64);
 }
 
 /// Adds the part of a list that starts with a text and follows another.
@@ -406,13 +455,15 @@ fn in_part<T: Tables>(query: &mut Query, column: &str, prefix: &str, after: Opti
     }
 }
 
-async fn keys<T: Tables>(tables: &mut T, list: ListKeys) -> Result<Vec<String>, T::Error> {
+/// The query of a list of keys, each with its `path` and the columns `more`.
+fn keys_query<T: Tables>(list: &ListKeys, more: &str) -> Query {
     let path = match &list.scope {
         Some(_) => "key",
         None => "(scope || '/' || key)",
     };
-    let select = format!("SELECT {path} AS path");
-    let mut query = listed::<T>(&select, list.game.0 as i64, list.now_ms);
+    let select = format!("SELECT {path} AS path{more}");
+    let mut query = listed(&select, list.game, list.now_ms);
+    query.push(" AND ").push(kind::<T>(list.ordered));
     query.push(" AND store = ").bind(list.store.as_str());
     if let Some(scope) = &list.scope {
         query.push(" AND scope = ").bind(scope.as_str());
@@ -423,16 +474,84 @@ async fn keys<T: Tables>(tables: &mut T, list: ListKeys) -> Result<Vec<String>, 
     in_part::<T>(&mut query, path, &list.prefix, list.after.as_deref());
     query.push(" ORDER BY path LIMIT ");
     query.bind(i64::from(list.limit));
-    let rows = tables.rows(query).await?;
+    query
+}
+
+async fn keys<T: Tables>(tables: &mut T, list: ListKeys) -> Result<Vec<String>, T::Error> {
+    let rows = tables.rows(keys_query::<T>(&list, "")).await?;
     rows.iter().map(|row| T::text(row, "path")).collect()
 }
 
+async fn entries<T: Tables>(
+    tables: &mut T,
+    mut list: ListKeys,
+) -> Result<Vec<(String, Entry)>, T::Error> {
+    list.exclude_deleted = true;
+    let more = ", value, version, user_ids, metadata, created_ms, updated_ms";
+    let rows = tables.rows(keys_query::<T>(&list, more)).await?;
+    entries_of::<T>(&rows, "path")
+}
+
+/// The entries in rows, each with the text of the column `name`.
+fn entries_of<T: Tables>(rows: &[T::Row], name: &str) -> Result<Vec<(String, Entry)>, T::Error> {
+    let mut entries = Vec::new();
+    for row in rows {
+        if let Some(entry) = kept::<T>(row)?.entry() {
+            entries.push((T::text(row, name)?, entry));
+        }
+    }
+    Ok(entries)
+}
+
+async fn keys_of<T: Tables>(tables: &mut T, list: ListKeysOf) -> Result<Vec<FoundKey>, T::Error> {
+    let select = format!(
+        "SELECT {} AS is_ordered, store, scope, key, updated_ms,
+                CAST(CASE WHEN value IS NULL THEN 1 ELSE 0 END AS bigint) AS deleted",
+        T::IS_ORDERED
+    );
+    let mut query = listed(&select, list.game, list.now_ms);
+    not_engines(&mut query);
+    query.push(" AND (");
+    T::holds_user(&mut query, list.user);
+    query.push(" OR ");
+    T::has_number(&mut query, list.user);
+    query.push(")");
+    if let Some(after) = &list.after {
+        query.push(" AND (ordered, store, scope, key) > (");
+        query.bind(after.ordered).push(", ");
+        query.bind(after.store.as_str()).push(", ");
+        query.bind(after.scope.as_str()).push(", ");
+        query.bind(after.key.as_str()).push(")");
+    }
+    query.push(" ORDER BY ordered, store, scope, key LIMIT ");
+    query.bind(i64::from(list.limit));
+    let rows = tables.rows(query).await?;
+    rows.iter()
+        .map(|row| {
+            let mut key = DataKey::new(
+                list.game,
+                T::text(row, "store")?,
+                T::text(row, "scope")?,
+                T::text(row, "key")?,
+            );
+            key.ordered = T::number(row, "is_ordered")? != 0;
+            Ok(FoundKey {
+                key,
+                updated_ms: number::<T>(row, "updated_ms")?,
+                deleted: T::number(row, "deleted")? != 0,
+            })
+        })
+        .collect()
+}
+
 async fn stores<T: Tables>(tables: &mut T, list: ListStores) -> Result<Vec<StoreInfo>, T::Error> {
-    let mut query = listed::<T>(
+    let mut query = listed(
         "SELECT store, MIN(created_ms) AS created_ms, MAX(updated_ms) AS updated_ms",
-        list.game.0 as i64,
+        list.game,
         list.now_ms,
     );
+    query.push(" AND ").push(kind::<T>(list.ordered));
+    not_engines(&mut query);
     in_part::<T>(&mut query, "store", &list.prefix, list.after.as_deref());
     query.push(" GROUP BY store ORDER BY store LIMIT ");
     query.bind(i64::from(list.limit));
@@ -448,13 +567,20 @@ async fn stores<T: Tables>(tables: &mut T, list: ListStores) -> Result<Vec<Store
         .collect()
 }
 
-async fn sorted<T: Tables>(tables: &mut T, list: Sorted) -> Result<Vec<(String, i64)>, T::Error> {
-    let mut query = Query::new("SELECT key, rank FROM records WHERE ");
+/// The `columns` of the keys of an ordered store, by rank.
+async fn sorted<T: Tables>(
+    tables: &mut T,
+    list: Sorted,
+    columns: &str,
+) -> Result<Vec<T::Row>, T::Error> {
+    let mut query = Query::new("SELECT ");
+    query.push(columns).push(" FROM records WHERE ");
     query.push(T::ORDERED);
     query.push(" AND game = ").bind(list.game.0 as i64);
     query.push(" AND store = ").bind(list.store.as_str());
     query.push(" AND scope = ").bind(list.scope.as_str());
     query.push(" AND rank IS NOT NULL");
+    in_part::<T>(&mut query, "key", &list.prefix, None);
     if let Some(min) = list.min {
         query.push(" AND rank >= ").bind(min);
     }
@@ -468,8 +594,5 @@ async fn sorted<T: Tables>(tables: &mut T, list: Sorted) -> Result<Vec<(String, 
     }
     query.push(&format!(" ORDER BY rank {order}, key {order} LIMIT "));
     query.bind(i64::from(list.limit));
-    let rows = tables.rows(query).await?;
-    rows.iter()
-        .map(|row| Ok((T::text(row, "key")?, T::number(row, "rank")?)))
-        .collect()
+    tables.rows(query).await
 }

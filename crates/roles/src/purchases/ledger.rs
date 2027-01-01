@@ -3,7 +3,8 @@
 //!
 //! An order is written before its payment begins, and again with the provider's name for
 //! the payment before the player is shown where to pay. Once it is paid it is marked so,
-//! and once what it is for is given it is removed. So a payment that was begun is found
+//! and once what it is for is given its line is written in the [history](super::sales) and it is
+//! removed. So a payment that was begun is found
 //! again, and so is what was paid for and not given, whatever stops in between.
 
 use std::fmt;
@@ -68,6 +69,11 @@ pub fn orders_of(user: i64) -> (&'static str, String) {
     (ORDERS, format!("{user}/"))
 }
 
+/// The scope the orders of every user are in.
+pub(crate) fn orders_of_all() -> &'static str {
+    ORDERS
+}
+
 /// Where it is kept that a user owns a pass.
 pub fn pass_key(game: GameId, user: i64, pass: i64) -> DataKey {
     DataKey::new(game, LEDGER, PASSES, format!("{user}/{pass}"))
@@ -89,6 +95,13 @@ impl Goods {
             Goods::Product => "product",
             Goods::Pass => "pass",
         }
+    }
+
+    /// What goes by that name.
+    pub(crate) fn named(name: &str) -> Option<Goods> {
+        [Goods::Product, Goods::Pass]
+            .into_iter()
+            .find(|goods| goods.name() == name)
     }
 }
 
@@ -154,11 +167,7 @@ impl Order {
         if !matches!(parts.next()?, "2" | "3") {
             return None;
         }
-        let goods = match parts.next()? {
-            "product" => Goods::Product,
-            "pass" => Goods::Pass,
-            _ => return None,
-        };
+        let goods = Goods::named(parts.next()?)?;
         let item = parts.next()?.parse().ok()?;
         let robux = parts.next()?.parse().ok()?;
         let amount = parts.next()?.parse().ok()?;

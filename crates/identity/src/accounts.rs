@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use placewright_pack::Logins;
 use placewright_roles::{
-    Challenge, Credential, GameId, Identity, Login, LoginError, LoginRefusal, RequestId, Secret,
-    SessionToken, SignIn, SignedIn, UserAsk, UserRecord, UserRecords, UserReply, CHALLENGE_LEN,
+    Barred, Challenge, Credential, GameId, Identity, Login, LoginError, LoginRefusal, RequestId,
+    Secret, SessionToken, SignIn, SignedIn, UserAsk, UserId, UserRecord, UserRecords, UserReply,
+    CHALLENGE_LEN,
 };
 use sha2::{Digest, Sha256};
 
@@ -355,5 +356,13 @@ impl Identity for AccountIdentity {
     fn sign_off(&mut self, token: &SessionToken) -> Result<(), LoginError> {
         let session = hash_of(&token.0);
         self.ask(UserAsk::End { session }).map(|_| ())
+    }
+
+    fn barred(&mut self, user: UserId, from: Option<IpAddr>) -> Result<Option<Barred>, LoginError> {
+        self.guests.barred(user, from)
+    }
+
+    fn came(&mut self, user: UserId, from: Option<IpAddr>) {
+        self.guests.came(user, from);
     }
 }

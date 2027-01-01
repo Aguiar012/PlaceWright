@@ -20,6 +20,10 @@ enum DataRequest {
     ListKeys(ListKeys),
     ListStores(ListStores),
     Sorted(Sorted),
+    // For the admin panel and the engine's own stores.
+    ListEntries(ListKeys),
+    SortedEntries(Sorted),
+    ListKeysOf(ListKeysOf),
 }
 
 enum DataReply {
@@ -30,6 +34,8 @@ enum DataReply {
     Keys(Vec<String>),
     Stores(Vec<StoreInfo>),
     Sorted(Vec<(String, i64)>),
+    Entries(Vec<(String, Entry)>),
+    Found(Vec<FoundKey>),
 }
 
 type DataResult = Result<DataReply, DataError>;
@@ -38,15 +44,26 @@ type DataResult = Result<DataReply, DataError>;
 The store is asked and polled, as a connection is sent on and received from: `request` hands a request over and returns its id at once, before anything is done, and `poll` returns the replies that have arrived since the last call. Neither waits, so a slow store never holds up a frame.
 
 - A `DataKey` is the game id, whether the store is ordered, the store's name, its scope and the key: the last three are the arguments of `GetDataStore` and `GetAsync`. An ordered store and a standard one of the same name share nothing.
-- A `Write` is a value, the user ids it is about, metadata, its `rank` in an ordered store, and the time. Values and metadata are bytes the store does not read. An `Entry` is a value, its `Version` and its `Info`: the user ids, the metadata, and when the key was made and last written.
+- A `Write` is a value, the user ids it is about, metadata, its `rank` in an ordered store, the time, and whether to `keep` what it replaces whatever the hour. Values and metadata are bytes the store does not read. An `Entry` is a value, its `Version` and its `Info`: the user ids, the metadata, and when the key was made and last written.
 - **The time comes with the request**, in milliseconds since 1970: a store has no clock of its own, so a test moves it.
 - Every write gives a key a version it has never had, even after the key was removed, so a stale version never matches.
 - `WriteIf` writes only if the key is still at the `expected` version; `None` expects it absent. The check and the write are one step. Otherwise it fails with `DataError::Conflict`, holding what is there.
 - **Older versions.** As Roblox documents them, a write in a new hour of the clock keeps what it replaces as an older version, one in the same hour replaces it, and a removal always keeps it, leaving a mark that the key was deleted. An older version, and the mark, is kept for 30 days from when it was replaced (`kept_until`). An ordered store keeps none, and a removal from one leaves nothing.
-- **Lists** give at most `limit` items after a named one, so a page is asked for again from its last item. Keys and stores come in the order of their bytes, sorted entries by rank and then key. `ListKeys` with no scope gives `scope/key` over every scope.
+- **Lists** give at most `limit` items after a named one, so a page is asked for again from its last item. Keys and stores come in the order of their bytes, sorted entries by rank and then key. `ListKeys` with no scope gives `scope/key` over every scope. Stores and keys are listed of the standard stores or, with `ordered`, of the ordered ones.
 - A request that could not be carried out is answered with `DataError::Failed`. Every request gets exactly one reply.
 - **Order:** one store carries out its requests in the order they were made, whatever their keys, and `poll` returns the replies in that order. A read made after a write sees it. Two stores on the same data are not ordered with each other; a version check is what keeps them apart.
 - A `RequestId` is a number one store gives once. Replies go to whoever polls the store, so a store has one owner, who routes each reply by its id. A script call that yields keeps its id and is resumed when the reply is polled.
+
+**The engine's own stores** are those whose name is longer than the 50 characters a script may give one (`is_engines`): the [orders](purchases.md#orders) and the [history of sales](purchases.md#the-history-of-sales). `ListStores` and `ListKeysOf` leave them out.
+
+### For the admin panel
+
+**Proposed.**
+
+- `ListKeysOf` gives the keys of a game that are about a user, over every store and scope, ordered ones too, in pages: those whose `user_ids` hold the user, and those whose text holds the id as a whole number, so `Player_1042` is of 1042 and not of 104. A `FoundKey` is the key, when it was last written, and whether it was removed and has older versions alone. It reads every key of the game, which no index helps, so it takes longer the more there is; in Postgres it has the 5 seconds of any request.
+- `ListVersions` and `GetVersion` give a key's older versions and what one held.
+- `Write::edit(&entry, value, rank, now_ms)` makes a write that keeps the entry's user ids and metadata and, with `keep`, leaves what it replaces as an older version within the same hour too. Sent as a `WriteIf` at the entry's version, it never writes over a newer save. An ordered store keeps none all the same.
+- `ListEntries` and `SortedEntries` are `ListKeys` and `Sorted` with each whole entry.
 
 `Update` is what `UpdateAsync` needs, as a state machine over those requests. `Update::start(store, key)` asks for the read. The owner hands the reply to the request `waiting()` names to `step(store, reply, change)`, which returns `None` if it made another request, or the outcome: what the key holds afterwards, or the error. `change` makes the new write from the old entry; returning `None` writes nothing. A write that loses makes the value again from the entry its conflict holds, with no second read, so `change` runs once for the read and once more for each write lost.
 
@@ -65,7 +82,7 @@ The store is asked and polled, as a connection is sent on and received from: `re
 | `versions` | `id` 0, `last` integer | The last version given out, to any key |
 
 - A write takes the next number from `versions` in the same transaction, so a version is never given twice, to any key, even after a removal or a restart.
-- What is past its 30 days is never given, and is deleted by the first write of each hour.
+- What is past its 30 days is never given, and is deleted by the first write of each hour, as are sales past their [2 years](purchases.md#the-history-of-sales).
 - `Set`, `Remove` and `WriteIf` each run in one `BEGIN IMMEDIATE` transaction, which takes the file's write lock before reading, so another connection cannot write between the version check and the write. A conflict rolls back.
 - A game id is kept as the signed 64-bit number with the same bits, since SQLite's integers are signed.
 - The schema is a list of steps, and SQLite's `user_version` the number of those a file has had; opening runs the rest. A file from before times were kept has its values count as written when it is first opened. Opening a file with a newer version fails.
