@@ -6,7 +6,7 @@ use std::path::Path;
 use placewright_download::NamedKey;
 use placewright_pack::Hash;
 use placewright_packager::project::Paid;
-use placewright_payments::{planned, Field, Provider, Settings, Use};
+use placewright_payments::{planned, providers, Field, Provider, Settings, Use};
 use placewright_roles::Platform;
 
 use super::{Notice, Wizard};
@@ -46,8 +46,8 @@ fn is_wrong(field: &Field, told: &Settings) -> bool {
 }
 
 impl Wizard {
-    /// Has the developer choose among these providers and not those a release offers: a
-    /// test's way to one that no game can choose yet.
+    /// Has the developer choose among these providers and not those a release offers. Those it
+    /// leaves out are to come, as far as the developer is told.
     pub fn offer(&mut self, providers: &[&'static dyn Provider]) {
         self.providers = providers.to_vec();
     }
@@ -63,7 +63,7 @@ impl Wizard {
             let mut offered = self.providers.iter();
             offered.any(|other| other.name() == one.name())
         };
-        let all = planned().iter().copied();
+        let all = planned().iter().chain(providers()).copied();
         all.filter(|one| !is_offered(*one)).collect()
     }
 

@@ -43,8 +43,9 @@ const MOST_UNPAID: usize = 20;
 const MOST_ASKED: usize = 16;
 
 /// The longest word of a device's store for a purchase, and the most of one player that wait
-/// to be looked at.
-const LONGEST_TOKEN: usize = 2000;
+/// to be looked at. Google Play's holds all that Google says of the purchase, signed: some 1300
+/// bytes. One with the order has to fit in a word, of 8192.
+const LONGEST_TOKEN: usize = 6000;
 const MOST_HANDED: usize = 32;
 
 /// How often a player's order is looked for that something was handed in for.

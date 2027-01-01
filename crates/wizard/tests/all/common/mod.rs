@@ -382,10 +382,9 @@ pub fn with_google(fake: &Arc<Fake>, cache: &Path) -> (placewright_wizard::Servi
     (services, google)
 }
 
-/// PayPal and Google Play, of which no game can choose the second yet.
+/// PayPal and Google Play.
 pub fn both() -> [&'static dyn Provider; 2] {
-    let paypal = placewright_payments::provider("paypal").unwrap();
-    [paypal, &placewright_payments::google_play::GooglePlay]
+    ["paypal", "google-play"].map(|name| placewright_payments::provider(name).unwrap())
 }
 
 /// The file of the service account's key, as Google gives it.

@@ -40,4 +40,4 @@ placewright-cli help                      # every command and option
 
 Assets are downloaded in the [wizard](wizard.md) alone. The command uses the files already in the [assets folder](assets.md#where-the-files-are).
 
-A game that sells things needs the payment provider's secret, which is never in the project file. `check` and `build` read it from the environment, as `PLACEWRIGHT_PAYPAL_SECRET`.
+A game that sells things needs the payment provider's secret, which is never in the project file. `check` and `build` read it from the environment, as `PLACEWRIGHT_PAYPAL_SECRET` and, for a hosted game that sells through Google Play, `PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT`: the whole text of the key file Google gives you.

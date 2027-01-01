@@ -17,7 +17,7 @@ use crate::dev::fly_camera::FlyCamera;
 use crate::dev::replay::FrameClock;
 use crate::host::give_real_time;
 use crate::machine::typing::TextEntry;
-use crate::machine::{audio, graphics, input};
+use crate::machine::{audio, graphics, input, store};
 use crate::session::game::Game;
 use crate::session::join::{Join, Joined, Progress};
 use crate::session::saves;
@@ -60,6 +60,9 @@ impl App {
                 client.set_options(&setup.options);
                 client.set_locale(locale);
                 client.set_look(saves::look(&setup.save));
+                if let Some(store) = setup.sells_in_store.then(store::open).flatten() {
+                    client.set_device_store(store);
+                }
                 Ok(client)
             };
             self.timings.part("join", || {

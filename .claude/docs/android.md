@@ -1,6 +1,6 @@
 # Android
 
-How a game is built for Android phones and tablets: the single-player game and the client, as an APK and for Google Play. Of it are built the player, which runs on a phone; [the app](#building-the-app) it is in; [the two outputs](#the-outputs), which the packager makes of that app and a game; [who a player pays through](#purchases); Google Play's billing, but for the app's half; and [the wizard's side](wizard.md#android) of it all. The slices are in [the roadmap](roadmap.md#m11-android-xl).
+How a game is built for Android phones and tablets: the single-player game and the client, as an APK and for Google Play. Of it are built the player, which runs on a phone; [the app](#building-the-app) it is in; [the two outputs](#the-outputs), which the packager makes of that app and a game; [who a player pays through](#purchases); [Google Play's billing](design/google-play.md), which has not been tried with a real purchase; and [the wizard's side](wizard.md#android) of it all. The slices are in [the roadmap](roadmap.md#m11-android-xl).
 
 **Proposed:** everything in this doc but these, which are decided:
 
@@ -54,7 +54,7 @@ The sources are in `crates/player/android`. A game's app is the template with th
 | `AndroidManifest.xml` | Binary XML. Package `dev.placewright.template`, label `Game`, `versionCode` 1, `versionName` 0.0.0.0. Every class is named in full, so the package can change alone | The app id, name, build number and version |
 | `res/mipmap-anydpi-v21/icon.xml`, `res/drawable-xxxhdpi-v4/icon_foreground.png`, `res/mipmap-xxxhdpi-v4/icon.png` | The icon, `@mipmap/icon`, a placeholder of our own: [two layers](design/android-outputs.md#the-icon), and whole | The game's picture as the front layer and as the whole; the back layer stays |
 | `resources.arsc` | Stored and aligned to 4 bytes, as Android 11 and newer ask | The app id |
-| `classes.dex` | `dev.placewright.player.PlayerActivity`, Google's `GameActivity` and what that needs of AndroidX | Left as it is |
+| `classes.dex` | `dev.placewright.player.PlayerActivity` and `Billing`, Google's `GameActivity` and billing library, and what those need of AndroidX and others | Left as it is |
 | `lib/arm64-v8a/libplacewright_player.so` | The player, stored and aligned to 16 KB, as Android reads it where it lies | Left as it is |
 | `assets/game.pwpack` | The game's pack. It has to be stored: a compressed one is refused | Put in; in a large bundle, [in pieces](design/android-outputs.md#how-the-player-finds-the-pack) |
 | `assets/join.toml` | Where a client joins. The single-player game has none | Put in for the client |
@@ -65,7 +65,9 @@ The sources are in `crates/player/android`. A game's app is the template with th
 - **Command line.** There is none, so the player reads one argument a line from `files/arguments.txt`, which only the app, or a developer through `run-as` in an app open to a debugger, can write.
 - **A process for each start.** The event loop can be made once in a process, so `PlayerActivity` ends the process when it closes.
 - **Backups** of the app's data by Android are off (`allowBackup`), as a store copied while it is open may be damaged.
-- **AndroidX.** `GameActivity` 4.4.0, the version `android-activity` 0.6.2 is made for, extends `AppCompatActivity`. Ours is a class of that name which is a plain `Activity`, in place of the whole AppCompat library. AndroidX's `core` is in whole or in part, as R8 leaves it. Both libraries are under Apache 2.0, which the [notices](release.md#the-notices) name.
+- **AndroidX.** `GameActivity` 4.4.0, the version `android-activity` 0.6.2 is made for, extends `AppCompatActivity`. Ours is a class of that name which is a plain `Activity`, in place of the whole AppCompat library. AndroidX's `core` is in whole or in part, as R8 leaves it.
+- **Google's billing library**, `com.android.billingclient:billing` 9.2.1, is under [terms of Google's own](#risks) and brings code of AndroidX, Kotlin, Guava, `javax.inject`, and Google's `datatransport` and Firebase encoders, all under Apache 2.0. The [notices](release.md#the-notices) name each. Google's Play services libraries, which its POM names too, are left out, as nothing in it uses them. With all of it `classes.dex` is 394 KB.
+- **What the library asks of the manifest** is in ours: the permissions `com.android.vending.BILLING` and `ACCESS_NETWORK_STATE`, the two activities Google's screen opens through, and the services of `datatransport`, through which the library can report to Google how it is working. A developer's data safety form in Play Console has to count that.
 
 ## Building the app
 
@@ -80,10 +82,10 @@ What a build needs:
 - **Pages of 16 KB**: the library's segments are aligned to them, as Play asks.
 - **A build id** in the library, by which its [symbols](#reading-a-crash) are told from another build's.
 - **R8's keep rules** in `keep.pro`. `GameActivity`'s native half finds classes by name, `WindowInsetsCompat` and `Insets` among them, and R8 removes what only it uses.
-- **Nothing of AndroidX but what is in the two libraries.** `keep.pro` hides what R8 says of missing classes, so code that needs another library, as `WindowInsetsControllerCompat` needs `androidx.collection`, builds and then ends the app at its start. `PlayerActivity` asks Android itself for the bars.
+- **Every class that is reached.** R8 fails the build over one that is missing. `keep.pro` lets off only annotations and Kotlin's coroutines, which the app never runs. `PlayerActivity` asks Android itself for the bars.
 - **Every resource id of AndroidX `core`**, made from its `R.txt`: its code reads ids of resources that the app leaves out.
 
-Another of Google's libraries goes in the list `aars` in the script, which says what else it needs.
+The libraries are downloaded from Google's repository and Maven Central, each at one version and by its SHA-256: those that are AARs are in the list `aars` of the script and plain JARs in `plain`, which say what else another one needs. The repo holds none of them. `--stand-in` puts [our own billing library](design/google-play.md#the-stand-in-on-a-phone) in a development app.
 
 `bash scripts/check-android.sh` lints the player for Android, and `scripts/check.sh` runs it where the tools are. With `--app` it also builds the app with the quick profile and has Google's tools check an APK and a bundle made of it, which CI does on every push. A release's library is built with [the `dist` profile](release.md#the-android-player).
 
@@ -175,19 +177,19 @@ Which provider a player pays through goes by the client they play with:
 
 A browser on a phone counts as a browser. Players of a hosted game on a phone and on a computer share its servers, so the server chooses for each player and not once for the game. What is owned is the game's record of the user, so a pass bought on one platform is owned on the others.
 
-This is built, with stand-ins in Google Play's place: [who a player pays through](design/purchases.md#who-a-player-pays-through).
+This is built, and tried with stand-ins in Google Play's place: [who a player pays through](design/purchases.md#who-a-player-pays-through).
 
 Google Play asks for [its own billing](https://support.google.com/googleplay/android-developer/answer/9858738?hl=en) for digital goods, except in some countries under programmes a developer joins. Those are not planned for.
 
-[Google Play](design/google-play.md) is a provider with [a store of the device](design/purchases.md#a-store-of-the-device). Its server's half is built and the app's is not, so no game can choose it yet:
+[Google Play](design/google-play.md) is a provider with [a store of the device](design/purchases.md#a-store-of-the-device). It is built, and has not been tried with a real purchase:
 
-- **No page.** The app shows Google's own screen and gets a purchase token, which it sends to the server. The app is given `DeviceStore`, which Android's part of the player is [still to implement](design/google-play.md#the-apps-half).
+- **No page.** The app shows Google's own screen and gets a purchase token, which it sends to the server. The app's part is [a `DeviceStore`](design/google-play.md#the-apps-half) over Google's billing library.
 - **The server asks Google** whether the token is good before it gives anything, with the key of a Google service account: a secret, kept as PayPal's is. The purchase is then consumed, a pass's too, since what is owned is the game's own record.
 - **The single-player game** needs no relay. It checks [Google's signature on the purchase](design/google-play.md#a-game-played-alone) with the app's public key, and the app consumes it.
 - **Products** have to be in Google Play too. What [sends the project's list there](design/google-play.md#the-products-in-google-play), with starting prices worked out from Robux, is built, and [the wizard](wizard.md#setting-up) calls it.
 - **An APK installed directly** sells to nobody but the [licence testers](https://developer.android.com/google/play/billing/test) the developer names in Play Console.
 
-The wizard [warns](wizard.md#who-cannot-buy) where the providers and the outputs chosen leave players unable to buy, and has a provider's stages of setting up only when an output uses it. It shows Google Play as not available yet until the app's half is there.
+The wizard [warns](wizard.md#who-cannot-buy) where the providers and the outputs chosen leave players unable to buy, and has a provider's stages of setting up only when an output uses it.
 
 ## Risks
 
@@ -196,6 +198,7 @@ The wizard [warns](wizard.md#who-cannot-buy) where the providers and the outputs
 | Most phones do not read the [blocks images are packed in](packs.md#ready-forms), so images are held whole, in four times the memory | Blocks would save [63 MB of some 700](#measured-on-a-phone) in the largest place measured, so those that phones read, ASTC or ETC2, stay in slice 10. A game with many large images would gain more |
 | A phone's graphics driver draws wrongly or not at all | One phone, with a Mali, draws rightly. Adreno and others are not tried |
 | A game takes more memory than a small phone has | Not tried. The blocks above, and looking into what else a game like Car Driving holds |
+| **The billing library's licence may not let a release of PlaceWright hold it.** It is under the [Android SDK's terms](https://developer.android.com/studio/terms), which license it "solely to develop applications for compatible implementations of Android" (3.1), not to develop another SDK (3.2), and not to be copied or redistributed (3.4). A game that holds it is what it is for. Our release holds it in the template, which others make games from | **The owner decides before a release with it is published**, with Google or a lawyer asked. Otherwise the template ships without it, and the wizard downloads the library from Google and adds it to a game that sells through Google Play, which is not built |
 | Play changes its rules | They are read again at slices 4 and 7 |
 
 ## What the owner does

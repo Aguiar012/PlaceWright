@@ -14,7 +14,7 @@ use placewright_packager::project::{self, Project, Standing};
 use placewright_packager::purchases::{self, Evidence};
 use placewright_packager::{inspect, outputs};
 use placewright_payments::fake_store::FakeStore;
-use placewright_payments::google_play::{stand_in, GooglePlay};
+use placewright_payments::google_play::stand_in;
 use placewright_payments::hosts::stand_in::Servers;
 use placewright_payments::hosts::{self, Job};
 use placewright_payments::{Provider, Till, Use};
@@ -357,11 +357,6 @@ fn a_game_may_have_a_provider_for_each_platform() {
         ("providers = [3]", "must be a list of these"),
         ("providers = [\"paypal\", \"paypal\"]", "names paypal twice"),
         (
-            "providers = [\"paypal\", \"google-play\"]",
-            "is not built yet",
-        ),
-        ("provider = \"google-play\"", "is not built yet"),
-        (
             "provider = \"paypal\"\nproviders = [\"paypal\"]",
             "both provider and providers",
         ),
@@ -369,6 +364,12 @@ fn a_game_may_have_a_provider_for_each_platform() {
         let why = parse(&format!("\n[purchases]\n{wrong}\n")).unwrap_err();
         assert!(why.contains(says), "{wrong}: {why}");
         assert!(why.starts_with("placewright.toml:"), "{why}");
+    }
+    // One that a game cannot choose yet is told from one that there is not.
+    for named in ["provider = \"google-play\"", "providers = [\"paypal\", \"google-play\"]"] {
+        assert!(parse(&format!("\n[purchases]\n{named}\n")).is_ok());
+        let why = parse_known(&format!("\n[purchases]\n{named}\n")).unwrap_err();
+        assert!(why.contains("Google Play, which is not built yet"), "{why}");
     }
 }
 
@@ -429,7 +430,7 @@ fn a_server_is_given_the_settings_of_every_provider() {
     assert!(text.contains(SECRET) && text.contains("a-store-key"));
 }
 
-/// Google Play, which no game can choose yet: what goes where once one can.
+/// Google Play: what goes where.
 #[test]
 fn google_plays_settings_go_to_the_server_or_into_the_game_played_alone() {
     let (account, licence) = (RsaKey::make(), RsaKey::make());
@@ -439,10 +440,9 @@ fn google_plays_settings_go_to_the_server_or_into_the_game_played_alone() {
         let text = FULL.replace("provider = \"paypal\"", providers);
         format!("{text}\n[purchases.google-play]\napp-id = \"com.studio.game\"\n{more}")
     };
-    let known: [&'static dyn Provider; 2] = [known()[0], &GooglePlay];
     let path = Path::new("placewright.toml");
     let read = |more: &str| {
-        let project = project::parse_among(path, &format!("{PLACE}{}", table(more)), &known);
+        let project = project::parse(path, &format!("{PLACE}{}", table(more)));
         project.map_err(|error| error.to_string())
     };
     let why = read("service-account = \"{}\"\n").unwrap_err();
@@ -490,7 +490,7 @@ fn google_plays_settings_go_to_the_server_or_into_the_game_played_alone() {
     outputs::write(&project, &built, &runtimes, &out).unwrap();
     let text = std::fs::read_to_string(out.join("server/payments.toml")).unwrap();
     assert!(!text.contains("licence-key"));
-    let till = Till::read_among(&text, |_| None, &known).unwrap();
+    let till = Till::read(&text, |_| None).unwrap();
     assert_eq!(till.titles(), "PayPal and Google Play");
     assert!(text.ends_with(&till.write()));
     let document: toml_edit::DocumentMut = text.parse().unwrap();

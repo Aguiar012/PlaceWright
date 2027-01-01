@@ -325,7 +325,7 @@ fn another_providers_fields_are_asked_for_with_no_word_of_the_first() {
             harness.query_by_role_and_label(role, label).is_some()
         });
         assert_eq!(asked, [true; 2]);
-        assert!(!has(&harness, "PayPal"));
+        assert!(!has(&harness, "PayPal client id"));
         let problem = harness.state().0.problem(Step::Purchases).unwrap();
         assert!(problem.starts_with(needs), "{problem}");
     }
