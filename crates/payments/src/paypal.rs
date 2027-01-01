@@ -95,22 +95,22 @@ impl Provider for PayPal {
     fn guide(&self) -> &'static [Step] {
         const STEPS: &[Step] = &[
             Step::on(
-                "Log in to PayPal's developer dashboard, or sign up there, and open Apps & \
-                 Credentials for the sandbox.",
+                "Log in to PayPal's developer dashboard, or sign up there, and open `Apps & \
+                 Credentials` for the sandbox.",
                 "Open your sandbox apps",
                 "https://developer.paypal.com/dashboard/applications/sandbox",
             )
             .when(MODE, "sandbox"),
             Step::on(
-                "Log in to PayPal's developer dashboard with your business account, open \
-                 Apps & Credentials and turn it to Live.",
+                "Log in to PayPal's developer dashboard with your business account, open `Apps & \
+                 Credentials` and turn it to `Live`.",
                 "Open PayPal's dashboard",
                 "https://developer.paypal.com/dashboard/",
             )
             .when(MODE, "live"),
             Step::plain(
-                "Choose Create App and name it after your game, or open the Default Application \
-                 that is there.",
+                "Click `Create App` and name it after your game, or open the `Default \
+                 Application` that is there.",
             ),
             Step::plain("Copy its client ID and its client secret into the boxes below."),
         ];

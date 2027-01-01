@@ -972,7 +972,7 @@ fn the_steps_are_numbered_from_one_and_hold_no_advice() {
         wizard.set_provider_field("paypal", "mode", mode);
         harness.run();
         assert!(has(&harness, "1. Log in to PayPal's developer dashboard"));
-        assert!(has(&harness, "2. Choose Create App"));
+        assert!(has(&harness, "2. Click Create App"));
         assert!(has(&harness, "3. Copy its client ID"));
     }
     for title in ["3. Relay host: Cloudflare Workers", "4. Deploy the relay"] {

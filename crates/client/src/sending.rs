@@ -5,7 +5,7 @@ use placewright_core::word;
 use placewright_players::Request;
 use placewright_replication::{rounded, tracks_differ, Movement, NetId, ToServer, TrackReport};
 use placewright_simulation::tracks;
-use placewright_transport::{Channel, MessageConnection};
+use placewright_transport::{Channel, ConnectionState, MessageConnection};
 
 use crate::Client;
 
@@ -34,6 +34,20 @@ impl Client {
     /// Where the loose parts it simulates are goes after it, and then what its scripts used
     /// of remotes.
     pub fn send(&mut self) -> Result<(), String> {
+        let sent = self.send_all();
+        self.unless_closed(sent)
+    }
+
+    /// What came of sending. That the connection is closed is no fault of it: the server's
+    /// last words may have come since [`Client::receive`], which says them the next time.
+    pub(crate) fn unless_closed(&self, sent: Result<(), String>) -> Result<(), String> {
+        match self.connection.state() {
+            ConnectionState::Closed(_) => Ok(()),
+            _ => sent,
+        }
+    }
+
+    fn send_all(&mut self) -> Result<(), String> {
         let entered = std::mem::take(&mut *self.entered.borrow_mut());
         let own = self.read_own_character();
         let failed = |error| format!("cannot reach the game server: {error}");

@@ -6,7 +6,7 @@ use std::fmt;
 use std::io::{self, Write};
 use std::sync::Arc;
 
-use placewright_roles::{Logins, PlayerKeys};
+use placewright_roles::Logins;
 
 use crate::bundle::{Trailer, TRAILER_LEN};
 use crate::encoding;
@@ -29,9 +29,7 @@ pub struct PackBuilder {
     saves: Option<Saves>,
     options: GameOptions,
     privacy_policy: Option<String>,
-    contact: Option<String>,
     logins: Logins,
-    player_keys: Vec<PlayerKeys>,
     plain: bool,
     effort: Effort,
 }
@@ -162,19 +160,9 @@ impl PackBuilder {
         self.privacy_policy = Some(address.to_owned());
     }
 
-    /// Says where players write to, in one line.
-    pub fn set_contact(&mut self, contact: &str) {
-        self.contact = Some(contact.to_owned());
-    }
-
     /// Says how players may log in. What Google knows the game by must each be one line.
     pub fn set_logins(&mut self, logins: Logins) {
         self.logins = logins;
-    }
-
-    /// Says which keys of the game's data stores are about one player.
-    pub fn set_player_keys(&mut self, keys: Vec<PlayerKeys>) {
-        self.player_keys = keys;
     }
 
     /// Has `reference` stand for the asset `id`.
@@ -272,9 +260,9 @@ impl PackBuilder {
                 saves: self.saves.clone(),
                 options: self.options,
                 privacy_policy: self.privacy_policy.clone(),
-                contact: self.contact.clone(),
+                contact: None,
                 logins: self.logins.clone(),
-                player_keys: self.player_keys.clone(),
+                player_keys: Vec::new(),
                 relay: None,
                 stores: BTreeMap::new(),
                 pieces,

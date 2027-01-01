@@ -35,7 +35,7 @@ PlaceWright is a Roblox-compatible game engine. It runs a Roblox game's places a
 | [driving-place.md](.claude/docs/driving-place.md) | Working on vehicles, or on what a driving game needs together, or trying them by hand: the place in `fixtures/places/19-car-driving`, its cars, its track and its assets. |
 | [hosting.md](.claude/docs/hosting.md) | Running a server on Linux or for players on other machines: building it, the flags, the game key, and the ports a firewall must let in. |
 | [android.md](.claude/docs/android.md) | Working on the Android app: what is in it, how it is built and run on a phone, what was measured there, and the plan for login, purchases and packaging. Mostly proposed. |
-| [release.md](.claude/docs/release.md) | Shipping PlaceWright itself: the two programs, the release folder, its zip and installer, `scripts/release.sh`, the release workflow, and CI with how to run its jobs locally. Proposed, not decided. |
+| [release.md](.claude/docs/release.md) | Shipping PlaceWright itself: the two programs, the release folder, its zip and installer, `scripts/release.sh`, making a release here with `scripts/release-local.sh` or on GitHub with the release workflow, and CI with how to run its jobs locally. Proposed, not decided. |
 | [working-notes.md](.claude/docs/working-notes.md) | Before starting subagents, or on a machine new to the repo: the setup script, the pool of built worktrees a subagent is given, how to split work, and which model they run on. |
 
 New docs go in `.claude/docs/`. Add a row here for each one.

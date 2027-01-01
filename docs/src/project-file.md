@@ -75,7 +75,8 @@ What your game's [page in Google Play](android.md#your-games-page) says. Its pic
 
 | Field | Default | What it is |
 |---|---|---|
-| `title` | The game's name | 30 characters at most |
+| `title` | The game's name | The app's name in Google Play and under its icon, 30 characters at most |
+| `client-title` | `title` with `Online` after it | The client's name there, if you make both apps: two apps need two names. If the client is the only app, it has `title` |
 | `short` | None | The short description, 80 characters at most |
 | `description` | None | The full description, 4000 characters at most |
 | `developer` | None | Who makes the game, which the privacy policy says |

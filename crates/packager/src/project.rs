@@ -26,7 +26,7 @@ pub use purchases::{
     check_currency, check_worth, Paid, Purchases, Told, MOST_ROBUX, MOST_SALE_NAME,
 };
 pub use relay::{Deployed, Deployment, Relay, Standing};
-pub use store_page::StorePage;
+pub use store_page::{shortened, StorePage};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike};
 
 use crate::asset_refs::ids::{self, Sure};

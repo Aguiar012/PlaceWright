@@ -692,12 +692,12 @@ impl Wizard {
             return Ok(());
         }
         let page = page_of(address).ok_or(
-            "That is not the address of an app. Open your app in Play Console, and copy the whole \
-             address: it has /developers/ and /app/ in it, each with a long number after it.",
+            "That is not the URL of an app. Open your app in Play Console, and copy the whole URL \
+             from your browser: it has /developers/ and /app/ in it, each with a long number after it.",
         )?;
         let mut others = self.phone.notes.pages.iter();
         if others.any(|(other, theirs)| *other != id && *theirs == page) {
-            return Err("That is the address of your other app. Open this one and copy its own.");
+            return Err("That is the URL of your other app. Open this one and copy its own.");
         }
         self.change_notes(|notes| drop(notes.pages.insert(id, page)));
         Ok(())

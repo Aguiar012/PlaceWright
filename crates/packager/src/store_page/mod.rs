@@ -73,6 +73,13 @@ pub fn is_address(text: &str, secure: bool) -> bool {
 pub fn wrongs(project: &Project) -> Vec<String> {
     let page = &project.store_page;
     let mut wrongs = Vec::new();
+    if project.outputs.for_android() == (true, true) {
+        let [one, other] = [project.store_title(), &project.client_title()]
+            .map(|title| title.trim().to_lowercase());
+        if one == other {
+            wrongs.push("The two apps have the same name.".to_owned());
+        }
+    }
     for (what, text, most) in [
         ("name", Some(project.store_title()), MOST_TITLE),
         ("short description", page.short.as_deref(), MOST_SHORT),
@@ -103,8 +110,8 @@ pub fn wrongs(project: &Project) -> Vec<String> {
     wrongs
 }
 
-/// The page as it is sent to Google Play.
-pub fn page(project: &Project) -> Page {
+/// The page of the app with this id, as it is sent to Google Play.
+pub fn page(project: &Project, app: &str) -> Page {
     let StorePage {
         short,
         description,
@@ -115,7 +122,7 @@ pub fn page(project: &Project) -> Page {
     let folder = project.store_folder();
     let one = |kind| pictures::find(&folder, kind);
     Page {
-        title: project.store_title().to_owned(),
+        title: project.title_of_app(app),
         short: short.unwrap_or_default(),
         full: description.unwrap_or_default(),
         contact: contact.unwrap_or_default(),

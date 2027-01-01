@@ -198,6 +198,19 @@ fn a_kicked_player_is_shown_the_scripts_words() {
     assert_eq!(model.children(players).unwrap(), []);
 }
 
+/// As when the kick comes after a frame has heard the server, and before it has sent.
+#[test]
+fn a_kick_that_comes_as_the_client_sends_keeps_its_words() {
+    let mut pair = pair();
+    pair.server
+        .run_source("server", "game.Players.Ada:Kick(\"No running.\")");
+    pair.server.pump_steps(1);
+    let fire = "game.ReplicatedStorage.RemoteEvent:FireServer()";
+    pair.client.runtime.run_source("client", fire);
+    assert_eq!(pair.client.send(), Ok(()));
+    assert_eq!(pair.client.receive(), Err("No running.".to_owned()));
+}
+
 #[test]
 fn a_player_turned_away_as_it_joins_is_told_nothing_of_the_place() {
     let mut pair = Pair::new();

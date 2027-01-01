@@ -655,6 +655,22 @@ fn a_developer_goes_through_the_step_by_hand() {
     assert!(has(&harness, "2. The app at Google Play") && has(&harness, "$25"));
     picture(&mut harness, "7-android-play");
 
+    // The name is copied from there, and never one longer than Google takes.
+    let long = "A name that is much too long for Google Play";
+    harness.state_mut().0.set_name(long);
+    harness.run();
+    let title = "2. The app at Google Play";
+    harness.get_all_by_label(title).next().unwrap().click();
+    harness.run();
+    assert!(has(&harness, "28 of 30"));
+    assert_eq!(harness.state().0.project().store_page.title, None);
+    picture(&mut harness, "7-android-long-name");
+    button(&harness, "Copy App name").click();
+    harness.step();
+    let copied = harness.output().platform_output.commands.clone();
+    let wanted = egui::OutputCommand::CopyText("A name that is much too long".to_owned());
+    assert!(copied.contains(&wanted), "{copied:?}");
+
     // Selling there, with its two stages of keys and its products.
     let (wizard, dialogs) = harness.state_mut();
     wizard.set_sells_alone(true);

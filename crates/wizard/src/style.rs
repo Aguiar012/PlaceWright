@@ -70,13 +70,15 @@ pub fn text(ui: &mut Ui, text: &str) -> Response {
 }
 
 /// Text in which what is between backticks is code: something to be found or copied
-/// exactly, in the letters of a typewriter on a tinted ground.
+/// exactly, in the letters of a typewriter on a tinted ground with round corners.
 fn with_code(ui: &Ui, text: &str, colour: Color32) -> egui::WidgetText {
     if !text.contains('`') {
         return RichText::new(text).color(colour).into();
     }
     let palette = Palette::of(ui.ctx());
     let mut job = egui::text::LayoutJob::default();
+    // Room for the grounds of two lines, one over the other.
+    let line = ui.text_style_height(&egui::TextStyle::Body) + 6.0;
     for (at, part) in text.split('`').enumerate() {
         let is_code = at % 2 == 1;
         let style = match is_code {
@@ -84,9 +86,13 @@ fn with_code(ui: &Ui, text: &str, colour: Color32) -> egui::WidgetText {
             false => egui::TextStyle::Body,
         };
         let mut format = egui::TextFormat::simple(style.resolve(ui.style()), colour);
+        format.line_height = Some(line.round());
+        format.valign = egui::Align::Center;
         if is_code {
             format.background = palette.border;
-            format.expand_bg = 1.0;
+            format.expand_bg = 0.0;
+            format.background_margin = egui::Margin::symmetric(5, 2);
+            format.background_corner_radius = egui::CornerRadius::same(4);
         }
         job.append(part, 0.0, format);
     }
@@ -387,16 +393,21 @@ pub fn copy_line(ui: &mut Ui, name: &str, name_width: f32, value: &str) {
         let left = ui.cursor().left();
         ui.label(name);
         ui.add_space((left + name_width - ui.cursor().left()).max(0.0));
-        let copy = ghost_button(ui, "Copy");
-        copy.widget_info(|| {
-            let says = format!("Copy {name}");
-            egui::WidgetInfo::labeled(egui::Role::Button, true, says)
-        });
-        if copy.clicked() {
-            ui.copy_text(value.to_owned());
-        }
+        copy_button(ui, name, value);
         text(ui, &format!("`{value}`"));
     });
+}
+
+/// A button that copies a value, and says to who hears it which.
+pub fn copy_button(ui: &mut Ui, name: &str, value: &str) {
+    let copy = ghost_button(ui, "Copy");
+    copy.widget_info(|| {
+        let says = format!("Copy {name}");
+        egui::WidgetInfo::labeled(egui::Role::Button, true, says)
+    });
+    if copy.clicked() {
+        ui.copy_text(value.to_owned());
+    }
 }
 
 /// A small question mark on a grey disc that shows `help` while the pointer is over it,
