@@ -164,6 +164,11 @@ impl GameServer {
         let connection = &mut self.clients[index].connection;
         connection.close(close::KICKED, message);
         self.leave(index, ExitReason::CreatorKick);
+        // Given back now and not once the connection has closed: they may be back before that,
+        // and it would be their new seat that is taken.
+        if let Some(user) = self.clients[index].user.take() {
+            self.give_back(self.door.gate.server(), user);
+        }
     }
 
     /// Whether a user who holds a ticket is let in: everybody, until the server drains.
