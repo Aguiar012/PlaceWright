@@ -445,6 +445,10 @@ fn how_players_log_in_is_read_and_written_and_one_way_is_needed() {
     let browser = "guest = false\ngoogle = true\ngoogle-client = \"a\"\n\n\
                    [outputs]\nserver = true\nbrowser = true";
     assert!(wrong(browser).contains("players in a browser would have no way"));
+    let android = "guest = false\ngoogle = true\ngoogle-client = \"a\"\n\n\
+                   [outputs]\nstandalone-android = true\n\n\
+                   [android]\nstandalone-app-id = \"a.b\"";
+    assert!(wrong(android).contains("players on Android would have no way"));
 }
 
 #[test]

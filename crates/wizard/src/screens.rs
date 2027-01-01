@@ -1154,8 +1154,8 @@ fn login(ui: &mut Ui, wizard: &mut Wizard) {
             (
                 &mut logins.google,
                 "Google Login",
-                "The player logs in on Google's own page, in their browser. It needs a client id \
-                 you make in Google Cloud.",
+                "The player logs in on Google's own page, in their browser; on Android they pick \
+                 an account the phone has. It needs client ids you make in Google Cloud.",
             ),
             (
                 &mut logins.email,
@@ -1186,7 +1186,8 @@ fn login(ui: &mut Ui, wizard: &mut Wizard) {
         style::muted(ui, &words);
     }
     if logins.google {
-        let web = wizard.project().outputs.browser;
+        let outputs = &wizard.project().outputs;
+        let web = outputs.browser || outputs.for_android() != (false, false);
         for (shown, value, name, help) in [
             (
                 true,
@@ -1207,9 +1208,9 @@ fn login(ui: &mut Ui, wizard: &mut Wizard) {
                 web,
                 &mut logins.google_web_client,
                 "Google web client id",
-                "For the game in a browser: a second client, of the type Web application, with \
-                 the address of the game's page as an authorised redirect URI. Without it the \
-                 page has no Google button.",
+                "For the game in a browser and on Android: a second client, of the type Web \
+                 application. For a browser, give it the address of the game's page as an \
+                 authorised redirect URI. Without it neither has a Google button.",
             ),
         ] {
             if !shown {
@@ -1227,6 +1228,9 @@ fn login(ui: &mut Ui, wizard: &mut Wizard) {
         }
     }
     wizard.set_logins(logins);
+    if let Some(what) = wizard.project().google_login_on_android() {
+        style::muted(ui, &format!("{what}."));
+    }
 }
 
 /// How wide the names of the settings are in the Details card, and in the Saves card.

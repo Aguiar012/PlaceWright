@@ -1143,7 +1143,7 @@ fn login_settings(text: &mut String, logins: &Logins) {
         (
             "google-web-client",
             &logins.google_web_client,
-            "for \"google\" in a browser: the id of your web client",
+            "for \"google\" in a browser and on Android: the id of your web client",
         ),
     ] {
         let _ = match value {
