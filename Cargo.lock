@@ -4548,6 +4548,7 @@ name = "placewright-player"
 version = "0.1.2"
 dependencies = [
  "arboard",
+ "base64 0.22.1",
  "cpal",
  "egui",
  "getrandom 0.4.4",
@@ -4589,6 +4590,7 @@ dependencies = [
  "placewright-web",
  "placewright-websocket",
  "pollster",
+ "ring",
  "rustls",
  "serde_json",
  "time",

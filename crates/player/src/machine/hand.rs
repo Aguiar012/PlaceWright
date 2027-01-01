@@ -96,7 +96,7 @@ pub use computer::{beyond, covered, take_presses, turn};
 #[cfg(not(target_os = "android"))]
 use computer::{set_typed, suit, typed};
 #[cfg(target_os = "android")]
-pub use phone::{beyond, covered, hold, show_keyboard, take_presses, turn};
+pub use phone::{beyond, covered, hold, show_keyboard, take_presses, turn, with_activity};
 #[cfg(target_os = "android")]
 use phone::{set_typed, suit, typed};
 
@@ -138,7 +138,7 @@ mod phone {
     use std::sync::{Mutex, OnceLock, PoisonError};
 
     use jni::objects::JObject;
-    use jni::{jni_sig, jni_str, JavaVM};
+    use jni::{jni_sig, jni_str, Env, JavaVM};
     use placewright_gui::{ReturnKey, TextKind, Typed};
     use winit::platform::android::activity::input::{
         ImeOptions, InputType, TextInputAction, TextInputState, TextSpan,
@@ -189,6 +189,24 @@ mod phone {
         insets.map_or(0.0, |rect| rect.bottom.max(0) as f32)
     }
 
+    /// Does something of Java's with the app's activity, from any thread. What is thrown
+    /// there is an error here.
+    pub fn with_activity(
+        does: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<()>,
+    ) -> jni::errors::Result<()> {
+        let app = APP.get().ok_or(jni::errors::Error::NullPtr("the app"))?;
+        // SAFETY: both are the app's own, which live as long as the process.
+        let (vm, activity) = unsafe {
+            let vm = JavaVM::from_raw(app.vm_as_ptr().cast());
+            (vm, app.activity_as_ptr() as jni::sys::jobject)
+        };
+        vm.attach_current_thread(|env| {
+            // SAFETY: the app keeps the reference, and a cast lets go of nothing.
+            let activity = unsafe { env.as_cast_raw::<JObject>(&activity)? };
+            does(env, &activity)
+        })
+    }
+
     fn presses() -> std::sync::MutexGuard<'static, Vec<Press>> {
         PRESSES.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -210,24 +228,10 @@ mod phone {
         if HELD.swap(way, Ordering::Relaxed) == way {
             return;
         }
-        let Some(app) = APP.get() else {
-            return;
-        };
-        // SAFETY: both are the app's own, which live as long as the process.
-        let (vm, activity) = unsafe {
-            let vm = JavaVM::from_raw(app.vm_as_ptr().cast());
-            (vm, app.activity_as_ptr() as jni::sys::jobject)
-        };
-        let asked = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-            // SAFETY: the app keeps the reference, and a cast lets go of nothing.
-            let activity = unsafe { env.as_cast_raw::<JObject>(&activity)? };
-            env.call_method(
-                &*activity,
-                jni_str!("turn"),
-                jni_sig!((jint) -> void),
-                &[way.into()],
-            )?;
-            Ok(())
+        let asked = with_activity(|env, activity| {
+            let sig = jni_sig!((jint) -> void);
+            env.call_method(activity, jni_str!("turn"), sig, &[way.into()])
+                .map(drop)
         });
         if let Err(error) = asked {
             log::say(&format!("the screen cannot be turned: {error}"));

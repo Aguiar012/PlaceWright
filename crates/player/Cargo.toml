@@ -68,6 +68,8 @@ windows.workspace = true
 workspace = true
 
 [dev-dependencies]
+base64.workspace = true
+ring.workspace = true
 placewright-interact.workspace = true
 placewright-chat.workspace = true
 serde_json.workspace = true

@@ -18,6 +18,7 @@ use super::options::Options;
 use crate::dev::replay::Replay;
 use crate::dev::timings::Timings;
 use crate::machine::gamepads::Gamepads;
+use crate::machine::google;
 use crate::machine::pages::{NoPages, Pages, SystemPages};
 use crate::machine::program::{self, Program, IN_HAND};
 use crate::machine::typing::TextEntry;
@@ -265,7 +266,7 @@ pub fn run(options: &Options, program: &Program) -> Result<(), Failure> {
             false => Box::new(SystemPages::default()),
         };
         let store = Box::new(placewright_store::LoginFile::new(file));
-        Ways::new(store, pages)
+        Ways::new(store, pages, google::picker())
     };
     // The game's content that every join needs, the default clips before any script
     // asks for one, and the window's icon are read on a thread of their own while the

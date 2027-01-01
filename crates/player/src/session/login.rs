@@ -1,5 +1,6 @@
 //! The player logging in: what the login screen asks of the coordinator, the trip to a
-//! provider's page in the player's browser, and the login that comes of it. Nothing here
+//! provider's page in the player's browser, or Google's picker where the system has one, and
+//! the login that comes of it. Nothing here
 //! waits: each frame takes it a turn on.
 
 use placewright_login::pages::{Provider, Trip};
@@ -8,6 +9,7 @@ use placewright_roles::{
     hex, Challenge, CoordinatorLink, EnterAs, GameId, LoginAsk, LoginReply, Logins, Secret, SignIn,
 };
 
+use crate::machine::google::{Picker, Why};
 use crate::machine::pages::Pages;
 use crate::screens::login::{Choice, Form, Shown};
 
@@ -21,17 +23,43 @@ pub struct Ways {
     /// The login kept from an earlier run.
     pub store: Box<dyn LoginStore>,
     pub pages: Box<dyn Pages>,
+    /// The system's own picker of a Google account, which takes the place of Google's page.
+    pub picker: Option<Box<dyn Picker>>,
     /// The login of this run, once there is one.
     pub entry: Option<EnterAs>,
 }
 
 impl Ways {
-    pub fn new(store: Box<dyn LoginStore>, pages: Box<dyn Pages>) -> Ways {
+    pub fn new(
+        store: Box<dyn LoginStore>,
+        pages: Box<dyn Pages>,
+        picker: Option<Box<dyn Picker>>,
+    ) -> Ways {
         Ways {
             logins: Logins::default(),
             store,
             pages,
+            picker,
             entry: None,
+        }
+    }
+
+    /// Takes the ways the coordinator said there are. The picker knows a game by its web
+    /// client, as a page does, so without one Google is no way here. An error is words for a
+    /// player who has none left.
+    pub fn offer(&mut self, told: Logins) -> Result<(), String> {
+        if self.picker.is_none() {
+            self.logins = told;
+            return Ok(());
+        }
+        self.logins = told.on_a_page();
+        match self.logins.words().is_empty() {
+            true => Err(
+                "You cannot log in to this game on this device. It has Google Login \
+                         alone, which its developer has not set up for this app."
+                    .to_owned(),
+            ),
+            false => Ok(()),
         }
     }
 
@@ -56,7 +84,11 @@ impl Ways {
     /// Forgets the login, and gives what it was.
     pub fn forget(&mut self) -> Option<EnterAs> {
         self.store.forget();
-        self.entry.take()
+        let was = self.entry.take();
+        if let (Some(EnterAs::Session(_)), Some(picker)) = (&was, &mut self.picker) {
+            picker.forget();
+        }
+        was
     }
 }
 
@@ -68,6 +100,8 @@ enum Stage {
     Leaving(Provider),
     /// The player is at a provider's page, since this moment.
     Away(Box<Trip>, f64),
+    /// The player is at the system's picker, since this moment, with this challenge.
+    Picking(Challenge, f64),
     /// The identity role is deciding.
     Proving,
 }
@@ -95,6 +129,7 @@ impl LogIn {
             Stage::Choosing => Shown::Choosing(&self.notice),
             Stage::Away(trip, _) if trip.provider == Provider::Steam => Shown::Away("Steam"),
             Stage::Away(..) => Shown::Away("Google"),
+            Stage::Picking(..) => Shown::Picking,
             Stage::Leaving(_) | Stage::Proving => Shown::Busy,
         };
         (shown, &mut self.form)
@@ -102,7 +137,10 @@ impl LogIn {
 
     /// Whether it is the player who is waited for.
     pub fn waits_for_player(&self) -> bool {
-        matches!(self.stage, Stage::Choosing | Stage::Away(..))
+        matches!(
+            self.stage,
+            Stage::Choosing | Stage::Away(..) | Stage::Picking(..)
+        )
     }
 
     fn back(&mut self, notice: impl Into<String>) {
@@ -128,6 +166,9 @@ impl LogIn {
             Choice::Guest => return Some(EnterAs::Guest),
             Choice::Cancel => {
                 ways.pages.stop();
+                if let Some(picker) = &mut ways.picker {
+                    picker.stop();
+                }
                 Stage::Choosing
             }
             Choice::Email if form.email.trim().is_empty() || form.password.is_empty() => {
@@ -147,6 +188,7 @@ impl LogIn {
                 link.ask_login(LoginAsk::Challenge);
                 Stage::Leaving(match choice {
                     Choice::Steam => Provider::Steam,
+                    _ if ways.picker.is_some() => Provider::GoogleToken,
                     _ => Provider::GoogleCode,
                 })
             }
@@ -181,9 +223,35 @@ impl LogIn {
                 Err(why) => self.back(why),
             }
         }
+        if let Stage::Picking(challenge, since) = &self.stage {
+            let picker = ways.picker.as_mut()?;
+            let picked = match picker.poll() {
+                Some(picked) => picked,
+                None if now > since + AWAY_LIMIT => {
+                    picker.stop();
+                    Err(Why::Cancelled)
+                }
+                None => return None,
+            };
+            match picked {
+                Ok(token) => {
+                    let challenge = *challenge;
+                    let sign_in = SignIn::GoogleToken { challenge, token };
+                    link.ask_login(LoginAsk::SignIn(game, sign_in));
+                    self.stage = Stage::Proving;
+                }
+                Err(why) => self.back(why.words()),
+            }
+        }
         match (link.poll_login()?, &self.stage) {
             (Err(why), Stage::Leaving(_) | Stage::Proving) => self.back(why),
             (Ok(LoginReply::Challenge(challenge)), Stage::Leaving(provider)) => {
+                if let (Provider::GoogleToken, Some(picker)) = (provider, &mut ways.picker) {
+                    let client = ways.logins.google_web_client.as_deref();
+                    picker.ask(client.unwrap_or_default(), &hex::encode(&challenge.0));
+                    self.stage = Stage::Picking(challenge, now);
+                    return None;
+                }
                 match leave(*provider, challenge, ways) {
                     Ok(trip) => self.stage = Stage::Away(Box::new(trip), now),
                     Err(why) => self.back(why),

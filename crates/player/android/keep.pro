@@ -3,12 +3,46 @@
 -keep class com.google.androidgamesdk.** { *; }
 -keep class androidx.core.graphics.Insets** { *; }
 -keep class androidx.core.view.WindowInsetsCompat** { *; }
+# Google Login's picker. Credential Manager makes the class of its provider by the name in the
+# manifest. What else its libraries say of themselves that matters here: a parcel is read by
+# the field `CREATOR` of its class.
+-keep class dev.placewright.player.GoogleLogin {
+    public static void ask(...);
+    public static void stop();
+    public static void forget(...);
+    native <methods>;
+}
+-keep class androidx.credentials.playservices.CredentialProviderPlayServicesImpl {
+    <init>(android.content.Context);
+}
+-keep class androidx.credentials.playservices.CredentialProviderMetadataHolder { <init>(); }
+-keep class androidx.credentials.playservices.controllers.identityauth.HiddenActivity { <init>(); }
+-keep class androidx.credentials.playservices.controllers.identitycredentials.IdentityCredentialApiHiddenActivity { <init>(); }
+-keepclassmembers class * implements android.os.Parcelable {
+    public static final *** CREATOR;
+}
+-keepnames class * implements com.google.android.gms.common.internal.ReflectedParcelable
+-keepclassmembers class com.google.android.gms.common.internal.safeparcel.SafeParcelable {
+    public static final *** NULL;
+}
 -keepattributes SourceFile,LineNumberTable
-# Named by what is linked and used by nothing that is kept.
--dontwarn androidx.**
--dontwarn kotlin.**
+# Classes that what is linked names and that are not in the app. R8 fails the build for any
+# other, as code that needs it would end the app. First those that only mark other code, then
+# what nothing here comes to: a fragment holds the services for an activity that has asked
+# them to, which ours has not; AndroidX's pictures of notifications; restored logins; passkeys;
+# and a watch.
+-dontwarn androidx.annotation.**
+-dontwarn com.google.android.apps.common.proguard.**
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**
+-dontwarn org.checkerframework.**
+-dontwarn org.jetbrains.annotations.**
 -dontwarn org.jspecify.**
--dontwarn com.google.**
+-dontwarn androidx.fragment.app.**
+-dontwarn androidx.versionedparcelable.**
+-dontwarn com.google.android.gms.auth.blockstore.restorecredential.**
+-dontwarn com.google.android.gms.fido.**
+-dontwarn com.google.android.gms.base.R$drawable
 # The library for the keyboard writes what is typed to the system's log, passwords too.
 -assumenosideeffects class android.util.Log {
     public static int v(...);

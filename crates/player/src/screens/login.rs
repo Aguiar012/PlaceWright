@@ -123,6 +123,8 @@ pub enum Shown<'a> {
     Busy,
     /// Waiting for the player to come back from this provider's page.
     Away(&'a str),
+    /// Waiting for the player to pick a Google account from what the system shows.
+    Picking,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,6 +190,10 @@ pub fn draw(
         Shown::Away(provider) => {
             let words = format!("Finish signing in to {provider} in your browser.");
             rows.push(Row::Text(text(&words, 16.0, QUIET)));
+            rows.extend([Row::Gap(18.0), Row::Cancel]);
+        }
+        Shown::Picking => {
+            rows.push(Row::Text(text("Choose a Google account.", 16.0, QUIET)));
             rows.extend([Row::Gap(18.0), Row::Cancel]);
         }
         Shown::Choosing(notice) => {

@@ -1,22 +1,32 @@
 //! The login screen's turns with no window: a trip to a provider's page and back through
-//! the identity role, with stand-ins for the browser and for the provider.
+//! the identity role, with stand-ins for the browser, for the system's picker and for the
+//! provider.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
 use placewright_identity::{AccountIdentity, Outside};
 use placewright_login::pages::{field, read_query};
 use placewright_login::{DeskLink, GuestKey, LoginStore, MemoryLoginStore};
 use placewright_pack::Logins;
-use placewright_roles::{EnterAs, InProcessCoordinator, MemoryUserRecords, SessionToken};
-use placewright_ticket::{wall_clock, TicketSigner};
+use placewright_roles::{
+    CoordinatorLink, EnterAs, InProcessCoordinator, InProcessLauncher, MemoryUserRecords,
+    RunningServer, Secret, ServerAddress, ServerReply, SessionToken,
+};
+use placewright_ticket::{unix_ms, wall_clock, TicketSigner};
+use ring::rsa::PublicKeyComponents;
+use ring::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
+use serde_json::json;
 
+use crate::machine::google::{Picker, Why};
 use crate::machine::pages::{Fields, Pages};
 use crate::screens::login::{Choice, Shown};
 use crate::session::login::{LogIn, Ways};
-use crate::session::roles::GAME;
+use crate::session::roles::{GAME, PLACE};
 
 const BACK_TO: &str = "http://127.0.0.1:5000/signed-in";
 
@@ -50,16 +60,106 @@ impl Pages for StandIn {
     }
 }
 
-/// Steam, which confirms whatever it is asked.
+/// The system's picker, told what the player does in it, and what was asked of it.
+#[derive(Default)]
+struct Picking {
+    /// The client and the nonce of each time it was opened.
+    asked: Vec<(String, String)>,
+    answers: VecDeque<Result<Secret, Why>>,
+    open: bool,
+    forgot: usize,
+}
+
+struct PickerStandIn(Rc<RefCell<Picking>>);
+
+impl Picker for PickerStandIn {
+    fn ask(&mut self, client: &str, nonce: &str) {
+        let mut picking = self.0.borrow_mut();
+        picking.asked.push((client.to_owned(), nonce.to_owned()));
+        picking.open = true;
+    }
+
+    fn poll(&mut self) -> Option<Result<Secret, Why>> {
+        let mut picking = self.0.borrow_mut();
+        let answer = picking.answers.pop_front()?;
+        picking.open = false;
+        Some(answer)
+    }
+
+    fn stop(&mut self) {
+        self.0.borrow_mut().open = false;
+    }
+
+    fn forget(&mut self) {
+        self.0.borrow_mut().forgot += 1;
+    }
+}
+
+/// The key that stands in for Google's.
+fn google_key() -> RsaKeyPair {
+    RsaKeyPair::from_pkcs8(include_bytes!(
+        "../../../identity/tests/google-stand-in.der"
+    ))
+    .unwrap()
+}
+
+/// An ID token as Google gives one for its account `sub`.
+fn id_token(client: &str, nonce: &str, sub: &str) -> Secret {
+    let part = |json: serde_json::Value| URL_SAFE_NO_PAD.encode(json.to_string());
+    let claims = json!({
+        "iss": "https://accounts.google.com", "aud": client, "azp": "the-app.example",
+        "sub": sub, "nonce": nonce, "exp": unix_ms() / 1000 + 3600, "name": "Ada",
+    });
+    let signed = format!(
+        "{}.{}",
+        part(json!({"alg": "RS256", "kid": "one"})),
+        part(claims)
+    );
+    let key = google_key();
+    let mut signature = vec![0; key.public().modulus_len()];
+    let random = ring::rand::SystemRandom::new();
+    key.sign(
+        &RSA_PKCS1_SHA256,
+        &random,
+        signed.as_bytes(),
+        &mut signature,
+    )
+    .unwrap();
+    Secret(format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature)))
+}
+
+/// Steam, which confirms whatever it is asked, and Google's keys.
 struct Steam;
 
 impl Outside for Steam {
-    fn get(&self, _: &str) -> Result<String, String> {
+    fn get(&self, address: &str) -> Result<String, String> {
+        if address.ends_with("/certs") {
+            let parts = PublicKeyComponents::<Vec<u8>>::from(google_key().public());
+            let [n, e] = [parts.n, parts.e].map(|part| URL_SAFE_NO_PAD.encode(part));
+            return Ok(json!({"keys": [{"kid": "one", "n": n, "e": e}]}).to_string());
+        }
         Ok("<steamID><![CDATA[Ada]]></steamID>".to_owned())
     }
 
     fn post(&self, _: &str, _: &str) -> Result<String, String> {
         Ok("is_valid:true\n".to_owned())
+    }
+}
+
+/// A game server that is only joined in name.
+struct Nowhere;
+
+impl RunningServer for Nowhere {
+    fn address(&self) -> ServerAddress {
+        ServerAddress("nowhere".to_owned())
+    }
+
+    fn stop(&mut self) {}
+
+    fn tell(&mut self, _: u64, _: &ServerReply) {}
+
+    fn exited(&mut self) -> Option<Result<(), String>> {
+        None
     }
 }
 
@@ -76,6 +176,24 @@ fn setup() -> Setup {
         email: true,
         ..Logins::default()
     };
+    setup_with(logins, None)
+}
+
+/// A game with Google Login on a device whose system has a picker.
+fn setup_picker() -> (Setup, Rc<RefCell<Picking>>) {
+    let logins = Logins {
+        google: true,
+        email: true,
+        google_client: Some("desktop.example".to_owned()),
+        google_web_client: Some("web.example".to_owned()),
+        ..Logins::default()
+    };
+    let picking = Rc::new(RefCell::new(Picking::default()));
+    let picker = Box::new(PickerStandIn(Rc::clone(&picking)));
+    (setup_with(logins, Some(picker)), picking)
+}
+
+fn setup_with(logins: Logins, picker: Option<Box<dyn Picker>>) -> Setup {
     let identity = AccountIdentity::new(
         logins.clone(),
         Vec::new(),
@@ -84,12 +202,14 @@ fn setup() -> Setup {
         Arc::new(Steam),
     );
     let signer = TicketSigner::generate(wall_clock()).unwrap();
-    let coordinator = InProcessCoordinator::new(Box::new(signer));
+    let mut coordinator = InProcessCoordinator::new(Box::new(signer));
+    coordinator.add_launcher(Box::new(InProcessLauncher::new(|_| Ok(Box::new(Nowhere)))));
+    coordinator.add_place(GAME, PLACE, 10);
     let key = GuestKey::from_seed(&[1; 32]);
     let browser = Rc::new(RefCell::new(Browser::default()));
     let pages = Box::new(StandIn(Rc::clone(&browser)));
-    let mut ways = Ways::new(Box::new(MemoryLoginStore::default()), pages);
-    ways.logins = logins;
+    let mut ways = Ways::new(Box::new(MemoryLoginStore::default()), pages, picker);
+    ways.offer(logins).unwrap();
     Setup {
         browser,
         ways,
@@ -126,6 +246,7 @@ impl Setup {
             Shown::Choosing(notice) => notice.to_owned(),
             Shown::Busy => panic!("busy"),
             Shown::Away(provider) => panic!("away at {provider}"),
+            Shown::Picking => panic!("at the picker"),
         }
     }
 
@@ -217,7 +338,7 @@ fn a_login_is_kept_until_it_is_forgotten() {
         let mut store = MemoryLoginStore::default();
         store.keep(&entry).unwrap();
         let pages = Box::new(StandIn(Rc::default()));
-        let mut ways = Ways::new(Box::new(store), pages);
+        let mut ways = Ways::new(Box::new(store), pages, None);
         ways.logins = logins;
         ways
     };
@@ -229,4 +350,97 @@ fn a_login_is_kept_until_it_is_forgotten() {
     // A guest of a game that has guests no longer must log in.
     assert_eq!(kept(EnterAs::Guest, true).entry(), Some(EnterAs::Guest));
     assert_eq!(kept(EnterAs::Guest, false).entry(), None);
+}
+
+#[test]
+fn a_google_account_picked_over_the_game_is_logged_in_with_no_page() {
+    let (mut s, picking) = setup_picker();
+    let mut users = Vec::new();
+    for sub in ["one person", "another", "one person"] {
+        assert_eq!(s.choose(Choice::Google), None);
+        assert_eq!(s.turns(0.0), None);
+        assert!(matches!(s.log_in.shown().0, Shown::Picking));
+        let (client, nonce) = picking.borrow().asked.last().unwrap().clone();
+        assert_eq!((client.as_str(), nonce.len()), ("web.example", 64));
+        let token = id_token(&client, &nonce, sub);
+        picking.borrow_mut().answers.push_back(Ok(token));
+        let entry = s.turns(1.0);
+        let Some(EnterAs::Session(token)) = entry.clone() else {
+            panic!("{entry:?}");
+        };
+        s.log_in = LogIn::new("");
+        s.link.enter_as(EnterAs::Session(token.clone()));
+        s.link.ask_join(GAME, PLACE);
+        users.push(s.link.poll_join().unwrap().unwrap().1.user);
+        s.ways.keep(EnterAs::Session(token));
+        // Logging off has the system forget who it was.
+        s.ways.forget();
+        assert_eq!(picking.borrow().forgot, users.len());
+    }
+    assert!(users[0] == users[2] && users[0] != users[1], "{users:?}");
+    // Each was asked with a challenge of its own.
+    let asked = &picking.borrow().asked;
+    assert!(asked[0].1 != asked[1].1 && asked[1].1 != asked[2].1);
+    assert!(s.browser.borrow().opened.is_empty());
+}
+
+#[test]
+fn a_picker_that_gives_nobody_says_why_and_leaves_the_other_ways() {
+    let (mut s, picking) = setup_picker();
+    for why in [
+        Why::Cancelled,
+        Why::NoAccount,
+        Why::NoServices,
+        Why::NotRegistered,
+        Why::Failed(Some(7)),
+    ] {
+        s.choose(Choice::Google);
+        s.turns(0.0);
+        picking.borrow_mut().answers.push_back(Err(why.clone()));
+        assert_eq!(s.turns(1.0), None);
+        assert_eq!(s.notice(), why.words());
+    }
+    // A token signed for another login is no good, nor is one for another game.
+    for (client, nonce) in [("web.example", "00"), ("other.example", "")] {
+        s.choose(Choice::Google);
+        s.turns(0.0);
+        let asked = picking.borrow().asked.last().unwrap().1.clone();
+        let nonce = if nonce.is_empty() { &asked } else { nonce };
+        let token = id_token(client, nonce, "one");
+        picking.borrow_mut().answers.push_back(Ok(token));
+        assert_eq!(s.turns(1.0), None);
+        assert!(!s.notice().is_empty() && !s.notice().contains("example"));
+    }
+    // Given up on the login screen, and left open for too long.
+    s.choose(Choice::Google);
+    s.turns(10.0);
+    assert!(picking.borrow().open);
+    s.choose(Choice::Cancel);
+    assert!(!picking.borrow().open);
+    assert_eq!(s.notice(), "");
+    s.choose(Choice::Google);
+    s.turns(10.0);
+    s.turns(311.0);
+    assert_eq!(s.notice(), Why::Cancelled.words());
+    assert!(!picking.borrow().open);
+    assert_eq!(s.choose(Choice::Guest), Some(EnterAs::Guest));
+}
+
+#[test]
+fn a_picker_needs_the_games_web_client() {
+    let (mut s, _) = setup_picker();
+    let told = |email| Logins {
+        guest: false,
+        google: true,
+        email,
+        google_client: Some("desktop.example".to_owned()),
+        ..Logins::default()
+    };
+    s.ways.offer(told(true)).unwrap();
+    assert!(!s.ways.logins.google && s.ways.logins.email);
+    assert!(s.ways.offer(told(false)).unwrap_err().contains("developer"));
+    // A page in the browser needs none.
+    let mut without = setup();
+    without.ways.offer(told(false)).unwrap();
+    assert!(without.ways.logins.google);
 }

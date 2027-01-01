@@ -37,7 +37,9 @@ impl App {
     pub fn asking(&mut self, wait: AnswerWait) -> Phase {
         match self.coordinator.poll_login() {
             Some(Ok(LoginReply::Ways(logins, host))) => {
-                self.login.logins = logins;
+                if let Err(words) = self.login.offer(logins) {
+                    return self.failed(words, None);
+                }
                 if let Some(chat) = host.chat {
                     self.setup.options.chat = chat;
                 }

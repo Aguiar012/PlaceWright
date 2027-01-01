@@ -72,27 +72,52 @@ mkdir -p "$out" "$libraries"
 # Google's libraries that are in the app, each an AAR of their Maven repository: its group,
 # name, version and SHA-256. Another goes here; what its own manifest asks for goes in ours,
 # what its code is found by goes in keep.pro, and its licence in scripts/notices.py. Of its
-# resources only the ids are taken. GameActivity's version is the one `android-activity` is
-# made for, whose README names it: they change together.
+# resources only the ids are taken, and the words of those in `worded`. GameActivity's version
+# is the one `android-activity` is made for, whose README names it: they change together. From
+# `credentials` on they are Google Login's picker, at the versions each asks for of the next.
 aars=(
     "androidx/games games-activity 4.4.0 3a8b0887ac55a0a6ab56021ced7353a250539eac811278b74bccd8a5b678d9c9"
     "androidx/core core 1.16.0 6bf03d39dbe3744acce227d3b697374c3625aae1025fbec8ad9fd7bd58bce431"
+    "androidx/credentials credentials 1.6.0 9051922592ee3c92370ce3f942d66661f1e9050ac5b370932c71f0a380acf227"
+    "androidx/credentials credentials-play-services-auth 1.6.0 837a0a01988f93182bbe3e01007cbcc2a9ac9185c934153a136b37ac1bd8cc48"
+    "com/google/android/libraries/identity/googleid googleid 1.2.1 e164e1a20ba98a08e7f5280bf73c22db7fa69a2380ecc0e783c2e7ded158dfe5"
+    "com/google/android/gms play-services-auth 21.1.1 d73155e83e97875e93634ca9fd27d0159e2218f3347c53aeaaf0faa2efaa280f"
+    "com/google/android/gms play-services-identity-credentials 16.0.0-alpha08 8d001d314c54d6c7c011415c4df74a55d2fec3c2a7fc9d5fff59a8d882ff941e"
+    "com/google/android/gms play-services-base 18.5.0 59a5c0c2da12311d75d965ce1f419498536b1a167fb28ff7dfc2dfd9cefa4157"
+    "com/google/android/gms play-services-basement 18.5.0 a3df6efb29beb2ff78fb7cde712ac773bd6cdcdfc9833c901895804f609c995e"
+    "com/google/android/gms play-services-tasks 18.2.0 7f2aaa8f502068eaf54356ca92aec04271d6e7c416c52c45c0d23440fcbd1654"
 )
-jars=() names=()
-for aar in "${aars[@]}"; do
-    read -r group name version sum <<<"$aar"
-    file="$libraries/$name-$version.aar"
+# Those whose words the system may have to show, in English: that Google's services are missing
+# or old.
+worded=(play-services-base play-services-basement)
+# What those need that is a plain JAR, each with the repository it is in.
+plain=(
+    "https://dl.google.com/dl/android/maven2 androidx/collection collection-jvm 1.4.2 984ce9bd780055eafb8a105aca3f514686bf7b1b6272ec7c645a98ce40fc7db4"
+    "https://repo1.maven.org/maven2 org/jetbrains/kotlin kotlin-stdlib 2.1.20 1bcc74e8ce84e2c25eaafde10f1248349cce3062b6e36978cbeec610db1e930a"
+)
+fetch() { # repository, group, name, version, kind, SHA-256; sets `file`
+    file="$libraries/$3-$4.$5"
     if [[ ! -f "$file" ]]; then
-        curl -fsSL --retry 3 -o "$file.part" \
-            "https://dl.google.com/dl/android/maven2/$group/$name/$version/$name-$version.aar"
-        mv "$file.part" "$file"
+        curl -fsSL --retry 3 -o "$file.$$.part" "$1/$2/$3/$4/$3-$4.$5"
+        mv "$file.$$.part" "$file"
     fi
-    if ! echo "$sum *$file" | sha256sum --check --quiet; then
+    if ! echo "$6 *$file" | sha256sum --check --quiet; then
         echo "android-build: $file is not the file expected" >&2
         exit 1
     fi
+}
+jars=() names=()
+for jar in "${plain[@]}"; do
+    read -r repository group name version sum <<<"$jar"
+    fetch "$repository" "$group" "$name" "$version" jar "$sum"
+    jars+=("$file")
+done
+for aar in "${aars[@]}"; do
+    read -r group name version sum <<<"$aar"
+    fetch https://dl.google.com/dl/android/maven2 "$group" "$name" "$version" aar "$sum"
     rm -rf "${out:?}/$name" && mkdir -p "$out/$name"
-    (cd "$out/$name" && "$JAVA_HOME/bin/jar" xf "$file" classes.jar R.txt AndroidManifest.xml)
+    (cd "$out/$name" && "$JAVA_HOME/bin/jar" xf "$file" classes.jar R.txt AndroidManifest.xml \
+        res/values/values.xml)
     jars+=("$out/$name/classes.jar")
     # The package its code looks for the class of its ids in.
     names+=("$(sed -n 's/.*package="\([^"]*\)".*/\1/p' "$out/$name/AndroidManifest.xml" | head -1)")
@@ -118,8 +143,8 @@ rm -rf "$out/symbols" "$out/symbols.zip" && mkdir -p "$out/symbols/$abi"
 "$JAVA_HOME/bin/jar" cfM "$out/symbols.zip" -C "$out/symbols" .
 
 # The app without its game: the icon and the manifest, and the Java. AndroidX tags what it
-# has seen of a window with numbers of its own, which aapt2 writes as a class. They are all
-# the app takes of its resources: the rest is pictures and words for notifications.
+# has seen of a window with numbers of its own, which aapt2 writes as a class. Of its resources
+# the app takes no more: the rest is pictures and words for notifications.
 link() { # out, more options
     local to="$1"
     shift
@@ -136,6 +161,13 @@ rm -rf "$out/res" && cp -r "$source/res" "$out/res" && mkdir -p "$out/res/values
     done | LC_ALL=C sort -u
     echo "</resources>"
 } >"$out/res/values/ids.xml"
+for name in "${worded[@]}"; do
+    {
+        echo '<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">'
+        grep '^<string ' "$out/$name/res/values/values.xml"
+        echo "</resources>"
+    } >"$out/res/values/$name.xml"
+done
 "$aapt2" compile --dir "$out/res" -o "$out/resources.zip"
 rm -rf "$out/java" "$out/classes" && mkdir -p "$out/java" "$out/classes"
 link "$out/template-base.apk" --java "$out/java" --extra-packages "$(IFS=: && echo "${names[*]}")"
