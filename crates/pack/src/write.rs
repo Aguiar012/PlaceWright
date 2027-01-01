@@ -249,6 +249,7 @@ impl PackBuilder {
                 options: self.options,
                 logins: self.logins.clone(),
                 relay: None,
+                stores: BTreeMap::new(),
                 pieces,
                 assets,
                 aliases,

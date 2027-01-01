@@ -10,7 +10,7 @@ use placewright_roles::{
 };
 use toml_edit::{DocumentMut, Item};
 
-use crate::{env_var, providers, Asks, Provider, Settings, Teller, Use};
+use crate::{env_var, providers, Asks, Provider, Relay, Settings, Teller, Use};
 
 /// The providers and their settings.
 #[derive(Clone)]
@@ -100,16 +100,51 @@ impl Till {
 
     /// Goes to work. `asks` is how each provider reaches its servers.
     pub fn open(&self, asks: impl Fn(&dyn Provider) -> Box<dyn Asks>) -> Result<Cashier, String> {
-        let counters = self.0.iter().map(|(provider, settings)| Counter {
-            name: provider.name(),
-            platforms: provider.platforms(),
-            product: {
-                let provider = *provider;
-                Box::new(move |goods, item| provider.product(goods, item))
-            },
-            teller: provider.open(settings, asks(*provider)),
+        let counters = self.0.iter().map(|(provider, settings)| {
+            let teller = provider.open(settings, asks(*provider));
+            counter(*provider, teller)
         });
         Cashier::start(counters.collect())
+    }
+}
+
+/// How a game sells that is played on the player's own machine alone: by a relay on a page, by
+/// the store of the device, or by both, each where it serves. Nothing of it is a secret.
+#[derive(Clone, Default)]
+pub struct Alone {
+    pub relay: Option<Relay>,
+    /// The providers that need no relay, with what they need in such a game.
+    pub stores: Vec<(&'static dyn Provider, Settings)>,
+}
+
+impl Alone {
+    /// Whether nothing can be bought.
+    pub fn is_empty(&self) -> bool {
+        self.relay.is_none() && self.stores.is_empty()
+    }
+
+    /// Goes to work. `asks` is how the relay is reached.
+    pub fn open(&self, asks: Box<dyn Asks>) -> Result<Cashier, String> {
+        let relay = self.relay.iter().zip([asks]);
+        let mut counters = relay
+            .map(|(relay, asks)| relay.counter(asks))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (provider, settings) in &self.stores {
+            let teller = provider.open_alone(settings);
+            let no = || format!("{} needs a relay", provider.title());
+            counters.push(counter(*provider, teller.ok_or_else(no)??));
+        }
+        Cashier::start(counters)
+    }
+}
+
+/// A provider about to go to work.
+fn counter(provider: &'static dyn Provider, teller: Box<dyn Teller>) -> Counter {
+    Counter {
+        name: provider.name(),
+        platforms: provider.platforms(),
+        product: Box::new(move |goods, item| provider.product(goods, item)),
+        teller,
     }
 }
 

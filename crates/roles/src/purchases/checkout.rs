@@ -70,7 +70,13 @@ pub enum Looked {
         amount: Option<Money>,
         /// The provider's name for what was taken.
         receipt: String,
+        /// Whether the provider says that no real money was, as the player is one who tests.
+        is_test: bool,
     },
+    /// The player has paid in the store of their device, and there is no server that may finish
+    /// the purchase with the store: the device has to. Once it says that it has, this is as
+    /// paid. A game played alone is the only one that goes by the device's word so far.
+    ToFinish { receipt: String },
     /// It will never be paid, and nothing was taken: why, for the log.
     Over(String),
     /// What the player's device handed in is no purchase of this order, such as one of another

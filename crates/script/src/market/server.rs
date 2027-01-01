@@ -79,6 +79,10 @@ pub(super) struct Open {
     version: Version,
     /// Whether the player has paid and the money is on its way.
     coming: bool,
+    /// Whether the player's device was asked to finish the purchase with its store, and whether
+    /// it says that it has.
+    finishing: bool,
+    finished: bool,
     since: f64,
     /// When it was last looked at, and when it is to be again.
     looked_at: f64,
@@ -400,6 +404,7 @@ pub(super) fn hear(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, said: &Wo
         words::OWNS => answer_owns(shared, lua, player, said),
         words::HANDS => hand_in(shared, player, said.details.text(0), said.details.text(1)),
         words::LEFT => left_store(shared, player, said.details.text(0)),
+        words::FINISHED => finished_in_store(shared, player, said.details.text(0)),
         _ => {}
     }
 }
@@ -607,6 +612,8 @@ fn watch(shared: &Shared, player: InstanceId, id: &OrderId, order: Order, versio
         given: false,
         version,
         coming: false,
+        finishing: false,
+        finished: false,
         since: now,
         looked_at: now,
         look_at: now + WAITED[0],
@@ -806,6 +813,13 @@ fn hand_in(shared: &Shared, player: InstanceId, unique: &str, token: &str) {
     }
 }
 
+/// What names the purchase in what was handed in for it: all that is before a comma.
+fn purchase_of(token: &str) -> &str {
+    token
+        .split_once(',')
+        .map_or(token, |(purchase, _)| purchase)
+}
+
 /// Writes what was handed in to the orders it is for. It is written before the provider is
 /// asked, which may finish the purchase as it answers: the device then no longer knows of
 /// it, and only the order does.
@@ -819,25 +833,36 @@ fn take_handed(shared: &Rc<Shared>, lua: &Lua) {
             let open = orders.iter().find(|open| open.id == one.id);
             open.map(|open| {
                 let over = open.given || open.order.paid.is_some();
-                (open.busy, over, open.order.clone(), open.version)
+                let order = open.order.clone();
+                (open.busy, over, open.looked_at, order, open.version)
             })
         };
         match found {
             _ if waits => state.handed.borrow_mut().push(one),
             Some((true, ..)) => state.handed.borrow_mut().push(one),
-            Some((_, over, mut order, version)) => {
+            Some((_, over, looked_at, mut order, version)) => {
                 if over || !order.is_in_store() {
                     continue;
                 }
-                if order.token.is_some() {
+                if let Some(had) = &order.token {
                     // Handed in again, as when a payment that took its time has come. What is
                     // another stays out until the first is refused.
-                    if order.token.as_ref() == Some(&one.token) {
+                    let again = looked_at + WAITED[0];
+                    if *had == one.token {
                         with_order(shared, &one.id, |open| {
-                            open.look_at = open.look_at.min(open.looked_at + WAITED[0]);
+                            open.look_at = open.look_at.min(again);
                         });
+                        continue;
                     }
-                    continue;
+                    if purchase_of(had) != purchase_of(&one.token) {
+                        continue;
+                    }
+                    // The same one, of which the store now says something else.
+                    if again > now {
+                        one.at = again;
+                        state.handed.borrow_mut().push(one);
+                        continue;
+                    }
                 }
                 order.token = Some(one.token.clone());
                 with_order(shared, &one.id, |open| open.busy = true);
@@ -870,7 +895,7 @@ fn take_handed(shared: &Rc<Shared>, lua: &Lua) {
                 warn(shared, &what, "they have no such order");
             }
             None => {
-                look(shared, lua, one.player, one.id.clone());
+                find(shared, lua, one.player, one.id.clone());
                 one.at = now + if one.tries == 0 { 1.0 } else { AGAIN };
                 one.tries += 1;
                 state.handed.borrow_mut().push(one);
@@ -897,6 +922,19 @@ fn left_store(shared: &Shared, player: InstanceId, unique: &str) {
     }
 }
 
+/// The player's device says that it has finished a purchase with its store, which counts if it
+/// was asked to. The provider is asked once more.
+fn finished_in_store(shared: &Shared, player: InstanceId, unique: &str) {
+    let now = now(shared);
+    let mut orders = shared.market.server.orders.borrow_mut();
+    let own = |open: &&mut Open| open.player == player && open.id.unique == unique;
+    if let Some(open) = orders.iter_mut().find(own).filter(|open| open.finishing) {
+        open.finishing = false;
+        open.finished = true;
+        open.look_at = now;
+    }
+}
+
 fn is_pass(open: &Open) -> bool {
     open.order.goods == Goods::Pass
 }
@@ -919,7 +957,7 @@ fn ask_orders(shared: &Rc<Shared>, lua: &Lua, player: InstanceId) {
         Ok(DataReply::Keys(keys)) => {
             let game = shared.stores.game();
             for id in keys.iter().filter_map(|key| OrderId::of_key(game, key)) {
-                look(shared, lua, player, id);
+                find(shared, lua, player, id);
             }
         }
         other => {
@@ -932,14 +970,32 @@ fn ask_orders(shared: &Rc<Shared>, lua: &Lua, player: InstanceId) {
     });
 }
 
+/// Looks at an order that is not watched yet. Two may look for the same one at once, as when
+/// it is among the player's orders and their device hands something in for it. The second
+/// finds it watched and lets it be: what is under way for it would be done twice.
+fn find(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, id: OrderId) {
+    read(shared, lua, player, id, false);
+}
+
+/// Looks at an order that is watched, and is busy for it.
+fn look(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, id: OrderId) {
+    read(shared, lua, player, id, true);
+}
+
 /// Reads an order, gives what it is for if it is paid, and otherwise asks the provider how
 /// its payment stands.
-fn look(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, id: OrderId) {
+fn read(shared: &Rc<Shared>, lua: &Lua, player: InstanceId, id: OrderId, is_watched: bool) {
     ask_data(
         shared,
         lua,
         DataRequest::Get(id.key()),
         move |shared, lua, reply| {
+            let orders = shared.market.server.orders.borrow();
+            let known = orders.iter().any(|open| open.id == id);
+            drop(orders);
+            if known && !is_watched {
+                return;
+            }
             with_order(shared, &id, |open| open.busy = false);
             let entry = match reply {
                 Ok(DataReply::Got(Some(entry))) => entry,
@@ -980,10 +1036,21 @@ fn looked(shared: &Rc<Shared>, lua: &Lua, id: OrderId, said: Looked) {
     let found = {
         let orders = shared.market.server.orders.borrow();
         let open = orders.iter().find(|open| open.id == id);
-        open.map(|open| (open.player, open.order.clone(), open.version))
+        open.map(|open| {
+            let order = open.order.clone();
+            (open.player, order, open.version, open.finished)
+        })
     };
-    let Some((player, mut order, version)) = found else {
+    let Some((player, mut order, version, finished)) = found else {
         return;
+    };
+    let said = match said {
+        Looked::ToFinish { receipt } if finished => Looked::Paid {
+            amount: None,
+            receipt,
+            is_test: false,
+        },
+        said => said,
     };
     let rest = || with_order(shared, &id, |open| open.busy = false);
     let over = |why: &str| {
@@ -1030,10 +1097,28 @@ fn looked(shared: &Rc<Shared>, lua: &Lua, id: OrderId, said: Looked) {
                 with_order(shared, &id, |open| {
                     open.busy = false;
                     open.coming = false;
+                    open.finishing = false;
+                    open.finished = false;
                 });
             });
         }
-        Looked::Paid { amount, receipt } => {
+        // The order has the token, so a server that stops now is told the same again, and has
+        // the device finish it again.
+        Looked::ToFinish { .. } => {
+            let token = order.token.unwrap_or_default();
+            let texts = [id.unique.clone(), token];
+            say(shared, player, word(words::FINISH, texts, Vec::new()));
+            with_order(shared, &id, |open| {
+                open.busy = false;
+                open.coming = false;
+                open.finishing = true;
+            });
+        }
+        Looked::Paid {
+            amount,
+            receipt,
+            is_test,
+        } => {
             if let Some(owed) = order.amount {
                 let is_all = |amount: &Money| {
                     amount.currency() == owed.currency() && amount.parts >= owed.parts
@@ -1049,6 +1134,10 @@ fn looked(shared: &Rc<Shared>, lua: &Lua, id: OrderId, said: Looked) {
                 Ok(DataReply::Stored(version, _)) => {
                     watch(shared, player, &id, order, version);
                     with_order(shared, &id, |open| open.busy = false);
+                    if is_test {
+                        let what = format!("the order {id} is a test: nobody paid real money");
+                        shared.emit(OutputLevel::Print, &what);
+                    }
                     paid(shared, lua, &id);
                 }
                 // The provider says the same when it is asked again.

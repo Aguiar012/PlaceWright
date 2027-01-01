@@ -263,6 +263,7 @@ pub fn build_for(
         address: at.address().to_owned(),
         key: at.key().to_owned(),
     });
+    game.index.stores = project.purchases.stores_used();
     // Every pack of this build carries the game's build id: the runtime's, and the
     // start of the hash of the game's whole index, which names every piece by its
     // hash. Another build of the same game with any content changed has another id,

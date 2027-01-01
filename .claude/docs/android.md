@@ -1,6 +1,6 @@
 # Android
 
-How a game is built for Android phones and tablets: the single-player game and the client, as an APK and for Google Play. Of it are built [who a player pays through](#purchases) and the crate that [makes the two outputs](design/android-outputs.md) from a template, which the packager does not call yet; the slices are in [the roadmap](roadmap.md#m11-android-xl).
+How a game is built for Android phones and tablets: the single-player game and the client, as an APK and for Google Play. Of it are built [who a player pays through](#purchases), Google Play's billing but for the app's half, and the crate that [makes the two outputs](design/android-outputs.md) from a template, which the packager does not call yet; the slices are in [the roadmap](roadmap.md#m11-android-xl).
 
 **Proposed:** everything in this doc but these, which are decided:
 
@@ -80,13 +80,13 @@ This is built, with stand-ins in Google Play's place: [who a player pays through
 
 Google Play asks for [its own billing](https://support.google.com/googleplay/android-developer/answer/9858738?hl=en) for digital goods, except in some countries under programmes a developer joins. Those are not planned for.
 
-Google Play is to be a provider with [a store of the device](design/purchases.md#a-store-of-the-device), whose interface is built:
+[Google Play](design/google-play.md) is a provider with [a store of the device](design/purchases.md#a-store-of-the-device). Its server's half is built and the app's is not, so no game can choose it yet:
 
-- **No page.** The app shows Google's own screen and gets a purchase token, which it sends to the server. The app is given `DeviceStore`, which Android's part of the player implements.
-- **The server asks Google** [whether the token is good](https://developer.android.com/google/play/billing/security) before it gives anything, for which it has the key of a Google service account: a secret, kept as PayPal's is. A purchase is then consumed, or for a pass acknowledged. The account and the order that the server compares are what Google keeps with a purchase as its [obfuscated account and profile ids](https://developer.android.com/reference/com/android/billingclient/api/BillingFlowParams.Builder).
-- **The single-player game** checks Google's signature on the purchase itself, with the app's public key. It is expected to need no [relay](design/purchase-relay.md); slice 7 finds out.
-- **Products** have to be in the Play Console too. The wizard sends the project's list there, with starting prices worked out from Robux.
-- **An APK installed directly** is expected to sell nothing. Slice 7 finds out.
+- **No page.** The app shows Google's own screen and gets a purchase token, which it sends to the server. The app is given `DeviceStore`, which Android's part of the player is [still to implement](design/google-play.md#the-apps-half).
+- **The server asks Google** whether the token is good before it gives anything, with the key of a Google service account: a secret, kept as PayPal's is. The purchase is then consumed, a pass's too, since what is owned is the game's own record.
+- **The single-player game** needs no relay. It checks [Google's signature on the purchase](design/google-play.md#a-game-played-alone) with the app's public key, and the app consumes it.
+- **Products** have to be in Google Play too. What [sends the project's list there](design/google-play.md#the-products-in-google-play), with starting prices worked out from Robux, is built; the wizard does not call it yet.
+- **An APK installed directly** sells to nobody but the [licence testers](https://developer.android.com/google/play/billing/test) the developer names in Play Console.
 
 What the wizard says, for a game that sells something:
 
@@ -115,4 +115,4 @@ A provider's stages of setting up are there only when an output uses it.
 | Slice 1 | A phone to test on. The Android SDK, its NDK and a JDK are installed on the development machine |
 | Slice 4 | A Play Console account in good standing; an app made there for testing, with the id `baseplate.placewright.test` |
 | Slice 5 | The app's fingerprints registered for Google Login |
-| Slice 7 | A payments profile, a licence tester, and a service account's key, kept outside the repo |
+| Slice 7 | A payments profile, a licence tester, and a service account's key, kept outside the repo: [in order](design/google-play.md#trying-it) |

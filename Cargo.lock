@@ -4472,6 +4472,8 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.4",
  "placewright-roles",
+ "placewright-testkit",
+ "ring",
  "rustls",
  "serde_json",
  "sha2",
@@ -4811,6 +4813,8 @@ dependencies = [
 name = "placewright-testkit"
 version = "0.1.2"
 dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.4",
  "placewright-character",
  "placewright-classdata",
  "placewright-core",
@@ -4823,6 +4827,8 @@ dependencies = [
  "rbx_dom_weak",
  "rbx_reflection_database",
  "rbx_types",
+ "ring",
+ "rsa",
 ]
 
 [[package]]

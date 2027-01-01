@@ -952,12 +952,24 @@ fn where_the_game_played_alone_sells_is_in_its_pack_and_in_no_other() {
         key: "a-public-key".to_owned(),
     };
     pack.index.relay = Some(relay.clone());
+    let given = [("app-id", "com.studio.game, b.c"), ("key", "a-key")];
+    let given = given.map(|(key, value)| (key.to_owned(), value.to_owned()));
+    let stores = std::collections::BTreeMap::from([(
+        "a-store".to_owned(),
+        std::collections::BTreeMap::from(given),
+    )]);
+    pack.index.stores = stores.clone();
     let text = pack.index.write();
     assert!(text.contains("\nrelay https://game.example a-public-key\n"));
     let read = Index::parse(text.as_bytes()).unwrap();
     assert_eq!(read.relay, Some(relay));
+    assert!(text.contains("\nstore a-store app-id com.studio.game, b.c\nstore a-store key a-key\n"));
+    assert_eq!(read.stores, stores);
+    let cut = text.replace("store a-store key a-key", "store a-store key");
+    assert!(Index::parse(cut.as_bytes()).is_err());
     for side in [Side::Client, Side::Server] {
         assert_eq!(read.subset(side).relay, None);
+        assert!(read.subset(side).stores.is_empty());
     }
 }
 

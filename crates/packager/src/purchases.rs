@@ -6,11 +6,11 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use placewright_core::{InstanceId, Value};
 use placewright_payments::{env_var, Use, DEFAULT_PROVIDER};
-use placewright_roles::Goods;
+use placewright_roles::{Goods, Platform};
 
 use crate::asset_refs::ids;
 use crate::place_ids::check_id;
-use crate::project::{Project, Purchases, Standing};
+use crate::project::{Outputs, Project, Purchases, Standing};
 use crate::report::PlaceReport;
 use crate::scripts::follow::{At, Follower, Origin, Seen, Val, Why};
 use crate::scripts::luau::{Node, Source, Tree};
@@ -148,15 +148,23 @@ pub fn missing(project: &Project, found: &Evidence) -> Vec<String> {
     let purchases = &project.purchases;
     let mut missing = Vec::new();
     let uses = purchases.sells_in(project.outputs.uses());
-    // What the game played alone needs is its relay, which had the rest when it was made.
-    let hosted: Vec<_> = uses
-        .iter()
-        .copied()
-        .filter(|how| *how == Use::Hosted)
-        .collect();
+    let mut selling = project.outputs;
+    selling.standalone &= purchases.sells_alone;
+    let alone = Outputs {
+        client: false,
+        browser: false,
+        ..selling
+    };
+    let alone = alone.platforms();
     let each = purchases.through();
     let fields = each.iter().flat_map(|paid| {
-        let fields = paid.missing_fields(&hosted).into_iter();
+        // What the game played alone needs otherwise is its relay, which had the rest when it
+        // was made.
+        let sells = |platform: &Platform| alone.contains(platform);
+        let by_device = paid.sells_by_device() && paid.provider().platforms().iter().any(sells);
+        let mut needs = uses.clone();
+        needs.retain(|how| *how == Use::Hosted || by_device);
+        let fields = paid.missing_fields(&needs).into_iter();
         fields.map(|field| (paid.provider(), field))
     });
     for (provider, field) in fields {
@@ -181,8 +189,6 @@ pub fn missing(project: &Project, found: &Evidence) -> Vec<String> {
             .filter_map(|how| paid.provider().serves(*how).err());
         missing.extend(refused.map(|why| why.trim_end_matches('.').to_owned()));
     }
-    let mut selling = project.outputs;
-    selling.standalone &= purchases.sells_alone;
     for platform in selling.platforms() {
         if purchases.serving(platform).is_none() {
             let titles: Vec<_> = each.iter().map(|paid| paid.provider().title()).collect();

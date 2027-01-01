@@ -3,8 +3,8 @@
 //! machine may not.
 //!
 //! - [`Relay`] is what the game knows of it: where it is, and the key its receipts are
-//!   signed with. [`Relay::open`] puts it to work, behind the same [`Cashier`] a hosted
-//!   game's provider is.
+//!   signed with. [`Alone`] puts it to work, behind the same [`Cashier`] a hosted game's
+//!   provider is.
 //! - [`Package`] is the relay as it is deployed: its code, what it sells and its secrets.
 //!
 //! Its own code is in `crates/payments/relay`, and its protocol in
@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 
 use crate::asks::{is_plain, Asks, Method, Reply, Request};
 use crate::till::Counter;
-use crate::{Cashier, Teller, PAGES};
+use crate::{Alone, Cashier, Teller, PAGES};
 
 pub use package::{relay_name, try_out, Package, PRIVATE_KEY};
 pub use receipt::make_key;
@@ -65,8 +65,16 @@ impl Relay {
         &self.key
     }
 
-    /// Goes to work.
+    /// Goes to work, with no other way to pay beside it.
     pub fn open(&self, asks: Box<dyn Asks>) -> Result<Cashier, String> {
+        let alone = Alone {
+            relay: Some(self.clone()),
+            stores: Vec::new(),
+        };
+        alone.open(asks)
+    }
+
+    pub(crate) fn counter(&self, asks: Box<dyn Asks>) -> Result<Counter, String> {
         let key = receipt::read_key(&self.key).ok_or("the relay's key is damaged")?;
         let teller = AtWork {
             address: self.address.clone(),
@@ -74,12 +82,12 @@ impl Relay {
             asks,
         };
         // Whoever takes the money behind it, the player pays on a page.
-        Cashier::start(vec![Counter {
+        Ok(Counter {
             name: NAME,
             platforms: PAGES,
             product: Box::new(|_, _| None),
             teller: Box::new(teller),
-        }])
+        })
     }
 }
 
@@ -164,6 +172,7 @@ impl Teller for AtWork {
                 Some(amount) => Looked::Paid {
                     amount: Some(amount),
                     receipt: text("receipt").to_owned(),
+                    is_test: false,
                 },
                 None => Looked::Unknown("the receipt is not the relay's for this order".into()),
             },

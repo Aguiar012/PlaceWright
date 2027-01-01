@@ -89,6 +89,8 @@ mod words {
     pub const HANDS: u8 = SHOP + 4;
     /// The player left the store of their device with nothing.
     pub const LEFT: u8 = SHOP + 5;
+    /// The store of the player's device has finished a purchase.
+    pub const FINISHED: u8 = SHOP + 6;
     /// The server's.
     pub const SHOW: u8 = SHOP + 16;
     pub const PAY: u8 = SHOP + 17;
@@ -98,6 +100,8 @@ mod words {
     pub const FAILED: u8 = SHOP + 20;
     /// The player is to pay in the store of their device.
     pub const STORE: u8 = SHOP + 21;
+    /// The store of the player's device is to finish a purchase.
+    pub const FINISH: u8 = SHOP + 22;
 
     pub fn is_ours(what: u8) -> bool {
         (SHOP..SHOP + 32).contains(&what)

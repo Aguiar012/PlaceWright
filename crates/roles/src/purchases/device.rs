@@ -25,9 +25,12 @@ pub enum StoreSaid {
     /// The player has bought something, or has agreed to and pays later. It is said of a
     /// purchase of now and of one of before that the game's server has not finished.
     Purchase {
-        /// [`StoreSale::order`], as it was kept with the purchase.
+        /// [`StoreSale::order`], as it was kept with the purchase; empty for one that was not
+        /// made in the game.
         order: String,
-        /// What the server asks the store after the purchase by.
+        /// What the server asks the store after the purchase by, in the form the provider
+        /// says. What is before a comma names the purchase, and what is after it may be
+        /// another when the purchase is handed in again.
         token: String,
     },
     /// The player closed the store's screen, and has bought nothing.
@@ -35,6 +38,8 @@ pub enum StoreSaid {
     /// The store could not sell it: why, for the log. If it did after all, it says so as a
     /// `Purchase` later.
     Failed { order: String, why: String },
+    /// A purchase the device was asked to [`finish`](DeviceStore::finish) is finished.
+    Finished { order: String },
 }
 
 /// The store of the device a client runs on. Nothing it says is believed by the server,
@@ -50,6 +55,12 @@ pub trait DeviceStore {
     /// Asks for every purchase that is not finished, whenever it was made. Answered with a
     /// [`StoreSaid::Purchase`] for each. It is asked once by each client, as it joins.
     fn unfinished(&mut self);
+
+    /// Finishes a purchase with the store, in a game played alone, where no server may: from
+    /// then on the store knows of it no more, and the product can be bought again. `token` is
+    /// what was handed in for it. Answered with [`StoreSaid::Finished`], also for one that was
+    /// finished before; one that could not be finished now is not answered, and asked for again.
+    fn finish(&mut self, order: &str, token: &str);
 
     /// What the store has said since.
     fn poll(&mut self) -> Vec<StoreSaid>;

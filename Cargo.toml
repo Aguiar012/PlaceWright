@@ -143,7 +143,7 @@ ring = "0.17.14"
 time = "0.3.55"
 # Makes the RSA key an Android game is signed with, which Google Play asks for and `ring`
 # cannot make; `ring` signs with it. Pure Rust, MIT or Apache-2.0. `placewright-apk` alone
-# links it.
+# links it, and tests, for the keys they make.
 rsa = { version = "0.10.0", default-features = false, features = ["encoding"] }
 # What `wgpu` and other libraries say goes wrong, which the player keeps in its log. MIT or
 # Apache-2.0; the tree has it already.

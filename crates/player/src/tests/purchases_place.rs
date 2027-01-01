@@ -10,7 +10,9 @@ use placewright_pack::{ids, Kind, Loader, Location, MemoryFetch, Sides};
 use placewright_payments::relay::stand_in as relays;
 use placewright_payments::stand_in::{self, StandIn};
 use placewright_payments::{Practice, Sales, Till};
-use placewright_roles::{Checkout, DataRequest, DataResult, DataStore, Goods, Platform, RequestId};
+use placewright_roles::{
+    Checkout, DataRequest, DataResult, DataStore, DeviceStore, Goods, Platform, RequestId,
+};
 use placewright_simulation::details::DetailFeed;
 
 use super::*;
@@ -70,10 +72,25 @@ pub(super) fn pack() -> MemoryFetch {
 
 /// A server on the place whose data are in `store`, with a player in it.
 fn playing(pack: &MemoryFetch, store: &Shared, checkout: Box<dyn Checkout>) -> Pair {
+    playing_on(pack, store, checkout, None)
+}
+
+/// As [`playing`], on a phone that has this store.
+pub(super) fn playing_on(
+    pack: &MemoryFetch,
+    store: &Shared,
+    checkout: Box<dyn Checkout>,
+    phone: Option<Box<dyn DeviceStore>>,
+) -> Pair {
     let loader = || Loader::new(Box::new(pack.clone()), Location::Folder("pack".into()));
     let mut pair = Pair::on(places::load(PLACE_FILE));
     pair.server.runtime().set_stores(Stores {
         data: Box::new(store.clone()),
+        // A provider has a clock of its own, which is the machine's.
+        unix_ms: Box::new(|| {
+            let now = std::time::SystemTime::UNIX_EPOCH.elapsed();
+            now.unwrap().as_millis() as u64
+        }),
         ..stores()
     });
     pair.server.runtime().set_checkout(checkout);
@@ -81,6 +98,10 @@ fn playing(pack: &MemoryFetch, store: &Shared, checkout: Box<dyn Checkout>) -> P
     pair.client.set_details(DetailFeed::new(loader()));
     pair.client.set_fonts(FontFeed::new(loader()));
     pair.client.set_content(ContentFeed::new(loader()));
+    if let Some(phone) = phone {
+        pair.client.set_platform(Platform::Android);
+        pair.client.set_device_store(phone);
+    }
     pair.join();
     pair.client.runtime.set_viewport_size([1280.0, 720.0]);
     pair.client.start_scripts(Wanted::ALL).unwrap();
@@ -94,22 +115,22 @@ fn text(pair: &Pair, path: &str) -> String {
     model.read(id).text("Text").unwrap_or_default().to_string()
 }
 
-fn label(pair: &Pair, name: &str) -> String {
+pub(super) fn label(pair: &Pair, name: &str) -> String {
     text(pair, &format!("{SCREEN}.{name}"))
 }
 
-fn is_open(pair: &Pair) -> bool {
+pub(super) fn is_open(pair: &Pair) -> bool {
     find(&pair.client.runtime.model().borrow(), PANEL).is_some()
 }
 
 /// Presses one of the place's buttons, and gives what the panel then says.
-fn prompt(pair: &mut Pair, button: &str) -> [String; 3] {
+pub(super) fn prompt(pair: &mut Pair, button: &str) -> [String; 3] {
     pair.click(&format!("{SCREEN}.List.{button}"));
     pair.fed_frames(20);
     ["Item", "Price", "Message"].map(|name| text(pair, &format!("{PANEL}.{name}")))
 }
 
-fn press(pair: &mut Pair, button: &str) {
+pub(super) fn press(pair: &mut Pair, button: &str) {
     pair.click(&format!("{PANEL}.{button}"));
     pair.fed_frames(20);
 }
@@ -123,7 +144,7 @@ fn till(paypal: &StandIn) -> Box<dyn Checkout> {
 
 /// Plays on until something is so. The provider is asked on a thread of its own, so it is
 /// given time to answer. What is shown by then is laid out, so that it can be pressed.
-fn until(pair: &mut Pair, what: &str, so: impl Fn(&Pair) -> bool) {
+pub(super) fn until(pair: &mut Pair, what: &str, so: impl Fn(&Pair) -> bool) {
     for _ in 0..3000 {
         if so(pair) {
             // A panel is laid out in the frame after the one that puts it there.
@@ -133,7 +154,7 @@ fn until(pair: &mut Pair, what: &str, so: impl Fn(&Pair) -> bool) {
         pair.fed_frames(5);
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    panic!("never: {what}");
+    panic!("never: {what}; {:?}", pair.server_printed());
 }
 
 /// Presses Buy, and gives PayPal's name for the order on the page that opens.
@@ -147,16 +168,16 @@ fn go_to_pay(pair: &mut Pair) -> String {
     page.strip_prefix(start).expect(&page).to_owned()
 }
 
-fn message(pair: &Pair) -> String {
+pub(super) fn message(pair: &Pair) -> String {
     text(pair, &format!("{PANEL}.Message"))
 }
 
-fn has_coins(coins: u32) -> impl Fn(&Pair) -> bool {
+pub(super) fn has_coins(coins: u32) -> impl Fn(&Pair) -> bool {
     move |pair| label(pair, "Coins") == format!("Coins: {coins}")
 }
 
 /// Long enough for the server to look at its orders again.
-const A_WHILE: usize = 400;
+pub(super) const A_WHILE: usize = 400;
 
 #[test]
 fn a_product_is_given_once_the_player_agreed_and_the_money_is_taken() {
@@ -567,7 +588,8 @@ fn alone_a_payment_nobody_agrees_to_ends_the_prompt() {
 fn the_relay_is_the_one_the_games_pack_names() {
     let builder = placewright_assets::content::engine_with(Effort::Quick).unwrap();
     let mut index = builder.build("test", Sides::BOTH).unwrap().index;
-    let relay_of = crate::session::roles::relay_of;
+    let known = placewright_payments::providers();
+    let relay_of = |index: &_| crate::session::roles::sells_of(index, known).relay;
     assert_eq!(relay_of(&index), None);
     let there = relay().relay();
     index.relay = Some(placewright_pack::RelayAt {

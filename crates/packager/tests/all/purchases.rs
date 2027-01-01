@@ -14,10 +14,12 @@ use placewright_packager::project::{self, Project, Standing};
 use placewright_packager::purchases::{self, Evidence};
 use placewright_packager::{inspect, outputs};
 use placewright_payments::fake_store::FakeStore;
+use placewright_payments::google_play::{stand_in, GooglePlay};
 use placewright_payments::hosts::stand_in::Servers;
 use placewright_payments::hosts::{self, Job};
 use placewright_payments::{Provider, Till, Use};
 use placewright_roles::Platform;
+use placewright_testkit::keys::RsaKey;
 
 fn found(test: &str, source: &str) -> Evidence {
     let source = format!("local Market = game:GetService(\"MarketplaceService\")\n{source}");
@@ -408,6 +410,78 @@ fn a_server_is_given_the_settings_of_every_provider() {
     let till = Till::read_among(&text, |_| None, &known()).unwrap();
     assert_eq!(till.titles(), "PayPal and Fake store");
     assert!(text.contains(SECRET) && text.contains("a-store-key"));
+}
+
+/// Google Play, which no game can choose yet: what goes where once one can.
+#[test]
+fn google_plays_settings_go_to_the_server_or_into_the_game_played_alone() {
+    let (account, licence) = (RsaKey::make(), RsaKey::make());
+    let key_file = stand_in::key_file(&account.pem());
+    let table = |more: &str| {
+        let providers = "providers = [\"paypal\", \"google-play\"]";
+        let text = FULL.replace("provider = \"paypal\"", providers);
+        format!("{text}\n[purchases.google-play]\napp-id = \"com.studio.game\"\n{more}")
+    };
+    let known: [&'static dyn Provider; 2] = [known()[0], &GooglePlay];
+    let path = Path::new("placewright.toml");
+    let read = |more: &str| {
+        let project = project::parse_among(path, &format!("{PLACE}{}", table(more)), &known);
+        project.map_err(|error| error.to_string())
+    };
+    let why = read("service-account = \"{}\"\n").unwrap_err();
+    assert!(
+        why.contains("PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT"),
+        "{why}"
+    );
+    let why = read("licence-key = \"MIIB\"\n").unwrap_err();
+    assert!(why.contains("licence-key must be the key"), "{why}");
+
+    // With no licence key the game played alone does not sell by it.
+    let without = read("").unwrap();
+    assert!(without.purchases.stores_used().is_empty());
+    let key = licence.public();
+    let licence_key = format!("licence-key = \"{key}\"\n");
+    let mut chosen = read(&licence_key).unwrap();
+    chosen.purchases.take_secrets(|name| match name {
+        "PLACEWRIGHT_GOOGLE_PLAY_SERVICE_ACCOUNT" => Some(key_file.clone()),
+        _ => secret(name),
+    });
+    let paid = &chosen.purchases.through()[1];
+    assert!(paid.missing_fields(&[Use::Hosted, Use::Alone]).is_empty());
+
+    let folder = common::folder("purchases", "google-play");
+    let mut project = selling(&folder, "standalone = true\nserver = true", "");
+    project.purchases = chosen.purchases;
+    assert!(!project.to_toml().contains("service_account"));
+    let built = common::bake(&project);
+    let stores = &built.game.index.stores;
+    let told = [
+        ("app-id".to_owned(), "com.studio.game".to_owned()),
+        ("licence-key".to_owned(), key),
+    ];
+    assert_eq!(stores["google-play"], told.into());
+    assert_eq!(stores.len(), 1);
+    for pack in [&built.game, &built.client, &built.server] {
+        let text = pack.index.write();
+        assert!(!text.contains("service") && !text.contains("PRIVATE"));
+    }
+    assert!(built.client.index.stores.is_empty() && built.server.index.stores.is_empty());
+
+    // The server's file holds the key whole, and no licence key.
+    let runtimes = crate::outputs::runtimes(&folder, &crate::outputs::ALL, false);
+    let out = folder.join("build");
+    outputs::write(&project, &built, &runtimes, &out).unwrap();
+    let text = std::fs::read_to_string(out.join("server/payments.toml")).unwrap();
+    assert!(!text.contains("licence-key"));
+    let till = Till::read_among(&text, |_| None, &known).unwrap();
+    assert_eq!(till.titles(), "PayPal and Google Play");
+    assert!(text.ends_with(&till.write()));
+    let document: toml_edit::DocumentMut = text.parse().unwrap();
+    let kept = document["google-play"]["service-account"].as_str();
+    assert!(kept == Some(key_file.as_str()), "the key is not whole");
+
+    project.purchases.sells_alone = false;
+    assert!(project.purchases.stores_used().is_empty());
 }
 
 const SECRET: &str = "a-secret-no-player-may-have";
