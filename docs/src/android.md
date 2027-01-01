@@ -119,6 +119,8 @@ If a player asks you to delete their account, you have to do it by hand in your 
 
 Google asks questions under **App content**: about data safety, the content rating, your players' ages and more. Only you can answer them, and the wizard's stage **Go public** shows you what to answer, from what your game does. A personal account made after 13 November 2023 must also run [a closed test](https://support.google.com/googleplay/android-developer/answer/14151465) with at least 12 testers for 14 days before Google lets the game be public.
 
+Then choose the countries on the **Production** page, and on **Internal testing** click **Promote release** next to your build and choose **Production**. That gives everybody the build your testers have, with nothing to upload again. Google checks it first, which can take some days.
+
 ### The two keys
 
 With [Play App Signing](https://support.google.com/googleplay/android-developer/answer/9842756), a game on Play has two keys:

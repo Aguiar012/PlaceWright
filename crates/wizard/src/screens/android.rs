@@ -717,35 +717,50 @@ fn go_public(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         );
         steps.say(
             ui,
-            "If your developer account is a person's, and was made after 13 November 2023, let at \
-             least 12 testers have the game for 14 days in a row. Google calls this a closed test. \
-             For another account just tick it.",
+            "Only for a personal developer account made after 13 November 2023: Google first wants \
+             12 testers to have the game for 14 days in a row. Set that up on `Closed testing`. \
+             After the 14 days click `Apply for production` on the `Dashboard`, and wait for \
+             Google's answer. With any other account, just tick the box.",
         );
         open(ui, wizard, "Open Closed testing", CLOSED_TEST);
+        open(ui, wizard, "Open the Dashboard", DASHBOARD);
         tick(
             ui,
             wizard,
             &Tick::ClosedTest(app),
-            "Done, or not asked of me",
+            "Done, or my account does not need it",
         );
         steps.say(
             ui,
-            "After a closed test click `Apply for production` on the `Dashboard`, and wait for \
-             Google's answer.",
-        );
-        open(ui, wizard, "Open the Dashboard", DASHBOARD);
-        steps.say(
-            ui,
-            "On `Production` make a release, as you did for your testers. Google looks at it, and \
-             then everybody can install the game. Updates are sent from here after that, once the \
-             last box is ticked and the key that uploads is given.",
+            "Choose where players can get the game. On `Production` open the tab \
+             `Countries / regions`, click `Add countries / regions`, tick the ones you want, and \
+             save.",
         );
         open(ui, wizard, "Open Production", PRODUCTION);
+        steps.say(
+            ui,
+            "Give everybody the build your testers have. On `Internal testing` click \
+             `Promote release` next to it, and choose `Production`. There is nothing to upload \
+             again.",
+        );
+        open(ui, wizard, "Open Internal testing", TESTING);
+        steps.say(ui, LAST_BUTTON);
+        steps.say(
+            ui,
+            "If `Publishing overview` lists changes that are not sent yet, click the button there \
+             that sends them for review.",
+        );
+        open(ui, wizard, "Open Publishing overview", PUBLISHING);
         tick(
             ui,
             wizard,
             &Tick::Public(app),
             "I sent the game to Google for everybody",
+        );
+        style::muted(
+            ui,
+            "Google checks the game first, which can take some days. Then everybody can install \
+             it. Later updates are sent from PlaceWright, with the key that uploads your game.",
         );
     });
 }

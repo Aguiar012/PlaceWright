@@ -62,7 +62,7 @@ At the top is one question: **Publish on Google Play**, or **Just an APK to shar
 | Products in Google Play | Selling | Send, as in [Purchases](#setting-up) | It is sent as it is now |
 | Privacy policy | Publishing | [The policy](#the-store-page): who the developer is, the page written and read, and its address | All of it is given, and the page as it is now is ticked as read |
 | Your page in Google Play | Publishing | [The page](#the-store-page): its texts, its pictures and Send; the same by hand, folded shut where there is a key | Google Play has it as it is now, or it is ticked, for each app |
-| Go public | Publishing | What to answer to Google's questions, the closed test, production | Each is ticked |
+| Go public | Publishing | What to answer to Google's questions, the closed test, the countries, and promoting the testers' build to production | Each is ticked |
 | Update the public game | The key, and a game ticked as public | [The update](#uploading) of what players have | Never: it says when an update is ready, and is no part of what is left |
 
 Selling here is through a provider with a [store of the device](design/purchases.md#a-store-of-the-device), for an output that uses it. Each field has one home: what such a provider is told is in this step and not in Purchases, and Google Login's ids are here and not in the Game step, as long as the game is made for Android. An older project opens with all of it in its place.
