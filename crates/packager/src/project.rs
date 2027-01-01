@@ -594,11 +594,22 @@ const TABLES: [(&str, bool); 9] = [
 /// Reads and checks a project file. A place file it names must be there; whether it
 /// is a place is found when it is loaded.
 pub fn read(path: &Path) -> Result<Project, ProjectError> {
-    read_with(path, true, placewright_payments::providers())
+    read_with(path, Lacks::Nothing, placewright_payments::providers())
+}
+
+/// What a build needs that a project file may still lack.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lacks {
+    Nothing,
+    /// What the developer gets elsewhere: an Android app's id and Google Login's client ids.
+    Ids,
+    /// That, and the places' ids.
+    PlaceIds,
 }
 
 /// Reads a project file as [`read`] does, but lets places have no id yet: each such one of
-/// several has [`NO_ID`]. It is for what tells the developer the ids.
+/// several has [`NO_ID`]. It is for what tells the developer the ids. An output for Android may
+/// have no app id either, and Google Login no client id.
 pub fn read_unfinished(path: &Path) -> Result<Project, ProjectError> {
     read_unfinished_among(path, placewright_payments::providers())
 }
@@ -608,12 +619,12 @@ pub fn read_unfinished_among(
     path: &Path,
     providers: &[&'static dyn Provider],
 ) -> Result<Project, ProjectError> {
-    read_with(path, false, providers)
+    read_with(path, Lacks::PlaceIds, providers)
 }
 
 fn read_with(
     path: &Path,
-    needs_ids: bool,
+    lacks: Lacks,
     providers: &[&'static dyn Provider],
 ) -> Result<Project, ProjectError> {
     let text = std::fs::read_to_string(path).map_err(|error| ProjectError {
@@ -623,7 +634,7 @@ fn read_with(
             "cannot read the project file: {error}. Give the path of a {FILE_NAME} file"
         ),
     })?;
-    let project = parse_with(path, &text, needs_ids, providers)?;
+    let project = parse_with(path, &text, lacks, providers)?;
     let there = |what: &str, given: &Path, file: &Path, line: Option<usize>| {
         if file.is_file() {
             return Ok(());
@@ -692,7 +703,12 @@ fn place_lines(text: &str) -> Vec<Option<usize>> {
 /// Checks a project file's text. `path` is where it was read from: the errors name
 /// it, and the places' files are found from its folder.
 pub fn parse(path: &Path, text: &str) -> Result<Project, ProjectError> {
-    parse_with(path, text, true, placewright_payments::providers())
+    parse_with(
+        path,
+        text,
+        Lacks::Nothing,
+        placewright_payments::providers(),
+    )
 }
 
 /// As [`parse`], of a game that may choose among these payment providers. For checks of a
@@ -702,13 +718,23 @@ pub fn parse_among(
     text: &str,
     providers: &[&'static dyn Provider],
 ) -> Result<Project, ProjectError> {
-    parse_with(path, text, true, providers)
+    parse_with(path, text, Lacks::Nothing, providers)
+}
+
+/// As [`parse_among`], of a project that is still being filled in: an output for Android may
+/// have no app id yet, and Google Login no client id. A build takes neither.
+pub fn parse_unfinished_among(
+    path: &Path,
+    text: &str,
+    providers: &[&'static dyn Provider],
+) -> Result<Project, ProjectError> {
+    parse_with(path, text, Lacks::Ids, providers)
 }
 
 fn parse_with(
     path: &Path,
     text: &str,
-    needs_ids: bool,
+    lacks: Lacks,
     providers: &[&'static dyn Provider],
 ) -> Result<Project, ProjectError> {
     let checker = Checker {
@@ -805,7 +831,7 @@ fn parse_with(
         }
     }
 
-    let places = checker.places(root, needs_ids, &mut notes)?;
+    let places = checker.places(root, lacks != Lacks::PlaceIds, &mut notes)?;
 
     let mut outputs = Outputs::default();
     let mut coordinator = None;
@@ -916,7 +942,7 @@ fn parse_with(
         return Err(checker.error(line, message));
     }
 
-    let android = checker.android(root, &outputs, &mut notes)?;
+    let android = checker.android(root, &outputs, lacks == Lacks::Nothing, &mut notes)?;
 
     let mut assets = None;
     let mut ffmpeg = None;
@@ -982,7 +1008,14 @@ fn parse_with(
             }
         }
     }
-    if let Err((field, message)) = check_logins(&logins, &outputs) {
+    let to_come = lacks != Lacks::Nothing
+        && logins.google
+        && (logins.google_client.is_none() || logins.google_web_client.is_none());
+    let checked = check_logins(&logins, &outputs);
+    if let Err((field, message)) = checked.or_else(|why| match why.0 {
+        Some("google") if to_come => Ok(()),
+        _ => Err(why),
+    }) {
         let line = match (field, checker.table(root, "login", false)?) {
             (Some(field), Some(table)) => checker.value_line(table, field),
             _ => checker.table_line(root, "login"),

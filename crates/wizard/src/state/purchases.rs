@@ -47,6 +47,10 @@ pub(super) struct Shop {
     pub(super) typed_secrets: BTreeSet<(String, String)>,
     /// What the providers that were let go were told, by their names.
     pub(super) let_go: BTreeMap<&'static str, Settings>,
+    /// The developer's own keys to the providers' stores, by the providers' names, and whether
+    /// one was given since they were last remembered.
+    pub(super) store_keys: BTreeMap<&'static str, String>,
+    pub(super) typed_store_keys: bool,
 }
 
 /// How the icons of what was looked up stand.
@@ -418,42 +422,20 @@ impl Wizard {
         });
     }
 
-    /// What stops the step, and the stage it is of: what was given that will not do, what a
-    /// provider needs for an output that sells and has not, one that refuses what it was told
-    /// by a hosted game, and a relay that the single-player game sells through and that is not
-    /// there as the project has it. A price not given stops nothing: that item is not for
-    /// sale.
+    /// What stops the step, and the stage it is of: a provider that is not set up, what a Robux
+    /// is worth, and a relay that the single-player game sells through and that is not there as
+    /// the project has it. A price not given stops nothing: that item is not for sale.
     pub(super) fn purchases_fault(&self) -> Option<(Option<Stage>, String)> {
-        let purchases = &self.project.purchases;
-        let wrong = |fields: &[&'static Field], told: &Settings| {
-            fields.iter().find_map(|field| {
-                let why = (field.check)(field.given(told)?).err()?;
-                Some(format!("The {} {why}.", field.label))
-            })
-        };
-        let of = |stage, why: String| (Some(stage), why);
-        let stage = |paid: &Paid| Stage::Provider(paid.provider().name());
-        for paid in purchases.through() {
-            let fields = self.provider_fields(paid.provider().name());
-            if let Some(why) = wrong(&fields, &paid.settings) {
-                return Some(of(stage(paid), why));
-            }
+        if let Some(fault) = self.providers_fault(false) {
+            return Some(fault);
         }
+        let purchases = &self.project.purchases;
         let relayed = self.relayed();
         if relayed.is_some() {
             let relay = &purchases.relay;
             let fields: Vec<_> = relay.host().fields().iter().collect();
-            if let Some(why) = wrong(&fields, &relay.told) {
-                return Some(of(Stage::Host, why));
-            }
-        }
-        for paid in purchases.through() {
-            // What the game played alone needs of one with a relay, the relay stands for.
-            let mut uses = self.uses_of(paid.provider().name());
-            uses.retain(|how| *how == Use::Hosted || paid.sells_by_device());
-            if let Some(field) = paid.missing_fields(&uses).first() {
-                let why = format!("Give the {}: no one can pay without it.", field.label);
-                return Some(of(stage(paid), why));
+            if let Some(why) = wrong_field(&fields, &relay.told) {
+                return Some((Some(Stage::Host), why));
             }
         }
         for paid in purchases.through() {
@@ -464,15 +446,44 @@ impl Wizard {
         if let Err(why) = check_worth(purchases.sales.robux) {
             return Some((None, capitalise(why)));
         }
-        for paid in purchases.through() {
+        relayed?;
+        self.relay_fault().map(|why| (Some(Stage::Relay), why))
+    }
+
+    /// What stops the step that the providers are set up in, the Android step or Purchases:
+    /// what was given that will not do, what one needs for an output that sells and has not,
+    /// and one that refuses what it was told by a hosted game.
+    pub(super) fn providers_fault(&self, on_android: bool) -> Option<(Option<Stage>, String)> {
+        let of = |paid: &Paid, why| (Some(Stage::Provider(paid.provider().name())), why);
+        let through = self.project.purchases.through().iter();
+        let here = through.filter(|paid| {
+            self.sells() && self.is_set_up_on_android(paid.provider().name()) == on_android
+        });
+        let here: Vec<_> = here.collect();
+        for paid in &here {
+            let fields = self.provider_fields(paid.provider().name());
+            if let Some(why) = wrong_field(&fields, &paid.settings) {
+                return Some(of(paid, why));
+            }
+        }
+        for paid in &here {
+            // What the game played alone needs of one with a relay, the relay stands for.
+            let mut uses = self.uses_of(paid.provider().name());
+            uses.retain(|how| *how == Use::Hosted || paid.sells_by_device());
+            if let Some(field) = paid.missing_fields(&uses).first() {
+                let why = format!("Give the {}: no one can pay without it.", field.label);
+                return Some(of(paid, why));
+            }
+        }
+        let relayed = self.relayed().map(|paid| paid.provider().name());
+        for paid in &here {
             let name = paid.provider().name();
             // A relay as it should be was tried, and the provider knew the developer by it.
-            let is_tried = relayed.is_some_and(|one| one.provider().name() == name);
-            if is_tried || !self.uses_of(name).contains(&Use::Hosted) {
+            if relayed == Some(name) || !self.uses_of(name).contains(&Use::Hosted) {
                 continue;
             }
             let title = paid.provider().title();
-            let why = match self.stands(stage(paid)) {
+            let why = match self.stands(Stage::Provider(name)) {
                 // One that is the service's own does not hold the developer up.
                 Stands::Wrong(fault) if !fault.passes => fault.why,
                 Stands::Given if !self.is_trusted(paid) => format!(
@@ -481,10 +492,9 @@ impl Wizard {
                 ),
                 _ => continue,
             };
-            return Some(of(stage(paid), why));
+            return Some(of(paid, why));
         }
-        relayed?;
-        self.relay_fault().map(|why| of(Stage::Relay, why))
+        None
     }
 
     /// What is to be done about the relay before the single-player game can sell.
@@ -508,6 +518,14 @@ impl Wizard {
             _ => format!("Deploy the relay, {OR}"),
         })
     }
+}
+
+/// Why what was given for one of these fields will not do.
+fn wrong_field(fields: &[&'static Field], told: &Settings) -> Option<String> {
+    fields.iter().find_map(|field| {
+        let why = (field.check)(field.given(told)?).err()?;
+        Some(format!("The {} {why}.", field.label))
+    })
 }
 
 pub(crate) fn name_of(goods: Goods) -> &'static str {

@@ -10,9 +10,8 @@ use ring::rand::SystemRandom;
 use ring::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
 use serde_json::{json, Value};
 
-use super::SERVICE_ACCOUNT;
 use crate::asks::{Asks, Method, Reply, Request};
-use crate::{Fault, Settings};
+use crate::Fault;
 
 pub(super) const TOKENS: &str = "https://oauth2.googleapis.com/token";
 pub(super) const SCOPE: &str = "https://www.googleapis.com/auth/androidpublisher";
@@ -142,9 +141,30 @@ pub(super) fn is_no_app(reply: &Reply) -> bool {
         && (reason(reply) == "applicationNotFound" || message(reply).contains("ackage not found"))
 }
 
+/// Whether an answer says that it was asked too often.
+fn is_too_often(reply: &Reply) -> bool {
+    let reason = reason(reply).to_ascii_lowercase();
+    reply.status == 429 || reason.contains("limitexceeded") || reason.contains("quota")
+}
+
+/// Whether an answer says that the account may not do it, and not that the API is turned off
+/// or was asked too often.
+fn is_refused(reply: &Reply) -> bool {
+    let off = ["SERVICE_DISABLED", "accessNotConfigured"];
+    let is_off = off.contains(&reason(reply).as_str());
+    matches!(reply.status, 401 | 403) && !is_off && !is_too_often(reply)
+}
+
+/// What is asked of Google Play, each with a permission of its own there.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Of {
+    Purchases,
+    Products,
+}
+
 impl<A: Asks> Google<A> {
-    pub fn new(settings: &Settings, asks: A) -> Result<Google<A>, Fault> {
-        let key = settings.get(SERVICE_ACCOUNT).map_or("", String::as_str);
+    /// Signed in with a service account's key, whatever that may do.
+    pub fn new(key: &str, asks: A) -> Result<Google<A>, Fault> {
         let account = Account::read(key).map_err(|why| {
             Fault::new(
                 "Service account key not valid",
@@ -236,41 +256,30 @@ impl<A: Asks> Google<A> {
         }
     }
 
-    /// What an answer that is no success says is wrong. `may` is the permission in Play
-    /// Console that the call needs.
-    pub fn fault(&self, reply: &Reply, app: &str, may: &str) -> Fault {
+    /// What an answer that is no success says is wrong.
+    pub fn fault(&self, reply: &Reply, app: &str, of: Of) -> Fault {
         let (reason, email) = (reason(reply), &self.account.email);
-        let lower = reason.to_ascii_lowercase();
         let answered = format!("Google Play answered {}", reply.status);
-        if reply.status == 429 || lower.contains("limitexceeded") || lower.contains("quota") {
+        if is_too_often(reply) {
             return Fault::passing(
                 "Google Play was asked too often",
                 format!("{answered} `{reason}`: it was asked too often. Try again later."),
             );
         }
         match reply.status {
-            401 | 403 if reason == "SERVICE_DISABLED" || reason == "accessNotConfigured" => {
-                Fault::new(
-                    "Google Play's API not turned on",
-                    format!(
-                        "The Google Cloud project of `{email}` has not turned on the Google Play \
-                         Android Developer API. Choose Enable on its page, and wait a few minutes."
-                    ),
-                )
-            }
-            401 | 403 => Fault::new(
-                format!("No access to `{app}`"),
+            401 | 403 if !is_refused(reply) => Fault::new(
+                "Google Play's API not turned on",
                 format!(
-                    "Google Play does not let `{email}` do this in `{app}`. In Play Console, under \
-                     Users and permissions, invite that address and give it \"{may}\" for the \
-                     app. It can take a day until Google goes by it."
+                    "The Google Cloud project of `{email}` has not turned on the Google Play \
+                         Android Developer API. Choose Enable on its page, and wait a few minutes."
                 ),
             ),
-            404 if is_no_app(reply) => Fault::new(
+            401 | 403 => self.refused(app, of),
+            404 if is_no_app(reply) => Fault::warning(
                 format!("`{app}` not found"),
                 format!(
-                    "Google Play has no app `{app}`. Compare the id with Play Console's, and \
-                     upload the game's bundle to a testing track there first."
+                    "Google Play has no app `{app}` yet: it knows one once the game's first bundle \
+                     is on a testing track there. If it is, compare the id with Play Console's."
                 ),
             ),
             500.. => Fault::passing(
@@ -284,21 +293,64 @@ impl<A: Asks> Google<A> {
         }
     }
 
-    /// Whether the account may see what was bought in an app. The purchases that were taken
-    /// back are asked for, as that needs no purchase to ask by.
-    pub fn sees_purchases(&mut self, app: &str) -> Result<(), Fault> {
-        let reply = self.call(
-            Method::Get,
-            app,
-            "purchases/voidedpurchases?maxResults=1",
-            None,
-        )?;
+    /// Whether Google lets the account see what was bought in an app. The purchases that were
+    /// taken back are asked for, as that needs no purchase to ask by.
+    pub fn sees_purchases(&mut self, app: &str) -> Result<bool, Fault> {
+        let path = "purchases/voidedpurchases?maxResults=1";
+        self.may(Of::Purchases, Method::Get, app, path, None)
+    }
+
+    /// Whether Google lets the account send an app's products. What a price comes to in other
+    /// countries is asked, which is refused and allowed as they are and changes nothing. The
+    /// list of products tells nothing of it: an account may read that and send none.
+    pub fn sends_products(&mut self, app: &str) -> Result<bool, Fault> {
+        let price = json!({ "price": { "currencyCode": "USD", "units": "1", "nanos": 0 } });
+        let path = "pricing:convertRegionPrices";
+        self.may(Of::Products, Method::Post, app, path, Some(&price))
+    }
+
+    fn may(
+        &mut self,
+        of: Of,
+        method: Method,
+        app: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<bool, Fault> {
+        let reply = self.call(method, app, path, body)?;
         match reply.status {
-            200 => Ok(()),
-            _ => {
-                let may = "View financial data";
-                Err(self.fault(&reply, app, may))
-            }
+            200 | 204 => Ok(true),
+            _ if is_refused(&reply) => Ok(false),
+            _ => Err(self.fault(&reply, app, of)),
+        }
+    }
+
+    /// What is said where the account may not do something. Google takes hours to go by the
+    /// permissions for purchases. Products it takes from an account with every permission
+    /// alone, whatever it says of "Manage store presence", and goes by that within minutes.
+    pub fn refused(&self, app: &str, of: Of) -> Fault {
+        let email = &self.account.email;
+        match of {
+            Of::Purchases => Fault::warning(
+                format!("Purchases of `{app}` not seen yet"),
+                format!(
+                    "Google Play does not let `{email}` see the purchases of `{app}` yet, and \
+                     until it does nobody can buy. It can take up to a day after the permissions \
+                     are given: check again later. If it is still so tomorrow, open Users and \
+                     permissions in Play Console, and see that the address is invited and that \
+                     \"View financial data\" and \"Manage orders and subscriptions\" are ticked for \
+                     the app, and saved."
+                ),
+            ),
+            Of::Products => Fault::new(
+                "Admin is not on",
+                format!(
+                    "Google Play takes no products of `{app}` from `{email}`. Open Users and \
+                     permissions, and the address in its list. See that \"Admin (all \
+                     permissions)\" is ticked for the app, choose Apply, and then Save: Apply \
+                     alone keeps nothing. Then check again in a few minutes."
+                ),
+            ),
         }
     }
 }

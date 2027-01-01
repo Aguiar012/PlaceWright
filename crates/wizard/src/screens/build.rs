@@ -44,6 +44,11 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, 
             (None, Some(ended)) => how_it_ended(ui, ended, dialogs),
             (None, None) => not_built(ui, wizard),
         }
+        let is_made = matches!(&ended, Some(ended) if ended.result.is_ok());
+        if is_made && wizard.is_on_android() && !wizard.is_building() {
+            let left = wizard.android_left();
+            super::android::to_android(ui, wizard, &format!("Android. {left}"));
+        }
         if !wizard.build_log().is_empty() {
             let made = matches!(&ended, Some(ended) if ended.result.is_ok());
             style::fold(ui, "Show every line of the build", |ui| {

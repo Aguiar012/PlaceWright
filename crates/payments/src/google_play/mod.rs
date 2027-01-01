@@ -18,13 +18,108 @@ use placewright_roles::{hex, Begun, Bill, Goods, OrderId, Platform};
 use sha2::{Digest, Sha256};
 
 use crate::asks::Asks;
-use crate::{Fault, Field, FromFile, Provider, Sends, Settings, Step, Teller, Use};
+use crate::{Fault, Field, FromFile, Provider, Settings, Step, Store, Teller, Use};
+use service::Of;
 
 pub use alone::handed;
 
 const APP_ID: &str = "app-id";
 const SERVICE_ACCOUNT: &str = "service-account";
 const LICENCE_KEY: &str = "licence-key";
+
+const CONSOLE: &str = "https://play.google.com/console/developers";
+const USERS: &str = "https://play.google.com/console/developers/users-and-permissions";
+
+const ACCOUNTS: &str = "https://console.cloud.google.com/iam-admin/serviceaccounts";
+
+/// Google Play takes products from no account with less than every permission for the app, so
+/// the developer's own has a key apart from the server's.
+const STORE: Store = Store {
+    key: Field {
+        key: "store-service-account",
+        label: "Key that makes products",
+        hint: "{\"type\": \"service_account\", ...",
+        help: "The JSON file of the account that may change your app in Google Play. Only this \
+               window uses it. No build, server or player is ever given it.",
+        choices: &[],
+        needed: &[],
+        secret: true,
+        check: |text| service::Account::read(text).map(drop),
+    },
+    file: KEY_FILE,
+    guide: &[
+        Step::on(
+            "Choose Enable. If Google asks for a project first, make one with any name. \
+             Afterwards the page says that the API is enabled. This lets programs talk to Google \
+             Play for you.",
+            "Open the API",
+            "https://console.cloud.google.com/apis/api/androidpublisher.googleapis.com/",
+        ),
+        Step::on(
+            "Choose Create service account, call it `placewright-wizard`, and choose Done. A \
+             service account is a login for a program. It is then in the list.",
+            "Open service accounts",
+            ACCOUNTS,
+        ),
+        Step::plain(
+            "Click it in the list, then Keys, Add key, Create new key, JSON, Create. A file is \
+             downloaded.",
+        ),
+        Step::plain(
+            "Move that file out of Downloads to a private folder, not in your project or a \
+             repository. Then choose it here:",
+        ),
+    ],
+    invite: &[
+        Step::on(
+            "Choose Invite new users, and copy this email into the box for the address:",
+            "Open Users and permissions",
+            USERS,
+        ),
+        Step::plain(
+            "Under App permissions choose Add app, and this app. Tick `Admin (all permissions)` \
+             and choose Apply. Google warns you about it: that is as it should be, for this \
+             account is your own, and Google takes products from none with less.",
+        ),
+        Step::plain(
+            "Choose Invite user, or Save if the account was there before. Apply alone keeps \
+             nothing. The account is then in the list of users.",
+        ),
+    ],
+    care: "An Admin can also invite others to your developer account. Keep this file as you keep \
+           a password, and delete the key in Google Cloud when you no longer need it.",
+    account,
+    check: |key, settings, asks| {
+        let mut google = service::Google::new(key, asks)?;
+        let apps = apps(settings);
+        for app in &apps {
+            if !google.sends_products(app)? {
+                return Err(google.refused(app, Of::Products));
+            }
+        }
+        Ok(format!(
+            "This key may make the products of {}.",
+            apps.join(" and ")
+        ))
+    },
+    send: catalog::send,
+    shared: TOO_MUCH,
+};
+
+/// Said of a server's key that may do what only the developer should.
+const TOO_MUCH: &str = "The server's key can do more than the server needs: whoever got into the \
+    server could publish updates and change prices. Give the server an account of its own, with \
+    `View financial data` and `Manage orders and subscriptions` alone.";
+
+const KEY_FILE: FromFile = FromFile {
+    ending: "json",
+    read: service::Account::short,
+};
+
+/// The email of the service account that a key is of.
+fn account(key: &str) -> Option<String> {
+    Some(service::Account::read(key).ok()?.email)
+}
 
 /// The most characters of an app's id.
 const LONGEST_APP_ID: usize = 150;
@@ -117,79 +212,93 @@ impl Provider for GooglePlay {
     fn guide(&self) -> &'static [Step] {
         const STEPS: &[Step] = &[
             Step::on(
-                "Set up a payments profile for your Google Play developer account, which Google \
-                 pays you through.",
-                "Read how",
-                "https://support.google.com/googleplay/android-developer/answer/3092739",
-            ),
-            Step::on(
-                "In Play Console, create the app and upload the game's bundle to a testing \
-                 track. Google lets you sell in it only after that.",
+                "Set up a payments profile, which Google pays you through: in Play Console, \
+                 under Manage account, open Play apps settings, Monetization settings, Payments \
+                 profile. Once it is linked it can never be changed, and Google shows the full \
+                 address of a personal account that sells.",
                 "Open Play Console",
-                "https://play.google.com/console",
-            ),
+                CONSOLE,
+            )
+            .of_store(),
             Step::on(
-                "In a Google Cloud project of yours, turn on the Google Play Android Developer \
-                 API with Enable.",
-                "Open the API",
-                "https://console.developers.google.com/apis/api/androidpublisher.googleapis.com/",
-            ),
+                "Create the app there, and upload the game's bundle, the `.aab` file of a build, \
+                 to a testing track. Google lets you make products only after that.",
+                "Open your apps",
+                CONSOLE,
+            )
+            .of_store(),
             Step::on(
-                "In the same project choose Create service account. Open the account, choose \
-                 Keys, Add key, Create new key and JSON, and keep the file that downloads to \
-                 yourself.",
+                "Look for Licensing, and copy the long text that starts with `MII` into the box \
+                 for the licence key below. If you see a Get started button instead, you are on \
+                 another page: open Monetize with Play, then Monetization setup.",
+                "Open Monetization setup",
+                "https://play.google.com/console/developers/app/monetization-setup",
+            )
+            .needed_for(&[Use::Alone]),
+            Step::on(
+                "In the same Google Cloud project as for the key before, choose Create service \
+                 account, call it `game-server`, and choose Done. It is then in the list.",
                 "Open service accounts",
-                "https://console.cloud.google.com/iam-admin/serviceaccounts",
-            ),
-            Step::on(
-                "In Play Console choose Invite new users and give the service account's email \
-                 address. Give it \"View financial data\", \"Manage orders and subscriptions\" and, to send your products \
-                 there, \"Manage store presence\".",
-                "Open users and permissions",
-                "https://play.google.com/console/users-and-permissions",
-            ),
-            Step::plain("Choose the JSON file below."),
-            Step::on(
-                "For the single-player game, copy the licence key under Licensing on the app's \
-                 Monetization setup page.",
-                "Open Play Console",
-                "https://play.google.com/console",
-            ),
+                ACCOUNTS,
+            )
+            .needed_for(&[Use::Hosted]),
             Step::plain(
-                "Make no promo codes for your products and do not feature them in the store: \
-                 what is bought outside the game is not given in it, and Google refunds it.",
-            ),
+                "Click it in the list, then Keys, Add key, Create new key, JSON, Create. Move the \
+                 file that is downloaded to a private folder, and choose it below.",
+            )
+            .needed_for(&[Use::Hosted]),
+            Step::on(
+                "Choose Invite new users, and copy the email below, which is there once the file \
+                 is chosen, into the box for the address.",
+                "Open Users and permissions",
+                USERS,
+            )
+            .needed_for(&[Use::Hosted]),
+            Step::plain(
+                "Under App permissions choose Add app, and this app. Tick `View financial data` \
+                 and `Manage orders and subscriptions`, and nothing else. Choose Apply, and then \
+                 Invite user, or Save if the account was there before: Apply alone keeps nothing.",
+            )
+            .needed_for(&[Use::Hosted]),
         ];
         STEPS
     }
 
     fn key_file(&self, key: &str) -> Option<FromFile> {
-        (key == SERVICE_ACCOUNT).then_some(FromFile {
-            ending: "json",
-            read: service::Account::short,
-        })
+        (key == SERVICE_ACCOUNT).then_some(KEY_FILE)
     }
 
     fn app_ids(&self) -> Option<&'static str> {
         Some(APP_ID)
     }
 
-    fn sends(&self) -> Option<Sends> {
-        Some(catalog::send)
+    fn account(&self, settings: &Settings) -> Option<String> {
+        account(settings.get(SERVICE_ACCOUNT)?)
+    }
+
+    fn store(&self) -> Option<&'static Store> {
+        Some(&STORE)
     }
 
     fn check(&self, settings: &Settings, asks: &dyn Asks) -> Result<String, Fault> {
-        if !settings.contains_key(SERVICE_ACCOUNT) {
+        let Some(key) = settings.get(SERVICE_ACCOUNT) else {
             return Ok(
                 "The licence key is a key of the right kind. Google cannot be asked \
                        whether it is this app's: compare it with Play Console's."
                     .to_owned(),
             );
-        }
-        let mut google = service::Google::new(settings, asks)?;
+        };
+        let mut google = service::Google::new(key, asks)?;
         let apps = apps(settings);
         for app in &apps {
-            google.sees_purchases(app)?;
+            if !google.sees_purchases(app)? {
+                return Err(google.refused(app, Of::Purchases));
+            }
+        }
+        for app in &apps {
+            if google.sends_products(app)? {
+                return Err(Fault::warning("Can do too much", TOO_MUCH));
+            }
         }
         Ok(format!(
             "Google Play knows your service account, and it may see the purchases in {}. Whether \

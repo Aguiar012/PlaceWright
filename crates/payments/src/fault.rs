@@ -11,6 +11,9 @@ pub struct Fault {
     /// Whether it is the service's or the connection's, and says nothing against what the
     /// developer gave.
     pub passes: bool,
+    /// Whether it holds nothing up: it is only a matter of time, as until Google goes by a
+    /// permission, or it works and is not as it should be.
+    pub warns: bool,
 }
 
 impl Fault {
@@ -19,6 +22,7 @@ impl Fault {
             short: short.into(),
             why: why.into(),
             passes: false,
+            warns: false,
         }
     }
 
@@ -26,6 +30,14 @@ impl Fault {
     pub(crate) fn passing(short: impl Into<String>, why: impl Into<String>) -> Fault {
         Fault {
             passes: true,
+            ..Fault::new(short, why)
+        }
+    }
+
+    /// One that holds nothing up.
+    pub(crate) fn warning(short: impl Into<String>, why: impl Into<String>) -> Fault {
+        Fault {
+            warns: true,
             ..Fault::new(short, why)
         }
     }

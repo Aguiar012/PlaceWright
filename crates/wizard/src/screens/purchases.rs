@@ -7,6 +7,7 @@ use placewright_packager::project::{Paid, MOST_ROBUX, MOST_SALE_NAME};
 use placewright_payments::Use;
 use placewright_roles::{Goods, Money};
 
+use super::android::to_android;
 use super::setup::NAMES;
 use super::Dialogs;
 use crate::state::{icon_words, plural, LookUp, Wizard};
@@ -53,8 +54,14 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
         if uses.contains(&Use::Alone) {
             super::setup::alone(ui, wizard);
         }
-        ui.separator();
-        super::setup::show(ui, wizard, dialogs);
+        if wizard.sells_through_play() {
+            to_android(ui, wizard, "Google Play is set up in the Android step.");
+        }
+        let stages = wizard.stages();
+        if !stages.is_empty() {
+            ui.separator();
+        }
+        super::setup::show(ui, wizard, dialogs, stages);
     });
     style::space_group(ui);
     for (goods, title) in [

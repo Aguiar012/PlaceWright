@@ -1,21 +1,21 @@
-//! The guided setup of what purchases need, on the Purchases step: a stage for each service,
-//! which says what to do, opens the page it is done on, takes what the developer copied
-//! there and asks the service whether it is right. A stage that is done folds shut, and the
-//! next that is not opens.
+//! The guided setup on the Purchases and the Android step: a stage for each thing to set up,
+//! which says what to do, opens the page it is done on, takes what the developer copied there
+//! and asks the service whether it is right. A stage that is done folds shut, and the next that
+//! is not opens.
 
 use std::path::PathBuf;
 
 use eframe::egui::{self, Ui};
 use placewright_payments::google_play::catalog::Prices;
-use placewright_payments::{hosts, Field, Provider, Settings, Step};
+use placewright_payments::{hosts, Field, Provider, Settings, Step, Use};
 
 use super::Dialogs;
-use crate::state::{plural, sells_on, Stage, Stands, Wizard};
+use crate::state::{plural, sells_on, App, Stage, Stands, Wizard};
 use crate::style;
 
 /// How wide the names of the stages' settings are, their fields, and the stages' titles.
 pub(super) const NAMES: f32 = 176.0;
-const FIELD: f32 = 320.0;
+pub(super) const FIELD: f32 = 320.0;
 const TITLES: f32 = 330.0;
 
 /// For how long a stage is brought into view, in seconds: as it opens.
@@ -85,8 +85,13 @@ pub(super) fn alone(ui: &mut Ui, wizard: &mut Wizard) {
     wizard.set_sells_alone(sells);
 }
 
-pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
-    let stages = wizard.stages();
+/// Draws these stages, and opens the first that there is something to do in.
+pub(super) fn show(
+    ui: &mut Ui,
+    wizard: &mut Wizard,
+    dialogs: &mut dyn Dialogs,
+    stages: Vec<Stage>,
+) {
     let stands: Vec<_> = stages.iter().map(|stage| wizard.stands(*stage)).collect();
     // The one to do now, which opens as the one before it is done.
     let fetches = wizard.looking_up().is_some() || wizard.downloading_icons().is_some();
@@ -102,7 +107,7 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
     let brought = ui.data(|data| data.get_temp::<(Stage, f64)>(bring));
     let brought = brought.filter(|(_, until)| now <= *until);
     let undone = |(stage, stands): (&Stage, &Stands)| match stands {
-        Stands::Done(_) => false,
+        Stands::Done(_) | Stands::Later(_) | Stands::Warned(_) => false,
         // Nothing holds the developer up until the list is sent, so the stage has to say it.
         Stands::Given => matches!(stage, Stage::Products(_)),
         _ => true,
@@ -111,25 +116,36 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
     let next = next.map(|at| stages[at]);
     let memory = ui.scope_id().with("next stage");
     let last = ui.data(|data| data.get_temp::<Option<Stage>>(memory));
-    let moved = last != Some(next);
-    ui.data_mut(|data| data.insert_temp(memory, next));
+    // Nothing opens or folds under the hands of someone who is typing.
+    let typing = ui.ctx().text_edit_focused() && last.is_some();
+    let moved = last != Some(next) && !typing;
+    if !typing {
+        ui.data_mut(|data| data.insert_temp(memory, next));
+    }
     for (at, (stage, stands)) in stages.into_iter().zip(stands).enumerate() {
         if at > 0 {
             ui.separator();
         }
-        let title = format!("{}. {}", at + 1, title(wizard, stage));
+        let title = format!("{}. {}", at + 1, wizard.stage_title(stage));
         // Told once, as it comes to be so: the developer may open any of them.
         let done = matches!(stands, Stands::Done(_));
         let known = ui.scope_id().with(("stage is done", stage));
         let was_done = ui.data(|data| data.get_temp::<bool>(known));
-        ui.data_mut(|data| data.insert_temp(known, done));
+        if !typing {
+            ui.data_mut(|data| data.insert_temp(known, done));
+        }
         let is_next = moved && next == Some(stage);
         let open = if is_next || busy == Some(stage) || shown == Some(stage) {
             Some(true)
-        } else if done && was_done != Some(true) {
+        } else if done && was_done != Some(true) && !typing {
             Some(false)
         } else {
             None
+        };
+        let is_asked = match stage {
+            Stage::Provider(name) => !wizard.asks_nothing(name),
+            Stage::Host | Stage::StoreKey(_) => true,
+            _ => false,
         };
         let line = style::stage(
             ui,
@@ -140,7 +156,7 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
                 title_width: TITLES,
                 open,
             },
-            |ui| head(ui, stage, &stands),
+            |ui| head(ui, is_asked, stage, &stands),
             |ui, wizard| says(ui, wizard, stage, &stands),
             |ui, wizard| {
                 if let Stands::Done(said) = &stands {
@@ -154,6 +170,8 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
                     Stage::Host => host(ui, wizard, dialogs),
                     Stage::Relay => relay(ui, wizard, dialogs),
                     Stage::Products(name) => products(ui, wizard, name),
+                    Stage::StoreKey(name) => store_key(ui, wizard, dialogs, name),
+                    _ => super::android::stage(ui, wizard, dialogs, stage),
                 }
             },
         );
@@ -172,34 +190,23 @@ fn stage_name(stage: Stage) -> String {
         Stage::Host => "host".to_owned(),
         Stage::Relay => "relay".to_owned(),
         Stage::Products(name) => format!("products {name}"),
-    }
-}
-
-fn provider_title(wizard: &Wizard, name: &str) -> &'static str {
-    let paid = wizard.paid(name);
-    paid.map_or("", |paid| paid.provider().title())
-}
-
-fn title(wizard: &Wizard, stage: Stage) -> String {
-    let purchases = &wizard.project().purchases;
-    match stage {
-        Stage::Provider(name) => format!("{} account", provider_title(wizard, name)),
-        Stage::Products(name) => format!("Products in {}", provider_title(wizard, name)),
-        Stage::Catalog => "Names and prices from Roblox".to_owned(),
-        Stage::Host => format!("Relay host: {}", purchases.relay.host().title()),
-        Stage::Relay => "Deploy the relay".to_owned(),
+        Stage::StoreKey(name) => format!("store key {name}"),
+        other => format!("{other:?}"),
     }
 }
 
 /// How a stage stands, on its own line: a word or two, or the name of what is wrong.
-fn head(ui: &mut Ui, stage: Stage, stands: &Stands) {
+fn head(ui: &mut Ui, is_asked: bool, stage: Stage, stands: &Stands) {
     match stands {
         Stands::ToDo => style::muted(ui, "To do"),
         Stands::Given if matches!(stage, Stage::Products(_)) => style::muted(ui, "Not sent"),
         Stands::Given => style::muted(ui, "Not checked"),
         Stands::Behind => style::warning_text(ui, "Out of date"),
-        Stands::Done(_) => style::done_text(ui, "Done"),
+        Stands::Done(_) => style::done_text(ui, if is_asked { "Checked" } else { "Done" }),
         Stands::Wrong(fault) => style::error_text(ui, &fault.short),
+        Stands::Part(done, of) => style::muted(ui, &format!("{done} of {of} done")),
+        Stands::Later(when) => style::muted(ui, when),
+        Stands::Warned(fault) => style::warning_text(ui, &fault.short),
     };
 }
 
@@ -229,6 +236,9 @@ fn says(ui: &mut Ui, wizard: &mut Wizard, stage: Stage, stands: &Stands) {
     match stands {
         Stands::Wrong(fault) => {
             style::under_stage(ui, |ui| drop(style::error_text(ui, &fault.why)));
+        }
+        Stands::Warned(fault) => {
+            style::under_stage(ui, |ui| drop(style::warning_text(ui, &fault.why)));
         }
         Stands::Behind => style::under_stage(ui, |ui| {
             let why = match stage {
@@ -267,18 +277,35 @@ fn fetching(ui: &mut Ui, wizard: &mut Wizard) -> bool {
     true
 }
 
+/// Steps to be done one after another, each numbered as it is drawn.
+#[derive(Clone, Default)]
+pub(super) struct Steps(usize);
+
+impl Steps {
+    pub fn say(&mut self, ui: &mut Ui, what: &str) {
+        self.0 += 1;
+        style::text(ui, &format!("{}. {what}", self.0));
+    }
+}
+
+/// A button that opens a page, under the step it is for.
+pub(super) fn page(ui: &mut Ui, dialogs: &mut dyn Dialogs, name: &str, address: &str) {
+    ui.horizontal(|ui| {
+        ui.add_space(16.0);
+        let open = style::secondary_button(ui, name, true);
+        if open.on_hover_text(address).clicked() {
+            dialogs.open_page(address);
+        }
+    });
+}
+
 /// The steps that lead to what is to be pasted, with a button for each page.
 fn steps(ui: &mut Ui, all: &[Step], told: &Settings, dialogs: &mut dyn Dialogs) {
-    for (at, step) in all.iter().filter(|step| step.is_for(told)).enumerate() {
-        style::text(ui, &format!("{}. {}", at + 1, step.say));
-        if let Some((page, address)) = step.page {
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                let open = style::secondary_button(ui, page, true);
-                if open.on_hover_text(address).clicked() {
-                    dialogs.open_page(address);
-                }
-            });
+    let mut steps = Steps::default();
+    for step in all.iter().filter(|step| step.is_for(told)) {
+        steps.say(ui, step.say);
+        if let Some((name, address)) = step.page {
+            page(ui, dialogs, name, address);
         }
     }
     style::space_group(ui);
@@ -325,7 +352,11 @@ fn field(ui: &mut Ui, field: &Field, kept: &str, told: &Settings) -> Option<Stri
 /// The button that asks the service, once there is something to ask with.
 fn check(ui: &mut Ui, wizard: &mut Wizard, stage: Stage, title: &str) {
     let able = wizard.setting_up().is_none() && wizard.stands(stage) != Stands::ToDo;
-    let button = style::primary_button(ui, &format!("Check with {title}"), able);
+    let text = format!("Check with {title}");
+    let button = match wizard.stands(stage) {
+        Stands::Done(_) => style::secondary_button(ui, &text, able),
+        _ => style::primary_button(ui, &text, able),
+    };
     if button.clicked() {
         // A refusal is shown by the notice it sets.
         let _ = wizard.check_stage(stage);
@@ -346,9 +377,36 @@ fn provider(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, name: &
     provider_fields(ui, wizard, dialogs, chosen, &choices);
     let told = wizard.paid(name).map(|paid| paid.settings.0.clone());
     let told = with_choices(&choices, told.unwrap_or_default());
-    steps(ui, chosen.guide(), &told, dialogs);
+    let uses = wizard.uses_of(name);
+    // The app in the store and the developer's account there have stages of their own.
+    let on_android = wizard.android_stages().contains(&Stage::Provider(name));
+    let guide = chosen.guide().iter().filter(|step| {
+        step.is_for(&told) && step.is_for_use(&uses) && !(on_android && step.of_store)
+    });
+    let mut all = Steps::default();
+    for step in guide {
+        guided(ui, wizard, dialogs, &mut all, step);
+    }
+    style::space_group(ui);
+    // The apps' ids are given in a stage of their own, and asked for again only if they differ.
+    let is_known = |one: &&&Field| {
+        let given = wizard
+            .paid(name)
+            .and_then(|paid| paid.settings.get(one.key));
+        on_android && chosen.app_ids() == Some(one.key) && given == wizard.apps_made().as_ref()
+    };
+    let texts: Vec<_> = texts.iter().filter(|one| !is_known(one)).copied().collect();
     provider_fields(ui, wizard, dialogs, chosen, &texts);
-    check(ui, wizard, Stage::Provider(name), chosen.title());
+    let told = wizard.paid(name).map(|paid| paid.settings.0.clone());
+    if let Some(account) = chosen.account(&told.unwrap_or_default()) {
+        style::copy_line(ui, "Email address", NAMES, &account);
+    }
+    if let Some(why) = wizard.shares_store_key(name) {
+        style::warning_text(ui, why);
+    }
+    if !wizard.asks_nothing(name) {
+        check(ui, wizard, Stage::Provider(name), chosen.title());
+    }
 }
 
 /// Those fields of a provider, and what was given for them.
@@ -368,12 +426,9 @@ fn provider_fields(
         let told = wizard.paid(name).map(|paid| paid.settings.0.clone());
         let told = told.unwrap_or_default();
         if let Some(from_file) = chosen.key_file(one.key) {
-            let needed = one.is_for(&wizard.uses_of(name));
-            let what = match needed {
-                true => format!("A .{} file", from_file.ending),
-                false => format!("A .{} file, to send your products", from_file.ending),
-            };
-            let file = key_file(ui, one, (from_file.ending, &what), &kept, &told, dialogs);
+            let what = format!("A .{} file", from_file.ending);
+            let has = one.given(&told).is_some();
+            let file = file_field(ui, one, (from_file.ending, &what), &kept, has, dialogs);
             match file {
                 // A refusal is shown by the notice it sets.
                 Some(Some(file)) => drop(wizard.give_key_file(name, one.key, &file)),
@@ -391,18 +446,17 @@ fn provider_fields(
 
 /// A field given by a file: the file picked, or `Some(None)` to forget it. Nothing of what is
 /// in it is ever shown.
-fn key_file(
+fn file_field(
     ui: &mut Ui,
     field: &Field,
     (ending, what): (&str, &str),
     kept: &str,
-    told: &Settings,
+    is_given: bool,
     dialogs: &mut dyn Dialogs,
 ) -> Option<Option<PathBuf>> {
     let mut given = None;
     let help = format!("{} {kept}", field.help);
     style::setting(ui, field.label, NAMES, &help, |ui, _| {
-        let is_given = field.given(told).is_some();
         let text = match is_given {
             true => "Choose another file...",
             false => "Choose the file...",
@@ -430,7 +484,7 @@ fn other_apps(ui: &mut Ui, wizard: &mut Wizard, name: &str, field: &Field, told:
         return;
     };
     ui.horizontal(|ui| {
-        let why = format!("The Outputs step makes `{made}`.");
+        let why = format!("The game is made as `{made}`.");
         style::warning_text(ui, &why);
         if style::secondary_button(ui, "Use that", true).clicked() {
             wizard.set_provider_field(name, field.key, &made);
@@ -467,8 +521,12 @@ fn products(ui: &mut Ui, wizard: &mut Wizard, name: &'static str) {
         }
     });
     style::fold(ui, &format!("Change the prices in {title}"), |ui| {
+        let here = match wizard.stages().contains(&stage) {
+            true => "below",
+            false => "in the Purchases step",
+        };
         let why = format!(
-            "This sets every price in {title} anew, in every country, from the prices below. \
+            "This sets every price in {title} anew, in every country, from the prices {here}. \
              Players pay the new prices at once, and prices you set there yourself are lost."
         );
         style::warning_text(ui, &why);
@@ -483,6 +541,65 @@ fn products(ui: &mut Ui, wizard: &mut Wizard, name: &'static str) {
         }
         ui.data_mut(|data| data.insert_temp(memory, may));
     });
+}
+
+/// The developer's own key to a provider's store: how to come by it, its file, and what its
+/// account has to be let do.
+fn store_key(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, name: &'static str) {
+    let Some((chosen, store)) = wizard
+        .paid(name)
+        .map(|paid| paid.provider())
+        .zip(wizard.store_used(name))
+    else {
+        return;
+    };
+    let text = format!(
+        "With this key PlaceWright makes your products in {} for you, and you type none of them \
+         there.",
+        chosen.title()
+    );
+    style::text(ui, &text);
+    let mut all = Steps::default();
+    for step in store.guide {
+        guided(ui, wizard, dialogs, &mut all, step);
+    }
+    let kept = format!(
+        "It is kept {}, never in the project file.",
+        wizard.secret_place()
+    );
+    let has = wizard.has_store_key(name);
+    let about = (store.file.ending, "A .json file");
+    if let Some(file) = file_field(ui, &store.key, about, &kept, has, dialogs) {
+        // A refusal is shown by the notice it sets.
+        drop(wizard.give_store_key(name, file.as_deref()));
+    }
+    if let Some(why) = wizard.shares_store_key(name) {
+        style::warning_text(ui, why);
+    }
+    for step in store.invite {
+        guided(ui, wizard, dialogs, &mut all, step);
+        if step.page.is_some() {
+            match wizard.store_account(name) {
+                Some(account) => style::copy_line(ui, "Email address", NAMES, &account),
+                None => drop(style::muted(
+                    ui,
+                    "The email is here once the file is chosen.",
+                )),
+            }
+        }
+    }
+    style::warning_text(ui, store.care);
+    check(ui, wizard, Stage::StoreKey(name), chosen.title());
+}
+
+/// One step of a guide, with its page as it is for this developer.
+fn guided(ui: &mut Ui, wizard: &Wizard, dialogs: &mut dyn Dialogs, all: &mut Steps, step: &Step) {
+    all.say(ui, step.say);
+    if let Some((name, address)) = step.page {
+        // What only the game played alone needs is of its app.
+        let app = (step.needed == [Use::Alone]).then_some(App::Alone);
+        page(ui, dialogs, name, &wizard.own_page(address, app));
+    }
 }
 
 /// What was given, with what is chosen by default said too.

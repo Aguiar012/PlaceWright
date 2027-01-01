@@ -63,6 +63,8 @@ pub struct Wrong {
     pub table: &'static str,
     pub field: &'static str,
     pub message: String,
+    /// Whether it is only still to be given, and nothing that is there is wrong.
+    pub missing: bool,
 }
 
 /// Whether the outputs asked for can be made for Android: why not, if they cannot.
@@ -72,6 +74,7 @@ pub fn check_android(android: &Android, outputs: &Outputs) -> Result<(), Wrong> 
             table,
             field,
             message,
+            missing: false,
         })
     };
     let (alone, client) = outputs.for_android();
@@ -103,7 +106,10 @@ pub fn check_android(android: &Android, outputs: &Outputs) -> Result<(), Wrong> 
                      the game by, which can never change once it is published: add to [android] \
                      {field} = \"{example}\""
                 );
-                return wrong("outputs", output, why);
+                return wrong("outputs", output, why).map_err(|wrong| Wrong {
+                    missing: true,
+                    ..wrong
+                });
             }
             None => {}
         }
@@ -225,6 +231,7 @@ impl Checker<'_> {
         &self,
         root: &dyn TableLike,
         outputs: &Outputs,
+        finished: bool,
         notes: &mut Vec<Note>,
     ) -> Result<Android, ProjectError> {
         let within = "android";
@@ -257,12 +264,14 @@ impl Checker<'_> {
                 android.key_sha256 = Some(print);
             }
         }
-        check_android(&android, outputs).map_err(|wrong| {
-            let table = root.get(wrong.table).and_then(|item| item.as_table_like());
-            let line = table.and_then(|table| self.value_line(table, wrong.field));
-            self.error(line, &wrong.message)
-        })?;
-        Ok(android)
+        match check_android(&android, outputs) {
+            Err(wrong) if finished || !wrong.missing => {
+                let table = root.get(wrong.table).and_then(|item| item.as_table_like());
+                let line = table.and_then(|table| self.value_line(table, wrong.field));
+                Err(self.error(line, &wrong.message))
+            }
+            _ => Ok(android),
+        }
     }
 }
 

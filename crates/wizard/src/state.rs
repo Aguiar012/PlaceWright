@@ -9,6 +9,7 @@
 mod android;
 mod looked;
 mod place_ids;
+mod play;
 mod providers;
 mod purchases;
 mod setup;
@@ -33,6 +34,7 @@ use android::Phone;
 pub use looked::icon_words;
 pub use place_ids::PlaceId;
 use place_ids::PlaceIds;
+pub use play::{AndroidClient, App, Tick};
 pub use providers::sells_on;
 use purchases::Shop;
 pub use purchases::{LookUp, Sold};
@@ -79,19 +81,22 @@ pub enum Step {
     Game,
     /// What the game sells and how its players pay, for a game that sells something.
     Purchases,
+    /// What Android and Google need of the developer, for a game made for Android.
+    Android,
     /// The build, its log and the packager's report.
     Build,
 }
 
 impl Step {
     /// Every step. [`Wizard::steps`] has those of one game.
-    pub const ALL: [Step; 7] = [
+    pub const ALL: [Step; 8] = [
         Step::Start,
         Step::Places,
         Step::Assets,
         Step::Outputs,
         Step::Game,
         Step::Purchases,
+        Step::Android,
         Step::Build,
     ];
 
@@ -104,6 +109,7 @@ impl Step {
             Step::Outputs => "Outputs",
             Step::Game => "Game",
             Step::Purchases => "Purchases",
+            Step::Android => "Android",
             Step::Build => "Build",
         }
     }
@@ -252,10 +258,15 @@ impl Wizard {
         self.step
     }
 
-    /// The game's steps, in order: a game that sells nothing is not asked about purchases.
+    /// The game's steps, in order: a game that sells nothing is not asked about purchases, and
+    /// one made for no phone not about Android.
     pub fn steps(&self) -> Vec<Step> {
         let mut steps = Step::ALL.to_vec();
-        steps.retain(|&step| step != Step::Purchases || self.sells());
+        steps.retain(|&step| match step {
+            Step::Purchases => self.sells(),
+            Step::Android => self.is_on_android(),
+            _ => true,
+        });
         steps
     }
 
@@ -479,11 +490,13 @@ impl Wizard {
         self.trust_providers();
         self.phone = Phone::default();
         self.follow_app_ids();
+        self.recall_notes();
         self.look_at_key();
         self.recall_token();
         self.assets.start_again();
         self.step = Step::Places;
         self.out = None;
+        self.look_at_bundles();
         self.log.clear();
         self.ended = None;
         let mut message = format!("Opened {}.", path.display());
@@ -1129,6 +1142,7 @@ impl Wizard {
 
     pub fn set_out_folder(&mut self, folder: &Path) {
         self.out = Some(folder.to_owned());
+        self.look_at_bundles();
     }
 
     /// What stops a step from going on, in the packager's words where it has them.
@@ -1156,12 +1170,6 @@ impl Wizard {
             Step::Outputs => {
                 let outputs = &self.project.outputs;
                 if let Err((_, why)) = project::check_outputs(outputs) {
-                    return Some(capitalise(why));
-                }
-                if let Err(wrong) = project::check_android(&self.project.android, outputs) {
-                    return Some(capitalise(&wrong.message));
-                }
-                if let ((true, _) | (_, true), Err(why)) = (self.android(), self.signing_key()) {
                     return Some(capitalise(why));
                 }
                 let many = outputs.server && self.project.hosting == Hosting::Agents;
@@ -1194,8 +1202,20 @@ impl Wizard {
                     let version = self.project.version.as_deref()?;
                     project::check_version(version).err().map(capitalise)
                 })
-                .or_else(|| self.login_problem()),
-            Step::Purchases => self.purchases_fault().map(|(_, problem)| problem),
+                .or_else(|| {
+                    let is_here = !self.is_google_login_on_android();
+                    self.login_problem().filter(|_| is_here)
+                }),
+            Step::Purchases | Step::Android => self.fault_of(step).map(|(_, problem)| problem),
+            _ => None,
+        }
+    }
+
+    /// What stops a step that is a list of stages, and the one it is of.
+    fn fault_of(&self, step: Step) -> Option<(Option<Stage>, String)> {
+        match step {
+            Step::Purchases => self.purchases_fault(),
+            Step::Android => self.android_fault(),
             _ => None,
         }
     }
@@ -1204,16 +1224,8 @@ impl Wizard {
     fn login_problem(&self) -> Option<String> {
         let logins = &self.project.logins;
         if logins.google {
-            for (id, name) in [
-                (&logins.google_client, "The Google client id"),
-                (&logins.google_secret, "The Google client secret"),
-                (&logins.google_web_client, "The Google web client id"),
-            ] {
-                if id.as_deref().is_some_and(|id| !project::is_one_word(id)) {
-                    return Some(format!(
-                        "{name} must be one word, as Google Cloud shows it."
-                    ));
-                }
+            if let Some(why) = self.google_id_problem() {
+                return Some(why);
             }
         }
         project::check_logins(logins, &self.project.outputs).err()?;
@@ -1297,6 +1309,10 @@ impl Wizard {
             Some(ended) => {
                 self.running = None;
                 self.take_built_key();
+                self.look_at_bundles();
+                if ended.result.is_ok() {
+                    self.number_next_build();
+                }
                 match &ended.result {
                     // The step's own page says how it ended.
                     _ if self.step == Step::Build => {}
@@ -1352,15 +1368,13 @@ impl Wizard {
         self.step != Step::Start
     }
 
-    /// Shows the next step. Where the Purchases step is stopped, it says by what, and
-    /// what it is of is shown.
+    /// Shows the next step. Where one that is a list of stages is stopped, it says by what,
+    /// and what it is of is shown.
     pub fn next(&mut self) {
-        if self.step == Step::Purchases {
-            if let Some((stage, problem)) = self.purchases_fault() {
-                self.show_stage(stage);
-                self.notice = Some(Notice::Refused(problem));
-                return;
-            }
+        if let Some((stage, problem)) = self.fault_of(self.step) {
+            self.show_stage(stage);
+            self.notice = Some(Notice::Refused(problem));
+            return;
         }
         if let Some(step) = self.beside(1).filter(|_| self.can_next()) {
             self.show(step);
@@ -1388,17 +1402,25 @@ impl Wizard {
             // A folder that cannot be read is told of by the notice it sets.
             let _ = self.look_at_assets();
         }
-        if matches!(step, Step::Outputs | Step::Build) {
+        if matches!(step, Step::Android | Step::Build) {
             self.look_at_key();
+            self.look_at_bundles();
+        }
+        if step == Step::Android {
+            self.suggest_app_ids();
         }
     }
 
     /// Whether the project can be saved: the packager's own check of the file the
-    /// wizard would write.
+    /// wizard would write. What Google gives may be missing: it is often got over days.
     pub fn check(&self) -> Result<(), String> {
-        project::parse_among(&self.project.path, &self.project.to_toml(), &self.providers)
-            .map(|_| ())
-            .map_err(|error| error.to_string())
+        project::parse_unfinished_among(
+            &self.project.path,
+            &self.project.to_toml(),
+            &self.providers,
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
     }
 
     /// Saves the project where it was opened or last saved.
@@ -1434,7 +1456,7 @@ impl Wizard {
         project.icon = icon.map(|icon| relative_to(&folder, &icon));
         project.android.key = self.key_folder_from(&folder);
         let text = project.to_toml();
-        let checked = match project::parse_among(path, &text, &self.providers) {
+        let checked = match project::parse_unfinished_among(path, &text, &self.providers) {
             Ok(checked) => checked,
             Err(error) => return self.refuse(error.to_string()),
         };
@@ -1446,6 +1468,8 @@ impl Wizard {
         self.project.purchases.take_told(&mut old.purchases);
         let before = self.saved.replace(path.to_owned());
         self.changed = false;
+        self.keep_notes();
+        self.look_at_bundles();
         // A folder saved in for the first time may have a key already.
         if self.look_at_key() {
             self.save()?;

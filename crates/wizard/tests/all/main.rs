@@ -1,6 +1,7 @@
 //! The wizard's tests, in one program: each file is a module.
 
 mod android;
+mod android_step;
 mod assets;
 mod build;
 mod combinations;

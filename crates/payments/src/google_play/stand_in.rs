@@ -17,17 +17,24 @@ use super::{alone, APP_ID, LICENCE_KEY, SERVICE_ACCOUNT};
 use crate::fake_store::Goes;
 use crate::{Asks, Method, Reply, Request, Settings};
 
-/// The service account it knows.
+/// The service accounts it knows: the game server's, which may see purchases, and the
+/// developer's own, which may do everything. Both have keys of one private half.
 pub const EMAIL: &str = "game@a-project.iam.gserviceaccount.com";
+pub const ADMIN: &str = "wizard@a-project.iam.gserviceaccount.com";
 
 /// Signs what Google says of a purchase, as with the private half of an app's key.
 type Signs = Box<dyn Fn(&[u8]) -> String + Send>;
 
-/// The text of a service account's key file, with that private key.
+/// The text of the server's key file, with that private key.
 pub fn key_file(pem: &str) -> String {
+    key_file_of(EMAIL, pem)
+}
+
+/// The same of any account.
+pub fn key_file_of(email: &str, pem: &str) -> String {
     json!({
         "type": "service_account", "project_id": "a-project", "private_key_id": "a-key",
-        "private_key": pem, "client_email": EMAIL, "token_uri": TOKENS,
+        "private_key": pem, "client_email": email, "token_uri": TOKENS,
     })
     .to_string()
 }
@@ -68,8 +75,8 @@ struct State {
     /// The public half of the service account's key, as a `SubjectPublicKeyInfo`.
     account: Vec<u8>,
     signs: Option<Signs>,
-    /// The access tokens it gave and still takes.
-    tokens: BTreeSet<String>,
+    /// The access tokens it gave and still takes, each with whose it is.
+    tokens: BTreeMap<String, String>,
     tokens_given: usize,
     purchases: BTreeMap<String, Purchase>,
     consumed: usize,
@@ -81,6 +88,8 @@ struct State {
     /// What every call is answered with instead: a status, a reason and a message.
     answers: Option<(u16, String, String)>,
     refuses_key: Option<String>,
+    /// What each account may do: see purchases, and send products.
+    may: BTreeMap<String, (bool, bool)>,
     /// Purchases that were pending and are not, each with the device it was made on, which
     /// is told.
     settled: Vec<(u32, String)>,
@@ -119,6 +128,10 @@ impl Google {
             apps: apps.iter().map(|app| (*app).to_owned()).collect(),
             account: BASE64_STANDARD.decode(account).unwrap_or_default(),
             signs: Some(Box::new(signs)),
+            may: BTreeMap::from([
+                (EMAIL.to_owned(), (true, false)),
+                (ADMIN.to_owned(), (true, true)),
+            ]),
             ..State::default()
         })))
     }
@@ -241,6 +254,13 @@ impl Google {
         self.state().refuses_key = Some(error.to_owned());
     }
 
+    /// Whether an account may see purchases and send products. It may read the products all
+    /// the while.
+    pub fn allows(&self, email: &str, purchases: bool, products: bool) {
+        let may = (purchases, products);
+        self.state().may.insert(email.to_owned(), may);
+    }
+
     /// Takes none of the access tokens it gave.
     pub fn forget_tokens(&self) {
         self.state().tokens.clear();
@@ -316,12 +336,13 @@ impl State {
         let key = UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, key);
         let signed = &word[..word.len() - signature.len() - 1];
         let is_signed = key.verify(signed.as_bytes(), &bytes(signature)).is_ok();
+        let email = said["iss"].as_str().unwrap_or_default();
         let [from, until] = ["iat", "exp"].map(|name| said[name].as_u64().unwrap_or(0));
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let now = now.map_or(0, |now| now.as_secs());
         let is_right = head["alg"] == "RS256"
             && head["typ"] == "JWT"
-            && said["iss"] == EMAIL
+            && self.may.contains_key(email)
             && said["scope"] == SCOPE
             && said["aud"] == TOKENS
             && from.abs_diff(now) < 60
@@ -332,7 +353,7 @@ impl State {
         }
         self.tokens_given += 1;
         let token = format!("ya29.{}", self.tokens_given);
-        self.tokens.insert(token.clone());
+        self.tokens.insert(token.clone(), email.to_owned());
         let said = json!({ "access_token": token, "expires_in": 3600, "token_type": "Bearer" });
         (200, said)
     }
@@ -567,9 +588,10 @@ impl Asks for Google {
             .iter()
             .find(|(name, _)| *name == "Authorization");
         let token = by.and_then(|(_, by)| by.strip_prefix("Bearer "));
-        if !token.is_some_and(|token| state.tokens.contains(token)) {
+        let Some(email) = token.and_then(|token| state.tokens.get(token)) else {
             return reply(refusal(401, "authError", "Invalid Credentials"));
-        }
+        };
+        let (purchases, products) = state.may.get(email).copied().unwrap_or_default();
         if let Some((status, reason, message)) = &state.answers {
             return reply(refusal(*status, reason, message));
         }
@@ -578,6 +600,15 @@ impl Asks for Google {
         if !state.apps.iter().any(|one| one == app) {
             let message = format!("No application was found for the given package name {app}.");
             return reply(refusal(404, "applicationNotFound", &message));
+        }
+        let of_purchases = path.starts_with("purchases/");
+        if of_purchases && !purchases {
+            let message = "The current user has insufficient permissions.";
+            return reply(refusal(401, "permissionDenied", message));
+        }
+        if !of_purchases && !products && request.method != Method::Get {
+            let message = "The caller does not have permission";
+            return reply(refusal(403, "PERMISSION_DENIED", message));
         }
         let consumes = path.strip_prefix("purchases/products/");
         if let Some(path) = consumes.and_then(|path| path.strip_suffix(":consume")) {

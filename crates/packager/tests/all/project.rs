@@ -841,3 +841,34 @@ fn the_admin_panel_and_its_port_are_read_written_and_checked() {
     let taken = parse(&file("coordinator = \"https://a.example.com:50443\"\n")).unwrap();
     assert_eq!(taken.admin_port(), 50444);
 }
+
+/// What is made at Google takes days, so a project is kept before it has all of it; a build
+/// still says what is missing.
+#[test]
+fn a_project_waits_for_what_google_gives() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("project-unfinished-android");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("Game.rbxlx"), "").unwrap();
+    let path = folder.join("placewright.toml");
+    let whole =
+        "[game]\nname = \"Game\"\n\n[[places]]\nfile = \"Game.rbxlx\"\nid = 1\n\n[outputs]\n\
+                 standalone-android = true\n\n[login]\ngoogle = true\ngoogle-client = \"1-a\"\n\
+                 google-web-client = \"1-b\"\n\n[android]\nstandalone-app-id = \"a.b\"\n";
+    let unfinished = |text: &str| {
+        let providers = placewright_payments::providers();
+        project::parse_unfinished_among(&path, text, providers)
+    };
+    project::parse(&path, whole).unwrap();
+    for (line, is_needed) in [
+        ("google-client = \"1-a\"\n", true),
+        ("google-web-client = \"1-b\"\n", false),
+        ("standalone-app-id = \"a.b\"\n", true),
+    ] {
+        let text = whole.replace(line, "");
+        assert_ne!(text, whole);
+        unfinished(&text).unwrap();
+        assert_eq!(project::parse(&path, &text).is_err(), is_needed, "{line}");
+    }
+    // What is wrong is so either way.
+    assert!(unfinished(&whole.replace("\"a.b\"", "\"ab\"")).is_err());
+}
