@@ -11,6 +11,7 @@ use placewright_core::{DataModel, InstanceId, Value};
 use placewright_pack::ids::Form;
 use placewright_pack::{Kind, Pack, Side};
 use placewright_packager::{project, Resolution};
+use placewright_render::Family;
 use placewright_script::User;
 use placewright_testkit::places::{baseplate_file, classes, BASEPLATE_VARIABLE};
 use placewright_testkit::unions;
@@ -277,9 +278,29 @@ fn the_games_translations_are_a_table_in_each_place() {
 /// with what its images and meshes are made into beside them.
 #[test]
 fn a_build_for_players_is_a_quick_bake_made_smaller_and_ready() {
-    let project = project_for(&test_place("small"), "small");
+    let mut project = project_for(&test_place("small"), "small");
     let quick = bake(&project);
+    let plain = placewright_packager::build(&project, BUILD, &mut |_| {}).unwrap();
+    assert!(plain.android.is_none());
+    project.outputs.standalone_android = true;
     let built = placewright_packager::build(&project, BUILD, &mut |_| {}).unwrap();
+    // A phone's packs are of the same build as a computer's, whose own they change nothing in.
+    assert!(plain.client == built.client && plain.game == built.game);
+    let android = built.android.as_ref().unwrap();
+    for (pack, own, family) in [
+        (&built.client, &built.client, Family::Bc),
+        (&android.client, &built.client, Family::Astc),
+        (&android.game, &built.game, Family::Astc),
+    ] {
+        assert_eq!(pack.index.build, own.index.build);
+        assert!(pack.index.pieces.keys().eq(pack.pieces.keys()));
+        let side = Side::Client;
+        for (asset, bytes) in pack.index.assets.values().zip(load_all(pack, side)) {
+            if asset.kind == Kind::Texture {
+                assert_eq!(placewright_render::family_of(&bytes), Some(family));
+            }
+        }
+    }
     for (small, quick, side) in [
         (&built.client, &quick.client, Side::Client),
         (&built.server, &quick.server, Side::Server),
@@ -317,7 +338,7 @@ fn a_build_for_players_is_a_quick_bake_made_smaller_and_ready() {
     // The client's pack and the single-player game's hold no file of an image they have
     // in blocks, and give the blocks to what asks for the file, by any of its names.
     let files = &quick.client.index;
-    for pack in [&built.client, &built.game] {
+    for pack in [&built.client, &built.game, &android.client, &android.game] {
         let index = &pack.index;
         let in_blocks = |id: &str| index.assets.contains_key(&Form::Drawn.of(id));
         let images = files
@@ -373,7 +394,6 @@ fn a_build_for_players_is_a_quick_bake_made_smaller_and_ready() {
         assert!(placewright_packager::build::check(index).is_empty());
     }
     // What is read of the blocks is the image, at its own size.
-    let loaded = load_all(&built.client, Side::Client);
     let from_files = load_all(built.browser(), Side::Client);
     let of_file = |id: &str| {
         let at = built
@@ -385,13 +405,17 @@ fn a_build_for_players_is_a_quick_bake_made_smaller_and_ready() {
         placewright_pack::image::decode(&from_files[at.unwrap()]).unwrap()
     };
     let mut read = 0;
-    for ((id, asset), bytes) in built.client.index.assets.iter().zip(&loaded) {
+    let loaded = |pack: &Pack| {
+        let assets = pack.index.assets.clone();
+        assets.into_iter().zip(load_all(pack, Side::Client))
+    };
+    for ((id, asset), bytes) in loaded(&built.client).chain(loaded(&android.client)) {
         if asset.kind != Kind::Texture {
             continue;
         }
-        let (own, _) = Form::split(id);
+        let (own, _) = Form::split(&id);
         let (blocks, file) = (
-            placewright_pack::image::decode(bytes).unwrap(),
+            placewright_pack::image::decode(&bytes).unwrap(),
             of_file(own),
         );
         assert_eq!(

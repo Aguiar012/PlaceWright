@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use crate::adorn::AdornPainter;
 use crate::device::draw::Planned;
 use crate::device::faults::{fault_of, Faults, Lost};
-use crate::device::graphics::{device_for, Attached, Gpu, Present};
+use crate::device::graphics::{device_for, Attached, Gpu, Present, ASTC, BC};
 use crate::device::images::{
     fits_live, hold, hold_blocks, hold_live, write_patches, BoundSky, Held,
 };
@@ -34,8 +34,8 @@ use crate::parts::block_pipelines::Blocks;
 use crate::post::PostPainter;
 use crate::terrain::terrain_painter::TerrainPainter;
 use crate::{
-    BlockTexture, Detail, Frame, Image, Left, LiveImage, MapKind, ModelMap, ModelMesh, Overlay,
-    PassTimes, Patch, Presented, RenderError, Renderer,
+    BlockTexture, Detail, Families, Frame, Image, Left, LiveImage, MapKind, ModelMap, ModelMesh,
+    Overlay, PassTimes, Patch, Presented, RenderError, Renderer,
 };
 
 /// The `wgpu` renderer, drawing to one window or canvas.
@@ -355,9 +355,12 @@ impl Renderer for WgpuRenderer {
         self.hold_image(name, held);
     }
 
-    fn takes_blocks(&self) -> bool {
+    fn takes_blocks(&self) -> Families {
         let features = self.device.features();
-        features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+        Families {
+            bc: features.contains(BC),
+            astc: features.contains(ASTC),
+        }
     }
 
     fn set_block_image(&mut self, name: &str, image: BlockTexture) {

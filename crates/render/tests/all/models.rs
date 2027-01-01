@@ -242,7 +242,7 @@ fn shadows_kept_while_some_move_are_as_if_all_were_drawn_anew(
 
 /// A smooth image on a block's face and over a mesh, given as pixels and then in blocks.
 fn an_image_in_blocks_is_drawn_as_its_pixels_are(renderer: &mut WgpuRenderer) {
-    if !renderer.takes_blocks() {
+    if !renderer.takes_blocks().bc {
         return;
     }
     let image = Image::from_fn(256, 256, |x, y| [x as u8, y as u8, 128, 255]);

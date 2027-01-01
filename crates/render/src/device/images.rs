@@ -171,7 +171,7 @@ pub(super) fn hold_blocks(
     sampler: &wgpu::Sampler,
     image: &BlockTexture,
 ) -> Held {
-    let [width, height] = image.held().map(|side| side.max(4));
+    let [width, height] = image.held().map(|side| side.max(image.kind.side()));
     let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
     let levels = image.levels.len().max(1) as u32;
     let (size, format) = ([width, height, 1], image.kind.format());

@@ -18,7 +18,11 @@ carry_choices!(BlockKind {
     Color,
     Two,
     One,
-    Opaque
+    Opaque,
+    AstcColor,
+    EacTwo,
+    EacOne,
+    AstcOpaque
 });
 
 carry_fields! {

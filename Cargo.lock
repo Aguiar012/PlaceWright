@@ -364,6 +364,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "astc-decode"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d6058e6202e20b7fa445692ec4b77ca8eb02508091fcd479ea753d9f60e376b"
+
+[[package]]
 name = "async-broadcast"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1222,6 +1228,17 @@ dependencies = [
  "dispatch2",
  "nix 0.32.0",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ctt-astcenc"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc6dc5595dd5b65dd4cf644bf0d9159f0bd3de2e37c539a1a8df12fb1ecfdd77"
+dependencies = [
+ "bitflags 2.13.2",
+ "cc",
+ "paste",
 ]
 
 [[package]]
@@ -3963,6 +3980,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "paste"
+version = "1.0.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
+
+[[package]]
 name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4443,6 +4466,7 @@ dependencies = [
 name = "placewright-pack"
 version = "0.1.2"
 dependencies = [
+ "astc-decode",
  "bcdec_rs",
  "miniz_oxide 0.8.9",
  "placewright-roles",
@@ -4455,8 +4479,8 @@ dependencies = [
 name = "placewright-packager"
 version = "0.1.2"
 dependencies = [
- "bcdec_rs",
  "crc32fast",
+ "ctt-astcenc",
  "editpe",
  "intel_tex_2",
  "miniz_oxide 0.8.9",

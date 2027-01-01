@@ -80,6 +80,8 @@ OTHERS = [
      "rust-library"),
     ("Intel ISPC Texture Compressor, in intel_tex_2", "MIT",
      "https://github.com/GameTechDev/ISPCTextureCompressor", "ispc-texture-compressor"),
+    ("Arm's ASTC Encoder, in ctt-astcenc", "Apache-2.0",
+     "https://github.com/ARM-software/astc-encoder", "apache-2.0"),
     ("wasi-libc, in the browser client", "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
      "https://github.com/WebAssembly/wasi-libc", "wasi-libc"),
     ("musl, in wasi-libc", "MIT", "https://musl.libc.org", "musl"),

@@ -153,7 +153,9 @@ impl App {
         let threads = std::thread::available_parallelism().map_or(1, usize::from);
         let at_once = (threads / 2).clamp(1, 8);
         images.set_runner(graphics::runner(), at_once);
-        images.take_blocks((self.view.as_ref()).is_some_and(|view| view.renderer.takes_blocks()));
+        images.take_blocks(
+            (self.view.as_ref()).map_or_else(Default::default, |view| view.renderer.takes_blocks()),
+        );
         let typing = TextEntry::new(self.setup.hidden);
         if let Some(clipboard) = typing.clipboard() {
             client.runtime.gui().clipboard = Some(clipboard);

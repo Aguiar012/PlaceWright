@@ -4,6 +4,9 @@
 //! The layout is `placewright_render::Texture`'s, which writes it. This reads the largest
 //! copy of the image whole, or, of one packed only to lie over a mesh, of its colour.
 
+use astc_decode::{astc_decode_block, Footprint};
+
+use crate::eac;
 use crate::image::Rgba;
 
 const HEAD: &[u8] = b"PWTEXT\x02";
@@ -26,15 +29,28 @@ fn take_u32(left: &mut &[u8]) -> Option<u32> {
     Some(u32::from_le_bytes(take(left, 4)?.try_into().ok()?))
 }
 
-/// Bytes a block takes, and bytes a pixel read from it, for each kind by its number.
-fn kind_sizes(kind: u8) -> Option<(usize, usize)> {
-    Some(match kind {
-        0 => (16, 4),
-        1 => (16, 2),
-        2 => (8, 1),
-        3 => (8, 4),
+/// A kind of block.
+struct Sizes {
+    /// Pixels a side.
+    side: u32,
+    /// Bytes it takes.
+    bytes: usize,
+    /// Bytes of a pixel read from it.
+    each: usize,
+}
+
+/// The kinds by their numbers, which are `placewright_render::BlockKind`'s: four of BC,
+/// which computers read, and four of ASTC and EAC, which phones do.
+fn kind_sizes(kind: u8) -> Option<Sizes> {
+    let (side, bytes, each) = match kind {
+        0 | 4 => (4, 16, 4),
+        1 | 5 => (4, 16, 2),
+        2 | 6 => (4, 8, 1),
+        3 => (4, 8, 4),
+        7 => (8, 16, 4),
         _ => return None,
-    })
+    };
+    Some(Sizes { side, bytes, each })
 }
 
 /// The pixels of an image in blocks, at the image's own width and height.
@@ -74,10 +90,11 @@ fn read(bytes: &[u8]) -> Option<Rgba> {
     let mut at = 0usize;
     let mut found = None;
     for (n, (kind, sizes)) in runs.iter().enumerate() {
-        let (block, _) = kind_sizes(*kind)?;
+        let of = kind_sizes(*kind)?;
         for (level, (width, height)) in sizes.iter().enumerate() {
-            let blocks = (width.div_ceil(4) as usize).checked_mul(height.div_ceil(4) as usize)?;
-            let bytes = blocks.checked_mul(block)?;
+            let across = width.div_ceil(of.side) as usize;
+            let blocks = across.checked_mul(height.div_ceil(of.side) as usize)?;
+            let bytes = blocks.checked_mul(of.bytes)?;
             if (n, level) == (run, first) {
                 found = Some((*kind, *width, *height, at, bytes));
             }
@@ -93,21 +110,46 @@ fn read(bytes: &[u8]) -> Option<Rgba> {
     Some(sized(held, size))
 }
 
-/// Reads blocks to RGBA pixels.
-fn unpack(kind: u8, blocks: &[u8], width: u32, height: u32) -> Option<Rgba> {
-    let (size, each) = kind_sizes(kind)?;
-    let (across, down) = (width.div_ceil(4) as usize, height.div_ceil(4) as usize);
-    let stride = across * 4 * each;
-    let mut read = vec![0; stride * down * 4];
-    for (n, block) in blocks.chunks_exact(size).enumerate() {
-        let to = &mut read[(n / across * 4) * stride + n % across * 4 * each..];
+/// Reads the blocks of a copy `width` pixels wide to the bytes its kind, by its number,
+/// holds of each pixel, in rows as wide as the blocks are.
+pub fn unpacked(kind: u8, blocks: &[u8], width: u32) -> Option<Vec<u8>> {
+    let Sizes { side, bytes, each } = kind_sizes(kind)?;
+    let (across, side) = (width.div_ceil(side) as usize, side as usize);
+    let stride = across * side * each;
+    let mut read = vec![0; stride * (blocks.len() / bytes).div_ceil(across.max(1)) * side];
+    for (n, block) in blocks.chunks_exact(bytes).enumerate() {
+        let to = &mut read[(n / across * side) * stride + n % across * side * each..];
         match kind {
             0 => bcdec_rs::bc7(block, to, stride),
             1 => bcdec_rs::bc5(block, to, stride, false),
             2 => bcdec_rs::bc4(block, to, stride, false),
-            _ => bcdec_rs::bc1(block, to, stride),
+            3 => bcdec_rs::bc1(block, to, stride),
+            4 | 7 => {
+                let size = Footprint::new(side as u32, side as u32);
+                let block = <&[u8; 16]>::try_from(block).ok()?;
+                // One that is not sound is let be, all clear.
+                astc_decode_block(block, size, |x, y, pixel| {
+                    let at = y as usize * stride + x as usize * 4;
+                    to[at..at + 4].copy_from_slice(&pixel);
+                });
+            }
+            _ => {
+                for (channel, block) in block.as_chunks().0.iter().enumerate() {
+                    for (n, number) in eac::unpack(*block).into_iter().enumerate() {
+                        to[n / 4 * stride + n % 4 * each + channel] = number;
+                    }
+                }
+            }
         }
     }
+    Some(read)
+}
+
+/// Reads blocks to RGBA pixels.
+fn unpack(kind: u8, blocks: &[u8], width: u32, height: u32) -> Option<Rgba> {
+    let Sizes { side, each, .. } = kind_sizes(kind)?;
+    let read = unpacked(kind, blocks, width)?;
+    let stride = (width.div_ceil(side) * side) as usize * each;
     let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
     for row in read.chunks_exact(stride).take(height as usize) {
         for pixel in row.chunks_exact(each).take(width as usize) {
@@ -182,5 +224,31 @@ mod tests {
         let mut cut = HEAD.to_vec();
         cut.extend([4, 0, 0, 0, 4, 0, 0, 0, 1, 1, 9, 9, 9, 9, 1, 0, 1]);
         assert!(is_blocks(&cut) && pixels(&cut).is_err());
+    }
+
+    /// A pack may come from anywhere, so blocks that no encoder makes are read too.
+    #[test]
+    fn blocks_of_any_bytes_are_read_to_as_many_pixels() {
+        let mut last = 1u32;
+        let noise: Vec<u8> = (0..64 * 4096)
+            .map(|_| {
+                last = last.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (last >> 24) as u8
+            })
+            .collect();
+        for kind in 0..8 {
+            let Sizes { side, bytes, each } = kind_sizes(kind).unwrap();
+            let read = unpacked(kind, &noise, side * 64).unwrap();
+            let pixels = noise.len() / bytes * (side * side) as usize;
+            assert_eq!(read.len(), pixels * each, "{kind}");
+        }
+        assert!(unpacked(8, &noise, 64).is_none());
+        // One colour all over a block, as the format's public description has it.
+        let mut flat = vec![0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+        flat.extend([0x80, 0x80, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF]);
+        for (kind, side) in [(4, 4), (7, 8)] {
+            let read = unpack(kind, &flat, side, side).unwrap();
+            assert!(read.rgba.chunks(4).all(|pixel| pixel == [128, 255, 0, 255]));
+        }
     }
 }

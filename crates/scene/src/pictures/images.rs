@@ -26,8 +26,8 @@ use placewright_core::DataModel;
 use placewright_pack::ids::Form;
 use placewright_pack::{Loaded, Loader};
 use placewright_render::{
-    is_texture, Block, Blocks, Frame, Lighting, ModelMap, ModelMesh, Renderer, Runner, Terrain,
-    TerrainMaterial, TERRAIN_MATERIALS,
+    family_of, is_texture, Block, Blocks, Families, Frame, Lighting, ModelMap, ModelMesh, Renderer,
+    Runner, Terrain, TerrainMaterial, TERRAIN_MATERIALS,
 };
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
@@ -86,7 +86,7 @@ pub struct ImageFeed {
     /// What its videos show.
     videos: Videos,
     /// Whether the renderer takes images in blocks.
-    blocks: bool,
+    blocks: Families,
     /// The images the renderer has been given.
     given: HashSet<Arc<str>>,
     /// The width and height of each image that has come.
@@ -172,7 +172,7 @@ impl ImageFeed {
             drops: 0,
             drawn: Drawn::default(),
             videos: Videos::default(),
-            blocks: false,
+            blocks: Families::default(),
             given: HashSet::default(),
             sizes: HashMap::default(),
             seen: Vec::new(),
@@ -183,10 +183,10 @@ impl ImageFeed {
     }
 
     /// Hears that what it feeds from now on is another renderer, which holds nothing and
-    /// takes images in blocks if `blocks`: all the last one was given is asked for again as
+    /// takes images in `blocks`: all the last one was given is asked for again as
     /// pictures name it, from the pack or the running game's tree. No copy of it is kept for
     /// this. What is on its way or being decoded goes on.
-    pub fn renew(&mut self, blocks: bool) {
+    pub fn renew(&mut self, blocks: Families) {
         self.blocks = blocks;
         self.renewed = true;
         self.asked.clear();
@@ -355,7 +355,7 @@ impl ImageFeed {
 
     /// Has images the pack holds in blocks asked for as those, where the renderer
     /// [takes them](Renderer::takes_blocks). It is said before anything is asked for.
-    pub fn take_blocks(&mut self, takes: bool) {
+    pub fn take_blocks(&mut self, takes: Families) {
         self.blocks = takes;
     }
 
@@ -383,7 +383,7 @@ impl ImageFeed {
             None => (name.clone(), used),
         };
         let is_kept = match used {
-            Use::Image | Use::Map(_) => self.blocks,
+            Use::Image | Use::Map(_) => self.blocks.any(),
             Use::Mesh => true,
             Use::Smoothed(_) | Use::Piece(_) => false,
         };
@@ -613,7 +613,11 @@ impl ImageFeed {
                 continue;
             };
             let (of, form) = Form::split(&id);
-            let (id, file) = (of.to_owned(), form.is_none());
+            // Blocks the device does not read are all the pack has of the image, and are read
+            // to pixels as where they come for its file.
+            let family = result.as_ref().ok().and_then(|bytes| family_of(bytes));
+            let other = family.is_some_and(|family| !self.blocks.has(family));
+            let (id, file) = (of.to_owned(), form.is_none() || other);
             let result = result.map_err(|error| error.to_string());
             if let Some(help) = self.help.as_mut().filter(|_| is_away) {
                 let which = help.free(is_urgent).unwrap_or_default();
@@ -909,11 +913,11 @@ impl ImageFeed {
 
     fn give(&mut self, renderer: &mut dyn Renderer, name: &str, thing: Made) {
         let in_blocks = match &thing {
-            Made::Blocks(_) => true,
-            Made::Map(_, map) => map.as_ref().is_some_and(ModelMap::is_in_blocks),
-            _ => false,
+            Made::Blocks(image) => Some(image.family()),
+            Made::Map(_, map) => map.as_ref().and_then(ModelMap::family),
+            _ => None,
         };
-        if in_blocks && !self.blocks {
+        if in_blocks.is_some_and(|family| !self.blocks.has(family)) {
             // It was on its way for a renderer that took them, and comes again as pixels.
             return;
         }
