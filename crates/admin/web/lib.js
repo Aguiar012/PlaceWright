@@ -33,9 +33,11 @@ export function svg(tag, props, ...children) {
 
 /** Why the server did not do something, in words to show. */
 export class Refused extends Error {
-  constructor(status, words) {
+  constructor(status, words, given) {
     super(words);
     this.status = status;
+    /** All of what the server answered. */
+    this.given = given;
   }
 }
 
@@ -64,7 +66,7 @@ async function request(path, options, byItself) {
   }
   const given = await answer.json().catch(() => null);
   if (answer.ok) return given;
-  const refused = new Refused(answer.status, given?.error ?? `The server answered ${answer.status}.`);
+  const refused = new Refused(answer.status, given?.error ?? `The server answered ${answer.status}.`, given);
   if (answer.status === 401) signedOut(refused);
   throw refused;
 }
@@ -75,6 +77,13 @@ export const read = (path, byItself = false) => request(path, { method: "GET" },
 /** Has the server do something: `await send("access/limits", { tries: 5 })`. */
 export const send = (path, body = {}) =>
   request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, false);
+
+/** A path and what it asks for: `asking("data/of", { user: 12 })`. What is `null` or
+ * `undefined` is left out. */
+export function asking(path, fields) {
+  const given = Object.entries(fields).filter(([, value]) => value !== null && value !== undefined);
+  return `${path}?${new URLSearchParams(given)}`;
+}
 
 /** Reads a path now and every 2 seconds, while the page shows, and gives each answer to
  * `show`, and each refusal to `failed`. A path may be a function, and nothing is read while
@@ -197,6 +206,34 @@ export function facts() {
 
 /** A link that looks like a button: `linked("Log", "log")` leads to the screen. */
 export const linked = (words, screen) => el("a", { class: "button", href: `#${screen}` }, words);
+
+/** Buttons of which one is pressed: `choices` are `[value, words]`, and `then` is given the
+ * value of the one pressed. */
+export function segments(name, choices, now, then) {
+  const press = (made, value) => {
+    for (const other of made.parentElement.children) other.setAttribute("aria-pressed", String(other === made));
+    then(value);
+  };
+  return el("div", { class: "segments", role: "group", "aria-label": name }, choices.map(([value, words]) => {
+    const made = el("button", { type: "button", "aria-pressed": String(value === now), click: () => press(made, value) }, words);
+    return made;
+  }));
+}
+
+/** Runs `act` once nothing was typed in a box for a moment, or at once on Enter. */
+export function typed(box, act) {
+  let timer;
+  const now = () => {
+    clearTimeout(timer);
+    act();
+  };
+  box.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(now, 300);
+  });
+  box.addEventListener("keydown", (event) => event.key === "Enter" && now());
+  return box;
+}
 
 /** A table. `columns` are `{ name, width, right }`, widths in percent; `least` is the
  * narrowest it is drawn, in pixels, before it scrolls. `table.fill(rows)` gives it its

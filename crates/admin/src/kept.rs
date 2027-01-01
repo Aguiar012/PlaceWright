@@ -1,14 +1,18 @@
-//! What the game itself keeps, asked on threads of the panel's own, which may wait: who its
-//! players are, by [`Desk::people`]. A slow question so holds up neither the coordinator nor
+//! What the game itself keeps: its saved data, its sales and who its players are, asked on
+//! threads of the panel's own, which may wait.
+//!
+//! There is a thread for each of [`Desk::people`], [`Desk::data`] and [`Desk::sales`], each
+//! with a handle of its own, so that a slow question holds up neither the coordinator nor
 //! another screen. A handle is opened at the first question.
 
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
-use placewright_roles::{Counted, UserRecords};
+use placewright_roles::{Counted, DataStore, GameId, Goods, UserRecords};
 use tokio::sync::{oneshot, Mutex};
 
 use crate::refusal::Refusal;
+use crate::screens::KeptTotals;
 
 /// The most questions that wait for a thread. One more is refused.
 const MOST_WAITING: usize = 32;
@@ -23,22 +27,46 @@ const COUNT_WITHIN: Duration = Duration::from_secs(2);
 /// Opens a handle, on the thread that is to have it.
 pub type Opens<T> = Arc<dyn Fn() -> Result<Box<T>, String> + Send + Sync>;
 
-/// Where the game's records are, as chosen at startup.
+/// Where the game's records are, as chosen at startup, and the names of what is in them.
 #[derive(Clone)]
 pub struct Kept {
+    pub game: GameId,
     pub people: Opens<dyn UserRecords>,
+    /// `None` where each host of the game has data of its own.
+    pub data: Option<Opens<dyn DataStore>>,
+    /// The payment providers there are: each one's name in an order, and as people know it.
+    pub providers: Vec<(String, String)>,
+    /// What is for sale, by its name.
+    pub items: Vec<(Goods, i64, String)>,
 }
 
 /// The threads, and what they have handles to.
 pub(crate) struct Desk {
+    pub(crate) game: GameId,
+    pub(crate) providers: Vec<(String, String)>,
+    pub(crate) items: Vec<(Goods, i64, String)>,
     pub(crate) people: Line<dyn UserRecords>,
+    data: Option<Line<dyn DataStore>>,
+    sales: Option<Line<dyn DataStore>>,
+    /// The sums made last, for a screen that asks again and again.
+    pub(crate) totals: Mutex<KeptTotals>,
     counted: Mutex<Option<(Instant, u64, Option<Counted>)>>,
 }
 
 impl Desk {
     pub(crate) fn new(kept: Kept) -> Desk {
+        let data = |name| {
+            let opens = kept.data.clone();
+            opens.map(|opens| Line::start(name, opens))
+        };
         Desk {
+            game: kept.game,
+            data: data("panel data"),
+            sales: data("panel sales"),
             people: Line::start("panel people", kept.people),
+            providers: kept.providers,
+            items: kept.items,
+            totals: Mutex::default(),
             counted: Mutex::default(),
         }
     }
@@ -60,6 +88,23 @@ impl Desk {
         *kept = Some((Instant::now(), since_ms, counted));
         counted
     }
+
+    /// Whether there is one data store for all the game's servers.
+    pub(crate) fn is_shared(&self) -> bool {
+        self.data.is_some()
+    }
+
+    pub(crate) fn data(&self) -> Result<&Line<dyn DataStore>, Refusal> {
+        self.data.as_ref().ok_or_else(each_its_own)
+    }
+
+    pub(crate) fn sales(&self) -> Result<&Line<dyn DataStore>, Refusal> {
+        self.sales.as_ref().ok_or_else(each_its_own)
+    }
+}
+
+fn each_its_own() -> Refusal {
+    Refusal::not_found("Each machine that hosts this game keeps data of its own.")
 }
 
 /// A thread's handle, once it is open.

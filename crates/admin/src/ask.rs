@@ -21,6 +21,11 @@ pub enum Ask {
         order: Order,
         reply: Reply<TaskOutcome>,
     },
+    /// Which of these users play now, and on which game server.
+    Playing {
+        users: Vec<UserId>,
+        reply: Reply<Vec<(UserId, ServerId)>>,
+    },
 }
 
 /// How the game is doing.

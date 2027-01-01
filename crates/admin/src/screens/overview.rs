@@ -1,12 +1,15 @@
 //! Overview: what is wrong, today, the servers and machines, and what happened last. Its page is
 //! `web/screens/overview.js`.
 
+use std::time::Duration;
+
 use axum::extract::State;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use placewright_roles::LONGEST_WORDS;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tokio::time::timeout;
 
 use crate::ask::{Event, Happened, Order};
 use crate::guard::Admin;
@@ -14,10 +17,13 @@ use crate::panel::Shared;
 use crate::picture::{seen, Seen};
 use crate::query::Query;
 use crate::refusal::Refusal;
+use crate::screens::sales_since;
 use crate::tasks;
 
 /// How many of the last things that happened are shown.
 const MOST_EVENTS: usize = 8;
+/// How long today's sales are waited for.
+const SALES_WITHIN: Duration = Duration::from_secs(2);
 
 pub(crate) fn routes() -> Router<Shared> {
     Router::new()
@@ -38,7 +44,7 @@ async fn show(State(panel): State<Shared>, query: Query) -> Result<Json<Value>, 
         "room": seen.room(),
         "crashes": crashes.len(),
         "crashed": crashes.last().map(|last| json!([last.server.0, last.at_ms])),
-        "sales": sales_today(&panel, from).await?,
+        "sales": sales_today(&panel, from).await,
     });
     Ok(Json(json!({
         "wrong": seen.wrong(),
@@ -50,10 +56,12 @@ async fn show(State(panel): State<Shared>, query: Query) -> Result<Json<Value>, 
     })))
 }
 
-/// What was sold since a time, for the page's `sales`. Nothing adds it up yet, so the page
-/// leaves it out.
-async fn sales_today(_panel: &Shared, _from_ms: u64) -> Result<Option<Value>, Refusal> {
-    Ok(None)
+/// What was sold since a time. A data store that is slow or does not answer leaves it out, and
+/// keeps nothing else from being shown.
+async fn sales_today(panel: &Shared, from_ms: u64) -> Option<Value> {
+    let sales = timeout(SALES_WITHIN, sales_since(panel, from_ms)).await;
+    let sales = sales.ok()?.ok()??;
+    Some(json!({ "orders": sales.sales.given, "money": sales.in_words() }))
 }
 
 /// How many played over the last 24 hours, for the page's `playersChart`. Nothing keeps that yet,

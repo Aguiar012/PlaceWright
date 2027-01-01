@@ -185,21 +185,15 @@ tbody tr.chosen > * { background: #f1f1f3; }
 .machine > :first-child strong { min-width: 0; color: var(--ink); font-size: 15px; overflow-wrap: anywhere; }
 .machine .named { flex: none; width: 62px; color: var(--soft); }
 .machine .amount { flex: none; width: 100px; text-align: right; font-variant-numeric: tabular-nums; }
-.level { flex: 1; height: 8px; overflow: hidden; border-radius: 4px; background: var(--line); }
-.level > div { height: 8px; border-radius: 4px; background: var(--ink); }
-.level.warn > div { background: var(--second); }
+.gauge { flex: 1; height: 8px; overflow: hidden; border-radius: 4px; background: var(--line); }
+.gauge > div { height: 8px; border-radius: 4px; background: var(--ink); }
+.gauge.warn > div { background: var(--second); }
 .events { margin: 0; padding: 0; list-style: none; }
 .events li { display: flex; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .events time { flex: none; min-width: 44px; color: var(--soft); font-variant-numeric: tabular-nums; }
 .events span { min-width: 0; overflow-wrap: anywhere; }
 .events strong { color: var(--bad); }
 
-/* One of a few, and a search beside it. */
-.finder { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.finder input { flex: 1 1 220px; max-width: 360px; }
-.segments { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 10px; background: #e9e9ec; }
-.segments button { min-height: 44px; border: 0; border-radius: 8px; padding: 0 14px; background: none; color: var(--ink); font-weight: 600; }
-.segments button[aria-pressed="true"] { background: #fff; }
 .long-check { display: flex; align-items: flex-start; gap: 10px; }
 .long-check input { flex: none; margin-top: 2px; }
 
@@ -262,5 +256,50 @@ dialog .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap
 @media (max-width: 480px) {
   .game .counts .note { font-size: 14px; }
   dialog { margin-top: 24px; }
-  .finder input { max-width: none; }
 }
+
+/* What finds something, above what it found. */
+.finder { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.finder.level { align-items: center; }
+.finder > .field { flex: 1 1 200px; max-width: 420px; }
+.finder > input { flex: 1 1 240px; max-width: 400px; }
+.finder > input[type="date"] { flex: 0 1 170px; }
+.finder > .beside { padding: 10px 0; }
+.finder > .beside:empty { display: none; }
+.segments { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 10px; background: #e9e9ec; }
+.segments button { min-height: 44px; padding: 0 14px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font-weight: 600; }
+.segments button[aria-pressed="true"] { background: #fff; }
+
+/* A list whose lines open something. */
+.picks { display: flex; flex-direction: column; gap: 4px; }
+.pick { min-height: 44px; padding: 8px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); text-align: left; overflow-wrap: anywhere; }
+.pick:hover { background: var(--back); }
+.pick[aria-pressed="true"] { background: #f1f1f3; }
+.pick-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 10px; font-weight: 600; }
+.pick code { color: var(--soft); }
+.pick .note { font-weight: 400; }
+
+/* A saved value and its older versions. */
+.row.data { align-items: flex-start; }
+.row.data > .side { flex: 1 1 240px; }
+.row.data > .wide { flex: 3 1 440px; }
+.row.data > .narrow { flex: 1 1 200px; }
+.entry { gap: 14px; }
+.entry-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.entry-head > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.entry-head h2 { font-size: 20px; }
+.entry-head .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.value { width: 100%; font: 14px/1.6 "Roboto Mono", ui-monospace, monospace; color: var(--ink); }
+pre.value { max-height: 70vh; margin: 0; padding: 14px; border-radius: 8px; background: var(--back); overflow: auto; }
+dialog pre.value { max-height: 40vh; }
+textarea.value { padding: 14px; resize: vertical; }
+.version { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.strong { color: var(--ink); font-weight: 600; }
+.notice { padding: 12px 14px; border-radius: 8px; background: var(--warn-tint); overflow-wrap: anywhere; }
+.notice.lined { padding: 14px 18px; border: 1px solid var(--warn-line); border-radius: 12px; }
+.notice strong { color: var(--warn); }
+
+/* Numbers side by side. */
+.tiles { display: flex; flex-wrap: wrap; gap: 0 36px; }
+.tile { flex: 1 1 180px; min-width: 0; padding: 4px 0; overflow-wrap: anywhere; }
+.tile-number { color: var(--ink); font-size: 28px; font-weight: 700; line-height: 1.25; }

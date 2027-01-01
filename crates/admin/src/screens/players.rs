@@ -14,7 +14,7 @@ use placewright_roles::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tokio::time::{sleep, Instant};
+use tokio::time::{sleep, timeout, Instant};
 
 use super::overview::{quoted, words_of};
 use crate::ask::Order;
@@ -23,6 +23,7 @@ use crate::panel::Shared;
 use crate::picture::{seen, Seen};
 use crate::query::Query;
 use crate::refusal::Refusal;
+use crate::screens::sales_of;
 use crate::{tasks, wall_clock};
 
 /// How many players or bans are given at once.
@@ -37,6 +38,8 @@ const HOUR_MS: u64 = 60 * 60 * 1000;
 /// ticket is good for 30 seconds.
 const ARRIVES_WITHIN: Duration = Duration::from_secs(45);
 const LOOK_EVERY: Duration = Duration::from_millis(500);
+/// How long what a player spent is waited for.
+const SPENT_WITHIN: Duration = Duration::from_secs(2);
 
 pub(crate) fn routes() -> Router<Shared> {
     Router::new()
@@ -221,13 +224,15 @@ async fn one(State(panel): State<Shared>, query: Query) -> Result<Json<Value>, R
     let mut shown = shown(&person);
     shown["now"] = here.first().map(|(on, one)| playing(&seen, on, one)).into();
     shown["ban"] = ban.as_ref().map(shown_ban).into();
-    shown["spent"] = spent(&panel, user).await?.into();
+    shown["spent"] = spent(&panel, user).await.into();
     Ok(Json(shown))
 }
 
-/// What a player has spent, in words. Nothing adds it up yet, so the page leaves it out.
-async fn spent(_panel: &Shared, _user: UserId) -> Result<Option<String>, Refusal> {
-    Ok(None)
+/// What a player has spent, in words; `None` for nothing, or if the data store cannot tell now.
+async fn spent(panel: &Shared, user: UserId) -> Option<String> {
+    let sales = timeout(SPENT_WITHIN, sales_of(panel, user)).await;
+    let words = sales.ok()?.ok()??.in_words();
+    (!words.is_empty()).then_some(words)
 }
 
 /// A player in words, for the record of what was done.

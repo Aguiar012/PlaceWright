@@ -33,6 +33,10 @@ impl Query {
         self.given(name).unwrap_or_default()
     }
 
+    pub(crate) fn is(&self, name: &str) -> bool {
+        self.given(name) == Some("true")
+    }
+
     /// A field that is a number, if it is given.
     pub(crate) fn number<T: FromStr>(&self, name: &str) -> Result<Option<T>, Refusal> {
         let given = self.given(name).filter(|given| !given.is_empty());

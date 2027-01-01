@@ -13,10 +13,10 @@ function playersChart(into, _beside, _chart) {
   put(into, el("p", { class: "soft" }, "Nothing yet."));
 }
 
-/** What was sold today, as the words under it and the amount; `null` while nothing adds it up.
- * `sales` is the route's. */
-function salesToday(_sales) {
-  return null;
+/** What was sold today, as the words under it and the amount; `null` where the coordinator does
+ * not see it. */
+function salesToday(sales) {
+  return sales && [`${number(sales.orders)} ${sales.orders === 1 ? "order" : "orders"}`, sales.money || "0"];
 }
 
 function announce() {
@@ -60,7 +60,7 @@ function today(now) {
 function level(name, share, words) {
   const filled = el("div");
   filled.style.width = `${Math.round(Math.min(share, 1) * 100)}%`;
-  return el("div", {}, el("span", { class: "named" }, name), el("div", { class: `level ${share >= 0.9 ? "warn" : ""}` }, filled), el("span", { class: "amount" }, words));
+  return el("div", {}, el("span", { class: "named" }, name), el("div", { class: `gauge ${share >= 0.9 ? "warn" : ""}` }, filled), el("span", { class: "amount" }, words));
 }
 
 /** So much of so much, with the unit once where both have it. */

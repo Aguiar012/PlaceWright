@@ -1,5 +1,5 @@
 // Players. Its routes are in src/screens/players.rs.
-import { brief, button, chip, dialog, el, facts, field, linked, midnight, number, put, read, select, send, set, table, toast, when } from "../lib.js";
+import { brief, button, chip, dialog, el, facts, field, linked, midnight, number, put, read, segments, select, send, set, table, toast, typed, when } from "../lib.js";
 
 const WAYS = { "guest-key": "Guest key", steam: "Steam", google: "Google", email: "Email" };
 const ways = (all) => (all?.length ? all.map((way) => WAYS[way] ?? way).join(", ") : "–");
@@ -141,15 +141,14 @@ export default {
     const known = new Map();
     const opens = new Map();
     const detail = one(() => (stop.now(), look.now()));
-    const search = el("input", { type: "search", id: "find", placeholder: "Name or user id", "aria-label": "Find a player", autocomplete: "off", spellcheck: "false" });
-    const tabs = el("div", { class: "segments" }, Object.entries(LISTS).map(([id, list]) =>
-      el("button", { type: "button", "data-list": id, "aria-pressed": String(id === shown), click: () => turn(id) }, list.words)));
+    const search = typed(el("input", { type: "search", id: "find", placeholder: "Name or user id", "aria-label": "Find a player", autocomplete: "off", spellcheck: "false" }), () => go([null]));
+    const tabs = segments("Which players", Object.entries(LISTS).map(([id, list]) => [id, list.words]), shown, (id) => turn(id));
     const holder = el("div", { class: "card" });
     const back = button("Previous", () => go(pages.slice(0, -1)));
     const on = button("Next", () => go([...pages, next]));
     const pager = el("div", { class: "actions", hidden: true }, back, on);
     let list = null;
-    root.append(el("div", { class: "finder" }, tabs, search),
+    root.append(el("div", { class: "finder level" }, tabs, search),
       el("div", { class: "beside-it" }, el("div", {}, holder), detail));
 
     const choose = (id) => {
@@ -219,7 +218,6 @@ export default {
     };
     const turn = (id) => {
       shown = id;
-      for (const tab of tabs.children) tab.setAttribute("aria-pressed", String(tab.dataset.list === id));
       const { columns, none } = LISTS[id];
       list = table(columns, { least: id === "now" ? 720 : 560, most: 50, none });
       players = [];
@@ -227,11 +225,6 @@ export default {
       put(holder, list, pager);
       go([null]);
     };
-    let typed = null;
-    search.addEventListener("input", () => {
-      clearTimeout(typed);
-      typed = setTimeout(() => go([null]), 250);
-    });
     turn(shown);
   },
 };

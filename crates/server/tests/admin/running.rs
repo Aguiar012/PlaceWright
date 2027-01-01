@@ -8,14 +8,19 @@ use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use placewright_login::GuestKey;
+use placewright_native::worker::ask_and_wait;
 use placewright_quic::QuicConnector;
 use placewright_replication::{close, ToServer};
-use placewright_roles::{Credential, JoinAnswer, Network, UserAsk, UserRecords, BUILD_ID};
-use placewright_store::SqliteUserRecords;
+use placewright_roles::{
+    Credential, DataKey, DataRequest, GameId, Goods, JoinAnswer, Money, Network, Order, OrderId,
+    Outcome, Sale, UserAsk, UserRecords, Write, BUILD_ID,
+};
+use placewright_store::{SqliteDataStore, SqliteUserRecords};
 use placewright_testkit::process::PATIENCE;
 use placewright_transport::{encode, Channel, CloseInfo, Connection, ConnectionState, Connector};
 use serde_json::{json, Value};
 
+use super::data::now;
 use super::support::{folder, place, server, Coordinator, Process};
 use super::{panel_of, set_password, Hosted, NAME, PASSWORD};
 
@@ -376,6 +381,78 @@ fn a_host_runs_the_servers_of_an_agents_machine_and_bans_players() {
     agent.stop();
 }
 
+/// A place whose script saves what a player has as they come, and again as they leave.
+const SAVING: &str = r#"<roblox version="4">
+<Item class="ServerScriptService" referent="RBXSSS"><Properties><string name="Name">ServerScriptService</string></Properties>
+<Item class="Script" referent="RBXS"><Properties><string name="Name">Saves</string><ProtectedString name="Source"><![CDATA[
+local store = game:GetService("DataStoreService"):GetDataStore("Save")
+local function save(player, coins)
+    store:SetAsync("Player_" .. player.UserId, { coins = coins }, { player.UserId })
+end
+local players = game:GetService("Players")
+players.PlayerAdded:Connect(function(player) save(player, 1) end)
+players.PlayerRemoving:Connect(function(player) save(player, 7) end)
+]]></ProtectedString></Properties></Item></Item>
+</roblox>
+"#;
+
+#[test]
+fn a_kicked_players_last_save_is_not_written_over() {
+    let dir = folder("admin", "kick-and-save");
+    let save = dir.join("save");
+    std::fs::create_dir_all(&save).unwrap();
+    set_password(&save, NAME, PASSWORD);
+    let place = dir.join("saving.rbxlx");
+    std::fs::write(&place, SAVING).unwrap();
+    let hosted = Hosted::run(&dir, place.to_str().unwrap(), &["--keep-empty-servers"]);
+    let host = Host {
+        hosted: &hosted,
+        cookie: hosted.sign_in(PASSWORD),
+    };
+    let (_, mut ada) = host.joined(1);
+    let at = json!({ "ordered": false, "store": "Save", "scope": "global", "key": "Player_1" });
+    let entry = || host.read("data/entry?ordered=false&store=Save&scope=global&key=Player_1");
+    let coins = |entry: &Value| {
+        let value = entry["latest"]["value"].as_str()?;
+        serde_json::from_str::<Value>(value).unwrap()["coins"].as_u64()
+    };
+    let shown = until("the first save", || {
+        let entry = entry();
+        (coins(&entry) == Some(1)).then_some(entry)
+    });
+    assert_eq!(shown["playing"][0]["user"], 1);
+    let save = |version: &Value| {
+        let value = "{\"coins\": 100}";
+        let body = json!({
+            "password": PASSWORD, "at": at, "version": version, "value": value, "kick": 1,
+        });
+        hosted.send("/v1/admin/data/save", &host.cookie, &body)
+    };
+
+    // They are out, and what the game saved as they left is shown in place of the edit.
+    let refused = save(&shown["latest"]["version"]);
+    assert_eq!(refused.status, 409, "{}", refused.body);
+    let why = ada.closed();
+    assert_eq!(why.code, close::KICKED);
+    assert!(
+        why.reason.contains("changing your saved data"),
+        "{}",
+        why.reason
+    );
+    assert!(
+        host.last_action().starts_with("Kicked user 1 to change"),
+        "{}",
+        host.last_action()
+    );
+    let newer = refused.json()["now"].clone();
+    assert_eq!((coins(&newer), coins(&entry())), (Some(7), Some(7)));
+
+    // Made again from that, with nobody left to kick, it stays.
+    let done = save(&newer["latest"]["version"]);
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert_eq!(coins(&entry()), Some(100));
+}
+
 /// The Overview, Game servers and Players screens in headless Chrome at 1360 and 390 pixels
 /// wide, as `tests/browser/admin-running.mjs` drives them, with players whose names are markup:
 /// an announcement, a kick, a ban and its end, and a server started, drained and stopped. Its
@@ -407,6 +484,35 @@ fn the_page_runs_servers_and_bans_players() {
         records.ask(came).unwrap();
     }
     drop(records);
+    // What two of them have saved, and a sale of today.
+    let mut store = SqliteDataStore::open_in(&save).unwrap();
+    let game = GameId(0);
+    for user in [5, 6] {
+        let key = DataKey::new(game, "Save", "global", format!("Player_{user}"));
+        let write = DataRequest::Set(key, Write::new("{\"coins\":5}", now()));
+        ask_and_wait(&mut store, write).unwrap();
+    }
+    let order = Order {
+        goods: Goods::Product,
+        item: 71,
+        robux: 300,
+        through: "paypal".to_owned(),
+        amount: Money::new(300, "USD"),
+        place: 0,
+        made_ms: now(),
+        begun: Some("5O1".to_owned()),
+        token: None,
+        paid: Some("8AB".to_owned()),
+    };
+    let unique = "a1".to_owned();
+    let id = OrderId {
+        game,
+        user: 5,
+        unique,
+    };
+    let sale = Sale::of(&id, &order, None, Outcome::Given, now());
+    ask_and_wait(&mut store, sale.request(None)).unwrap();
+    drop(store);
     let hosted = Hosted::again(&dir, &["--keep-empty-servers", "--max-players", "4"]);
     let answers: Vec<_> = (1..=6u8)
         .map(|seed| hosted.game.join(seed).unwrap())

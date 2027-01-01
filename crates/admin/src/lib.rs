@@ -23,7 +23,7 @@
 //! - `Shared::password_again` before what an unlocked computer must not be enough for.
 //! - `Shared::record` writes down what was done. Every change does.
 //! - `Shared::desk` has the threads that ask the game's data store and its user records, and
-//!   may wait for them.
+//!   may wait for them. `screens::sales_since` adds up sales.
 //! - `tasks::run` has the coordinator do something to the game, waits for what came of it and
 //!   writes it down.
 //! - `Shared::store` is the panel's own file. A table more is a step more in
@@ -41,7 +41,9 @@ mod address;
 mod ask;
 mod attempts;
 mod guard;
+mod json;
 mod kept;
+mod kick;
 mod own;
 mod page;
 mod panel;

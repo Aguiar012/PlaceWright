@@ -70,6 +70,7 @@ async function play({ page, evaluate, say, result, errors }) {
 
     await until("the servers of the game", `${shows("Memory")} && ${shows(" of 4")}`);
     await until("how busy the machine is", shows("CPU"));
+    await until("today's sales", `${shows("1 order")} && ${shows("$3.00")}`);
     await until("steps a second", `[...document.querySelectorAll("main td.right")].some((c) => Number(c.textContent) > 1)`);
     await fits("the overview");
     await safe();
@@ -140,6 +141,28 @@ async function play({ page, evaluate, say, result, errors }) {
     await confirm("Drain", "takes no more players.");
     await until("it drains", shows("Draining", "#server"));
     await picture(`draining-${width}`);
+
+    // From a player to what they have saved and bought; and an edit that kicks them first.
+    const rider = width < 500 ? "rider_6" : "rider_5";
+    await go("players", "Players");
+    await until(rider, button(rider));
+    await press(button(rider));
+    await until("what they spent", `document.querySelector("#player h2").textContent === ${quoted(rider)} && ${shows("$3.00", "#player")} === ${rider === "rider_5"}`);
+    await press(`[...document.querySelectorAll("#player a")].find((a) => a.textContent === "Purchases")`);
+    await until("their purchases", `document.getElementById("find")?.value === ${quoted(rider.slice(-1))} && (${shows("$3.00", "table")} ?? false) === ${rider === "rider_5"}`);
+    await evaluate("history.back()");
+    await until("the player again", `document.querySelector("#player h2")?.textContent === ${quoted(rider)}`);
+    await press(`[...document.querySelectorAll("#player a")].find((a) => a.textContent === "Saved data")`);
+    await until("what they saved", button("Edit"));
+    await press(button("Edit"));
+    await until("the offer to kick them", button("Kick and save"));
+    await type(`document.getElementById("value")`, `{ "coins": 9 }`);
+    await fits("the edit");
+    await picture(`edit-${width}`);
+    await press(button("Kick and save"));
+    await type(`document.querySelector("dialog input[type=password]")`, password);
+    await confirm("Kick and save", "Saved.");
+    await until("the new value", shows('"coins": 9', "pre"));
     await press(`document.getElementById("sign-out")`);
     await until("signed out", `document.getElementById("user")`);
   }

@@ -14,6 +14,8 @@ mod settings;
 
 use axum::Router;
 
+pub(crate) use purchases::{sales_of, sales_since, KeptTotals};
+
 use crate::panel::Shared;
 
 /// Every route that only someone signed in may ask.

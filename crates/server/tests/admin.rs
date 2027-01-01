@@ -10,6 +10,9 @@
 mod running;
 mod support;
 
+#[path = "admin/data.rs"]
+mod data;
+
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
