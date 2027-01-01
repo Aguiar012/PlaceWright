@@ -4584,6 +4584,7 @@ dependencies = [
  "placewright-starter",
  "placewright-store",
  "placewright-testkit",
+ "placewright-text",
  "placewright-ticket",
  "placewright-transport",
  "placewright-view",

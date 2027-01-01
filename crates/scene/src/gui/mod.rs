@@ -198,6 +198,9 @@ impl GuiPainter {
 
     /// Gives the renderer the letters first drawn since the last call.
     pub fn deliver(&mut self, renderer: &mut dyn Renderer) {
+        for (name, image) in self.atlas.pictures.drain(..) {
+            renderer.set_image(&name, &image);
+        }
         for patch in self.atlas.patches.drain(..) {
             let [width, height] = patch.size;
             renderer.set_gui_glyphs(

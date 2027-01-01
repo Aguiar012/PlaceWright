@@ -9,6 +9,7 @@
 //! This crate is client-safe: no files, threads, sockets or clock.
 
 mod caret;
+mod emoji;
 mod face;
 mod families;
 mod features;
@@ -19,6 +20,7 @@ mod rich;
 mod shape;
 
 pub use caret::Caret;
+pub use emoji::DrawEmoji;
 pub use face::Face;
 pub use families::{family_names, FontFile, FONT_FILES};
 pub use features::features_error;

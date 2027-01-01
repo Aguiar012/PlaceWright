@@ -79,7 +79,7 @@ Each line is Built, Partial or Not built, as in the feature list. The lists hold
 
 | Property | Status | Note |
 |---|---|---|
-| `Text`, `ContentText`, `RichText` | Built | Every tag of the public guide |
+| `Text`, `ContentText`, `RichText` | Built | Every tag of the public guide. [Emoji](../design/text.md#emoji) on Android alone |
 | `FontFace`, `Font` | Partial | Every font Roblox names, each drawn with [an open font](../design/text.md#the-families). Not a game's own |
 | `TextSize`, `TextScaled`, `TextWrapped`, `LineHeight` | Built | The older names `FontSize` and `TextWrap` too |
 | `TextXAlignment`, `TextYAlignment`, `TextDirection`, `TextTruncate` | Built | |

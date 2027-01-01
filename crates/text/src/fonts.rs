@@ -6,6 +6,7 @@ use std::rc::Rc;
 use harfrust::Feature;
 use skrifa::Font;
 
+use crate::emoji::Emoji;
 use crate::families::{self, Choice, File, FontRef, FONT_FILES};
 use crate::raster::{self, GlyphImage, GlyphKey};
 use crate::shape::Cut;
@@ -28,6 +29,7 @@ pub struct Fonts {
     /// laid out is shaped with: 0 for none.
     features: Vec<(Box<str>, Rc<[Feature]>)>,
     featured: usize,
+    pub(crate) emoji: Emoji,
 }
 
 /// What a font family has.
@@ -131,7 +133,7 @@ impl Fonts {
         }) as u32
     }
 
-    fn changed(&mut self) {
+    pub(crate) fn changed(&mut self) {
         self.cuts.clear();
         self.by_choice.clear();
         self.generation += 1;
@@ -250,6 +252,7 @@ impl Fonts {
             self.wanted.push(match file {
                 FontRef::Ours(file) => Rc::from(file.info().id),
                 FontRef::Game(file) => Rc::clone(&self.game_files[file as usize]),
+                FontRef::Emoji => return State::Refused,
             });
             State::Asked
         });

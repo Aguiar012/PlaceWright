@@ -133,13 +133,23 @@ face 700 italic rbxassetid://125
 
 `Fonts::take_wanted` names the family first, then the font file of each face that text needs. The face is chosen as for our own families: the nearest weight, of the right style where there is one. An id that is a font file itself is a family of that one face. **Proposed:** the JSON's shape (`faces`, each with `weight`, `style` and `assetId`), which no public page gives; see [to verify](to-verify.md), 431.
 
+## Emoji
+
+No font of ours has emoji, and none is shipped: a phone's own are its maker's, or Google's. Where the host gives `Fonts` something that draws them (`DrawEmoji`), an emoji is drawn by the system, in the system's own look. On Android that is the app's activity (`Emoji.java`), which has the system draw one on a bitmap, as it would in any app's words; no font file is opened. Elsewhere nothing draws them, and an emoji is an empty box.
+
+- **What one is.** A character Unicode shows as a picture by itself, or any that is followed by U+FE0F or a keycap, with all that is joined to it: a colour of skin, a family, a flag. It is one stop for the caret. One the system lacks is left to the fonts. A character shown as text unless it is asked for in colour, such as a bare U+2764, is the fonts' too.
+- **Its size** is the height of the line of the words' own font, and as wide, so a line with one is no taller.
+- **Its look.** Its own colours, faded by `TextTransparency` and by a gradient. It has no stroke and no shadow, and rich text's colours and slant leave it as it is. **Proposed:** see [to verify](to-verify.md), 555.
+- **As an image.** Each is an image of its own for the renderer, drawn at 32, 64, 128 or 256 pixels a side, by the largest it has been shown at.
+
 ## Dependencies
 
 `skrifa` 0.49 reads fonts (MIT or Apache-2.0), `harfrust` 0.15 shapes (MIT), `ab_glyph_rasterizer` 0.1 fills outlines (Apache-2.0), `unicode-bidi` 0.3 and `unicode-segmentation` 1 (MIT or Apache-2.0). All are pure Rust and are in the build through `egui` already.
 
 ## Not built
 
-- Chinese, Japanese, Korean, Arabic, Thai and emoji: no font held has them.
+- Chinese, Japanese, Korean, Arabic and Thai: no font held has them.
+- [Emoji](#emoji) elsewhere than on Android.
 
 ## Looking at it
 

@@ -894,3 +894,73 @@ fn features_choose_other_glyphs_and_a_wrong_list_none() {
     assert_eq!(glyphs(&mut fonts, "zero,nonsense"), plain);
     assert_eq!(glyphs(&mut fonts, ""), plain);
 }
+
+/// Draws every emoji but one, and says what it was asked.
+struct Drawn(Rc<std::cell::RefCell<Vec<String>>>);
+
+impl placewright_text::DrawEmoji for Drawn {
+    fn has(&mut self, emoji: &str) -> bool {
+        self.0.borrow_mut().push(emoji.to_owned());
+        emoji != "\u{1fae9}"
+    }
+    fn draw(&mut self, _: &str, side: u32) -> Option<Vec<u8>> {
+        Some(vec![9; (side * side * 4) as usize])
+    }
+}
+
+#[test]
+fn an_emoji_is_one_glyph_the_system_draws_and_the_words_about_it_are_as_they_were() {
+    let asked = Rc::default();
+    let mut fonts = Fonts::new();
+    let face = gotham();
+    // A thumb of a colour, a family, a flag, a key and a heart asked for in colour.
+    let emoji = [
+        "\u{1f44d}\u{1f3fd}",
+        "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+        "\u{1f1eb}\u{1f1f7}",
+        "1\u{fe0f}\u{20e3}",
+        "\u{2764}\u{fe0f}",
+    ];
+    let text = format!("a{}1 b\u{1fae9}", emoji.concat());
+    let request = Request::new(&text, &face, 20.0);
+    let is_emoji = |glyph: &placewright_text::PlacedGlyph| glyph.key.emoji().is_some();
+    let before = layout(&mut fonts, &request);
+    assert!(!before.glyphs.iter().any(is_emoji));
+    let was = fonts.generation();
+    fonts.draw_emoji_with(Box::new(Drawn(Rc::clone(&asked))));
+    assert!(
+        fonts.generation() > was,
+        "what was laid out is laid out again"
+    );
+    let after = layout(&mut fonts, &request);
+    let drawn: Vec<_> = (after.glyphs.iter())
+        .filter(|glyph| is_emoji(glyph))
+        .collect();
+    assert_eq!(drawn.len(), emoji.len());
+    let all: Vec<&str> = emoji.into_iter().chain(["\u{1fae9}"]).collect();
+    assert_eq!(*asked.borrow(), all, "each is asked about once");
+    // Each is a square as wide as it goes on by, and the line is as tall as it was.
+    let (side, above) = drawn[0].key.emoji_square();
+    for two in drawn.windows(2) {
+        assert!((two[1].x - two[0].x - side).abs() <= 1.0);
+    }
+    assert!((side - 21.0).abs() < 0.1 && above > side / 2.0, "{side}");
+    assert_eq!(after.lines[0].height, before.lines[0].height);
+    // The last, which the system lacks, is what a font made of it before.
+    let last = |layout: &TextLayout| layout.glyphs.last().unwrap().key;
+    let key = drawn[0].key;
+    assert!(last(&after).emoji().is_none());
+    assert_eq!(fonts.raster(&key), GlyphImage::default());
+    assert_eq!(fonts.emoji(&key, 8).unwrap().len(), 8 * 8 * 4);
+    assert_eq!(fonts.emoji(&last(&after), 8), None);
+    assert!(key.stroked(2.0).is_round() && !key.is_round());
+    // Dots after one are in the font of the words.
+    let many = "\u{1f44d}".repeat(5);
+    let short = Request {
+        bounds: Some([60.0, 30.0]),
+        truncate: Truncate::AtEnd,
+        ..Request::new(&many, &face, 20.0)
+    };
+    let short = layout(&mut fonts, &short);
+    assert!(is_emoji(&short.glyphs[0]) && !is_emoji(short.glyphs.last().unwrap()));
+}

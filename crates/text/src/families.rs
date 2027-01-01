@@ -91,6 +91,8 @@ files! {
 pub(crate) enum FontRef {
     Ours(File),
     Game(u32),
+    /// None: an emoji, which the system draws.
+    Emoji,
 }
 
 /// The first line of a game's own font family, as `placewright_place::supply` writes one.

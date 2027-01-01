@@ -159,6 +159,7 @@ On a Galaxy A54 with Android 16 and the navigation bar of three buttons:
 - **Steam Login**: Steam's page opens over the app in the browser. With a page of our own in its place, which sends the browser back as Steam's does, the app was in front again within 2 seconds, and the made-up answer was refused; so it was after 45 seconds behind another app, in which Android had frozen it. Nobody was logged in with Steam.
 - **Google Login**: the system's picker opens over the login screen. Back closes it, and the screen says so with every way still there. No account was chosen.
 - **Typing** in boxes, the chat and the login: a word corrected, an emoji, a caret set in the middle, many lines, Return and Back.
+- **[Emoji](text.md#emoji)** in labels, rich text and a box, from 14 pixels to 80: with a colour of skin, a family, a flag and a key, half clear, and again after coming back to the app.
 - **The menu for text**: a word selected, cut, copied and pasted in a box, in the chat and on the login screen, and a password's menu with Paste alone once all of it is selected.
 - **A gamepad**, a stand-in made by the phone's own `hid` command with the layout Android knows: it was told of as it came, `PreferredInput` went from `Touch` to `Gamepad` and back, and the touch controls with it. It walked, jumped, turned the camera and gave a half-pressed trigger, the D-pad and Start.
 - **The GUI place and the interaction place**, each both ways round: buttons, tabs, a dialog, a click detector, a prompt and a drag.
@@ -168,4 +169,3 @@ Not tried: a login with a Steam account; the link on the last page; a browser ot
 What was found and is left as it is:
 
 - A tap in the lower left, where [the thumbstick](client-scripts.md#the-control-script) comes up, reaches no click detector: its area takes it. The player turns the camera to tap what is there.
-- An emoji that is typed is in `Text` and is drawn as an empty box.

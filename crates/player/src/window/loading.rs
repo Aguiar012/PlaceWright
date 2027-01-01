@@ -17,7 +17,7 @@ use crate::dev::fly_camera::FlyCamera;
 use crate::dev::replay::FrameClock;
 use crate::host::give_real_time;
 use crate::machine::typing::TextEntry;
-use crate::machine::{audio, graphics, input, store};
+use crate::machine::{audio, emoji, graphics, input, store};
 use crate::session::game::Game;
 use crate::session::join::{Join, Joined, Progress};
 use crate::session::saves;
@@ -157,6 +157,9 @@ impl App {
         let typing = TextEntry::new(self.setup.hidden);
         if let Some(clipboard) = typing.clipboard() {
             client.runtime.gui().clipboard = Some(clipboard);
+        }
+        if let Some(emoji) = emoji::drawn() {
+            client.runtime.gui().fonts.draw_emoji_with(emoji);
         }
         // Before any script asks where the top bar begins.
         if self.menu.is_some() {

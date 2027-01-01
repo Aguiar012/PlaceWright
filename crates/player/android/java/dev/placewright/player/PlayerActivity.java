@@ -175,6 +175,15 @@ public final class PlayerActivity extends GameActivity {
         runOnUiThread(() -> Pages.comeBack(this));
     }
 
+    /** Whether the phone has an emoji. The game's thread calls it, as it does the next. */
+    public boolean hasEmoji(String emoji) {
+        return Emoji.has(emoji);
+    }
+
+    public int[] drawEmoji(String emoji, int side) {
+        return Emoji.draw(emoji, side);
+    }
+
     /** Has the screen held this way, one of `ActivityInfo`'s. The game's thread calls it. */
     public void turn(int way) {
         runOnUiThread(() -> setRequestedOrientation(way));

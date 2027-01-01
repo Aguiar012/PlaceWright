@@ -1,7 +1,9 @@
 //! The pictures of the letters drawn, packed into one texture.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use placewright_render::Image;
 use placewright_text::{Fonts, GlyphKey};
 
 /// Where a glyph's picture lies in the atlas and round its pen.
@@ -35,7 +37,15 @@ pub(super) struct Atlas {
     pub patches: Vec<Patch>,
     /// Whether a letter found no room.
     pub full: bool,
+    /// The emoji drawn, each an image of its own by this name, and its sides.
+    emoji: HashMap<u16, (Arc<str>, u32)>,
+    /// Those the renderer has not been given.
+    pub pictures: Vec<(Arc<str>, Image)>,
 }
+
+/// The sides an emoji is drawn at, in pixels: twice as many until it is as large as it
+/// shows.
+const EMOJI: [u32; 4] = [32, 64, 128, 256];
 
 impl Atlas {
     pub fn new(size: u32) -> Atlas {
@@ -45,6 +55,8 @@ impl Atlas {
             slots: HashMap::new(),
             patches: Vec::new(),
             full: false,
+            emoji: HashMap::new(),
+            pictures: Vec::new(),
         }
     }
 
@@ -72,6 +84,26 @@ impl Atlas {
             used: width,
         });
         Some([0, y])
+    }
+
+    /// The name of an emoji's image, drawn for a square `side` pixels a side or a larger
+    /// one. None for one that cannot be drawn.
+    pub fn emoji(&mut self, fonts: &mut Fonts, key: &GlyphKey, side: f32) -> Option<Arc<str>> {
+        let number = key.emoji()?;
+        let held = self.emoji.get(&number).map(|(_, held)| *held);
+        let most = EMOJI[EMOJI.len() - 1];
+        let wanted = (EMOJI.into_iter())
+            .find(|drawn| *drawn as f32 >= side)
+            .unwrap_or(most);
+        if held.is_none_or(|held| held < wanted) {
+            let drawn = fonts.emoji(key, wanted)?;
+            let name: Arc<str> = format!("placewright://emoji/{number}").into();
+            let image = Image::new(wanted, wanted, drawn)?;
+            self.pictures.retain(|(given, _)| *given != name);
+            self.pictures.push((name.clone(), image));
+            self.emoji.insert(number, (name, wanted));
+        }
+        self.emoji.get(&number).map(|(name, _)| name.clone())
     }
 
     pub fn slot(&mut self, fonts: &mut Fonts, key: GlyphKey) -> Slot {

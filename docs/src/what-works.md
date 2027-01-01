@@ -20,6 +20,7 @@ Most of what games use of Roblox's engine is built. The best way to know about y
 ## Missing or different
 
 - **Roblox's platform is not there.** Friends, groups, badges, policies and analytics answer as for a player who has none. Nor are there private servers of players' own, parties or teleports to other people's experiences.
+- **Some characters are not drawn.** Chinese, Japanese, Korean, Arabic and Thai show as empty boxes, and so do emoji but in the Android app.
 - **Looks differ.** Materials, the default character, the sky and the default sounds are PlaceWright's own.
 - **Physics is close to Studio's, not the same.** A machine that depends on exact friction or on long chains may behave otherwise.
 - **`IKControl`, voice chat and VR** are not built.
