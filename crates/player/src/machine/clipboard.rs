@@ -57,6 +57,11 @@ mod computer {
         /// Whether it was put there.
         pub fn put(&mut self, text: &str, secret: bool) -> bool {
             let put = self.0.set();
+            #[cfg(windows)]
+            let put = match secret {
+                true => put.exclude_from_cloud(),
+                false => put,
+            };
             let put = match secret {
                 true => put.exclude_from_history(),
                 false => put,
