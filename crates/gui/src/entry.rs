@@ -10,7 +10,9 @@ use crate::Gui;
 
 /// The clipboard that the keys for copying, cutting and pasting use.
 pub trait Clipboard {
-    fn put(&mut self, text: &str);
+    /// Puts text on it. A `secret` is a password, which the system is to show to nobody and
+    /// keep no history of, where it has a way to say so.
+    fn put(&mut self, text: &str, secret: bool);
     /// The text on it, if there is any.
     fn text(&mut self) -> Option<String>;
 }
@@ -20,7 +22,7 @@ pub trait Clipboard {
 pub(crate) struct Kept(String);
 
 impl Clipboard for Kept {
-    fn put(&mut self, text: &str) {
+    fn put(&mut self, text: &str, _: bool) {
         text.clone_into(&mut self.0);
     }
 
@@ -30,7 +32,7 @@ impl Clipboard for Kept {
 }
 
 /// What a system does to the text being typed other than by keys.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
     /// An input method is composing this, which is shown where the caret is and is not in
     /// `Text` yet. An empty one takes back what was composed.
@@ -46,6 +48,12 @@ pub enum Edit {
     Paste(String),
     /// What is selected was cut: the host has it from [`Gui::selected`].
     Cut,
+    /// The player selected from the first place to the second, where the caret is, by what the
+    /// system has for it.
+    Select(usize, usize),
+    /// A finger that stays selects the word under it, at a pixel of the window, or the whole of
+    /// a password, whose words are nobody's to see. It is no tap when it leaves.
+    Word([f32; 2]),
     /// The system keeps the text of the box itself, and has made it this. What it may still
     /// change is in `Text` too: a phone's keyboard marks every word so as it is typed.
     Whole(Typed),
@@ -98,6 +106,19 @@ numbered!(
         AlphanumericCode,
     }
 );
+
+impl TextKind {
+    /// Whether what is typed is a password.
+    pub fn is_secret(self) -> bool {
+        matches!(
+            self,
+            TextKind::Password
+                | TextKind::PasswordShown
+                | TextKind::NewPassword
+                | TextKind::NewPasswordShown
+        )
+    }
+}
 
 numbered!(
     /// What the on-screen keyboard's return key says: the items of `ReturnKeyType`.

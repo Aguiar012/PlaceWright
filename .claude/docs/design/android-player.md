@@ -5,10 +5,11 @@ Part of the [headless core design](../core-design.md): what the player does on a
 1. [The screen](#the-screen): fullscreen, the camera in it and the way it is held
 2. [Back](#back)
 3. [Typing](#typing): the keyboard on the screen
-4. [Gamepads](#gamepads)
-5. [Leaving the app and coming back](#leaving-the-app-and-coming-back)
-6. [A change of network](#a-change-of-network)
-7. [Seen on a phone](#seen-on-a-phone): what was tried, and what was not
+4. [Copying and pasting](#copying-and-pasting)
+5. [Gamepads](#gamepads)
+6. [Leaving the app and coming back](#leaving-the-app-and-coming-back)
+7. [A change of network](#a-change-of-network)
+8. [Seen on a phone](#seen-on-a-phone): what was tried, and what was not
 
 What the system tells and is asked is in `machine/hand.rs`, and in `PlayerActivity` where only Java can: a computer has none of it, so there the same functions say nothing.
 
@@ -43,7 +44,7 @@ Android 13 and newer tell of Back by a callback, and older ones by a key, which 
 A keyboard on a phone's screen keeps a copy of the text of its own and changes any of it: it corrects a word behind the caret, and marks each word as it is typed as one that it may still change. `winit` passes none of that on, so the player asks `GameActivity`'s text input itself.
 
 - **Before a frame** `Kept::take` looks whether the system's copy is another than it was, and hands it over whole as [`Edit::Whole`](gui.md#what-the-host-serves): the text, the caret, the selection and the part still being composed, which has a line under it.
-- **After a frame** `Kept::keep` tells the system of the box where that is not as the system has it: a box newly typed in, one a script wrote to, or a tap that moved the caret.
+- **After a frame** `Kept::keep` tells the system of the box where that is not as the system has it: a box newly typed in, one a script wrote to, or a tap that moved the caret. The system takes that in on a thread of its own, so what it had before is not taken from it again until it has the new.
 - What is being composed is in `Text` as it is typed. Otherwise a script would hear of whole words alone, as the keyboard composes every one.
 - Android counts places in UTF-16 and the engine in bytes.
 - **Return** comes as an action and not as a key. In a box of one line it is `Return`, and one of many lines gets a line break in its text.
@@ -54,6 +55,17 @@ A keyboard on a phone's screen keeps a copy of the text of its own and changes a
 - `GameTextInput` writes what is typed to the system's log, passwords too. `keep.pro` has R8 take that out.
 
 **Proposed:** what is composed in `Text` at once, the interface shown higher, and the 8 pixels.
+
+## Copying and pasting
+
+A finger that stays for half a second on the box that is typed in selects the word under it, and Android's own menu comes up over it: Cut, Copy, Paste and Select all, those of them that can be done. It is so in the game, in the chat and on the login screen. What is asked for in the keyboard's own menu is done too.
+
+- `machine/edit_menu.rs` says when the menu is up and is tested with no phone; `window/edit_menu.rs` does what is asked; `EditMenu.java` is the system's side. The menu goes with the next touch, a change of the text, or the box.
+- **Nothing reads the clipboard until the player asks for Paste.** To say whether there is anything to paste, only the kind of what is there is asked, which Android tells without the text.
+- **A password** on the login screen is never copied, as on a computer: its menu has Paste and Select all. One in a box of the game's with such a `TextInputType` is copied marked as sensitive, so that the system shows it to nobody.
+- The keyboard asks through its `InputConnection`, and `GameActivity` keeps the class of its own to itself. `TypingView`, in Google's package for that reason, puts one in its place that passes the asking on.
+
+**Proposed:** the half second and the 10 pixels a finger may stray, as for [a long press](input-and-camera.md#gestures); and that a box has to be typed in first.
 
 ## Gamepads
 
@@ -146,10 +158,11 @@ On a Galaxy A54 with Android 16 and the navigation bar of three buttons:
 - **A hosted game over QUIC**, its packets carried to the computer through the USB cable: the phone and a computer see each other walk. It played on after its address changed, and after 5 seconds of nothing passing and then another address. After 13 seconds of nothing came the words, and **Retry** joined again as the same user. After 45 seconds away from the app it was still connected. With nothing passing for 15 seconds of an absence, the words were there on return.
 - **Google Login**: the system's picker opens over the login screen. Back closes it, and the screen says so with every way still there. No account was chosen.
 - **Typing** in boxes, the chat and the login: a word corrected, an emoji, a caret set in the middle, many lines, Return and Back.
+- **The menu for text**: a word selected, cut, copied and pasted in a box, in the chat and on the login screen, and a password's menu with Paste alone once all of it is selected.
 - **A gamepad**, a stand-in made by the phone's own `hid` command with the layout Android knows: it was told of as it came, `PreferredInput` went from `Touch` to `Gamepad` and back, and the touch controls with it. It walked, jumped, turned the camera and gave a half-pressed trigger, the D-pad and Start.
 - **The GUI place and the interaction place**, each both ways round: buttons, tabs, a dialog, a click detector, a prompt and a drag.
 
-Not tried: a real gamepad, and so its motors and Bluetooth; QUIC over Wi-Fi or mobile data itself, a real change between the two, an account picked, a phone with no Google account or no Google services, one with Android 13 or older at the picker, the screen lock, a call, headphones pulled out while away, an app swiped away in the switcher, a phone with Android 12 or older, one with gestures in place of the bar, and hours away.
+Not tried: a keyboard's own menu for text; a real gamepad, and so its motors and Bluetooth; QUIC over Wi-Fi or mobile data itself, a real change between the two, an account picked, a phone with no Google account or no Google services, one with Android 13 or older at the picker, the screen lock, a call, headphones pulled out while away, an app swiped away in the switcher, a phone with Android 12 or older, one with gestures in place of the bar, and hours away.
 
 What was found and is left as it is:
 

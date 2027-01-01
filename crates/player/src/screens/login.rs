@@ -9,7 +9,7 @@ use egui::text_selection::text_cursor_state::{
 };
 use egui::{Align2, Color32, CornerRadius, FontId, Id, Key, Pos2, Rect, Sense, Stroke, StrokeKind};
 use egui::{TextEdit, Vec2};
-use placewright_gui::{TextKind, Typed};
+use placewright_gui::{Edit, TextKind, Typed};
 use placewright_pack::image::decode_png;
 use placewright_pack::Logins;
 
@@ -112,6 +112,56 @@ impl Form {
         let range = CCursorRange::two(other, caret);
         state.cursor.set_char_range(Some(range));
         state.store(context, id);
+    }
+}
+
+impl Form {
+    /// What is typed, if the box that has the keyboard is at this place.
+    pub fn typed_at(&mut self, context: &egui::Context, at: [f32; 2]) -> Option<Typed> {
+        let (id, _, typed) = self.typed(context)?;
+        let box_of = context.read_response(id)?.rect;
+        box_of.contains(at.into()).then_some(typed)
+    }
+
+    /// Whether what is typed in the box that has the keyboard is not shown.
+    pub fn is_hidden(&mut self, context: &egui::Context) -> bool {
+        let focused = self.focused(context);
+        focused.is_some_and(|(_, kind, _)| kind.is_secret())
+    }
+
+    /// Makes an edit of the box that has the keyboard.
+    pub fn edit(&mut self, context: &egui::Context, edit: Edit) {
+        let Some((_, _, now)) = self.typed(context) else {
+            return;
+        };
+        let from = now.anchor.unwrap_or(now.caret);
+        let selected = from.min(now.caret)..from.max(now.caret);
+        let put = |new: &str| {
+            let caret = selected.start + new.len();
+            let mut text = now.text.clone();
+            text.replace_range(selected.clone(), new);
+            Typed {
+                text,
+                caret,
+                ..Typed::default()
+            }
+        };
+        let edited = match edit {
+            Edit::Select(from, to) => Typed {
+                caret: to,
+                anchor: Some(from),
+                ..now
+            },
+            Edit::Cut => put(""),
+            // A box of one line.
+            Edit::Paste(new) | Edit::Commit(new) => put(new
+                .trim_end_matches(['\r', '\n'])
+                .replace(['\r', '\n'], " ")
+                .as_str()),
+            Edit::Whole(typed) => typed,
+            Edit::Word(_) | Edit::Compose { .. } => return,
+        };
+        self.take(context, &edited);
     }
 }
 
@@ -585,6 +635,40 @@ mod tests {
         turn(&mut form, vec![], Some(200.0));
         turn(&mut form, vec![], Some(200.0));
         assert!(at(&context).bottom() <= 193.0, "{:?}", at(&context));
+    }
+
+    #[test]
+    fn the_systems_menu_edits_the_box_that_is_typed_in() {
+        let email = only(|logins| logins.email = true);
+        let (mut form, context) = (Form::default(), egui::Context::default());
+        form.email = "ada lovelace".to_owned();
+        let turn = |form: &mut Form| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+                focused: true,
+                ..Default::default()
+            };
+            let mut full = context.run_ui(input, |ui| {
+                draw(ui, None, "Game", &email, &Shown::Choosing(""), form);
+            });
+            full.textures_delta.clear();
+        };
+        turn(&mut form);
+        turn(&mut form);
+        let (id, ..) = form.typed(&context).unwrap();
+        let middle = context.read_response(id).unwrap().rect.center();
+        assert!(form.typed_at(&context, middle.into()).is_some());
+        assert_eq!(form.typed_at(&context, [1.0, 1.0]), None);
+        assert!(!form.is_hidden(&context));
+        form.edit(&context, Edit::Select(0, 4));
+        let typed = form.typed(&context).unwrap().2;
+        assert_eq!((typed.anchor, typed.caret), (Some(0), 4));
+        form.edit(&context, Edit::Cut);
+        assert_eq!(form.email, "lovelace");
+        form.edit(&context, Edit::Paste("a\r\nb ".to_owned()));
+        // One line of it, as the box has one.
+        assert_eq!(form.email, "a  b lovelace");
+        assert_eq!(form.typed(&context).unwrap().2.caret, 5);
     }
 
     #[test]

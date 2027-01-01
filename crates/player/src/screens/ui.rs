@@ -21,6 +21,8 @@ pub struct Ui {
     modifiers: egui::Modifiers,
     /// What a screen copied, for the clipboard.
     copied: Option<String>,
+    /// Where the caret of the box that is typed in is: its corner and its size.
+    caret: Option<[f32; 4]>,
     /// Whether a finger was the last pointer.
     touched: bool,
     /// Whether a finger was lifted since this was last asked.
@@ -42,6 +44,7 @@ impl Ui {
             finger: None,
             modifiers: egui::Modifiers::NONE,
             copied: None,
+            caret: None,
             touched: false,
             tapped: false,
             given: 0.0,
@@ -104,6 +107,21 @@ impl Ui {
     /// Whether the player lifted a finger since this was last asked.
     pub fn take_tapped(&mut self) -> bool {
         std::mem::take(&mut self.tapped)
+    }
+
+    /// Where the caret was in the screen last drawn, in points.
+    pub fn caret(&self) -> Option<[f32; 4]> {
+        self.caret
+    }
+
+    /// Has the finger that is the pointer be none of the screen's until it comes down again.
+    pub fn let_go(&mut self) {
+        if self.finger.is_some() {
+            self.pointer_button(false);
+            self.pointer_gone();
+            // No finger has this number, and the next one down is the pointer again.
+            self.finger = None;
+        }
     }
 
     /// The pointer's first button went down or came up where the pointer is.
@@ -276,6 +294,10 @@ impl Ui {
                 self.copied = Some(text);
             }
         }
+        self.caret = (full.platform_output.ime).map(|ime| {
+            let Rect { min, max } = ime.cursor_rect;
+            [min.x, min.y, max.x - min.x, max.y - min.y]
+        });
         let mut textures = std::mem::take(&mut full.textures_delta);
         for (id, deltas) in &textures.set {
             for delta in deltas {

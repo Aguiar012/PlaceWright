@@ -21,8 +21,21 @@ const CONTROL: Held = Held {
 
 struct Board(Rc<RefCell<Option<String>>>);
 
+/// One that keeps what it is told is secret apart.
+struct Secrets(Rc<RefCell<Vec<(String, bool)>>>);
+
+impl Clipboard for Secrets {
+    fn put(&mut self, text: &str, secret: bool) {
+        self.0.borrow_mut().push((text.to_owned(), secret));
+    }
+
+    fn text(&mut self) -> Option<String> {
+        None
+    }
+}
+
 impl Clipboard for Board {
-    fn put(&mut self, text: &str) {
+    fn put(&mut self, text: &str, _: bool) {
         *self.0.borrow_mut() = Some(text.to_owned());
     }
 
@@ -164,6 +177,41 @@ fn a_host_with_its_own_clipboard_cuts_and_pastes_by_itself() {
 }
 
 #[test]
+fn a_host_selects_what_its_player_asks_for() {
+    let (mut w, id) = typing("say it's fine", &[("TextEditable", Value::Bool(false))]);
+    assert!(make(&mut w, Edit::Select(4, 8)));
+    assert_eq!(w.gui.selected().as_deref(), Some("it's"));
+    assert_eq!(w.text(id, "Text"), "say it's fine");
+    assert_eq!(placewright_gui::word_at("a  b", 2), 2..2);
+}
+
+#[test]
+fn a_password_is_copied_as_a_secret_and_selected_whole() {
+    for (kind, secret) in [(TextKind::Default, false), (TextKind::Password, true)] {
+        let (mut w, _) = typing(
+            "one two",
+            &[(
+                "TextInputType",
+                Value::enum_item("TextInputType", kind as u32),
+            )],
+        );
+        let board = Rc::new(RefCell::new(Vec::new()));
+        w.gui.clipboard = Some(Box::new(Secrets(board.clone())));
+        // A finger that stays at the end selects the word there, and is no tap when it leaves.
+        let at = [299.0, 20.0 + INSET];
+        w.gui.touch(&mut w.model, 1, TouchPhase::Began, at, &open);
+        assert!(w.gui.is_typed_at(at, &open) && !w.gui.is_typed_at([700.0, 500.0], &open));
+        assert!(make(&mut w, Edit::Word(at)));
+        w.gui.touch(&mut w.model, 1, TouchPhase::Ended, at, &open);
+        let word = if secret { "one two" } else { "two" };
+        assert_eq!(w.gui.selected().as_deref(), Some(word));
+        w.gui.type_key(&mut w.model, Key::A, CONTROL);
+        w.gui.type_key(&mut w.model, Key::C, CONTROL);
+        assert_eq!(*board.borrow(), [("one two".to_owned(), secret)]);
+    }
+}
+
+#[test]
 fn lines_pasted_into_a_box_of_one_line_have_spaces_between() {
     let pasted = "one\r\ntwo\rthree\tfour\u{7}\n";
     let (mut w, id) = typing("", &[]);
@@ -288,6 +336,10 @@ fn a_selection_drawn_with_the_mouse_is_told_as_it_grows() {
     assert_eq!(places(&w, id), (1, -1));
     w.gui.pointer_moved(&mut w.model, at(299.0), &open);
     assert_eq!(places(&w, id), (11, 1));
+    // What the host selects meanwhile is not drawn over.
+    make(&mut w, Edit::Select(0, 4));
+    w.gui.pointer_moved(&mut w.model, at(150.0), &open);
+    assert_eq!(w.gui.selected().as_deref(), Some("some"));
 }
 
 #[test]

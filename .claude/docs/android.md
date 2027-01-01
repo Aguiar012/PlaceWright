@@ -110,11 +110,10 @@ The template is 73 MB, and 64 with the `dist` profile, nearly all of it the libr
 - The screen stays on while the game is in front.
 - **Leaving the app keeps the game**: a single-player game stands still with what it asked for saved, and the drawing is made again on return. [The player on Android](design/android-player.md) says how, and what the clocks show.
 - It fills the screen, in [landscape](design/android-player.md#the-screen) as the project says, with the interface clear of a camera in the screen. [Back](design/android-player.md#back) is Escape, and [the keyboard on the screen](design/android-player.md#typing) types in the game, the chat and the login.
-- [Gamepads](design/android-player.md#gamepads) play as on a computer.
+- [Gamepads](design/android-player.md#gamepads) play as on a computer, and text is [copied and pasted](design/android-player.md#copying-and-pasting) by the system's own menu.
 
 What Android still needs of it:
 
-- **The clipboard and the browser**, which `arboard` and a started process do not reach on Android. Until then what is copied stays in the game.
 - **Failures in words.** What goes wrong before there is a window is only in the log and in `logcat`, under `RustStdoutStderr`.
 - **The display's rate.** `winit` does not tell it on Android. A display of 120 Hz stays at 120 while 60 pictures are drawn.
 
