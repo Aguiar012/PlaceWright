@@ -91,6 +91,9 @@ if [[ "$train" == 1 ]]; then
             "$profdata" merge -o "$target/train/placewright.profdata" "$target"/train/*.profraw; then
             profile="$target/train/placewright.profdata"
             rm -f "$target"/train/*.profraw
+            # Cargo does not see that the counts changed, and would keep what an earlier
+            # run's made.
+            rm -rf "$target/dist-build"
         else
             without="the training run failed: its words are above"
         fi
