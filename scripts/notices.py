@@ -89,6 +89,13 @@ OTHERS = [
      "https://developer.android.com/jetpack/androidx/releases/core", "apache-2.0"),
     ("GameActivity and GameTextInput of the Android Game Development Kit, in the Android app",
      "Apache-2.0", "https://developer.android.com/games/agdk", "apache-2.0"),
+    ("AndroidX Credentials and Collection, in the Android app", "Apache-2.0",
+     "https://developer.android.com/jetpack/androidx", "apache-2.0"),
+    ("Kotlin's standard library, in the Android app", "Apache-2.0",
+     "https://github.com/JetBrains/kotlin", "apache-2.0"),
+    ("Google's libraries for signing in, in the Android app",
+     "Android Software Development Kit License", "https://developer.android.com/studio/terms.html",
+     "play-services"),
     ("List of Dirty, Naughty, Obscene, and Otherwise Bad Words, changed, in the text filter",
      "CC-BY-4.0", "https://github.com/LDNOOBW", "ldnoobw"),
 ]
