@@ -142,6 +142,8 @@ All modes come from the same build. Host and play works on the local network; pl
 
 The client pack contains no server scripts. The server pack contains no textures or sounds. Every output carries a build id, and a mismatched client and server refuse to connect, with words that tell the player to get the current version. **Proposed:** the build id is the runtime's, made from the version and the wire's revision, with the hash of the game's content after it, kept in the pack and read at startup; see [the build id](design/tickets-and-build-id.md#the-build-id).
 
+A host watches and runs their game from a web page behind a user name and a password, at a port of its own: [the admin panel](design/admin-panel.md). Not built.
+
 The server executable takes its role from a command:
 
 ```
