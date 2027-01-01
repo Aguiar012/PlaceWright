@@ -81,7 +81,7 @@ The wizard's **Android** step leads you through all of this, and keeps what you 
 2. Open **Test and release > Testing > Internal testing**. On **Testers**, make a list of email addresses, save it, and tick it: until then nobody gets the game.
 3. Make a release there and upload the `.aab`, not the `.apk`. Google takes an app's first file only this way.
 4. Choose **Next**, and then the last button, which Google calls **Start rollout** or **Save and publish**.
-5. Send your testers the link that **Testers** shows, as Google sends no email. Each opens it with the Google account you listed. For some hours after the first release the link may say that nothing is there.
+5. Choose **Copy link** at the bottom of **Testers**. Visit the link on your phone, choose **Accept invite** and then **Download test app**. That last link may say Not found for several hours after the first release: wait, and keep trying. Send the same link to your testers, as Google sends no email.
 
 ### Upload every later version with one button
 
@@ -107,7 +107,7 @@ From a script, use [`placewright-cli upload`](command-line.md#upload-to-google-p
 
 **Your page in Google Play:**
 
-1. Write one sentence about your game and a description. The wizard counts the characters that Google takes.
+1. Check the name, and write one sentence about your game and a description. The wizard counts the characters that Google takes. If you make both the single-player game and the client, each app needs its own name: the client's has `Online` after it until you type another. The name is also what stands under the app's icon.
 2. Choose **Make the pictures for me**. It plays your game for a moment, where you do not see it, and takes screenshots, and makes the icon and a banner with the game's name. Replace any of them with your own picture: it is brought to the right size.
 3. Choose **Send the page to Google Play**. What you wrote there yourself, in the Play Console, stays until you say that it may be replaced.
 
@@ -118,6 +118,8 @@ If a player asks you to delete their account, you have to do it by hand in your 
 ### Before everybody can have it
 
 Google asks questions under **App content**: about data safety, the content rating, your players' ages and more. Only you can answer them, and the wizard's stage **Go public** shows you what to answer, from what your game does. A personal account made after 13 November 2023 must also run [a closed test](https://support.google.com/googleplay/android-developer/answer/14151465) with at least 12 testers for 14 days before Google lets the game be public.
+
+Then choose the countries on the **Production** page, and on **Internal testing** click **Promote release** next to your build and choose **Production**. That gives everybody the build your testers have, with nothing to upload again. Google checks it first, which can take some days.
 
 ### The two keys
 

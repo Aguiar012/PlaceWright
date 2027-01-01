@@ -89,7 +89,7 @@ fn can_draw() -> bool {
 
 pub fn harness(state: State, theme: eframe::egui::Theme) -> Harness<'static, State> {
     let mut builder = Harness::builder()
-        .with_size([900.0, 640.0])
+        .with_size([1000.0, 660.0])
         .with_theme(theme)
         .with_context_setup(style::apply);
     if can_draw() {
@@ -846,6 +846,10 @@ fn the_game_step_fits_the_window_with_no_scrolling() {
     let mut harness = harness((wizard, TestDialogs::default()), eframe::egui::Theme::Light);
     harness.run();
     picture(&mut harness, "6-game-light");
+    // The last mark of the Options card, and the card's edge past it, are in the window.
+    let marks = harness.get_all_by(is_button("Help"));
+    let right = marks.map(|mark| mark.rect().right()).fold(0.0, f32::max);
+    assert!(right + 15.0 <= 1000.0 - 16.0, "a card is cut off: {right}");
     assert_eq!(
         scrolled(&mut harness, "Game"),
         0.0,

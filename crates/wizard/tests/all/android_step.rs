@@ -520,7 +520,7 @@ fn draw_stages(wizard: Wizard, when: &str) -> Wizard {
     let mut harness = harness((wizard, TestDialogs::default()), Theme::Dark);
     harness.run();
     picture(&mut harness, &format!("7-android-{when}"));
-    harness.set_size([900.0, 2400.0].into());
+    harness.set_size([1000.0, 2400.0].into());
     harness.run();
     let words = |harness: &Harness<'_, State>| harness.query_all_by_label_contains(" ").count();
     let titles: Vec<_> = stages
@@ -646,7 +646,7 @@ fn a_developer_goes_through_the_step_by_hand() {
     wizard.set_sells_alone(false);
     wizard.go(Step::Android);
     let mut harness = harness((wizard, TestDialogs::default()), Theme::Dark);
-    harness.set_size([900.0, 1600.0].into());
+    harness.set_size([1000.0, 1600.0].into());
     harness.run();
     assert!(!has(&harness, "The app at Google Play"));
     picture(&mut harness, "7-android-apk");
@@ -654,6 +654,22 @@ fn a_developer_goes_through_the_step_by_hand() {
     harness.run();
     assert!(has(&harness, "2. The app at Google Play") && has(&harness, "$25"));
     picture(&mut harness, "7-android-play");
+
+    // The name is copied from there, and never one longer than Google takes.
+    let long = "A name that is much too long for Google Play";
+    harness.state_mut().0.set_name(long);
+    harness.run();
+    let title = "2. The app at Google Play";
+    harness.get_all_by_label(title).next().unwrap().click();
+    harness.run();
+    assert!(has(&harness, "28 of 30"));
+    assert_eq!(harness.state().0.project().store_page.title, None);
+    picture(&mut harness, "7-android-long-name");
+    button(&harness, "Copy App name").click();
+    harness.step();
+    let copied = harness.output().platform_output.commands.clone();
+    let wanted = egui::OutputCommand::CopyText("A name that is much too long".to_owned());
+    assert!(copied.contains(&wanted), "{copied:?}");
 
     // Selling there, with its two stages of keys and its products.
     let (wizard, dialogs) = harness.state_mut();
@@ -766,7 +782,7 @@ fn google_login_is_set_up_in_one_place() {
     // The Game step has no box for what this step has.
     wizard.go(Step::Game);
     let mut harness = harness((wizard, TestDialogs::default()), Theme::Dark);
-    harness.set_size([900.0, 1400.0].into());
+    harness.set_size([1000.0, 1400.0].into());
     harness.run();
     let fields = |harness: &Harness<'_, State>| {
         let all = harness.query_all_by_role_and_label(Role::TextInput, "Google client id");

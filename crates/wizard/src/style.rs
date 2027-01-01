@@ -6,7 +6,7 @@
 //! used here alone: to drop it, only this module changes.
 
 use eframe::egui::{self, Color32, Response, RichText, Ui};
-use modern_egui::theme::{self, Palette, UiButtons, UiMetrics, UiPanels, UiText};
+use modern_egui::theme::{self, Palette, UiButtons, UiMetrics, UiPanels};
 
 /// The logo's blue, the accent of the light theme.
 const LOGO_BLUE: Color32 = Color32::from_rgb(0x00, 0x32, 0xef);
@@ -24,6 +24,7 @@ pub fn apply(ctx: &egui::Context) {
     light.accent_hover = Color32::from_rgb(0x00, 0x28, 0xc0);
     light.accent_active = Color32::from_rgb(0x00, 0x1e, 0x90);
     theme::apply_with(ctx, dark, light);
+    fonts(ctx);
     // A debug build marks in orange each box whose edge is between pixels, and
     // `modern-egui`'s spacing is in fractions of a point.
     // The field is only there in a debug build.
@@ -31,25 +32,80 @@ pub fn apply(ctx: &egui::Context) {
     ctx.all_styles_mut(|style| style.debug.show_unaligned = false);
 }
 
+/// The families of the heavier letters. `egui` has no weights: its `strong` is a colour.
+const SEMIBOLD: &str = "semibold";
+const BOLD: &str = "bold";
+
+fn weight(name: &str) -> egui::FontFamily {
+    egui::FontFamily::Name(name.into())
+}
+
+/// The wizard's letters, the documentation site's too: Wix Madefor Text in three weights,
+/// and Roboto Mono for code. `egui`'s own fonts stand behind them, for the pictures.
+fn fonts(ctx: &egui::Context) {
+    use egui::{FontData, FontFamily, FontId, TextStyle};
+    let wix: &[u8] = include_bytes!("../../../assets/fonts/WixMadeforText.ttf");
+    let mono: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono.ttf");
+    let mut all = egui::FontDefinitions::default();
+    let rest = all.families[&FontFamily::Proportional].clone();
+    let faces = [
+        ("wix-400", wix, 400.0, FontFamily::Proportional),
+        ("wix-600", wix, 600.0, weight(SEMIBOLD)),
+        ("wix-700", wix, 700.0, weight(BOLD)),
+        ("mono-400", mono, 400.0, FontFamily::Monospace),
+    ];
+    for (name, bytes, wght, family) in faces {
+        let tweak = egui::FontTweak {
+            coords: egui::epaint::text::VariationCoords::new([(b"wght", wght)]),
+            ..Default::default()
+        };
+        let data = FontData::from_static(bytes).tweak(tweak);
+        all.font_data.insert(name.to_owned(), data.into());
+        let mut chain = vec![name.to_owned()];
+        chain.extend(rest.iter().cloned());
+        all.families.insert(family, chain);
+    }
+    ctx.set_fonts(all);
+    ctx.all_styles_mut(|style| {
+        for (kind, size) in [
+            (TextStyle::Body, 15.0),
+            (TextStyle::Button, 15.0),
+            (TextStyle::Small, 13.0),
+        ] {
+            style.text_styles.insert(kind, FontId::proportional(size));
+        }
+        let mono = FontId::monospace(13.5);
+        style.text_styles.insert(TextStyle::Monospace, mono);
+    });
+}
+
+/// A title, in letters of its own size and weight.
+fn title(ui: &mut Ui, text: &str, size: f32, family: &str) -> Response {
+    let colour = Palette::of(ui.ctx()).text_strong;
+    let font = egui::FontId::new(size, weight(family));
+    ui.label(RichText::new(text).font(font).color(colour))
+}
+
 /// The window's name, top left.
 pub fn app_title(ui: &mut Ui, text: &str) -> Response {
-    ui.section_title(text)
+    title(ui, text, 18.0, BOLD)
 }
 
 /// A page's title.
 pub fn page_title(ui: &mut Ui, text: &str) -> Response {
-    ui.page_title(text)
+    title(ui, text, 24.0, BOLD)
 }
 
 /// A card's title.
 pub fn card_title(ui: &mut Ui, text: &str) -> Response {
-    ui.card_title(text)
+    title(ui, text, 17.0, SEMIBOLD)
 }
 
 /// Text that explains, quieter than the rest.
 pub fn muted(ui: &mut Ui, text: &str) -> Response {
     if !text.contains('`') {
-        return ui.muted_label(text);
+        let colour = Palette::of(ui.ctx()).text_muted;
+        return ui.label(RichText::new(text).size(13.0).color(colour));
     }
     let colour = Palette::of(ui.ctx()).text_muted;
     let text = with_code(ui, text, colour);
@@ -70,13 +126,15 @@ pub fn text(ui: &mut Ui, text: &str) -> Response {
 }
 
 /// Text in which what is between backticks is code: something to be found or copied
-/// exactly, in the letters of a typewriter on a tinted ground.
+/// exactly, in the letters of a typewriter on a tinted ground with round corners.
 fn with_code(ui: &Ui, text: &str, colour: Color32) -> egui::WidgetText {
     if !text.contains('`') {
         return RichText::new(text).color(colour).into();
     }
     let palette = Palette::of(ui.ctx());
     let mut job = egui::text::LayoutJob::default();
+    // Room for the grounds of two lines, one over the other.
+    let line = ui.text_style_height(&egui::TextStyle::Body) + 6.0;
     for (at, part) in text.split('`').enumerate() {
         let is_code = at % 2 == 1;
         let style = match is_code {
@@ -84,9 +142,13 @@ fn with_code(ui: &Ui, text: &str, colour: Color32) -> egui::WidgetText {
             false => egui::TextStyle::Body,
         };
         let mut format = egui::TextFormat::simple(style.resolve(ui.style()), colour);
+        format.line_height = Some(line.round());
+        format.valign = egui::Align::Center;
         if is_code {
             format.background = palette.border;
-            format.expand_bg = 1.0;
+            format.expand_bg = 0.0;
+            format.background_margin = egui::Margin::symmetric(5, 2);
+            format.background_corner_radius = egui::CornerRadius::same(4);
         }
         job.append(part, 0.0, format);
     }
@@ -161,7 +223,11 @@ pub fn stages(ui: &mut Ui, names: &[&str], at: usize) {
                 std::cmp::Ordering::Greater => (format!("{}. {name}", n + 1), palette.text_muted),
             };
             let text = RichText::new(text).color(colour);
-            ui.label(if n == at { text.strong() } else { text });
+            ui.label(if n == at {
+                text.family(weight(SEMIBOLD))
+            } else {
+                text
+            });
         }
     });
 }
@@ -192,7 +258,12 @@ impl Tone {
 pub fn headline(ui: &mut Ui, tone: Tone, text: &str) -> Response {
     let (mark, colour) = tone.mark(ui);
     ui.label(RichText::new(mark).size(18.0).color(colour));
-    ui.label(RichText::new(text).size(18.0).strong().color(colour))
+    ui.label(
+        RichText::new(text)
+            .size(18.0)
+            .family(weight(SEMIBOLD))
+            .color(colour),
+    )
 }
 
 /// Two things on one line, one at each end; the second is drawn first and keeps its room.
@@ -293,7 +364,7 @@ pub fn report_line(ui: &mut Ui, tone: Tone, subject: &str, about: &str) {
             if !subject.is_empty() {
                 ui.label(RichText::new(subject).color(palette.text_strong));
             }
-            ui.muted_label(about);
+            muted(ui, about);
         });
     });
 }
@@ -323,14 +394,16 @@ pub fn warning_text(ui: &mut Ui, text: &str) -> Response {
 /// as done or as wrong.
 pub fn stat(ui: &mut Ui, count: usize, what: &str, good: Option<bool>) {
     let palette = Palette::of(ui.ctx());
-    let mut number = RichText::new(count.to_string()).size(22.0).strong();
+    let mut number = RichText::new(count.to_string())
+        .size(22.0)
+        .family(weight(SEMIBOLD));
     match good {
         Some(true) => number = number.color(palette.success),
         Some(false) => number = number.color(palette.danger),
         None => {}
     }
     ui.label(number);
-    ui.muted_label(what);
+    muted(ui, what);
     ui.add_space(18.0);
 }
 
@@ -343,9 +416,19 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     .inner
 }
 
-/// Two cards side by side, each half the page wide. The second is made as tall as the
-/// first, so the one that holds more goes first.
+/// The narrowest page that has room for two cards side by side.
+const PAIR_WIDTH: f32 = 960.0;
+
+/// Two cards side by side, each half the page wide, or one under the other where the page
+/// is too narrow. Side by side the second is made as tall as the first, so the one that
+/// holds more goes first.
 pub fn card_pair(ui: &mut Ui, first: impl FnOnce(&mut Ui), second: impl FnOnce(&mut Ui)) {
+    if ui.available_width() < PAIR_WIDTH {
+        card(ui, first);
+        space_group(ui);
+        card(ui, second);
+        return;
+    }
     ui.columns(2, |halves| {
         let height = card(&mut halves[0], |ui| {
             first(ui);
@@ -387,16 +470,21 @@ pub fn copy_line(ui: &mut Ui, name: &str, name_width: f32, value: &str) {
         let left = ui.cursor().left();
         ui.label(name);
         ui.add_space((left + name_width - ui.cursor().left()).max(0.0));
-        let copy = ghost_button(ui, "Copy");
-        copy.widget_info(|| {
-            let says = format!("Copy {name}");
-            egui::WidgetInfo::labeled(egui::Role::Button, true, says)
-        });
-        if copy.clicked() {
-            ui.copy_text(value.to_owned());
-        }
+        copy_button(ui, name, value);
         text(ui, &format!("`{value}`"));
     });
+}
+
+/// A button that copies a value, and says to who hears it which.
+pub fn copy_button(ui: &mut Ui, name: &str, value: &str) {
+    let copy = ghost_button(ui, "Copy");
+    copy.widget_info(|| {
+        let says = format!("Copy {name}");
+        egui::WidgetInfo::labeled(egui::Role::Button, true, says)
+    });
+    if copy.clicked() {
+        ui.copy_text(value.to_owned());
+    }
 }
 
 /// A small question mark on a grey disc that shows `help` while the pointer is over it,
@@ -415,7 +503,7 @@ pub fn help_mark(ui: &mut Ui, help: &str) -> Response {
         rect.center(),
         egui::Align2::CENTER_CENTER,
         "?",
-        egui::FontId::proportional(12.0),
+        egui::FontId::proportional(13.0),
         palette.text,
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Help"));
@@ -463,6 +551,11 @@ fn with_icon(text: &str) -> String {
     format!("{icon}  {text}")
 }
 
+/// A button's words, with their picture, in heavier letters than what is round them.
+fn button_text(text: &str) -> RichText {
+    RichText::new(with_icon(text)).family(weight(SEMIBOLD))
+}
+
 /// The button that saves the project: in a quiet green, so it is told from the buttons
 /// that move between steps.
 pub fn save_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
@@ -477,26 +570,26 @@ pub fn save_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
             state.bg_stroke.color = green.gamma_multiply(0.7);
             state.fg_stroke.color = green;
         }
-        ui.secondary_button(with_icon(text))
+        ui.secondary_button(button_text(text))
     })
     .inner
 }
 
 /// The button that goes on: one a page.
 pub fn primary_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
-    ui.add_enabled_ui(enabled, |ui| ui.primary_button(with_icon(text)))
+    ui.add_enabled_ui(enabled, |ui| ui.primary_button(button_text(text)))
         .inner
 }
 
 /// Any other button.
 pub fn secondary_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
-    ui.add_enabled_ui(enabled, |ui| ui.secondary_button(with_icon(text)))
+    ui.add_enabled_ui(enabled, |ui| ui.secondary_button(button_text(text)))
         .inner
 }
 
 /// A row's own action. It is drawn as any other button: with no outline it read as text.
 pub fn ghost_button(ui: &mut Ui, text: &str) -> Response {
-    ui.secondary_button(with_icon(text))
+    ui.secondary_button(button_text(text))
 }
 
 /// A part of a page that opens when its title is clicked.
@@ -568,7 +661,8 @@ pub fn stage<T>(
     let line = ui.horizontal(|ui| {
         let left = ui.cursor().left();
         state.show_toggle_button(ui, paint_default_icon);
-        let title = egui::Label::new(RichText::new(title).strong()).sense(egui::Sense::click());
+        let title = egui::Label::new(RichText::new(title).family(weight(SEMIBOLD)))
+            .sense(egui::Sense::click());
         if ui.add(title).clicked() {
             state.toggle(ui);
         }
@@ -630,7 +724,7 @@ pub fn no_picture(ui: &mut Ui, size: egui::Vec2, text: &str) -> Response {
         rect.center(),
         egui::Align2::CENTER_CENTER,
         text,
-        egui::FontId::proportional(12.0),
+        egui::FontId::proportional(13.0),
         palette.text_muted,
     );
     response
@@ -638,7 +732,15 @@ pub fn no_picture(ui: &mut Ui, size: egui::Vec2, text: &str) -> Response {
 
 /// A step's tab: the step shown is marked, one that cannot be reached yet is off.
 pub fn step_tab(ui: &mut Ui, text: &str, selected: bool, enabled: bool) -> Response {
-    ui.add_enabled(enabled, egui::Button::selectable(selected, text))
+    ui.add_enabled(enabled, {
+        let text = RichText::new(text);
+        let text = if selected {
+            text.family(weight(SEMIBOLD))
+        } else {
+            text
+        };
+        egui::Button::selectable(selected, text)
+    })
 }
 
 /// Space between things that belong together.

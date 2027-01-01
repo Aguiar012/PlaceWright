@@ -383,16 +383,36 @@ pub(super) fn listing(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialog
     });
 }
 
-fn texts(ui: &mut Ui, wizard: &mut Wizard) {
-    let mut page = wizard.project().store_page.clone();
-    let mut title = wizard.project().store_title().to_owned();
-    let help = "The game's name in Google Play, which may differ from its own.";
-    style::setting(ui, "Name", NAMES, help, |ui, label| {
-        let field = egui::TextEdit::singleline(&mut title).desired_width(FIELD);
+/// An app's name in Google Play, which cannot be made longer than that takes, and where it
+/// `is_copied` a button for that.
+pub(super) fn title(ui: &mut Ui, wizard: &mut Wizard, app: App, name: &str, is_copied: bool) {
+    let mut title = wizard.app_name(app);
+    let help = "The app's name in Google Play and under its icon, which may differ from the \
+                game's. Each app needs its own. Google takes 30 characters.";
+    style::setting(ui, name, NAMES, help, |ui, label| {
+        if is_copied {
+            style::copy_button(ui, name, title.trim());
+        }
+        let field = egui::TextEdit::singleline(&mut title)
+            .char_limit(MOST_TITLE)
+            .desired_width(FIELD);
         ui.add(field).labelled_by(label.id).on_hover_text(help);
         count(ui, &title, MOST_TITLE);
     });
-    page.title = Some(title);
+    wizard.set_app_name(app, title);
+}
+
+fn texts(ui: &mut Ui, wizard: &mut Wizard) {
+    let apps = wizard.apps();
+    for (app, _) in &apps {
+        let name = match (apps.len(), app) {
+            (1, _) => "Name",
+            (_, App::Alone) => "Single-player name",
+            (_, App::Client) => "Client name",
+        };
+        title(ui, wizard, *app, name, false);
+    }
+    let mut page = wizard.project().store_page.clone();
     let mut short = page.short.unwrap_or_default();
     let help = "One sentence that makes a player want to look further: what do they do in the \
                 game? It is the first thing they read.";
@@ -698,15 +718,15 @@ fn by_hand(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, app: App
     let mut steps = Steps::default();
     steps.say(
         ui,
-        "Open your app's store listing. If Google shows a list, choose Main store listing in it.",
+        "Open your app's store listing. If Google shows a list, click `Main store listing` in it.",
     );
     let address = wizard.own_page(LISTING, Some(app));
     page(ui, dialogs, "Open the store listing", &address);
     steps.say(ui, "Copy each text into the box of the same name.");
-    let project = wizard.project();
-    let texts = &project.store_page;
+    let name = wizard.app_name(app);
+    let texts = &wizard.project().store_page;
     for (name, text) in [
-        ("App name", Some(project.store_title())),
+        ("App name", Some(name.as_str())),
         ("Short description", texts.short.as_deref()),
         ("Full description", texts.description.as_deref()),
     ] {
@@ -720,8 +740,8 @@ fn by_hand(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs, app: App
     }
     steps.say(
         ui,
-        "Drop the pictures from their folder onto it: `icon.png` at App icon, `banner.png` at \
-         Feature graphic, and the screenshots at Phone screenshots. Then save.",
+        "Drop the pictures from their folder onto it: `icon.png` at `App icon`, `banner.png` at \
+         `Feature graphic`, and the screenshots at `Phone screenshots`. Then save.",
     );
     let folder = wizard.store_folder().filter(|folder| folder.is_dir());
     ui.horizontal(|ui| {

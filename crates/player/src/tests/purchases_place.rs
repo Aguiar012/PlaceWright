@@ -68,7 +68,7 @@ impl Shared {
     }
 
     /// How far each order that is still kept has come.
-    fn stages(&self) -> Vec<Stage> {
+    pub(super) fn stages(&self) -> Vec<Stage> {
         let list = ListOrders {
             game: GAME,
             user: None,

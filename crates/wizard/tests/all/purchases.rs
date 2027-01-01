@@ -211,7 +211,7 @@ fn the_step_shows_what_is_sold_in_real_money_and_warns_of_guests() {
     let warning = harness.get_by_label_contains("purchases can be lost");
     assert!(warning.rect().bottom() < 400.0, "{:?}", warning.rect());
     picture(&mut harness, "6-purchases");
-    harness.set_size([900.0, 1500.0].into());
+    harness.set_size([1000.0, 1500.0].into());
     harness.run();
     picture(&mut harness, "6-purchases-all");
     harness.get_by_label("Developer products: 3");
@@ -389,7 +389,7 @@ fn a_slow_fetch_shows_how_far_it_is_and_the_window_goes_on() {
     fake.hold(true);
     wizard.set_server(true);
     let mut harness = at_purchases(wizard);
-    harness.set_size([900.0, 1500.0].into());
+    harness.set_size([1000.0, 1500.0].into());
     harness.run();
     // Any stage can be opened, whatever comes before it.
     harness
@@ -654,7 +654,7 @@ fn the_stages_lead_from_one_to_the_next() {
         }
     }
     let mut harness = at_purchases(wizard);
-    harness.set_size([900.0, 1000.0].into());
+    harness.set_size([1000.0, 1000.0].into());
     harness.run();
     picture(&mut harness, "6-purchases-setup");
     // The first is open, with the pages it is done on.
@@ -802,7 +802,7 @@ fn the_fetch_names_its_fault() {
     // The name is on the stage's line and the rest right under it, the permission as code.
     fault(&[(81, Failure::MissingScope), (72, Failure::NotFound)]);
     let harness = &mut at_purchases(wizard);
-    harness.set_size([900.0, 1200.0].into());
+    harness.set_size([1000.0, 1200.0].into());
     harness.run();
     let name = harness.get_by_label("Key lacks game-pass:read").rect();
     let whys: Vec<_> = harness
@@ -839,7 +839,7 @@ fn icons_come_with_the_details() {
     let said = "Product details fetched. 1 icon could not be downloaded";
     assert!(matches!(&wizard.notice, Some(Notice::Done(text)) if text.starts_with(said)));
     let mut harness = at_purchases(wizard);
-    harness.set_size([900.0, 1500.0].into());
+    harness.set_size([1000.0, 1500.0].into());
     harness.run();
     assert!(has(&harness, "Icon not downloaded"));
     picture(&mut harness, "6-purchases-icon");
@@ -966,13 +966,13 @@ fn a_hosted_game_waits_for_paypal_to_know_the_developer() {
 fn the_steps_are_numbered_from_one_and_hold_no_advice() {
     let (wizard, _, _) = alone("purchases-text");
     let mut harness = at_purchases(wizard);
-    harness.set_size([900.0, 2000.0].into());
+    harness.set_size([1000.0, 2000.0].into());
     for mode in ["live", "sandbox"] {
         let (wizard, _) = harness.state_mut();
         wizard.set_provider_field("paypal", "mode", mode);
         harness.run();
         assert!(has(&harness, "1. Log in to PayPal's developer dashboard"));
-        assert!(has(&harness, "2. Choose Create App"));
+        assert!(has(&harness, "2. Click Create App"));
         assert!(has(&harness, "3. Copy its client ID"));
     }
     for title in ["3. Relay host: Cloudflare Workers", "4. Deploy the relay"] {
@@ -1002,7 +1002,7 @@ fn the_steps_are_numbered_from_one_and_hold_no_advice() {
     picture(&mut harness, "6-purchases-stages-dark");
     let state = std::mem::take(&mut harness.state_mut().0);
     let mut light = crate::screens::harness((state, TestDialogs::default()), Theme::Light);
-    light.set_size([900.0, 2000.0].into());
+    light.set_size([1000.0, 2000.0].into());
     light.run();
     light
         .get_by_label("2. Names and prices from Roblox")

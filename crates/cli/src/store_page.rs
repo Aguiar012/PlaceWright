@@ -146,7 +146,7 @@ fn send(
     if !wrongs.is_empty() {
         return Err(CliError::failed(format!("not sent: {}", wrongs.join(" "))));
     }
-    let (folder, filled) = (project.store_folder(), store_page::page(project));
+    let folder = project.store_folder();
     let (mut made, mut refused) = (String::new(), String::new());
     for (app, _) in apps {
         let say = upload::teller(&app);
@@ -156,6 +156,7 @@ fn send(
             say: &say,
             wait,
         };
+        let filled = store_page::page(project, &app);
         let known = store_page::sent(&folder, &app);
         match page::put(key, &app, &filled, &known, how, &job) {
             Ok(sent) => {

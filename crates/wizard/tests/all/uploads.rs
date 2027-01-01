@@ -332,7 +332,7 @@ fn a_developer_uploads_by_one_button() {
         frames_until_idle(harness);
         open(harness, title, "Upload to your testers");
     };
-    harness.set_size([900.0, 1300.0].into());
+    harness.set_size([1000.0, 1300.0].into());
     google.change_shelf(ALONE, |shelf| shelf.is_draft = true);
     send(&mut harness);
     assert!(has(&harness, "waits for you to let it out"));
@@ -353,7 +353,7 @@ fn a_developer_uploads_by_one_button() {
     harness.set_size([720.0, 1300.0].into());
     harness.run();
     picture(&mut harness, "7-upload-done-small");
-    harness.set_size([900.0, 1300.0].into());
+    harness.set_size([1000.0, 1300.0].into());
 
     // The players: seen first, and confirmed by the version and who gets it.
     give_policy(&mut harness.state_mut().0);
@@ -430,7 +430,7 @@ fn without_a_key_it_is_done_by_hand() {
     wizard.set_ticked(&Tick::Backup, true);
     wizard.go(Step::Android);
     let mut harness = harness((wizard, TestDialogs::default()), Theme::Dark);
-    harness.set_size([900.0, 1300.0].into());
+    harness.set_size([1000.0, 1300.0].into());
     harness.run();
     assert!(has(&harness, "Save and publish") && has(&harness, "Start rollout"));
     assert!(!has(&harness, "Upload to your testers"));

@@ -35,6 +35,9 @@ const CLOSED_TEST: &str = "https://play.google.com/console/developers/app/closed
 const DASHBOARD: &str = "https://play.google.com/console/developers/app/app-dashboard";
 const PRODUCTION: &str = "https://play.google.com/console/developers/app/tracks/production";
 pub(super) const PUBLISHING: &str = "https://play.google.com/console/developers/app/publishing";
+/// What the URL of an app's dashboard looks like. Its numbers are made up.
+const DASHBOARD_EXAMPLE: &str =
+    "https://play.google.com/console/u/0/developers/1234567890123456789/app/4971234567890123456/app-dashboard";
 const NEW_PROJECT: &str = "https://console.cloud.google.com/projectcreate";
 const BRANDING: &str = "https://console.cloud.google.com/auth/branding";
 const AUDIENCE: &str = "https://console.cloud.google.com/auth/audience";
@@ -217,14 +220,14 @@ fn play_app(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         let mut steps = steps.clone();
         steps.say(
             ui,
-            "Choose Create app, above the list of your apps. This site is called Play Console.",
+            "Click `Create app`, above the list of your apps. This site is called Play Console.",
         );
         page(ui, dialogs, "Open Play Console", CONSOLE);
         steps.say(
             ui,
-            "Give the game's name, and choose Game and Free. Copy this into the box called \
-             Package name:",
+            "Copy these two into the boxes of the same names, and choose `Game` and `Free`:",
         );
+        super::store_page::title(ui, wizard, app, "App name", true);
         match wizard.app_id(app) {
             Some(id) => style::copy_line(ui, "Package name", NAMES, &id),
             None => drop(style::warning_text(
@@ -234,12 +237,18 @@ fn play_app(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         }
         style::muted(
             ui,
-            "If Google says that the name is taken, change the app id in stage 1 and copy it again.",
+            "If Google says that the package name is taken, change the app id in stage 1 and \
+             copy it again.",
         );
         steps.say(
             ui,
-            "Tick the declarations and choose Create app. The app's own page opens. Copy the whole \
-             address from the top of your browser into this box:",
+            "Under `Declarations` tick every box, and click `Create app`.",
+        );
+        steps.say(
+            ui,
+            "Google now shows the dashboard of your new app. Click the address bar of your \
+             browser, copy the URL of that page, and paste it here. The buttons in the stages \
+             below then open the right pages of this app:",
         );
         console_page(ui, wizard, app);
         if wizard.console_page(app).is_none() {
@@ -247,7 +256,7 @@ fn play_app(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
                 ui,
                 wizard,
                 &Tick::Made(app),
-                "It is made, and I go on without the address",
+                "I created the app, and do not want to give its URL",
             );
         }
     });
@@ -255,12 +264,13 @@ fn play_app(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
 
 /// The field for the address of an app's page.
 fn console_page(ui: &mut Ui, wizard: &mut Wizard, app: App) {
-    let help = "It looks like https://play.google.com/console/u/0/developers/123/app/456/ and \
-                more. With it the buttons below open the pages of your own app, and not a list to \
-                choose from. It is kept on this computer, and not in the project file.";
+    let help = "Any page of this app in Play Console does: its URL has /developers/ and /app/ in \
+                it, each with a long number after it. Without it the buttons below open a list of \
+                your apps to choose from. It is kept on this computer, and not in the project \
+                file.";
     let memory = ui.scope_id().with("address");
     let mut why = None;
-    style::setting(ui, "Address of its page", NAMES, help, |ui, label| {
+    style::setting(ui, "URL of its dashboard", NAMES, help, |ui, label| {
         if let Some(page) = wizard.console_page(app).map(str::to_owned) {
             style::done_text(ui, "Given");
             let forget = style::ghost_button(ui, "Forget it");
@@ -273,8 +283,8 @@ fn console_page(ui: &mut Ui, wizard: &mut Wizard, app: App) {
         let typed = ui.data(|data| data.get_temp::<String>(memory));
         let mut typed = typed.unwrap_or_default();
         let field = egui::TextEdit::singleline(&mut typed)
-            .hint_text("https://play.google.com/console/...")
-            .desired_width(FIELD);
+            .hint_text(DASHBOARD_EXAMPLE)
+            .desired_width(f32::INFINITY);
         ui.add(field).labelled_by(label.id).on_hover_text(help);
         if !typed.trim().is_empty() {
             match wizard.set_console_page(app, &typed) {
@@ -346,7 +356,7 @@ fn play_test(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         }
         steps.say(
             ui,
-            "Open the tab Testers and choose Create email list. Add the address of the Google \
+            "Open the tab `Testers` and click `Create email list`. Add the address of the Google \
              account on your phone, and those of your testers, and save.",
         );
         let address = wizard.own_page(TESTING, Some(app));
@@ -359,19 +369,22 @@ fn play_test(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         tick(ui, wizard, &Tick::Testers(app), testers);
         steps.say(
             ui,
-            "Under the lists choose Copy link. Open the link on your phone, accept, and install \
-             the game. Send it to your testers too: Google sends no email.",
+            "Click `Copy link` at the bottom of that page. Visit the link on your phone, click \
+             `Accept invite`, and then `Download test app`.",
         );
-        tick(
+        page(ui, dialogs, "Open the testers", &address);
+        let installed = Tick::Installed(app);
+        if !wizard.is_ticked(&installed) {
+            style::error_text(
+                ui,
+                "The `Download test app` link may say Not found for several hours after your first \
+                 release. This is normal: wait, and keep trying.",
+            );
+        }
+        tick(ui, wizard, &installed, "I installed it from Google Play");
+        steps.say(
             ui,
-            wizard,
-            &Tick::Installed(app),
-            "I installed it from Google Play",
-        );
-        style::muted(
-            ui,
-            "For some hours after the first release the link may say that nothing is there: try \
-             again later. The name ends in (unreviewed) until Google has looked at the game.",
+            "Send the same link to your testers. Google does not email them.",
         );
     });
 }
@@ -401,7 +414,7 @@ fn upload_by_hand(
     });
     steps.say(
         ui,
-        "Choose Create new release. A page with a place for files opens.",
+        "Click `Create new release`. A page with a place for files opens.",
     );
     let address = wizard.own_page(TESTING, Some(app));
     page(ui, dialogs, "Open Internal testing", &address);
@@ -420,8 +433,9 @@ fn upload_by_hand(
 }
 
 /// What lets a release out, which Google's pages do not call the same everywhere.
-const LAST_BUTTON: &str = "Choose Next, and on the page after it the last button, at the bottom \
-    right. Google calls it Start rollout, or Save and publish. Confirm it if Google asks.";
+const LAST_BUTTON: &str = "Click `Next`, and on the page after it the last button, at the bottom \
+                           right. Google calls it `Start rollout`, or `Save and publish`. Confirm \
+                           it if Google asks.";
 
 /// What is new in the release, which its players read.
 fn whats_new(ui: &mut Ui, wizard: &mut Wizard) {
@@ -690,7 +704,7 @@ fn go_public(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         };
         steps.say(
             ui,
-            "Answer what Google asks on App content. The answers that follow from what your game \
+            "Answer what Google asks on `App content`. The answers that follow from what your game \
              does are below: open a group here, and answer the same there.",
         );
         open(ui, wizard, "Open App content", CONTENT);
@@ -703,35 +717,50 @@ fn go_public(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         );
         steps.say(
             ui,
-            "If your developer account is a person's, and was made after 13 November 2023, let at \
-             least 12 testers have the game for 14 days in a row. Google calls this a closed test. \
-             For another account just tick it.",
+            "Only for a personal developer account made after 13 November 2023: Google first wants \
+             12 testers to have the game for 14 days in a row. Set that up on `Closed testing`. \
+             After the 14 days click `Apply for production` on the `Dashboard`, and wait for \
+             Google's answer. With any other account, just tick the box.",
         );
         open(ui, wizard, "Open Closed testing", CLOSED_TEST);
+        open(ui, wizard, "Open the Dashboard", DASHBOARD);
         tick(
             ui,
             wizard,
             &Tick::ClosedTest(app),
-            "Done, or not asked of me",
+            "Done, or my account does not need it",
         );
         steps.say(
             ui,
-            "After a closed test choose Apply for production on the Dashboard, and wait for \
-             Google's answer.",
-        );
-        open(ui, wizard, "Open the Dashboard", DASHBOARD);
-        steps.say(
-            ui,
-            "On Production make a release, as you did for your testers. Google looks at it, and \
-             then everybody can install the game. Updates are sent from here after that, once \
-             the last box is ticked and the key that uploads is given.",
+            "Choose where players can get the game. On `Production` open the tab \
+             `Countries / regions`, click `Add countries / regions`, tick the ones you want, and \
+             save.",
         );
         open(ui, wizard, "Open Production", PRODUCTION);
+        steps.say(
+            ui,
+            "Give everybody the build your testers have. On `Internal testing` click \
+             `Promote release` next to it, and choose `Production`. There is nothing to upload \
+             again.",
+        );
+        open(ui, wizard, "Open Internal testing", TESTING);
+        steps.say(ui, LAST_BUTTON);
+        steps.say(
+            ui,
+            "If `Publishing overview` lists changes that are not sent yet, click the button there \
+             that sends them for review.",
+        );
+        open(ui, wizard, "Open Publishing overview", PUBLISHING);
         tick(
             ui,
             wizard,
             &Tick::Public(app),
             "I sent the game to Google for everybody",
+        );
+        style::muted(
+            ui,
+            "Google checks the game first, which can take some days. Then everybody can install \
+             it. Later updates are sent from PlaceWright, with the key that uploads your game.",
         );
     });
 }
@@ -781,20 +810,20 @@ fn google_clients(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     };
     steps.say(
         ui,
-        "Choose Get started if it is there. Give the game's name and your email, and choose \
-         External, which means everybody. Players see this name as they log in.",
+        "Click `Get started` if it is there. Give the game's name and your email, and choose \
+         `External`, which means everybody. Players see this name as they log in.",
     );
     open(ui, wizard, "Open Branding", BRANDING);
     steps.say(
         ui,
-        "Choose Publish app. The page then says In production. While it says Testing, only people \
-         you name there can log in.",
+        "Click `Publish app`. The page then says `In production`. While it says `Testing`, only \
+         people you name there can log in.",
     );
     open(ui, wizard, "Open Audience", AUDIENCE);
     tick(ui, wizard, &Tick::Branding, "It says In production");
     steps.say(
         ui,
-        "Choose Create client, the type Desktop app, and Create. Copy the client id and the \
+        "Click `Create client`, the type `Desktop app`, and `Create`. Copy the client id and the \
          client secret it shows into these boxes now: the secret is not shown again.",
     );
     open(ui, wizard, "Open Clients", CLIENTS);
@@ -805,12 +834,12 @@ fn google_clients(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
         ui,
         match browser {
             true => {
-                "Choose Create client again, with the type Web application. Copy this into the box \
-                 under Authorised redirect URIs:"
+                "Click `Create client` again, with the type `Web application`. Copy this into the \
+                 box under `Authorised redirect URIs`:"
             }
             false => {
-                "Choose Create client again, with the type Web application, and leave its boxes \
-                 for addresses empty. Google wants this one for Android."
+                "Click `Create client` again, with the type `Web application`, and leave its \
+                 boxes for addresses empty. Google wants this one for Android."
             }
         },
     );
@@ -821,7 +850,7 @@ fn google_clients(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     }
     steps.say(
         ui,
-        "Choose Create, and copy its client id into this box. Its secret is not needed.",
+        "Click `Create`, and copy its client id into this box. Its secret is not needed.",
     );
     google_field(ui, wizard, NAMES, GoogleField::Web);
     if let Some(why) = wizard.google_ids_mixed_up() {
@@ -904,8 +933,9 @@ fn android_clients(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
     let mut steps = Steps::default();
     steps.say(
         ui,
-        "Choose Create client and the type Android, once for each client below. Copy its two lines \
-         into the boxes of the same names, and choose Create. There is nothing to copy back.",
+        "Click `Create client` and the type `Android`, once for each client below. Copy its two \
+         lines into the boxes of the same names, and click `Create`. There is nothing to copy \
+         back.",
     );
     page(ui, dialogs, "Open Clients", &wizard.own_page(CLIENTS, None));
     for (at, one) in clients.iter().enumerate() {
@@ -923,21 +953,21 @@ fn android_clients(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) 
         let mut steps = steps.clone();
         steps.say(
             ui,
-            "Once the game is at Google Play, look for App signing key on this page, and under it \
-             Classical key. Google Play signs the game anew with this key, so it needs a client \
-             too. Upload key is your own, and is not it.",
+            "Once the game is at Google Play, look for `App signing key` on this page, and under \
+             it `Classical key`. Google Play signs the game anew with this key, so it needs a \
+             client too. `Upload key` is your own, and is not it.",
         );
         let address = wizard.own_page(APP_SIGNING, Some(app));
         page(ui, dialogs, "Open Play app signing", &address);
         steps.say(
             ui,
-            "Copy its SHA-1, the shorter of the two lines, into this box and choose Add. Another \
+            "Copy its SHA-1, the shorter of the two lines, into this box and click `Add`. Another \
              client to make is then in the list above.",
         );
         play_print(ui, wizard, app);
         style::muted(
             ui,
-            "Is there a Post-quantum cryptography key, or a second classical one? Google says to \
+            "Is there a `Post-quantum cryptography key`, or a second classical one? Google says to \
              register each: add its SHA-1 too.",
         );
     });
@@ -990,14 +1020,14 @@ fn payout(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     let mut steps = Steps::default();
     steps.say(
         ui,
-        "At the left choose Manage account, and not Settings. Then open Play apps settings, and \
-         Monetization settings. If the menu is only a row of pictures, make it wider first.",
+        "At the left click `Manage account`, and not `Settings`. Then open `Play apps settings`, \
+         and `Monetization settings`. If the menu is only a row of pictures, make it wider first.",
     );
     let console = wizard.own_page(CONSOLE, None);
     page(ui, dialogs, "Open Play Console", &console);
     steps.say(
         ui,
-        "Look for Payments profile, and make one or link yours. It is how Google pays you what \
+        "Look for `Payments profile`, and make one or link yours. It is how Google pays you what \
          players spend.",
     );
     style::warning_text(
@@ -1009,8 +1039,8 @@ fn payout(ui: &mut Ui, wizard: &mut Wizard, dialogs: &mut dyn Dialogs) {
     tick(ui, wizard, &Tick::Payments, profile);
     steps.say(
         ui,
-        "On the same page look for License testing. Add the address of the Google account on your \
-         phone, and those of your testers, and save. They can then buy without paying.",
+        "On the same page look for `License testing`. Add the address of the Google account on \
+         your phone, and those of your testers, and save. They can then buy without paying.",
     );
     let testers = "My testers are under License testing";
     tick(ui, wizard, &Tick::LicenceTesters, testers);
