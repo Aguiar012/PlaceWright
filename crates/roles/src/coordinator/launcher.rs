@@ -2,7 +2,10 @@
 
 use std::fmt;
 
-use crate::{GameId, PlaceId, ServerAddress, ServerId, ServerReply, TicketKey};
+use crate::{
+    GameId, HostedMachine, PlaceId, ServerAddress, ServerId, ServerOrder, ServerRecord,
+    ServerReply, TicketKey, UserId,
+};
 
 /// The server a coordinator asks a launcher for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,10 +24,31 @@ pub struct ServerSpec {
     pub max_players: usize,
 }
 
+impl ServerSpec {
+    /// The registry's record of the server once it listens at `address`, with `players`
+    /// seated in it.
+    pub(crate) fn record(&self, address: ServerAddress, players: Vec<UserId>) -> ServerRecord {
+        ServerRecord {
+            game: self.game,
+            place: self.place,
+            server: self.server,
+            job: self.job.clone(),
+            private_server: self.private_server.clone(),
+            address,
+            players,
+            max_players: self.max_players,
+            closing: false,
+            draining: false,
+        }
+    }
+}
+
 /// How a server a launcher runs is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ServerState {
+    /// Begun, and not yet where clients can reach it.
+    Starting,
     Running,
     /// Asked to stop, and not yet seen to have exited.
     Stopping,
@@ -115,10 +139,39 @@ impl std::error::Error for Unreachable {}
 /// coordinator's [`report`](crate::Coordinator::report), however it is reached.
 pub type ReportSink = Box<dyn FnMut(&ServerReport)>;
 
+/// What came of a server that was [begun](Launcher::begin).
+pub type Started = (GameId, ServerId, Result<ServerAddress, LaunchError>);
+
 /// Manages the game servers on its own machine.
 pub trait Launcher {
     /// Starts a server and keeps track of it. Returns where clients reach it.
     fn start(&mut self, spec: &ServerSpec) -> Result<ServerAddress, LaunchError>;
+
+    /// Starts a server as [`start`](Launcher::start) does, and waits for nothing: what came
+    /// of it is given by [`begun`](Launcher::begun) once [`watch`](Launcher::watch) or
+    /// [`poll`](Launcher::poll) has seen it. Until then it is listed, if at all, as
+    /// [`ServerState::Starting`].
+    fn begin(&mut self, spec: &ServerSpec) -> Result<(), LaunchError>;
+
+    /// What has come of the servers begun, each once.
+    fn begun(&mut self) -> Vec<Started>;
+
+    /// Hands a server something to do for whoever hosts the game. It answers under the
+    /// number, as [`ServerNotice::Done`](crate::ServerNotice). An error, in words, if it
+    /// cannot be handed it.
+    fn order(
+        &mut self,
+        game: GameId,
+        server: ServerId,
+        number: u64,
+        order: &ServerOrder,
+    ) -> Result<(), String>;
+
+    /// The machine it is, if that is not the coordinator's own. The count of servers is
+    /// the coordinator's to fill in.
+    fn machine(&self) -> Option<HostedMachine> {
+        None
+    }
 
     /// Asks a server to stop. It stays listed, as [`ServerState::Stopping`], until
     /// [`poll`](Launcher::poll) sees that it has exited.
@@ -147,12 +200,34 @@ pub trait Launcher {
     fn poll(&mut self) -> Result<Vec<ServerReport>, Unreachable>;
 }
 
+/// Whether a server that was begun can be reached yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ready {
+    Yes,
+    NotYet,
+    /// It did not start, for a reason that another try would mend.
+    Again(String),
+    /// It did not start.
+    No(String),
+}
+
 /// A game server as the in-process launcher holds it. Whoever wires the roles
 /// together says what a server is: a game in the same thread, a thread, a child
 /// process.
 pub trait RunningServer {
     /// Where clients reach it now. It may change while the server runs.
     fn address(&self) -> ServerAddress;
+
+    /// Whether it can be reached yet, asked of one that was begun until it is.
+    fn ready(&mut self) -> Ready {
+        Ready::Yes
+    }
+
+    /// Hands it something to do for whoever hosts the game, and says whether it could: a
+    /// server that nobody hosts for others takes no orders.
+    fn order(&mut self, _number: u64, _order: &ServerOrder) -> bool {
+        false
+    }
 
     /// Asks it to stop. It need not have stopped when this returns.
     fn stop(&mut self);
@@ -168,7 +243,12 @@ pub trait RunningServer {
 struct Tracked {
     status: ServerStatus,
     server: Box<dyn RunningServer>,
+    /// What it was begun with, and how often, until it can be reached.
+    starting: Option<(ServerSpec, usize)>,
 }
+
+/// How often a server is tried that did not start for a reason another try would mend.
+const MOST_TRIES: usize = 3;
 
 type Start = dyn FnMut(&ServerSpec) -> Result<Box<dyn RunningServer>, LaunchError>;
 
@@ -177,6 +257,9 @@ type Start = dyn FnMut(&ServerSpec) -> Result<Box<dyn RunningServer>, LaunchErro
 /// [`LaunchError::Failed`].
 pub struct InProcessLauncher {
     start: Box<Start>,
+    /// Starts a server and returns before it can be reached, if that can be done here.
+    begin: Option<Box<Start>>,
+    begun: Vec<Started>,
     servers: Vec<Tracked>,
     sink: Option<ReportSink>,
     /// The exits seen and not yet returned from `poll`.
@@ -189,10 +272,87 @@ impl InProcessLauncher {
     ) -> Self {
         InProcessLauncher {
             start: Box::new(start),
+            begin: None,
+            begun: Vec::new(),
             servers: Vec::new(),
             sink: None,
             unpolled: Vec::new(),
         }
+    }
+
+    /// Has [`begin`](Launcher::begin) start servers with `begin`, which returns at once: the
+    /// server says when it can be reached ([`RunningServer::ready`]). Without it they are
+    /// started as by [`start`](Launcher::start).
+    pub fn with_begin(
+        mut self,
+        begin: impl FnMut(&ServerSpec) -> Result<Box<dyn RunningServer>, LaunchError> + 'static,
+    ) -> Self {
+        self.begin = Some(Box::new(begin));
+        self
+    }
+
+    fn track(
+        &mut self,
+        spec: &ServerSpec,
+        server: Box<dyn RunningServer>,
+        starting: Option<usize>,
+    ) {
+        self.servers.push(Tracked {
+            status: ServerStatus {
+                game: spec.game,
+                place: spec.place,
+                server: spec.server,
+                address: server.address(),
+                state: match starting {
+                    Some(_) => ServerState::Starting,
+                    None => ServerState::Running,
+                },
+            },
+            server,
+            starting: starting.map(|tries| (spec.clone(), tries)),
+        });
+    }
+
+    /// Looks at the servers that were begun.
+    fn watch_starting(&mut self) {
+        let mut again = Vec::new();
+        let begun = &mut self.begun;
+        self.servers.retain_mut(|tracked| {
+            let Some((spec, tries)) = &tracked.starting else {
+                return true;
+            };
+            let why = match tracked.server.ready() {
+                Ready::NotYet => return true,
+                Ready::Yes => {
+                    let address = tracked.server.address();
+                    begun.push((spec.game, spec.server, Ok(address)));
+                    tracked.starting = None;
+                    if tracked.status.state == ServerState::Starting {
+                        tracked.status.state = ServerState::Running;
+                    }
+                    return true;
+                }
+                Ready::Again(_) if *tries < MOST_TRIES => {
+                    again.push((spec.clone(), *tries));
+                    return false;
+                }
+                Ready::Again(why) | Ready::No(why) => why,
+            };
+            begun.push((spec.game, spec.server, Err(LaunchError::Failed(why))));
+            false
+        });
+        for (spec, tries) in again {
+            if let Err(error) = self.try_begin(&spec, tries + 1) {
+                self.begun.push((spec.game, spec.server, Err(error)));
+            }
+        }
+    }
+
+    fn try_begin(&mut self, spec: &ServerSpec, tries: usize) -> Result<(), LaunchError> {
+        let begin = self.begin.as_mut().unwrap_or(&mut self.start);
+        let server = begin(spec)?;
+        self.track(spec, server, Some(tries));
+        Ok(())
     }
 
     fn find(&mut self, game: GameId, server: ServerId) -> Option<&mut Tracked> {
@@ -209,17 +369,34 @@ impl Launcher for InProcessLauncher {
         }
         let server = (self.start)(spec)?;
         let address = server.address();
-        self.servers.push(Tracked {
-            status: ServerStatus {
-                game: spec.game,
-                place: spec.place,
-                server: spec.server,
-                address: address.clone(),
-                state: ServerState::Running,
-            },
-            server,
-        });
+        self.track(spec, server, None);
         Ok(address)
+    }
+
+    fn begin(&mut self, spec: &ServerSpec) -> Result<(), LaunchError> {
+        if self.find(spec.game, spec.server).is_some() {
+            return Err(LaunchError::AlreadyRunning);
+        }
+        self.try_begin(spec, 1)
+    }
+
+    fn begun(&mut self) -> Vec<Started> {
+        std::mem::take(&mut self.begun)
+    }
+
+    fn order(
+        &mut self,
+        game: GameId,
+        server: ServerId,
+        number: u64,
+        order: &ServerOrder,
+    ) -> Result<(), String> {
+        let tracked = self.find(game, server);
+        let tracked = tracked.ok_or_else(|| LaunchError::UnknownServer.to_string())?;
+        match tracked.server.order(number, order) {
+            true => Ok(()),
+            false => Err("the server takes no orders".to_owned()),
+        }
     }
 
     fn stop(&mut self, game: GameId, server: ServerId) -> Result<(), LaunchError> {
@@ -254,8 +431,12 @@ impl Launcher for InProcessLauncher {
     }
 
     fn watch(&mut self) {
+        self.watch_starting();
         let mut reports = Vec::new();
         self.servers.retain_mut(|tracked| {
+            if tracked.starting.is_some() {
+                return true;
+            }
             let Some(end) = tracked.server.exited() else {
                 return true;
             };
@@ -294,7 +475,10 @@ pub(crate) mod fake {
 
     /// The test's hold on every server a launcher from [`launcher`] has started.
     #[derive(Clone, Default)]
-    pub struct Started(Rc<RefCell<Vec<(ServerSpec, End)>>>, Told);
+    pub struct Started(Rc<RefCell<Vec<(ServerSpec, End)>>>, Told, Ordered);
+
+    /// What each server was ordered to do, with the order's number.
+    type Ordered = Rc<RefCell<Vec<(ServerId, u64, ServerOrder)>>>;
 
     /// What each server was told, with the number it asked under.
     type Told = Rc<RefCell<Vec<(ServerId, u64, ServerReply)>>>;
@@ -307,6 +491,8 @@ pub(crate) mod fake {
 
     thread_local! {
         static MOVED: Moved = Moved::default();
+        /// What each server that is begun says of whether it can be reached.
+        static READY: RefCell<Ready> = const { RefCell::new(Ready::Yes) };
     }
 
     impl Started {
@@ -321,6 +507,16 @@ pub(crate) mod fake {
         /// What the servers were told since the last time.
         pub fn told(&self) -> Vec<(ServerId, u64, ServerReply)> {
             std::mem::take(&mut *self.1.borrow_mut())
+        }
+
+        /// What the servers were ordered to do since the last time.
+        pub fn ordered(&self) -> Vec<(ServerId, u64, ServerOrder)> {
+            std::mem::take(&mut *self.2.borrow_mut())
+        }
+
+        /// Has every server that is begun say this of whether it can be reached.
+        pub fn set_ready(&self, ready: Ready) {
+            READY.with(|now| *now.borrow_mut() = ready);
         }
 
         /// Makes a server exit by itself.
@@ -348,6 +544,7 @@ pub(crate) mod fake {
         address: ServerAddress,
         end: End,
         told: Told,
+        ordered: Ordered,
     }
 
     impl RunningServer for Fake {
@@ -360,6 +557,14 @@ pub(crate) mod fake {
                     .find(|(server, _)| *server == self.server);
                 last.map_or_else(|| self.address.clone(), |(_, address)| address.clone())
             })
+        }
+        fn ready(&mut self) -> Ready {
+            READY.with(|now| now.borrow().clone())
+        }
+        fn order(&mut self, number: u64, order: &ServerOrder) -> bool {
+            let ordered = (self.server, number, order.clone());
+            self.ordered.borrow_mut().push(ordered);
+            true
         }
         fn stop(&mut self) {
             self.end.borrow_mut().get_or_insert(Ok(()));
@@ -375,17 +580,21 @@ pub(crate) mod fake {
 
     pub fn launcher() -> (InProcessLauncher, Started) {
         let started = Started::default();
-        let seen = started.clone();
-        let launcher = InProcessLauncher::new(move |spec| {
-            let end = End::default();
-            seen.0.borrow_mut().push((spec.clone(), Rc::clone(&end)));
-            Ok(Box::new(Fake {
-                server: spec.server,
-                address: ServerAddress(format!("fake:{}", spec.server)),
-                end,
-                told: Rc::clone(&seen.1),
-            }))
-        });
+        let start = || {
+            let seen = started.clone();
+            move |spec: &ServerSpec| {
+                let end = End::default();
+                seen.0.borrow_mut().push((spec.clone(), Rc::clone(&end)));
+                Ok(Box::new(Fake {
+                    server: spec.server,
+                    address: ServerAddress(format!("fake:{}", spec.server)),
+                    end,
+                    told: Rc::clone(&seen.1),
+                    ordered: Rc::clone(&seen.2),
+                }) as Box<dyn RunningServer>)
+            }
+        };
+        let launcher = InProcessLauncher::new(start()).with_begin(start());
         (launcher, started)
     }
 }

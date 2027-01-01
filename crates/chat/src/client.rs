@@ -259,6 +259,7 @@ pub fn hear(model: &Model) {
                     speak(model, over, details.text(0), details.number(0) as u32);
                 }
             }
+            words::ANNOUNCED => announced(model, &room, details.text(0)),
             words::REFUSED => {
                 if let Some(message) = answered(&room, details.text(0)) {
                     let why = details.number(0) as u32;
@@ -273,6 +274,21 @@ pub fn hear(model: &Model) {
                 }
             }
         }
+    }
+}
+
+/// Shows what the game's host announced, in the chat if the player sees it.
+fn announced(model: &Model, room: &Room, text: &str) {
+    let shows = {
+        let model = model.borrow();
+        let switches = Switches::of(&model);
+        let hidden = switches.left_out.get() || switches.off.get();
+        !hidden && (channel(&model, SYSTEM).or_else(|| channel(&model, GENERAL))).is_some()
+    };
+    if shows {
+        system(model, &tree::plain(text), "PlaceWright.Announcement");
+    } else {
+        room.announced.borrow_mut().push(text.to_owned());
     }
 }
 

@@ -26,8 +26,9 @@ use placewright_http::agent::{
 };
 use placewright_login::servers;
 use placewright_roles::{
-    GameId, LaunchError, Launcher, PlaceId, ReportSink, ServerAddress, ServerId, ServerNotice,
-    ServerReply, ServerReport, ServerSpec, ServerState, ServerStatus, Unreachable, UserId,
+    GameId, HostedMachine, LaunchError, Launcher, MachineLoad, PlaceId, ReportSink, ServerAddress,
+    ServerId, ServerNotice, ServerOrder, ServerReply, ServerReport, ServerSpec, ServerState,
+    ServerStatus, Started, Unreachable, UserId,
 };
 use tokio::sync::Notify;
 
@@ -65,6 +66,8 @@ struct Joined {
     started: HashMap<u64, Result<ServerAddress, LaunchError>>,
     /// Exits told and not yet taken by its launcher.
     exits: Vec<ServerReport>,
+    /// How busy its machine is, as it last said.
+    machine: Option<MachineLoad>,
 }
 
 #[derive(Default)]
@@ -134,6 +137,7 @@ impl Agents {
                     sink: None,
                     unpolled: Vec::new(),
                     stopping: Vec::new(),
+                    begun: Vec::new(),
                 }) as Box<dyn Launcher>
             })
             .collect()
@@ -293,6 +297,7 @@ async fn join(
             servers: Vec::new(),
             started: HashMap::new(),
             exits: Vec::new(),
+            machine: None,
         },
     );
     hub.tokens.insert(token.clone(), number);
@@ -359,6 +364,10 @@ async fn orders(State(agents): State<Arc<Agents>>, body: Bytes) -> Response {
     .into_response()
 }
 
+fn unread(agent: u64, server: u64, what: &str) {
+    eprintln!("warning: what game server {server} on agent {agent} {what} does not read");
+}
+
 async fn news(State(agents): State<Arc<Agents>>, body: Bytes) -> Response {
     let news: News = match serde_json::from_slice(&body) {
         Ok(news) => news,
@@ -371,6 +380,7 @@ async fn news(State(agents): State<Arc<Agents>>, body: Bytes) -> Response {
             return forgotten();
         };
         joined.servers = news.servers;
+        joined.machine = news.machine.map(MachineLoad::from).or(joined.machine);
         for event in news.events {
             match event {
                 Event::Started { server, address } => {
@@ -406,9 +416,33 @@ async fn news(State(agents): State<Arc<Agents>>, body: Bytes) -> Response {
                         number: asked,
                         ask,
                     }),
-                    None => eprintln!(
-                        "warning: what game server {server} on agent {number} asks does not read"
-                    ),
+                    None => unread(number, server, "asks"),
+                },
+                Event::Done {
+                    game,
+                    server,
+                    number: order,
+                    done,
+                } => match servers::read_done(&done) {
+                    Some(done) => told.push(ServerNotice::Done {
+                        game: GameId(game),
+                        server: ServerId(server),
+                        number: order,
+                        done,
+                    }),
+                    None => unread(number, server, "answers"),
+                },
+                Event::Report {
+                    game,
+                    server,
+                    report,
+                } => match servers::read_load(&report) {
+                    Some(load) => told.push(ServerNotice::Load {
+                        game: GameId(game),
+                        server: ServerId(server),
+                        load,
+                    }),
+                    None => unread(number, server, "reports"),
                 },
                 Event::Exited {
                     game,
@@ -443,17 +477,49 @@ struct AgentLauncher {
     unpolled: Vec<ServerReport>,
     /// The servers asked to stop, which it may not yet say are stopping.
     stopping: Vec<(GameId, ServerId)>,
+    /// The servers begun and not yet known to have started, and since when.
+    begun: Vec<(GameId, ServerId, Instant)>,
 }
 
 impl AgentLauncher {
     /// Gives the agent an order, and wakes its ask for orders.
-    fn order(joined: &mut Joined, order: Do) {
+    fn give(joined: &mut Joined, order: Do) {
         joined.last_order += 1;
         joined.orders.push(Order {
             number: joined.last_order,
             order,
         });
         joined.wake.notify_one();
+    }
+
+    /// Orders a server started, if the agent has room for one.
+    fn order_start(&self, spec: &ServerSpec) -> Result<(), LaunchError> {
+        let mut hub = self.agents.hub();
+        let Some(joined) = hub.agents.get_mut(&self.number) else {
+            return Err(LaunchError::Unreachable);
+        };
+        if self.quiet(joined) {
+            return Err(LaunchError::Unreachable);
+        }
+        // One that has started and is not yet told of here is in both.
+        let listed = |id: &ServerId| joined.servers.iter().any(|s| s.server == id.0);
+        let begun = self.begun.iter().filter(|(_, id, _)| !listed(id)).count();
+        if joined.servers.len() + begun >= joined.max_servers {
+            return Err(LaunchError::Full);
+        }
+        AgentLauncher::give(
+            joined,
+            Do::Start {
+                game: spec.game.0,
+                place: spec.place.0,
+                server: spec.server.0,
+                ticket_key: agent::hex(&spec.ticket_key.0),
+                max_players: spec.max_players,
+                job: spec.job.clone(),
+                private_server: spec.private_server.clone(),
+            },
+        );
+        Ok(())
     }
 
     /// Whether the agent has not been heard from within the time limit, marking it
@@ -475,30 +541,8 @@ impl AgentLauncher {
 impl Launcher for AgentLauncher {
     fn start(&mut self, spec: &ServerSpec) -> Result<ServerAddress, LaunchError> {
         let server = spec.server.0;
+        self.order_start(spec)?;
         let mut hub = self.agents.hub();
-        {
-            let Some(joined) = hub.agents.get_mut(&self.number) else {
-                return Err(LaunchError::Unreachable);
-            };
-            if self.quiet(joined) {
-                return Err(LaunchError::Unreachable);
-            }
-            if joined.servers.len() >= joined.max_servers {
-                return Err(LaunchError::Full);
-            }
-            AgentLauncher::order(
-                joined,
-                Do::Start {
-                    game: spec.game.0,
-                    place: spec.place.0,
-                    server,
-                    ticket_key: agent::hex(&spec.ticket_key.0),
-                    max_players: spec.max_players,
-                    job: spec.job.clone(),
-                    private_server: spec.private_server.clone(),
-                },
-            );
-        }
         let asked = Instant::now();
         loop {
             let Some(joined) = hub.agents.get_mut(&self.number) else {
@@ -512,7 +556,7 @@ impl Launcher for AgentLauncher {
             }
             if asked.elapsed() > START_WAIT {
                 // Should it start after all, it is stopped: nobody is given it.
-                AgentLauncher::order(
+                AgentLauncher::give(
                     joined,
                     Do::Stop {
                         game: spec.game.0,
@@ -530,6 +574,72 @@ impl Launcher for AgentLauncher {
         }
     }
 
+    fn begin(&mut self, spec: &ServerSpec) -> Result<(), LaunchError> {
+        self.order_start(spec)?;
+        self.begun.push((spec.game, spec.server, Instant::now()));
+        Ok(())
+    }
+
+    fn begun(&mut self) -> Vec<Started> {
+        let mut hub = self.agents.hub();
+        let Some(joined) = hub.agents.get_mut(&self.number) else {
+            return Vec::new();
+        };
+        let mut came = Vec::new();
+        self.begun.retain(|&(game, server, since)| {
+            let result = match joined.started.remove(&server.0) {
+                Some(result) => result,
+                None if since.elapsed() > START_WAIT => {
+                    // Should it start after all, it is stopped: nobody is given it.
+                    let (game, server) = (game.0, server.0);
+                    AgentLauncher::give(joined, Do::Stop { game, server });
+                    Err(LaunchError::Unreachable)
+                }
+                None => return true,
+            };
+            came.push((game, server, result));
+            false
+        });
+        came
+    }
+
+    fn order(
+        &mut self,
+        game: GameId,
+        server: ServerId,
+        number: u64,
+        order: &ServerOrder,
+    ) -> Result<(), String> {
+        let mut hub = self.agents.hub();
+        let joined = hub.agents.get_mut(&self.number);
+        let joined = joined.filter(|joined| !joined.gone);
+        let joined = joined.ok_or_else(|| "its machine no longer answers".to_owned())?;
+        AgentLauncher::give(
+            joined,
+            Do::Order {
+                game: game.0,
+                server: server.0,
+                number,
+                order: servers::order_word(order),
+            },
+        );
+        Ok(())
+    }
+
+    fn machine(&self) -> Option<HostedMachine> {
+        let hub = self.agents.hub();
+        let joined = hub.agents.get(&self.number);
+        Some(HostedMachine {
+            agent: Some(self.number),
+            host: joined.and_then(|joined| joined.host.clone()),
+            ports: joined.and_then(|joined| joined.ports.clone()),
+            seen_at: joined.map(|joined| joined.seen_at.to_string()),
+            most_servers: joined.map(|joined| joined.max_servers),
+            servers: 0,
+            load: joined.and_then(|joined| joined.machine),
+        })
+    }
+
     fn stop(&mut self, game: GameId, server: ServerId) -> Result<(), LaunchError> {
         let mut hub = self.agents.hub();
         let Some(joined) = hub.agents.get_mut(&self.number) else {
@@ -544,7 +654,7 @@ impl Launcher for AgentLauncher {
         }
         if !self.stopping.contains(&(game, server)) {
             self.stopping.push((game, server));
-            AgentLauncher::order(
+            AgentLauncher::give(
                 joined,
                 Do::Stop {
                     game: game.0,
@@ -559,7 +669,7 @@ impl Launcher for AgentLauncher {
         let mut hub = self.agents.hub();
         if let Some(joined) = hub.agents.get_mut(&self.number) {
             let reply = servers::reply_word(reply);
-            AgentLauncher::order(
+            AgentLauncher::give(
                 joined,
                 Do::Tell {
                     game: game.0,

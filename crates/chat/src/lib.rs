@@ -25,7 +25,7 @@ use placewright_core::word::CHAT;
 use placewright_core::{DataModel, InstanceId};
 
 pub use client::{display_bubble, display_system_message, send, speak, system};
-pub use server::{add_user, serve, set_direct_requester, step};
+pub use server::{add_user, announce, serve, set_direct_requester, step};
 pub use shown::derive_message_properties;
 pub use tree::plain;
 pub use window::{starts_open, Asks, Chat, Seen};
@@ -40,6 +40,7 @@ mod words {
     pub const DELIVER: u8 = CHAT + 16;
     pub const REFUSED: u8 = CHAT + 17;
     pub const SPOKEN: u8 = CHAT + 18;
+    pub const ANNOUNCED: u8 = CHAT + 19;
 
     pub fn is_clients(what: u8) -> bool {
         (CHAT..DELIVER).contains(&what)
@@ -185,6 +186,8 @@ struct Room {
     waiting: RefCell<Vec<(u64, InstanceId)>>,
     events: RefCell<Vec<Event>>,
     muted: RefCell<HashSet<i64>>,
+    /// What the game's host announced to a player who sees no chat.
+    announced: RefCell<Vec<String>>,
     /// Messages that are of no more use here.
     done: RefCell<VecDeque<InstanceId>>,
 }
@@ -229,6 +232,12 @@ pub fn set_emote(model: &DataModel, emote: Emote) {
 /// `Timestamp`. Without it the time is that of the simulation.
 pub fn set_clock(model: &DataModel, clock: Rc<dyn Fn() -> f64>) {
     *Room::of(model).clock.borrow_mut() = Some(clock);
+}
+
+/// What the game's host announced since this was last called that no chat shows: the game
+/// has none, or has it off or without its usual channels. The client shows it otherwise.
+pub fn take_announced(model: &DataModel) -> Vec<String> {
+    Room::of(model).announced.take()
 }
 
 /// The messages the chat needs no more since this was last called. They stay in the tree's

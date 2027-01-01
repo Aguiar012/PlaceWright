@@ -23,10 +23,11 @@ use placewright_http::{trust, CoordinatorUrl, GameKey, GamePublicKey, HttpsClien
 use placewright_identity::{AccountIdentity, Https};
 use placewright_login::Desk;
 use placewright_native::files::{make_folder, read_text};
+use placewright_native::machine;
 use placewright_netstore::PostgresUserRecords;
 use placewright_roles::{
-    Coordinator, GameId, HostSettings, InProcessCoordinator, InProcessLauncher, LaunchError,
-    Logins, PlaceId, RunningServer, ServerAddress, ServerId, ServerNotice, UserRecords, WhenEmpty,
+    Coordinator, GameId, HostSettings, InProcessCoordinator, InProcessLauncher, Logins, PlaceId,
+    ServerAddress, ServerId, ServerNotice, UserRecords, WhenEmpty,
 };
 use placewright_server::agents::{Agents, Machine};
 use placewright_server::hearing::Hearing;
@@ -44,7 +45,7 @@ use crate::commands::place::{from_env, read_till, DATA_URL_VAR, PAYMENTS_VAR, RE
 use crate::commands::stop::Stop;
 use crate::commands::{flags, pack};
 use crate::launcher::child::{self, ChildSetup};
-use crate::launcher::ports::{self, OnPort, PortPool, PortRange};
+use crate::launcher::ports::{PortPool, PortRange};
 use placewright_server::face::{Asked, Face};
 
 /// The most players one server takes unless `--max-players` or the pack says otherwise.
@@ -606,6 +607,8 @@ fn coordinator_side(
 
     let signer = TicketSigner::generate(wall_clock())?;
     let mut coordinator = InProcessCoordinator::new(Box::new(signer));
+    let watched = machine::watch(save);
+    coordinator.watch_machine(Box::new(move || watched.last()));
     let path = options.place.as_deref().map(Path::new);
     let places = pack::places(path, options.game, options.place_id)?;
     for (place, most) in &places.all {
@@ -943,18 +946,8 @@ fn child_launcher(
         );
     }
     let bind = options.server_bind;
-    InProcessLauncher::new(move |spec| {
-        let Some(pool) = &pool else {
-            let server = child::start(&setup, spec, 0, tell.clone())
-                .map_err(|attempt| LaunchError::Failed(attempt.why()))?;
-            return Ok(Box::new(server) as Box<dyn RunningServer>);
-        };
-        let (server, lease) = ports::start_on_a_port(pool, Instant::now, |port| {
-            ports::probe(bind, port)?;
-            child::start(&setup, spec, port, tell.clone())
-        })?;
-        Ok(Box::new(OnPort::new(Box::new(server), lease)) as Box<dyn RunningServer>)
-    })
+    let starts = |start| child::starter(setup.clone(), bind, pool.clone(), tell.clone(), start);
+    InProcessLauncher::new(starts(child::start)).with_begin(starts(child::begin))
 }
 
 /// Makes a game server ready for the start place, so that the first player waits for
@@ -1115,7 +1108,7 @@ fn agent(options: &Options) -> Result<(), String> {
     let secret = AgentSecret::read(Path::new(secret))?;
     let stop = Stop::listen(false)?;
     let (tell, notices) = mpsc::channel();
-    let setup = child_setup(options, place, save)?;
+    let setup = child_setup(options, place, save.clone())?;
     let launcher = child_launcher(options, setup, tell);
     let ports = options
         .server_ports
@@ -1124,6 +1117,7 @@ fn agent(options: &Options) -> Result<(), String> {
         max_servers: options.max_servers.or(ports).unwrap_or(MAX_SERVERS),
         ports: options.server_ports.map(|range| range.to_string()),
         host: options.server_host.clone(),
+        save,
     };
     crate::commands::agent::serve(Box::new(launcher), notices, client, secret, capacity, &stop)?;
     eprintln!("placewright-server: stopped");

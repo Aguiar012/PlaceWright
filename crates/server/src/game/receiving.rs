@@ -8,7 +8,7 @@ use placewright_starter::starter;
 use placewright_ticket::Refusal;
 use placewright_transport::{Channel, MessageConnection};
 
-use super::server::{warn, GameServer, Remote, JOINED_ELSEWHERE_REASON, SHUT_DOWN_REASON};
+use super::server::{warn, GameServer, Remote, JOINED_ELSEWHERE_REASON};
 use crate::game::remotes::Calls;
 use crate::simulation::tracks;
 
@@ -27,12 +27,15 @@ fn close_code(refusal: Refusal) -> u32 {
 /// What a client is told when the server has as many players as it takes.
 const FULL_REASON: &str = "the server is full";
 
+/// What a client is told whose seat was given once the server had begun to drain.
+const DRAINING_REASON: &str = "the server takes no more players: join again";
+
 impl GameServer {
     /// Accepts new connections and takes every message that has arrived.
     pub fn receive(&mut self) {
         while let Some(mut connection) = self.listener.accept() {
             if self.closing {
-                connection.close(close::SHUT_DOWN, SHUT_DOWN_REASON);
+                connection.close(close::SHUT_DOWN, &self.shut_down_reason);
                 continue;
             }
             self.clients.push(Remote {
@@ -44,6 +47,7 @@ impl GameServer {
                 left: false,
                 calls: Calls::default(),
                 measured: None,
+                came: 0.0,
             });
         }
         let mut index = 0;
@@ -139,6 +143,12 @@ impl GameServer {
                     self.give_back(self.door.gate.server(), seat.user);
                     return;
                 }
+                if !self.expects(seat.user) {
+                    let connection = &mut self.clients[index].connection;
+                    connection.close(close::FULL, DRAINING_REASON);
+                    self.give_back(self.door.gate.server(), seat.user);
+                    return;
+                }
                 let arrival = self.arrival(&seat, &data);
                 let arrived = arrival.is_some();
                 self.clients[index].record = Some(UserRecord {
@@ -172,6 +182,7 @@ impl GameServer {
                         });
                         self.clients[index].view.set_player(player);
                         self.clients[index].user = Some(seat.user);
+                        self.clients[index].came = (self.clock)();
                         // One that `PlayerAdded` turned away is told nothing of the
                         // place.
                         self.kick();

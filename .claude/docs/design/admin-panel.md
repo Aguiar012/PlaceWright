@@ -2,7 +2,7 @@
 
 Part of the [headless core design](../core-design.md): a web page, served by the coordinator, from which the person who hosts a game watches it and runs it.
 
-**Not built.** It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. These are decided, and everything else in this doc is **Proposed**:
+It is [M12](../roadmap.md#m12-server-admin-panel-l) of the roadmap. [Asking a game server](#asking-a-game-server) is built, and nothing else. These are decided, and everything else in this doc is **Proposed**:
 
 - One panel is for one game: its coordinator, all its places and game servers, and every machine that hosts them.
 - It asks for a user name and a password. There is one admin.
@@ -77,16 +77,15 @@ Every path is under `/v1/admin/`, in JSON. What is seen now is asked for every 2
 
 ### Asking a game server
 
-Today a game server asks the coordinator things and not the other way about. The [control lines](server-executable.md#the-launchers-control-lines) get a pair:
+`InProcessCoordinator` has what the panel asks for, in `crates/roles/src/coordinator/hosting.rs`, and none of it waits. Each thing done is a task: `kick`, `kick_all`, `announce`, `drain`, `stop_server` and `start_server_of` return a `TaskId`, and `outcomes` gives what came of each, once: the servers that did it, and why the others did not. `hosted_servers`, `machines` and `crashes` are read at once. `Hearing::inner` reaches them from the coordinator's loop.
 
-- the launcher writes `do <number> <word>`: kick a user with a message, show an announcement, or take no more players;
-- the server answers `done <number> <word>`, and writes `report <word>` every 2 seconds: steps a second, the slowest step, memory, and each player's ping and route.
-
-Across machines an agent carries them as [orders and news](http-api.md#agents), and adds its machine's processor, memory, network and disk. An agent of an older build is refused already, so both ends always know the words.
-
-- **Kick** does as [`Player:Kick`](remotes.md) does.
-- **An announcement** is a line of the system's in the chat, and a [notification](core-menu.md) where the chat is off.
-- **Draining** has the coordinator send nobody more there; the server stops once it is empty.
+- **To a game server** an order goes by the [control lines](server-executable.md#the-launchers-control-lines), `do` and `done`, and each server writes a `report` every 2 seconds. Across machines an agent carries them as [orders and news](http-api.md#agents), and adds its machine's processor, memory, network and disk. The coordinator's own machine is looked at the same way, by `placewright_native::machine`. An agent of an older build is refused already, so both ends always know the words.
+- **The asker always hears something:** an order not answered in 15 seconds has failed, a start in 90, and what a server was asked fails at once when the server or its agent is lost.
+- **Kick** does as [`Player:Kick`](remotes.md) does, and the player reads the message. Someone who has been given a seat and has not arrived is not there to kick, and the task says so.
+- **An announcement** is a line of the system's in the chat, and a [notification](client-scripts.md#notifications) where the chat is off, left out or has no usual channel. It is shown letter for letter.
+- **Draining** has the coordinator send nobody more there, by a join, a teleport or a reserved server's code. The server lets in those already on their way and no one else, and stops once it is empty, whatever the place does with its empty servers. Someone on their way who has not come in 45 seconds no longer holds it up.
+- **Stopping** one server gives its players the host's words, and what the game [bound to its close](instance-tree.md#the-end-of-a-game) still runs.
+- **A crash** is a server that exited with an error, did not start, or was lost with its agent. The last 1,000 are kept in memory, with when, where, why and how many played.
 
 ### Bans
 

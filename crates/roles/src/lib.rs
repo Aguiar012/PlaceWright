@@ -52,11 +52,18 @@ mod ways;
 
 pub use build::BUILD_ID;
 pub use coordinator::client_join::{admit, AdmitError, ClientJoin};
+pub use coordinator::hosting::{
+    Crash, HostedMachine, HostedPlayer, HostedServer, MachineWatch, TaskId, TaskOutcome,
+    ORDER_LIMIT_MS,
+};
 pub use coordinator::launcher::{
-    Exit, InProcessLauncher, LaunchError, Launcher, ReportSink, RunningServer, ServerReport,
-    ServerSpec, ServerState, ServerStatus, Unreachable,
+    Exit, InProcessLauncher, LaunchError, Launcher, Ready, ReportSink, RunningServer, ServerReport,
+    ServerSpec, ServerState, ServerStatus, Started, Unreachable,
 };
 pub use coordinator::link::{has_left, CoordinatorLink, InProcessLink, Joined};
+pub use coordinator::orders::{
+    MachineLoad, PlayerLoad, ServerLoad, ServerOrder, LONGEST_WORDS, MOST_SEATED,
+};
 pub use coordinator::teleport::{
     uuid, Arrival, Destination, Refused, Reservation, ServerAsk, ServerReply, Teleport,
     TeleportError, Teleported, MOST_TELEPORTED,
