@@ -40,6 +40,7 @@ It asks for the user name and the password at the terminal, never as flags, and 
 
 | Field of `server.toml` | Is | Without it |
 |---|---|---|
+| `admin-panel` | Whether there is a panel; a build writes it and `admin-listen` from the [project file](../packager.md#the-project-file) | `true` |
 | `admin-listen` | Where the panel listens | `127.0.0.1:50443` |
 | `admin-origin` | The address its page is opened at, when a proxy or a name of its own stands before it | The address it listens on |
 
