@@ -87,3 +87,24 @@ impl Coordinator {
         health.servers.len()
     }
 }
+
+/// The browser the browser checks run.
+pub fn chrome() -> PathBuf {
+    if let Some(path) = std::env::var_os("PLACEWRIGHT_CHROME") {
+        return PathBuf::from(path);
+    }
+    let known = [
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    ];
+    known
+        .iter()
+        .map(PathBuf::from)
+        .find(|path| path.exists())
+        .expect("no Chrome found: set PLACEWRIGHT_CHROME to the browser's executable")
+}

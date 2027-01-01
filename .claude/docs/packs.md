@@ -105,7 +105,7 @@ The packager attaches the pack, and a developer who wants their own name on the 
 
 | Kind | Holds | Client pack | Server pack |
 |---|---|---|---|
-| `image` | A PNG, or a JPEG as the game was given it: written again as a PNG it would only grow. The packager makes a PNG of any other type. Each is decoded as it is loaded, a JPEG by `zune-jpeg` | Yes | No |
+| `image` | A PNG, or a JPEG as the game was given it: written again as a PNG it would only grow. The packager makes a PNG of any other type. Each is decoded as it is loaded, a JPEG by `zune-jpeg` | Yes | The icon of the game alone, for its [admin panel](design/admin-panel.md) |
 | `font` | A font file, TrueType or OpenType, whole, or [the faces of a game's own family](design/text.md#fonts-of-a-games-own); see [text](design/text.md#fonts-in-the-pack) | Yes | No |
 | `mesh` | A [mesh file](design/meshes.md) as the game was given it; a server's parts [collide as it](design/physics.md#meshes) | Yes | Yes |
 | `texture` | An image as [blocks a graphics card reads](#ready-forms), in the image's stead | Yes, but a browser's | No |

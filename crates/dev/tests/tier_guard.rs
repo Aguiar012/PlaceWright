@@ -145,6 +145,11 @@ const RULES: &[Rule] = &[
                 why: "defines the SQLite data store and user records",
             },
             Allow {
+                path: "crates/admin/src/store/",
+                item: None,
+                why: "opens the admin panel's own SQLite file, which is no role",
+            },
+            Allow {
                 path: "crates/netstore/",
                 item: None,
                 why: "defines the Postgres data store and user records, and the Redis memory \
@@ -218,6 +223,13 @@ const RULES: &[Rule] = &[
                 item: Some("fn on_this_machine"),
                 why: "asks whether a coordinator's address is on this machine, which decides \
                       whether plain HTTP may be spoken to it, not which tier this is",
+            },
+            Allow {
+                path: "crates/admin/src/address.rs",
+                item: Some("fn of_this_machine"),
+                why: "asks whether an address is this machine's own, which decides whether the \
+                      admin panel may speak plain HTTP there and whether a proxy's word is \
+                      believed",
             },
             Allow {
                 path: "crates/server/src/coordinator/agents.rs",
