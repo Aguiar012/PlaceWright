@@ -40,6 +40,8 @@ pub struct PlaceReport {
     pub place_ids: Evidence,
     /// What the scripts do with purchases.
     pub purchases: crate::purchases::Evidence,
+    /// What the scripts keep of players, and send elsewhere.
+    pub keeps: crate::store_page::Keeps,
     /// What the loader left out, as `Name (Class): why`.
     pub skipped: Vec<String>,
     /// The properties a pack cannot carry, as `Full.Name.Property (type)`: values of
@@ -234,7 +236,7 @@ fn describe(
         .map(|&id| (model.full_name(id).unwrap_or_default(), class_of(id)))
         .collect();
     said(Stage::Scripts);
-    let (scan, place_ids, purchases) = scripts::scan(model);
+    let (scan, place_ids, purchases, keeps) = scripts::scan(model);
     said(Stage::Assets);
     let (uses, made, refused) =
         find_uses(model, scan, &|id| model.full_name(id).unwrap_or_default());
@@ -250,6 +252,7 @@ fn describe(
         refused,
         place_ids,
         purchases,
+        keeps,
         not_carried: not_carried(model),
         skipped: skipped
             .iter()

@@ -101,9 +101,16 @@ pub fn is_script(model: &DataModel, id: InstanceId) -> bool {
     )
 }
 
-/// The assets a place's scripts name, what they say of the ids of places, and what they
-/// sell.
-pub fn scan(model: &DataModel) -> (Scan, Evidence, crate::purchases::Evidence) {
+/// What a place's scripts say: the assets they name, the ids of places, what they sell, and
+/// what they keep and send of players.
+pub type Said = (
+    Scan,
+    Evidence,
+    crate::purchases::Evidence,
+    crate::store_page::Keeps,
+);
+
+pub fn scan(model: &DataModel) -> Said {
     let all = model.descendants(model.root()).unwrap_or_default();
     let mut scripts = Vec::new();
     for &id in &all {
@@ -132,6 +139,7 @@ pub fn scan(model: &DataModel) -> (Scan, Evidence, crate::purchases::Evidence) {
     scanner.objects(&all);
     let places = crate::place_ids::scan(&mut scanner.follow, &all);
     let purchases = crate::purchases::scan(&mut scanner.follow, &all);
+    let keeps = crate::store_page::scan(&mut scanner.follow);
     scanner.long_as_ids(&places, &purchases);
     let mut scan = scanner.scan;
     // One way of using a number may refuse it and another take it.
@@ -150,7 +158,7 @@ pub fn scan(model: &DataModel) -> (Scan, Evidence, crate::purchases::Evidence) {
     scan.made
         .sort_by_key(|made| (order.get(&made.script).copied(), made.line));
     scan.made.dedup();
-    (scan, places, purchases)
+    (scan, places, purchases, keeps)
 }
 
 struct Scanner<'t> {

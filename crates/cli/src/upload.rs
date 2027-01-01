@@ -19,7 +19,7 @@ use crate::{flags, project, CliError};
 pub(crate) const KEY: &str = "PLACEWRIGHT_GOOGLE_PLAY_UPLOAD_KEY";
 
 /// The wait before a call that did not get through is made again, which doubles.
-const AGAIN: Duration = Duration::from_secs(2);
+pub(crate) const AGAIN: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 struct Given<'a> {
@@ -92,7 +92,7 @@ fn read_key(file: &str) -> Result<String, CliError> {
 }
 
 /// The ids of the apps a project makes, each with the bundle that a build makes of it.
-fn apps(project: &Project, out: &Path) -> Vec<(String, PathBuf)> {
+pub(crate) fn apps(project: &Project, out: &Path) -> Vec<(String, PathBuf)> {
     let (alone, client) = project.outputs.for_android();
     let android = &project.android;
     let ids = [
@@ -181,6 +181,19 @@ fn parcels(project: &Project, out: &Path, runtimes: &Runtimes) -> Result<Vec<Par
     parcels.collect()
 }
 
+/// Says what is done with an app: a line for each thing, and for each tenth of a long one.
+pub(crate) fn teller(app: &str) -> impl Fn(&str, f32) + '_ {
+    let last = std::cell::RefCell::new((String::new(), 0));
+    move |what: &str, done: f32| {
+        let begins = what.split(':').next().unwrap_or(what).to_owned();
+        let now = (begins, (done * 10.0) as u32);
+        if *last.borrow() != now {
+            eprintln!("{app}: {what}");
+            *last.borrow_mut() = now;
+        }
+    }
+}
+
 /// Sends each, and says what came of it. One that is refused does not keep the others back.
 fn send(
     key: &str,
@@ -191,16 +204,7 @@ fn send(
 ) -> Result<String, CliError> {
     let (mut made, mut refused) = (String::new(), String::new());
     for parcel in parcels {
-        // A line for each thing done, and for each tenth of a long one.
-        let last = std::cell::RefCell::new((String::new(), 0));
-        let say = |what: &str, done: f32| {
-            let begins = what.split(':').next().unwrap_or(what).to_owned();
-            let now = (begins, (done * 10.0) as u32);
-            if *last.borrow() != now {
-                eprintln!("{}: {what}", parcel.app);
-                *last.borrow_mut() = now;
-            }
-        };
+        let say = teller(&parcel.app);
         let job = Job {
             asks,
             stop: &AtomicBool::new(false),
@@ -247,11 +251,12 @@ fn send(
 }
 
 /// Why it was refused, and the flag that helps where one does.
-fn advice(refused: &Refused) -> String {
+pub(crate) fn advice(refused: &Refused) -> String {
     let why = &refused.fault.why;
     match refused.kind {
         Kind::Number => format!("{why} `build --free-number` takes one that is free."),
         Kind::InReview => format!("{why} With --anew it is sent now."),
+        Kind::Differs => format!("{why} That is --replace."),
         _ => why.clone(),
     }
 }

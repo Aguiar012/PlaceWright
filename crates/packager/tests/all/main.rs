@@ -10,5 +10,6 @@ mod packs;
 mod place_ids;
 mod project;
 mod purchases;
+mod store_page;
 mod supplied;
 mod videos;

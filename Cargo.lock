@@ -4504,8 +4504,10 @@ dependencies = [
  "placewright-simulation",
  "placewright-sound",
  "placewright-testkit",
+ "placewright-text",
  "placewright-video",
  "serde_json",
+ "sha2",
  "toml_edit",
  "vorbis_rs",
 ]

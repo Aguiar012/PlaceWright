@@ -55,7 +55,7 @@ use crate::commands::stop::Stop;
 use crate::commands::{flags, pack};
 use crate::launcher::child::{self, ChildSetup};
 use crate::launcher::ports::{PortPool, PortRange};
-use placewright_server::face::{Asked, Face};
+use placewright_server::face::{Asked, Face, Files, PRIVACY_POLICY};
 use restart::{Before, End};
 
 /// The most players one server takes unless `--max-players` or the pack says otherwise.
@@ -120,6 +120,7 @@ impl Command {
             | "--no-admin-panel"
             | "--admin-listen"
             | "--admin-origin"
+            | "--privacy-policy"
             | "--web-root" => self != Command::Agent,
             // The game servers' side.
             "--server-bind"
@@ -209,6 +210,8 @@ pub struct Options {
     users_url: Option<String>,
     server_scripts: Vec<String>,
     web_root: Option<String>,
+    /// The game's privacy policy, a web page.
+    privacy_policy: Option<String>,
     /// Whether the admin panel is never served, whatever password it has.
     no_admin_panel: bool,
     /// Where the admin panel listens, if not at [`ADMIN_LISTEN`].
@@ -325,8 +328,8 @@ fn config_args(command: Command, config: &ConfigText) -> Result<Vec<String>, Str
         }
         match field {
             "pack" => args.push(file()?),
-            "game-key" | "save" | "certificate" | "private-key" | "web-root" | "agent-secret"
-            | "secrets" | "payments" => {
+            "game-key" | "save" | "certificate" | "private-key" | "web-root" | "privacy-policy"
+            | "agent-secret" | "secrets" | "payments" => {
                 args.extend([flag, file()?]);
             }
             "listen"
@@ -447,6 +450,7 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
     let mut users_url = None;
     let mut server_scripts = Vec::new();
     let mut web_root = None;
+    let mut privacy_policy = None;
     let mut no_admin_panel = false;
     let mut admin_listen = None;
     let mut admin_origin = None;
@@ -516,6 +520,7 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
             "--users-url" => users_url = Some(value("a URL")?),
             "--server-script" => server_scripts.push(value("a file")?),
             "--web-root" => web_root = Some(value("a folder")?),
+            "--privacy-policy" => privacy_policy = Some(value("a file")?),
             NO_ADMIN_PANEL => no_admin_panel = true,
             "--admin-listen" => {
                 let given = value("an address")?;
@@ -593,6 +598,7 @@ fn parse_flags(command: Command, args: &[String]) -> Result<Parsed, String> {
         users_url: users_url.or_else(|| from_env(USERS_URL_VAR)),
         server_scripts,
         web_root,
+        privacy_policy,
         no_admin_panel,
         admin_listen,
         admin_origin,
@@ -690,7 +696,7 @@ struct CoordinatorSide {
     listener: std::net::TcpListener,
     url: String,
     tls: Option<std::sync::Arc<rustls::ServerConfig>>,
-    web_root: Option<PathBuf>,
+    files: Files,
     identity: AccountIdentity,
     places: Places,
     /// What carries the players whom QUIC does not reach.
@@ -723,13 +729,23 @@ fn listen_at(options: &Options) -> Result<SocketAddr, String> {
     Ok(listen)
 }
 
-/// The folder of the browser client's files, if it is one.
-fn web_root(options: &Options) -> Result<Option<PathBuf>, String> {
-    match &options.web_root {
-        Some(folder) if Path::new(folder).is_dir() => Ok(Some(PathBuf::from(folder))),
-        Some(folder) => Err(format!("`--web-root` needs a folder, not `{folder}`")),
-        None => Ok(None),
+/// The folder of the browser client's files, if it is one, and the privacy policy, if it is
+/// a file.
+fn files(options: &Options) -> Result<Files, String> {
+    let web_root = options.web_root.as_ref().map(PathBuf::from);
+    if let Some(folder) = web_root.as_ref().filter(|folder| !folder.is_dir()) {
+        let folder = folder.display();
+        return Err(format!("`--web-root` needs a folder, not `{folder}`"));
     }
+    let privacy_policy = options.privacy_policy.as_ref().map(PathBuf::from);
+    if let Some(file) = privacy_policy.as_ref().filter(|file| !file.is_file()) {
+        let file = file.display();
+        return Err(format!("`--privacy-policy` needs a file, not `{file}`"));
+    }
+    Ok(Files {
+        web_root,
+        privacy_policy,
+    })
 }
 
 /// The API's side, and a coordinator that knows the game's places and signs tickets
@@ -779,7 +795,7 @@ fn coordinator_side(
     let records = user_records(options, save)?;
     // A handle of its own, so that no login waits for how long somebody played.
     let seen = Seen::new(user_records(options, save)?);
-    let web_root = web_root(options)?;
+    let files = files(options)?;
     let listener = before
         .listen(listen)
         .map_err(|error| format!("cannot listen on {listen}: {error}"))?;
@@ -829,7 +845,7 @@ fn coordinator_side(
         listener,
         url,
         tls,
-        web_root,
+        files,
         identity,
         places,
         relays,
@@ -1034,7 +1050,7 @@ fn answer_until_stopped(
         listener,
         url,
         tls,
-        web_root,
+        files,
         mut identity,
         places,
         relays,
@@ -1058,7 +1074,7 @@ fn answer_until_stopped(
         listener,
         tls,
         ask,
-        web_root.clone(),
+        files.clone(),
         options.allowed_origins.clone(),
         agents,
         Some(relays),
@@ -1070,10 +1086,15 @@ fn answer_until_stopped(
         .as_ref()
         .map_or_else(String::new, |place| format!(", for `{place}`"));
     say(format_args!("coordinator at {url}{what}"));
-    if let Some(root) = &web_root {
+    if let Some(root) = &files.web_root {
         say(format_args!(
             "the browser client's files are served from `{}`",
             root.display()
+        ));
+    }
+    if files.privacy_policy.is_some() {
+        say(format_args!(
+            "the game's privacy policy is at {url}{PRIVACY_POLICY}"
         ));
     }
     for origin in &options.allowed_origins {

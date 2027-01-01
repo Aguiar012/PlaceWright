@@ -14,7 +14,7 @@ use placewright_roles::{
     PlaceId, ServerId, ServerState, TaskId, UserId, UserRecord, WhenEmpty, BUILD_ID,
 };
 use placewright_server::agents::Agents;
-use placewright_server::face::Face;
+use placewright_server::face::{Face, Files};
 use placewright_server::hearing::Hearing;
 use placewright_testkit::process::{build_folder, folder, Process, PATIENCE};
 use placewright_ticket::{wall_clock, TicketSigner};
@@ -273,7 +273,8 @@ fn a_host_runs_game_servers_of_an_agents_machine() {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let (ask, _asks) = mpsc::channel();
     let on = Some(agents.clone());
-    let mut face = Face::serve(listener, None, ask, None, Vec::new(), on, None).unwrap();
+    let mut face =
+        Face::serve(listener, None, ask, Files::default(), Vec::new(), on, None).unwrap();
     let agent = Process::start(
         std::process::Command::new(program())
             .args(["agent", &place, "--coordinator", &url, "--agent-secret"])

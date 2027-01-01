@@ -44,7 +44,8 @@ commands:
         [--data-url <url>] [--redis-url <url>] [--users-url <url>]
         [--payments <file>]
         [--secrets <file>] [--text-filter <url | file | none>] [--http-allow-private]
-        [--web-root <folder>] [--page-origin <origin>]...
+        [--web-root <folder>] [--privacy-policy <file.html>]
+        [--page-origin <origin>]...
         [--login <ways>] [--google-client <id>] [--google-client-secret <secret>]
         [--google-web-client <id>] [--chat on|off] [--no-quic-warning]
         [--no-admin-panel] [--admin-listen <ip:port>] [--admin-origin <origin>]
@@ -58,7 +59,7 @@ commands:
         <file.pem>] [--game-id N] [--place-id N] [--max-players N]
         [--keep-empty-servers] [--ready-server] [--allow-origin <origin>]...
         [--save <folder>] [--users-url <url>] [--data-url <url>]
-        [--web-root <folder>]
+        [--web-root <folder>] [--privacy-policy <file.html>]
         [--page-origin <origin>]... [--login <ways>] [--google-client <id>]
         [--google-client-secret <secret>] [--google-web-client <id>]
         [--chat on|off] [--no-quic-warning]

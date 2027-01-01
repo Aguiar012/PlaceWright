@@ -62,6 +62,26 @@ The key is the JSON file of [the account with Admin on your app](purchases.md#th
 | `--anew` | Sends it even while Google looks at an earlier change. Google then begins again |
 | `--out`, `--runtimes` | As for `build` |
 
+## Make the page in Google Play
+
+```sh
+placewright-cli store-page placewright.toml
+```
+
+This makes what your [page in Google Play](android.md#your-games-page) needs and does not have yet: screenshots from your game, an icon, a banner and a privacy policy, in the folder `store-page`. Look at them, and replace what you do not like. It also says what is still missing in [`[store-page]`](project-file.md#store-page).
+
+Then send it. **This has not been tried with Google's real service yet.**
+
+```sh
+placewright-cli store-page placewright.toml --send --key key.json
+```
+
+| Flag | Does |
+|---|---|
+| `--send` | Puts the page in Google Play, in each of your apps. What is there already is not sent again |
+| `--replace` | Lets it take the place of what you put there by hand in Play Console |
+| `--anew` | As for `upload` |
+
 ## The server's commands
 
 The server you build is a program of its own, `placewright-server.exe` or `placewright-server-linux`. Started with nothing after its name, it does what `server.toml` beside it says. You rarely need more than these:

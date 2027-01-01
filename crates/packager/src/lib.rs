@@ -14,6 +14,8 @@
 //! - [`videos`] has the developer's own `ffmpeg` convert those the engine does not play;
 //! - [`place_ids`] works out from the scripts which id each place of a game has;
 //! - [`purchases`] says whether the scripts sell anything, and what;
+//! - [`store_page`] makes what a store asks of a game: its pictures, its privacy policy
+//!   and the answers that follow from it;
 //! - [`bake`] makes ahead of time what a player would make of each image and mesh;
 //! - [`build::build`] bakes the packs, saying each step through a callback;
 //! - [`outputs::write`] makes the outputs from the packs and the prebuilt runtimes,
@@ -29,6 +31,7 @@ pub mod report;
 mod room;
 pub mod scripts;
 mod shipping;
+pub mod store_page;
 pub mod translations;
 
 pub use asset_refs::{assets, defaults, ids, references, videos};

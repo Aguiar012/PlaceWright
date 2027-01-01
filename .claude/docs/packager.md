@@ -19,7 +19,8 @@ The packager turns a project file and its place files into a game's [packs](pack
 11. [The build id](#the-build-id)
 12. [Checks of the outputs](#checks-of-the-outputs)
 13. [Which id each place has](#which-id-each-place-has)
-14. [Not built yet](#not-built-yet)
+14. [What a store asks for](#what-a-store-asks-for)
+15. [Not built yet](#not-built-yet)
 
 ## The project file
 
@@ -74,6 +75,16 @@ client-app-id = "com.studio.mygame.online"  # the client's, which must be anothe
 build-number = 1       # goes up with each release, 1 to 2100000000; default 1
 key = "android-key"    # the folder the signing key is kept in; default android-key
 key-sha256 = "AB:CD:..." # which key that is, its SHA-256; no default, and the wizard fills it in
+
+[store-page]           # the game's page in Google Play; no defaults but the title
+title = "My Game"      # 30 characters; default the game's name
+short = "..."          # 80 characters
+description = "..."    # 4000 characters
+developer = "My Studio"          # who makes the game, for its privacy policy
+contact = "help@example.com"     # where players write to
+website = "https://example.com"
+privacy-policy = "https://example.com/privacy-policy" # where everybody can read the policy
+sends = "..."          # what the scripts send to other services, for the policy
 
 [assets]
 folder = "assets"      # the files of the game's own assets, each named for its id; default assets
@@ -219,6 +230,8 @@ placewright-cli check <placewright.toml | place>
 placewright-cli build <placewright.toml> [--out <folder>] [--runtimes <folder>] [--free-number [--key <file>]]
 placewright-cli upload <placewright.toml> [--key <file>] [--out <folder>] [--runtimes <folder>]
                        [--notes <text>] [--public [--part <percent>]] [--anew]
+placewright-cli store-page <placewright.toml> [--runtimes <folder>]
+                       [--send [--key <file>] [--replace] [--anew]]
 placewright-cli build-id
 ```
 
@@ -233,6 +246,10 @@ placewright-cli build-id
 - **`--anew`** sends it while Google looks at an earlier change, which then begins again.
 - **What is being done** goes to standard error and what was released to standard output. An app that is refused is said with what to do, does not keep the other back, and makes the command exit 1. One that is stopped leaves an edit that is not committed, which changes nothing and runs out by itself.
 - **`build --free-number`** asks Google for a build number that is free and builds with that, if the project's is used. The project file stays as it is. Without an answer nothing is built.
+
+### The store page
+
+`store-page` makes [what a store asks for](#what-a-store-asks-for) and the project does not have, and says what is still missing. A policy that the developer changed is left as it is. With `--send` it puts the page [in Google Play](design/google-play.md#the-games-page), in each app of the project, by the key that `upload` has; `--replace` lets it take the place of what was put there by hand, and `--anew` is as for `upload`. **Proposed.**
 
 ## Baking
 
@@ -624,6 +641,30 @@ A script that several places have, of the same name and source, says nothing of 
 **What `check` says:** for each place, the project's id, the scripts' id, how sure and why; then the ids no place has, with where they are named; where scripts disagree; and the teleports whose id is made as the game runs, with the line and why, as `cannot be told`. A place with no id, one the scripts say has another, and an id no place has are warnings. None of them fails the check.
 
 **Proposed:** the names of the levels and which clue gives which; the 7 digits; which names say an id is not a place's; when plain words count; the start place's names; a number offered to a place no script names; and warnings that do not fail.
+
+## What a store asks for
+
+`store_page` makes what Google Play asks of a game from what the project and its scripts say. The [wizard](wizard.md#the-store-page) and `placewright-cli store-page` both stand on it. **Proposed:** the table `[store-page]`, the names of the files, and all that is said below of what is made.
+
+The files are in `store-page/` beside the project file, for the developer to look at and to replace:
+
+| File | Is |
+|---|---|
+| `icon.png` | 512 by 512, from the game's icon; without one, the first letters of its name on a colour |
+| `banner.png` | 1024 by 500, which Google calls the feature graphic: the game's name over `view.png`, a screenshot, a picture or a colour |
+| `screenshot-1.png` and on | 2 to 8, each side 320 to 3840 pixels, the longer at most 2.3 times the shorter |
+| `view.png` | The game's world with nothing else on the screen, for the banner |
+| `privacy-policy/index.html` | The privacy policy, in a folder that a web host takes as it is |
+| `sent.txt` | Sums of what was last sent to each app, by which [what is there from elsewhere](design/google-play.md#the-games-page) is told |
+
+- **Pictures** (`store_page::pictures`) keep to [Google's rules](https://support.google.com/googleplay/android-developer/answer/9866151). A picture the developer gives, PNG or JPEG, is cut to the shape, brought to the size and written without alpha where Google takes none. One that is smaller than it should be is said to be.
+- **Screenshots** (`store_page::shots`) are of the game itself. The runtimes' player runs the start place with no window, as a phone of 1920 by 1080 pixels shows it, walks a little way and looks round by touch, and takes six; then a script of ours takes everything off the screen but the world, for `view.png`. Nothing of it is saved in the game. A place whose assets are in a folder elsewhere is put beside them for the run.
+- **The privacy policy** (`store_page::policy`) is made from `Uses`: the outputs, the ways to log in, the chat, the admin panel, what the game sells and through whom, and whether the scripts save anything or send web requests, and to which hosts. **Every sentence is there because the engine or the project does what it says**, so a change to what the engine keeps of players, or for how long, changes the policy in the same commit. What scripts send elsewhere only the developer knows, and is asked: `sends`. The page is one for the single-player and the hosted game. It is a template and no legal advice, which is said wherever it is shown.
+- **A policy that was changed by hand** is told by a sum at its end, and is never written over without the developer's word. One of ours that the project has gone past is made again.
+- **The server shows it.** With the file there, a build puts it in the server's folder as `privacy-policy.html`, and the server has it for everybody at [`/privacy-policy`](design/http-api.md).
+- **Answers** (`store_page::answers`) are what to choose in Play Console on data safety, content rating, audience and the short questions, for each of the two apps, from the same `Uses`. They are shown and not sent.
+
+There is **no way to delete a player's account** but by hand in the database, and the policy promises that it is done when a player writes: see [known gaps](design/known-gaps.md).
 
 ## Not built yet
 

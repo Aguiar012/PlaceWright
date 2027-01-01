@@ -9,7 +9,7 @@ use placewright_roles::build;
 use serde_json::{json, Map, Value};
 
 use super::{
-    listen_at, logins, parse_with, web_root, Command, ConfigText, Options, ADMIN_LISTEN,
+    files, listen_at, logins, parse_with, Command, ConfigText, Options, ADMIN_LISTEN,
     AGENT_TIMEOUT, MAX_PLAYERS, NO_ADMIN_PANEL,
 };
 use crate::commands::pack::{self, Places};
@@ -243,6 +243,13 @@ fn on_machine(options: &Options) -> Vec<OnMachine> {
             });
         }
     }
+    if let Some(given) = &options.privacy_policy {
+        rows.push(OnMachine {
+            name: "privacy-policy",
+            value: name(given),
+            why: A_FILE,
+        });
+    }
     rows
 }
 
@@ -265,7 +272,7 @@ fn check(options: &Options) -> Check {
 
 fn would_start(options: &Options) -> Result<(), String> {
     listen_at(options)?;
-    web_root(options)?;
+    files(options)?;
     let pack = options.place.as_deref().map(Path::new);
     // What the process says its build is stays for as long as it runs.
     if pack

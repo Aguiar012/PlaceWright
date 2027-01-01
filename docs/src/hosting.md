@@ -33,6 +33,12 @@ A player whose UDP does not get through still joins, over a WebSocket on the TCP
 
 To update the game, build again, replace the server's folder but keep `save`, make again any change you made to `server.toml`, and hand out the new client: an older one is told to update.
 
+## Your privacy policy
+
+If you [made a privacy policy](android.md#your-games-page), the build puts it in the server's folder, and everybody can read it at `https://<your host>:<port>/privacy-policy`. Google Play takes that address only if your server has [a certificate from a public authority](#browser-players) or is [behind a proxy](#behind-cloudflare) that has one. To change the policy, change `privacy-policy.html` there: you need not start the server again.
+
+**When a player asks you to delete their account, you have to do it.** There is no button for it yet: their record is in the database in the `save` folder.
+
 ## Browser players
 
 Add the browser client in the Outputs step. Players then open `https://<your host>:<port>/`.

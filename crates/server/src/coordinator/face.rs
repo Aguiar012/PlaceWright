@@ -45,6 +45,18 @@ pub enum Asked {
     Servers(oneshot::Sender<Vec<ServerRecord>>),
 }
 
+/// What is served beside the API.
+#[derive(Clone, Debug, Default)]
+pub struct Files {
+    /// The folder of the browser client's files.
+    pub web_root: Option<PathBuf>,
+    /// The game's privacy policy, a web page, for everybody at [`PRIVACY_POLICY`].
+    pub privacy_policy: Option<PathBuf>,
+}
+
+/// Where the game's privacy policy is read.
+pub const PRIVACY_POLICY: &str = "/privacy-policy";
+
 /// The API, served on a thread of its own until it is stopped.
 pub struct Face {
     stop: Option<oneshot::Sender<()>>,
@@ -64,7 +76,11 @@ impl Face {
         asks: mpsc::Sender<Asked>,
         web_root: Option<PathBuf>,
     ) -> Result<Face, String> {
-        Face::serve(listener, tls, asks, web_root, Vec::new(), None, None)
+        let files = Files {
+            web_root,
+            privacy_policy: None,
+        };
+        Face::serve(listener, tls, asks, files, Vec::new(), None, None)
     }
 
     /// As [`start`](Face::start), and pages served from each of `origins`, as
@@ -75,7 +91,7 @@ impl Face {
         listener: std::net::TcpListener,
         tls: Option<Arc<rustls::ServerConfig>>,
         asks: mpsc::Sender<Asked>,
-        web_root: Option<PathBuf>,
+        files: Files,
         origins: Vec<String>,
         agents: Option<Arc<Agents>>,
         relays: Option<Arc<Relays>>,
@@ -92,7 +108,8 @@ impl Face {
             .map_err(|error| format!("cannot start the coordinator's runtime: {error}"))?;
         let mut router = Router::new()
             .route(api::JOIN, post(join))
-            .route(api::HEALTH, get(health));
+            .route(api::HEALTH, get(health))
+            .route(PRIVACY_POLICY, get(privacy_policy));
         if let Some(agents) = &agents {
             router = router.merge(agents.routes());
         }
@@ -108,7 +125,7 @@ impl Face {
             ))
             .with_state(Faced {
                 asks,
-                web_root: web_root.map(Arc::new),
+                files: Arc::new(files),
                 behind_a_proxy: tls.is_none(),
             })
             .into_make_service_with_connect_info::<Peer>();
@@ -197,7 +214,7 @@ fn stopping() -> Response {
 #[derive(Clone)]
 struct Faced {
     asks: mpsc::Sender<Asked>,
-    web_root: Option<Arc<PathBuf>>,
+    files: Arc<Files>,
     /// Whether a connection is a proxy's, not a client's.
     behind_a_proxy: bool,
 }
@@ -332,16 +349,28 @@ fn not_found() -> Response {
 
 /// A file of the web root, for a `GET` or `HEAD` of any path the API does not have.
 /// `/` and a path ending in `/` are that folder's `index.html`.
-async fn file(State(Faced { web_root, .. }): State<Faced>, method: Method, uri: Uri) -> Response {
-    let Some(root) = web_root else {
+async fn file(State(Faced { files, .. }): State<Faced>, method: Method, uri: Uri) -> Response {
+    let Some(root) = &files.web_root else {
         return not_found();
     };
     if method != Method::GET && method != Method::HEAD {
         return not_found();
     }
-    let Some(path) = web_path(&root, uri.path()) else {
+    let Some(path) = web_path(root, uri.path()) else {
         return not_found();
     };
+    read_file(path).await
+}
+
+/// The game's privacy policy, if its host gave one.
+async fn privacy_policy(State(Faced { files, .. }): State<Faced>) -> Response {
+    match files.privacy_policy.clone() {
+        Some(path) => read_file(path).await,
+        None => not_found(),
+    }
+}
+
+async fn read_file(path: PathBuf) -> Response {
     let read = tokio::task::spawn_blocking(move || {
         let bytes = std::fs::read(&path).ok()?;
         Some((content_type(&path), bytes))
@@ -486,6 +515,10 @@ mod tests {
     /// A face over plain HTTP that allows `https://store.example`, with a coordinator
     /// that knows no servers. Its address, and the face.
     fn face() -> (SocketAddr, Face) {
+        face_with(Files::default())
+    }
+
+    fn face_with(files: Files) -> (SocketAddr, Face) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let (ask, asks) = mpsc::channel();
@@ -501,7 +534,7 @@ mod tests {
             }
         });
         let origins = vec![cors::origin("https://store.example").unwrap()];
-        let face = Face::serve(listener, None, ask, None, origins, None, None).unwrap();
+        let face = Face::serve(listener, None, ask, files, origins, None, None).unwrap();
         (address, face)
     }
 
@@ -520,6 +553,27 @@ mod tests {
             "{method} {path} HTTP/1.1\r\nHost: x\r\nOrigin: {origin}\r\n{extra}\
              Connection: close\r\n\r\n"
         )
+    }
+
+    #[test]
+    fn everybody_may_read_the_privacy_policy() {
+        let get = "GET /privacy-policy HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+        let (address, _face) = face();
+        assert!(ask(address, get).0.starts_with("http/1.1 404"));
+        let name = format!("placewright-policy-page-{}.html", std::process::id());
+        let page = std::env::temp_dir().join(name);
+        std::fs::write(&page, "<h1>Privacy</h1>").unwrap();
+        let (address, _face) = face_with(Files {
+            web_root: None,
+            privacy_policy: Some(page.clone()),
+        });
+        let (head, body) = ask(address, get);
+        assert!(
+            head.starts_with("http/1.1 200") && head.contains("text/html"),
+            "{head}"
+        );
+        assert_eq!(body, "<h1>Privacy</h1>");
+        std::fs::remove_file(page).unwrap();
     }
 
     #[test]

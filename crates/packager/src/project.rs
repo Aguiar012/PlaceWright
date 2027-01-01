@@ -9,6 +9,7 @@
 mod android;
 mod purchases;
 mod relay;
+mod store_page;
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -24,6 +25,7 @@ pub use purchases::{
     check_currency, check_worth, Paid, Purchases, Told, MOST_ROBUX, MOST_SALE_NAME,
 };
 pub use relay::{Deployed, Deployment, Relay, Standing};
+pub use store_page::StorePage;
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike};
 
 use crate::asset_refs::ids::{self, Sure};
@@ -117,6 +119,8 @@ pub struct Project {
     pub outputs: Outputs,
     /// What the outputs for Android are made with.
     pub android: Android,
+    /// What the game's page in a store says.
+    pub store_page: StorePage,
     /// The address players' clients join the hosted game at, `https://host:port`:
     /// written into the client output's join file. The client output needs it.
     pub coordinator: Option<String>,
@@ -579,11 +583,12 @@ const AVATAR_FIELDS: [(&str, bool); 10] = [
     ("pants", true),
     ("accessories", true),
 ];
-const TABLES: [(&str, bool); 9] = [
+const TABLES: [(&str, bool); 10] = [
     ("game", true),
     ("places", true),
     ("outputs", true),
     ("android", true),
+    ("store-page", true),
     ("assets", true),
     ("options", true),
     ("login", true),
@@ -943,6 +948,7 @@ fn parse_with(
     }
 
     let android = checker.android(root, &outputs, lacks == Lacks::Nothing, &mut notes)?;
+    let store_page = checker.store_page(root, &mut notes)?;
 
     let mut assets = None;
     let mut ffmpeg = None;
@@ -1055,6 +1061,7 @@ fn parse_with(
         places,
         outputs,
         android,
+        store_page,
         coordinator,
         hosting,
         compression,
@@ -1350,6 +1357,7 @@ impl Project {
             places: Vec::new(),
             outputs: Outputs::default(),
             android: Android::default(),
+            store_page: StorePage::default(),
             coordinator: None,
             hosting: Hosting::Run,
             compression: Compress::default(),
@@ -1613,6 +1621,7 @@ impl Project {
             }
         }
         android::write(root, &self.android);
+        store_page::write(root, &self.store_page);
         let assets = path_text(&self.assets);
         let listed =
             !self.extra_ids.is_empty() || !self.skipped_ids.is_empty() || self.ffmpeg.is_some();

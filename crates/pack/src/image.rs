@@ -51,9 +51,29 @@ pub fn encode_png_with(
     rgba: &[u8],
     effort: Effort,
 ) -> Result<Vec<u8>, String> {
+    encode((width, height), png::ColorType::Rgba, rgba, effort)
+}
+
+/// Encodes RGBA pixels as a small PNG that holds no alpha, which is left out.
+pub fn encode_opaque_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    let rgb: Vec<u8> = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect();
+    encode((width, height), png::ColorType::Rgb, &rgb, Effort::Small)
+}
+
+fn encode(
+    (width, height): (u32, u32),
+    color: png::ColorType,
+    pixels: &[u8],
+    effort: Effort,
+) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, width, height);
-    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_color(color);
     encoder.set_depth(png::BitDepth::Eight);
     encoder.set_compression(match effort {
         Effort::Small => png::Compression::High,
@@ -61,7 +81,7 @@ pub fn encode_png_with(
     });
     let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
     writer
-        .write_image_data(rgba)
+        .write_image_data(pixels)
         .map_err(|error| error.to_string())?;
     writer.finish().map_err(|error| error.to_string())?;
     Ok(out)

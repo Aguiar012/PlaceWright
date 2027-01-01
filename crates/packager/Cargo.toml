@@ -25,6 +25,10 @@ placewright-mesh.workspace = true
 placewright-physics.workspace = true
 placewright-render.workspace = true
 placewright-simulation.workspace = true
+# Writes a game's name on its banner.
+placewright-text.workspace = true
+# Names what a privacy policy was made from.
+sha2.workspace = true
 serde_json.workspace = true
 toml_edit.workspace = true
 placewright-http1.workspace = true

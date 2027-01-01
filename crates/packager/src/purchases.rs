@@ -313,7 +313,9 @@ impl Scanner<'_, '_> {
                 Some("GamePass") => (0, Goods::Pass),
                 _ => return,
             });
-        } else if name != COMMON || !is_service(self.follow, on) {
+        } else if name != COMMON
+            || !is_service(self.follow, on, SERVICE, &["marketplace", "market"])
+        {
             return;
         }
         let used = format!("{line}: {name}");
@@ -545,25 +547,23 @@ fn info_type<'t>(follow: &Follower<'t>, at: At) -> Option<&'t str> {
         .flatten()
 }
 
-/// Whether an expression is `MarketplaceService`, or is named as it where it cannot be
-/// followed.
-fn is_service(follow: &mut Follower<'_>, at: At) -> bool {
+/// Whether an expression is the service of this class, or is named as it, or with one of
+/// `words`, where it cannot be followed.
+pub(crate) fn is_service(follow: &mut Follower<'_>, at: At, service: &str, words: &[&str]) -> bool {
     let seen = follow.follow(at, &None);
     let model = follow.model;
     if !seen.vals.is_empty() {
         return seen
             .objects()
-            .any(|id| model.class_name(id).as_deref() == Ok(SERVICE));
+            .any(|id| model.class_name(id).as_deref() == Ok(service));
     }
     let named = seen.why.iter().any(|why| {
         matches!(why, Why::NoObject(name) | Why::Property(name) | Why::NoField(name)
-            if name == SERVICE)
+            if name == service)
     });
     named || {
         let path = follow.words_of(at);
-        let words = words_of(path.rsplit('.').next().unwrap_or_default());
-        words
-            .iter()
-            .any(|word| word == "marketplace" || word == "market")
+        let named = words_of(path.rsplit('.').next().unwrap_or_default());
+        named.iter().any(|word| words.contains(&word.as_str()))
     }
 }

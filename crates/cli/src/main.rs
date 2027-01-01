@@ -8,6 +8,7 @@ mod flags;
 mod pack;
 mod project;
 mod run;
+mod store_page;
 mod tree;
 mod upload;
 
@@ -65,6 +66,15 @@ commands:
                                 earlier change, which then begins again. The key
                                 is the JSON file of the account with Admin on
                                 the app, or PLACEWRIGHT_GOOGLE_PLAY_UPLOAD_KEY
+  store-page <placewright.toml> [--runtimes <folder>]
+      [--send [--key <file>] [--replace] [--anew]]
+                                make what the game's page in Google Play needs and
+                                does not have: the privacy policy, screenshots from
+                                the game, the icon and the banner, in store-page
+                                beside the project, and say what is still missing.
+                                --send sends the page to each app, by the key that
+                                upload has. --replace lets it take the place of
+                                what somebody put there in Play Console
   build-id                      print this build's id, which the runtimes and
                                 every pack this packager makes must match
   serve <folder> [--port N]     serve a folder over HTTP on 127.0.0.1 until
@@ -133,6 +143,7 @@ fn run(args: &[String]) -> Result<(), CliError> {
         "check" => project::check(rest),
         "build" => project::build(rest),
         "upload" => upload::command(rest),
+        "store-page" => store_page::command(rest),
         "build-id" => print(&format!("{}\n", placewright_roles::BUILD_ID)),
         "help" | "--help" | "-h" => print(&format!("{USAGE}\n")),
         "--version" | "-V" => print(&format!("placewright {}\n", env!("CARGO_PKG_VERSION"))),

@@ -69,6 +69,21 @@ For a game made for Android, which is [not ready for players yet](android.md).
 | `key` | `"android-key"` | The folder of the [signing key](outputs.md#the-android-signing-key) |
 | `key-sha256` | None | The SHA-256 fingerprint of that key. With it, a build stops rather than sign with another. The wizard fills it in |
 
+## `[store-page]`
+
+What your game's [page in Google Play](android.md#your-games-page) says. Its pictures and its privacy policy are files in the folder `store-page`.
+
+| Field | Default | What it is |
+|---|---|---|
+| `title` | The game's name | 30 characters at most |
+| `short` | None | The short description, 80 characters at most |
+| `description` | None | The full description, 4000 characters at most |
+| `developer` | None | Who makes the game, which the privacy policy says |
+| `contact` | None | An email address for your players. Everybody can see it |
+| `website` | None | Your website, if you have one |
+| `privacy-policy` | None | The address where everybody can read your privacy policy |
+| `sends` | None | What your scripts send to other services with `HttpService`, in your own words, for the privacy policy |
+
 ## `[assets]`
 
 See [Images, sounds and other assets](assets.md).

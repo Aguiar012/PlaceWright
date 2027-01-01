@@ -22,6 +22,7 @@
 //! <out>/server/README.txt        how to start it
 //! <out>/server/server-pack/      the server pack
 //! <out>/server/game-key/         the game key, both halves
+//! <out>/server/privacy-policy.html   the game's privacy policy, if it has one
 //! <out>/server/web/              the browser client's files and its pack (browser)
 //! <out>/<Game>-server.zip        that folder, zipped, as <Game>-server/
 //! ```
@@ -103,6 +104,9 @@ pub const PAYMENTS_FILE: &str = "payments.toml";
 /// The server output's pack folder, and its game key's.
 pub const SERVER_PACK: &str = "server-pack";
 pub const KEY_FOLDER: &str = "game-key";
+/// The game's privacy policy in the server output, which `privacy-policy` names.
+pub const POLICY_FILE: &str = "privacy-policy.html";
+
 /// The browser client's files in the server output, which `web-root` names, and
 /// the client pack in them, where the page looks for it.
 pub const WEB_FOLDER: &str = "web";
@@ -178,6 +182,12 @@ impl Runtimes {
     /// Where the template of the Android player is, if it is there.
     fn android(&self) -> PathBuf {
         self.folder.join(ANDROID).join(ANDROID_PLAYER)
+    }
+
+    /// The player that runs on this machine, if it is there.
+    pub fn player(&self) -> Option<PathBuf> {
+        let here = if cfg!(windows) { WINDOWS } else { LINUX };
+        self.program(here, PLAYER)
     }
 
     /// A runtime's program for a platform, if it is there.
@@ -546,6 +556,20 @@ fn titled(page: &str, name: &str) -> String {
     )
 }
 
+/// The project's privacy policy, if it has one.
+fn policy(project: &Project) -> Option<PathBuf> {
+    let path = crate::store_page::policy::path(&project.store_folder());
+    path.is_file().then_some(path)
+}
+
+/// Puts the privacy policy in a server's folder, to be read there by everybody.
+fn policy_file(project: &Project, folder: &Path) -> Result<(), String> {
+    match policy(project) {
+        Some(path) => copy(&path, &folder.join(POLICY_FILE)),
+        None => Ok(()),
+    }
+}
+
 /// The browser client's files and the client pack in a server's folder, if the
 /// project asks for them and the runtimes hold them: whether they were written.
 fn browser_files(
@@ -603,6 +627,7 @@ fn run_folder(
         key,
         &[PRIVATE_FILE, PUBLIC_FILE],
     )?;
+    policy_file(project, &folder)?;
     let browser = browser_files(project, built, runtimes, &folder, written)?;
     let config = server_config(project, &built.server, browser);
     let build = &built.server.index.build;
@@ -652,6 +677,7 @@ fn agents_folders(
         key,
         &[PRIVATE_FILE, PUBLIC_FILE],
     )?;
+    policy_file(project, &folder)?;
     let browser = browser_files(project, built, runtimes, &folder, written)?;
     let config = coordinator_config(project, &built.server, browser);
     let readme = coordinator_readme(project, build, programs);
@@ -1085,6 +1111,12 @@ fn joining_settings(text: &mut String, project: &Project, plain: bool, browser: 
         "# no-quic-warning = true       # do not warn when most players' UDP does not get through, \
          as behind a proxy"
     );
+    if policy(project).is_some() {
+        let _ = writeln!(
+            text,
+            "privacy-policy = \"{POLICY_FILE}\"   # read at /privacy-policy by everybody"
+        );
+    }
     if browser {
         let _ = writeln!(
             text,
