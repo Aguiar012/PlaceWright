@@ -54,7 +54,13 @@ for (const what of ["pointerdown", "keydown", "wheel", "touchstart"]) {
   addEventListener(what, () => (active = true), { capture: true, passive: true });
 }
 
+// A new password ends the session that what is on its way was asked in, and begins another.
+// So a refusal of that, when something was done meanwhile, does not mean that nobody is signed in.
+let doing = 0;
+let done = 0;
+
 async function request(path, options, byItself) {
+  const before = done;
   const headers = { ...options.headers };
   if (byItself && !active) headers["X-By-Itself"] = "1";
   else active = false;
@@ -67,7 +73,7 @@ async function request(path, options, byItself) {
   const given = await answer.json().catch(() => null);
   if (answer.ok) return given;
   const refused = new Refused(answer.status, given?.error ?? `The server answered ${answer.status}.`, given);
-  if (answer.status === 401) signedOut(refused);
+  if (answer.status === 401 && !(byItself && (doing || before !== done))) signedOut(refused);
   throw refused;
 }
 
@@ -75,8 +81,15 @@ async function request(path, options, byItself) {
 export const read = (path, byItself = false) => request(path, { method: "GET" }, byItself);
 
 /** Has the server do something: `await send("access/limits", { tries: 5 })`. */
-export const send = (path, body = {}) =>
-  request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, false);
+export async function send(path, body = {}) {
+  doing += 1;
+  try {
+    return await request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, false);
+  } finally {
+    doing -= 1;
+    done += 1;
+  }
+}
 
 /** A path and what it asks for: `asking("data/of", { user: 12 })`. What is `null` or
  * `undefined` is left out. */
